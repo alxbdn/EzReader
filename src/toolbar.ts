@@ -51,6 +51,7 @@ export type ToolbarEvent =
   | { type: "export" }
   | { type: "compress" }
   | { type: "watermark" }
+  | { type: "identify-copy" }
   | { type: "password" }
   | { type: "ocr" }
   | { type: "rotate" }
@@ -487,6 +488,7 @@ export class Toolbar {
           { label: "btnCompress", shortcut: "Ctrl+Shift+E", command: { type: "compress" }, requiresDoc: true },
           { label: "menuProtect", command: { type: "password" }, requiresDoc: true },
           { label: "menuWatermark", command: { type: "watermark" }, requiresDoc: true },
+          { label: "menuIdentify", command: { type: "identify-copy" }, requiresDoc: true },
           null,
           { label: "menuOcr", command: { type: "ocr" } },
         ],

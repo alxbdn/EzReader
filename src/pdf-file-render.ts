@@ -4,6 +4,7 @@ import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { RedactAnnotation } from "./models";
+import { readDots, type DotReading } from "./watermark";
 import type { RedactedPage, StraightenedPage } from "./tauri-bridge";
 import { moveTextRuns, pageMap, reproject, warpToRect, type Point } from "./page-adjustment";
 
@@ -140,6 +141,20 @@ export function renderWatermarkedImages(
   pages?: number[],
 ): Promise<void> {
   return forEachBakedPage(filePath, pages, dpi, (ctx, _viewport, pageNum) => draw(ctx, pageNum), (baked) => write(baked.page, baked.jpegBase64), onProgress);
+}
+
+export function readWatermarkDots(filePath: string, pages: number[], dpi = 200): Promise<DotReading[]> {
+  return withPdfFile(filePath, async (doc) => {
+    const out: DotReading[] = [];
+    for (const pageNum of pages.filter((n) => inRange(doc, n))) {
+      const page = await doc.getPage(pageNum);
+      const canvas = await paintOnWhite(page, page.getViewport({ scale: cappedScale(page, dpi), rotation: 0 }), { willReadFrequently: true });
+      out.push(readDots(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height));
+      canvas.width = canvas.height = 0;
+      page.cleanup();
+    }
+    return out;
+  });
 }
 
 export function documentFingerprint(filePath: string): Promise<string> {

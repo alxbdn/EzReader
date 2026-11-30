@@ -221,6 +221,8 @@ describe("watermark flow", () => {
       }),
       fingerprint: vi.fn(async () => "fp"),
       key: () => new Uint8Array(32),
+      remember: vi.fn(),
+      now: () => new Date("2026-11-30T18:00:00.000Z"),
       today: () => "26/11/2026",
       pages: () => ({ current: 2, total: 3 }),
       ...over,
@@ -238,6 +240,9 @@ describe("watermark flow", () => {
     expect(d.burn).toHaveBeenCalledWith("/tmp/current.pdf", "/d/id-watermarked.pdf", o, "Unique copy", expect.any(Function), expect.any(Function));
     expect(d.modal.close).toHaveBeenCalled();
     expect(d.ui.notify).toHaveBeenCalledWith("msgWatermarked:id-watermarked.pdf");
+    expect(d.remember).toHaveBeenCalledWith({
+      fingerprint: "fp", code: "ABCDEF", text: "x", date: null, pages: [1, 2], file: "id-watermarked.pdf", madeAt: "2026-11-30T18:00:00.000Z",
+    });
   });
 
   it("exports one JPEG per page into the chosen folder", async () => {

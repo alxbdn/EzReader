@@ -3180,6 +3180,17 @@ body.read-only .page-form-layer { pointer-events: none; }
 .wm-hint { font-size: 11px; color: var(--muted-foreground); line-height: 1.4; }
 .wm-code-wrap > .wm-hint { margin-left: 24px; }
 .wm-spacer { flex: 1; }
+.identify-box .ez-modal-body { gap: 12px; }
+.id-status { margin: 0; font-size: 13px; line-height: 1.5; }
+.identify-box.busy .id-status { color: var(--muted-foreground); }
+.id-status[hidden], .id-result[hidden], .identify-box .wm-code[hidden], .identify-box .btn[hidden] { display: none; }
+.id-result { display: flex; flex-direction: column; gap: 12px; }
+.id-head { display: flex; align-items: center; gap: 10px; }
+.id-headline { font-size: 13px; font-weight: 600; }
+.identify-box .wm-code { font-size: 15px; }
+.id-rows { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
+.id-rows dt { color: var(--muted-foreground); font-size: 12px; line-height: 1.6; }
+.id-rows dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 .wm-note {
   display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--radius);
   background: var(--muted); color: var(--muted-foreground); font-size: 12px; line-height: 1.45;
