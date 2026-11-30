@@ -976,8 +976,7 @@ mod tests {
         let stripped = tmp("stripped.pdf");
         let one_page = tmp("one.pdf");
 
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), first.clone(), vec![rect(1, 200.0)], vec![])
-            .unwrap();
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), first.clone(), vec![rect(1, 200.0)], vec![]).unwrap();
         assert_eq!(read_annotations(first.clone()).unwrap().len(), 1);
 
         save_annotated_pdf(first.clone(), second.clone(), vec![rect(1, 20.0), rect(1, 30.0)], vec![]).unwrap();
@@ -1375,13 +1374,8 @@ mod tests {
         let annotated = tmp("extract-annotated.pdf");
         let out = tmp("extract-annotated-out.pdf");
         marked_pdf(&plain);
-        save_annotated_pdf(
-            plain.clone(),
-            annotated.clone(),
-            vec![rect(1, 10.0), rect(2, 20.0), rect(3, 30.0)],
-            vec![],
-        )
-        .unwrap();
+        save_annotated_pdf(plain.clone(), annotated.clone(), vec![rect(1, 10.0), rect(2, 20.0), rect(3, 30.0)], vec![])
+            .unwrap();
         let before = page_order(&annotated);
 
         extract_pdf_pages(annotated.clone(), out.clone(), vec![3, 1, 99]).unwrap();
