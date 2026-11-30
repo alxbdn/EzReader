@@ -1,4 +1,5 @@
 import {
+  colorKey,
   defaultToolState,
   FONT_FAMILIES,
   HIGHLIGHT_PRESETS,
@@ -70,12 +71,9 @@ const NOTE_COLORS: [string, string][] = NOTE_PRESETS;
 const HIGHLIGHT_COLORS: [string, string][] = HIGHLIGHT_PRESETS;
 const STAMP_COLORS: [string, string][] = STAMP_PRESETS;
 const STAMP_MAX = StampStore.MAX;
-const COLOR_KEYS: Record<string, Key> = {
-  Black: "colBlack", Red: "colRed", Blue: "colBlue", Green: "colGreen", Yellow: "colYellow",
-  White: "colWhite", Pink: "colPink", Orange: "colOrange", "Ink blue": "colInkBlue",
-};
 export function colorName(t: Partial<Translations>, english: string): string {
-  const v = COLOR_KEYS[english] ? t[COLOR_KEYS[english]] : undefined;
+  const key = colorKey(english);
+  const v = key ? t[key] : undefined;
   return typeof v === "string" ? v : english;
 }
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
@@ -376,7 +374,7 @@ export class ToolRow {
     for (const [el, key, fb] of this.texts) el.textContent = this.tr(key, fb);
     for (const [el, key, fb] of this.titles) { el.title = this.tr(key, fb); el.setAttribute("aria-label", el.title); }
     for (const [row, key, presets, noneKey] of this.colorRows) {
-      row.setTitles(this.tr(key, ""), presets.map(([, n]) => this.tr(COLOR_KEYS[n], n)),
+      row.setTitles(this.tr(key, ""), presets.map(([, n]) => colorName(this.t, n)),
         noneKey ? this.tr(noneKey, noneKey === "optNoOutline" ? "No outline" : "No background") : undefined,
         this.tr("optCustomColor", "Custom color"), this.tr("optEyedropper", "Pick a color from the screen"));
     }
@@ -1015,7 +1013,7 @@ export class ToolRow {
     const color = (presets: [string, string][], c: RgbColor) => {
       const hex = rgbToHex(c).toLowerCase();
       const p = presets.find(([h]) => h.toLowerCase() === hex);
-      return p ? this.tr(COLOR_KEYS[p[1]], p[1]) : hex;
+      return p ? colorName(this.t, p[1]) : hex;
     };
     switch (g) {
       case "redact": {

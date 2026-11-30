@@ -1,6 +1,6 @@
 import { Modal, type Key } from "./modal";
 import { ICON_IMAGE_SMALL, ICON_STAMP } from "./icons";
-import { hexToRgb, STAMP_PRESETS, type RgbColor } from "./models";
+import { colorKey, hexToRgb, STAMP_PRESETS, type RgbColor } from "./models";
 import { DEFAULT_CUTOUT, hasTransparency, makeStamp, type Pixels } from "./stamp-maker";
 import { STAMP_NAME_MAX } from "./stamp-store";
 
@@ -101,8 +101,9 @@ export class StampMakerModal extends Modal {
       b.type = "button";
       b.style.background = hex;
       b.dataset["hex"] = hex;
-      b.title = name;
-      b.setAttribute("aria-label", name);
+      const key = colorKey(name);
+      if (key) this.title(b, key, name);
+      else { b.title = name; b.setAttribute("aria-label", name); }
       b.addEventListener("click", () => { this.color = hexToRgb(hex); this.changed(); });
       this.swatchBtns.push(b);
       this.swatches.append(b);

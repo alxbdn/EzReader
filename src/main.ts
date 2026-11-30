@@ -662,7 +662,7 @@ async function showInfo(): Promise<void> {
   await infoPanel.show(doc, name, getTranslations(s.language), s.language, fonts);
 }
 
-mountWindowControls(document.getElementById("menubar-row")!, () => {
+const relabelWindowControls = mountWindowControls(document.getElementById("menubar-row")!, () => {
   const t = getTranslations(settingsModal.getSettings().language);
   return {
     minimize: t.wcMinimize ?? "Minimize",
@@ -793,6 +793,7 @@ function applyLanguage(language: string): void {
     colorName: (n) => colorName(t, n),
   });
   applyTranslationsToDOM(t);
+  relabelWindowControls();
 }
 applyLanguage(settingsModal.getSettings().language);
 toolbar.brightness.value = settingsModal.getSettings().pageBrightness;

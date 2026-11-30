@@ -491,6 +491,7 @@ export class PageSidebar {
     const all = this.allSelected();
     this.selectAllBtn.classList.toggle("on", all);
     this.selectAllLabel.textContent = all ? this.t("sbDeselectAll", "Deselect all") : this.t("sbSelectAll", "Select all");
+    this.selectAllBtn.title = this.selectAllLabel.textContent;
     this.selectAllBtn.disabled = this.busy || this.thumbs.length === 0;
     const n = this.selected.size;
     this.deleteBtn.title = n > 0
