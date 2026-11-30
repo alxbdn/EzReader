@@ -9,3 +9,4 @@
 
 - Every release needs `docs/release-notes/vX.Y.Z.md` on `main` before Bump & Release runs: the bump workflow refuses to tag without it, and the release workflow puts it at the top of the GitHub release.
 - Write it for users, in English, from the PRs merged since the last tag: `## What's new in X.Y.Z`, then `### New`, `### Improvements`, `### Fixes` and `### Under the hood` as needed. Leave out dependency bumps and CI-only changes unless users notice them.
+- To add or fix the notes of a release already published, merge the file, then run the Apply release notes workflow with its tag.
