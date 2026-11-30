@@ -3,7 +3,8 @@ import { ICON_COPY, ICON_LOCK, ICON_WATERMARK } from "./icons";
 import { parsePageRange } from "./page-range";
 import { newCopyCode, prepareWatermark, watermarkPhrase, WATERMARK_MAX_CHARS, type PreparedWatermark, type WatermarkOptions, type WatermarkSeed } from "./watermark";
 
-export type WatermarkRequest = WatermarkOptions & { pages: number[] };
+export type WatermarkFormat = "pdf" | "jpeg";
+export type WatermarkRequest = WatermarkOptions & { pages: number[]; format: WatermarkFormat };
 type ConfirmHandler = (o: WatermarkRequest) => void;
 export type PagePreview = (widthPx: number, page: number) => Promise<HTMLCanvasElement>;
 export type SeedSource = (page: number, code: string | null) => Promise<WatermarkSeed>;
@@ -46,6 +47,8 @@ export class WatermarkModal extends Modal {
   private pageBtns = new Map<PageChoice, HTMLButtonElement>();
   private pageInput: HTMLInputElement;
   private choice: PageChoice = "all";
+  private format: WatermarkFormat = "pdf";
+  private formatBtns = new Map<WatermarkFormat, HTMLButtonElement>();
   private current = 1;
   private total = 1;
   private shownPage = 0;
@@ -67,7 +70,7 @@ export class WatermarkModal extends Modal {
   private running = false;
 
   constructor() {
-    super("watermark-box", "wmTitle", "Add a watermark", "wmOk", "Add the watermark", ICON_WATERMARK);
+    super("watermark-box", "wmTitle", "Add a watermark", "wmOk", "Add and export", ICON_WATERMARK);
 
     const layout = this.el("div", "wm-layout");
     const form = this.el("div", "wm-form");
@@ -115,6 +118,22 @@ export class WatermarkModal extends Modal {
     this.pageInput.addEventListener("input", () => this.changed());
     this.pageField.append(this.el("span", "ez-label", "wmPages", "Pages"), pageSeg, this.pageInput);
 
+    const formatField = this.el("div", "ez-field");
+    const formatSeg = this.el("div", "toolbar-segment opt-seg wm-format");
+    for (const [f, label] of [["pdf", "PDF"], ["jpeg", "JPEG"]] as [WatermarkFormat, string][]) {
+      const b = this.el("button", "opt-btn");
+      b.type = "button";
+      b.dataset["format"] = f;
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        this.format = f;
+        this.changed();
+      });
+      this.formatBtns.set(f, b);
+      formatSeg.append(b);
+    }
+    formatField.append(this.el("span", "ez-label", "expFormat", "Format"), formatSeg);
+
     const dateRow = this.el("label", "ez-check");
     this.dateBox = this.el("input");
     this.dateBox.type = "checkbox";
@@ -148,7 +167,7 @@ export class WatermarkModal extends Modal {
     this.progress = this.el("div", "wm-hint wm-progress");
     this.progress.hidden = true;
 
-    form.append(textField, opField, this.pageField, dateRow, codeWrap, this.el("div", "wm-spacer"), note, this.progress);
+    form.append(textField, opField, this.pageField, formatField, dateRow, codeWrap, this.el("div", "wm-spacer"), note, this.progress);
 
     this.pane = this.el("div", "wm-preview");
     const stage = this.el("div", "wm-stage");
@@ -210,6 +229,7 @@ export class WatermarkModal extends Modal {
   options(): WatermarkRequest {
     return {
       pages: this.pages() ?? [],
+      format: this.format,
       text: this.textArea.value,
       date: this.dateBox.checked ? this.date : null,
       code: this.codeBox.checked ? this.code : null,
@@ -282,6 +302,7 @@ export class WatermarkModal extends Modal {
     this.codeChip.parentElement!.classList.toggle("off", !this.codeBox.checked);
     const pages = this.pages();
     for (const [c, b] of this.pageBtns) b.classList.toggle("active", c === this.choice);
+    for (const [f, b] of this.formatBtns) b.classList.toggle("active", f === this.format);
     this.pageInput.hidden = this.choice !== "pick";
     this.pageInput.classList.toggle("invalid", this.choice === "pick" && this.pageInput.value.trim() !== "" && !pages);
     this.pageField.hidden = this.total < 2;
