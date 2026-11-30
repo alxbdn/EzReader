@@ -3976,7 +3976,8 @@ body.fullscreen .window-controls { display: none; }
   white-space: nowrap;
 }
 .rotate-pop.open { display: flex; animation: pop-in 0.12s ease-out; }
-.rotate-pop .adj-scope { align-self: center; }
+.rotate-scope { gap: 2px; align-self: center; }
+.rotate-scope[hidden], .rotate-scope .tool-btn[hidden] { display: none; }
 .rotate-turns { display: flex; gap: 6px; }
 .rotate-turns .adj-btn { flex: 1; justify-content: center; gap: 6px; }
 @media (prefers-reduced-motion: reduce) { .rotate-pop.open { animation: none; } }

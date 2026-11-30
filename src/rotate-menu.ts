@@ -44,7 +44,7 @@ export class RotateMenu {
     this.pop.setAttribute("role", "dialog");
 
     this.scopeSeg = document.createElement("div");
-    this.scopeSeg.className = "toolbar-segment adj-scope";
+    this.scopeSeg.className = "toolbar-segment rotate-scope";
     this.scopeSeg.setAttribute("role", "group");
     for (const scope of ["this", "selection", "all"] as PageScope[]) {
       const b = document.createElement("button");
