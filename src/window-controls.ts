@@ -13,8 +13,8 @@ export interface WindowControlLabels {
   close: string;
 }
 
-export function mountWindowControls(row: HTMLElement, getLabels: () => WindowControlLabels): void {
-  if (!("__TAURI_INTERNALS__" in window)) return;
+export function mountWindowControls(row: HTMLElement, getLabels: () => WindowControlLabels): () => void {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
 
   const win = getCurrentWindow();
   row.setAttribute("data-tauri-drag-region", "");
@@ -26,20 +26,18 @@ export function mountWindowControls(row: HTMLElement, getLabels: () => WindowCon
     };
     void syncFullscreen();
     void win.onResized(() => { void syncFullscreen(); }).catch(() => {});
-    return;
+    return () => {};
   }
 
   const group = document.createElement("div");
   group.className = "window-controls";
 
   const labels = getLabels();
-  const make = (cls: string, icon: string, title: string, onClick: () => void, i18nKey?: string) => {
+  const make = (cls: string, icon: string, title: string, onClick: () => void) => {
     const btn = document.createElement("button");
     btn.className = `window-control ${cls}`;
     btn.innerHTML = icon;
-    btn.title = title;
-    btn.setAttribute("aria-label", title);
-    if (i18nKey) btn.dataset["i18nTitle"] = i18nKey;
+    label(btn, title);
     btn.tabIndex = -1;
     btn.addEventListener("click", onClick);
     btn.addEventListener("dblclick", (e) => e.stopPropagation());
@@ -47,23 +45,33 @@ export function mountWindowControls(row: HTMLElement, getLabels: () => WindowCon
     return btn;
   };
 
-  make("wc-min", ICON_MIN, labels.minimize, () => { void win.minimize(); }, "wcMinimize");
+  const minBtn = make("wc-min", ICON_MIN, labels.minimize, () => { void win.minimize(); });
   const maxBtn = make("wc-max", ICON_MAX, labels.maximize, () => { void win.toggleMaximize(); });
-  make("wc-close", ICON_CLOSE, labels.close, () => { void win.close(); }, "wcClose");
+  const closeBtn = make("wc-close", ICON_CLOSE, labels.close, () => { void win.close(); });
 
   row.append(group);
 
+  let maximized = false;
+  const relabel = () => {
+    const l = getLabels();
+    label(minBtn, l.minimize);
+    label(maxBtn, maximized ? l.restore : l.maximize);
+    label(closeBtn, l.close);
+  };
   const syncMax = async () => {
     try {
-      const maximized = await win.isMaximized();
+      maximized = await win.isMaximized();
       maxBtn.innerHTML = maximized ? ICON_RESTORE : ICON_MAX;
-      const l = getLabels();
-      const t = maximized ? l.restore : l.maximize;
-      maxBtn.title = t;
-      maxBtn.setAttribute("aria-label", t);
+      relabel();
       document.body.classList.toggle("window-maximized", maximized);
     } catch {}
   };
   void syncMax();
   void win.onResized(() => { void syncMax(); }).catch(() => {});
+  return relabel;
+}
+
+function label(btn: HTMLElement, text: string): void {
+  btn.title = text;
+  btn.setAttribute("aria-label", text);
 }

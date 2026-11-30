@@ -1315,7 +1315,7 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.sb-pill:first-child { flex: 1; }
+.sb-pill:first-child { flex: 1; padding: 0 8px; }
 .sb-icon-pill {
   width: 30px;
   padding: 0;

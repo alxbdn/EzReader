@@ -266,6 +266,15 @@ export const HIGHLIGHT_PRESETS: [string, string][] = [
   ["#fed7aa", "Orange"],
 ];
 
+const COLOR_KEYS = {
+  Black: "colBlack", Red: "colRed", Blue: "colBlue", Green: "colGreen", Yellow: "colYellow",
+  White: "colWhite", Pink: "colPink", Orange: "colOrange", "Ink blue": "colInkBlue",
+} as const;
+
+export function colorKey(english: string): (typeof COLOR_KEYS)[keyof typeof COLOR_KEYS] | undefined {
+  return (COLOR_KEYS as Record<string, (typeof COLOR_KEYS)[keyof typeof COLOR_KEYS]>)[english];
+}
+
 export const INK_PRESETS: [string, string][] = [
   ["#000000", "Black"], ["#e53935", "Red"], ["#2563eb", "Blue"], ["#16a34a", "Green"], ["#facc15", "Yellow"],
 ];

@@ -8,7 +8,7 @@ import {
   setQuickLook,
 } from "./tauri-bridge";
 import { getTranslations } from "./i18n";
-import { LANGUAGES } from "./languages";
+import { LANGUAGES, systemLanguage } from "./languages";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -51,10 +51,13 @@ export function applyTheme(pref: ThemePref): void {
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    if (raw) {
+      const stored = JSON.parse(raw) as Partial<AppSettings>;
+      return { ...DEFAULTS, language: stored.language ?? systemLanguage(), ...stored };
+    }
   } catch {
   }
-  return { ...DEFAULTS };
+  return { ...DEFAULTS, language: systemLanguage() };
 }
 
 function saveSettings(s: AppSettings): void {
