@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { dotColor, negateUnder, newCopyCode, watermarkGeometry, watermarkPhrase } from "../watermark";
+import { dotCenter, hueAt, inkWeight, luma, newCopyCode, pageWave, rasterDots, seededRandom, watermarkGeometry, watermarkPhrase, watermarkSeed, type DotGrid } from "../watermark";
+import { watermarkKey } from "../watermark-key";
 import { setUpWatermark, watermarkedName, type WatermarkDeps } from "../watermark-flow";
 import { WatermarkModal, watermarkPages } from "../watermark-modal";
 
 describe("watermark text", () => {
   it("joins text, code and date in capitals, with a separator to repeat on", () => {
     expect(watermarkPhrase({ text: "  Pour la  location ", code: "7K2Q9F", date: "26/11/2026" }, "Copie unique"))
-      .toBe("POUR LA LOCATION :: COPIE UNIQUE 7K2Q9F :: 26/11/2026 ::");
-    expect(watermarkPhrase({ text: "Pour la location", code: null, date: null }, "Copie unique")).toBe("POUR LA LOCATION ::");
+      .toBe("POUR LA LOCATION • COPIE UNIQUE 7K2Q9F • 26/11/2026 •");
+    expect(watermarkPhrase({ text: "Pour la location", code: null, date: null }, "Copie unique")).toBe("POUR LA LOCATION •");
   });
 
   it("makes six-character codes without look-alike letters", () => {
@@ -74,22 +75,98 @@ describe("watermark pages and dots", () => {
     expect(watermarkPages("pick", "7", 2, 4)).toBeNull();
   });
 
-  it("darkens light pixels and lightens dark ones, mid-tones included", () => {
-    expect(dotColor(255, 255, 255).every((c) => c < 60)).toBe(true);
-    expect(dotColor(0, 0, 0).every((c) => c > 200)).toBe(true);
-    const [r, g, b] = dotColor(60, 110, 70);
-    expect(Math.min(r, g, b)).toBeGreaterThan(200);
-    const grey = dotColor(150, 150, 150);
-    expect(grey[0]).toBeLessThan(40);
+  it("tints with deep colours on light paper and bright ones on dark paper", () => {
+    for (let t = 0; t < 1; t += 0.1) {
+      expect(luma(...hueAt(false, t))).toBeLessThan(0.4);
+      expect(luma(...hueAt(true, t))).toBeGreaterThan(0.65);
+    }
   });
 
-  it("only touches the pixels under the mask, by its alpha and the opacity", () => {
-    const page = new Uint8ClampedArray([255, 255, 255, 255, 255, 255, 255, 255]);
-    const mask = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 0]);
-    negateUnder(page, mask, 0.5);
-    expect(page[0]).toBeLessThan(160);
-    expect(page[0]).toBeGreaterThan(120);
-    expect([...page.slice(4)]).toEqual([255, 255, 255, 255]);
+  it("finds ink against the paper around it", () => {
+    expect(inkWeight(0.95, 0.97)).toBe(0);
+    expect(inkWeight(0.1, 0.95)).toBe(1);
+    expect(inkWeight(0.92, 0.12)).toBe(1);
+  });
+});
+
+describe("watermark seed and dots", () => {
+  const key = new Uint8Array(32).fill(7);
+
+  it("lays out every copy of a page the same way and changes only the hidden code", async () => {
+    const a = await watermarkSeed(key, "doc", 1, "AAAAAA");
+    const b = await watermarkSeed(key, "doc", 1, "BBBBBB");
+    const again = await watermarkSeed(key, "doc", 1, "AAAAAA");
+    expect([...a.layout]).toEqual([...b.layout]);
+    expect([...a.copy]).not.toEqual([...b.copy]);
+    expect([...again.copy]).toEqual([...a.copy]);
+    expect(a.layout).toHaveLength(8);
+  });
+
+  it("can't be guessed without the key, and differs from page to page", async () => {
+    const mine = await watermarkSeed(key, "doc", 1, null);
+    const other = await watermarkSeed(new Uint8Array(32).fill(8), "doc", 1, null);
+    const next = await watermarkSeed(key, "doc", 2, null);
+    expect([...mine.layout]).not.toEqual([...other.layout]);
+    expect([...mine.layout]).not.toEqual([...next.layout]);
+  });
+
+  it("draws the same numbers from the same seed", () => {
+    const words = new Uint32Array([1, 2, 3, 4]);
+    const a = seededRandom(words), b = seededRandom(words);
+    const run = Array.from({ length: 5 }, () => a());
+    expect(Array.from({ length: 5 }, () => b())).toEqual(run);
+    expect(run.every((x) => x >= 0 && x < 1)).toBe(true);
+  });
+
+  it("scatters the dots off a grid but keeps them in their cell", async () => {
+    const seed = await watermarkSeed(key, "doc", 1, "AAAAAA");
+    const grid: DotGrid = { step: 10, radius: 4, layout: seed.layout, copy: seed.copy };
+    const offsets = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const [x, y] = dotCenter(grid, i, 3);
+      expect(Math.abs(x - (i + 0.5) * 10)).toBeLessThanOrEqual(2.01);
+      expect(Math.abs(y - 35)).toBeLessThanOrEqual(2.01);
+      offsets.add(`${Math.round(x - i * 10)},${Math.round(y)}`);
+    }
+    expect(offsets.size).toBeGreaterThan(5);
+    const [x, y] = dotCenter(grid, 4, 4);
+    const dots = rasterDots(grid, 100, 100);
+    expect(dots[Math.floor(y) * 100 + Math.floor(x)]).toBe(255);
+    expect(dots.filter((v) => v === 0).length).toBeGreaterThan(2000);
+  });
+
+  it("hides the copy code in the dot sizes without moving the dots", async () => {
+    const a = await watermarkSeed(key, "doc", 1, "AAAAAA");
+    const b = await watermarkSeed(key, "doc", 1, "BBBBBB");
+    const ga: DotGrid = { step: 10, radius: 4, layout: a.layout, copy: a.copy };
+    const gb: DotGrid = { step: 10, radius: 4, layout: b.layout, copy: b.copy };
+    let differ = 0;
+    for (let i = 0; i < 50; i++) {
+      const [ax, ay, ar] = dotCenter(ga, i, i);
+      const [bx, by, br] = dotCenter(gb, i, i);
+      expect([ax, ay]).toEqual([bx, by]);
+      if (Math.abs(ar - br) > 0.5) differ++;
+    }
+    expect(differ).toBeGreaterThan(10);
+  });
+
+  it("never repeats the same wave along a line", () => {
+    const wave = pageWave({ amplitude: 10, wavelength: 300 }, 2000, seededRandom(new Uint32Array([9, 8, 7, 6])));
+    const gaps = [300, 600, 900, 1200].map((p) => Math.abs(wave(100 + p, 0) - wave(100, 0)) + Math.abs(wave(250 + p, 0) - wave(250, 0)));
+    expect(Math.max(...gaps)).toBeGreaterThan(1);
+    expect(Math.abs(wave(100, 0) - wave(100, 5))).toBeLessThan(1);
+  });
+});
+
+describe("watermark key", () => {
+  it("makes a secret key once and keeps it", () => {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+    const first = watermarkKey(storage);
+    expect(first).toHaveLength(32);
+    expect([...watermarkKey(storage)]).toEqual([...first]);
+    store.set("ezreader.watermarkKey", "broken");
+    expect([...watermarkKey(storage)]).not.toEqual([...first]);
   });
 });
 
@@ -130,6 +207,8 @@ describe("watermark flow", () => {
       backend: { savePdfDialog: vi.fn(async (s: string) => s) },
       renderPreview: vi.fn(),
       burn: vi.fn(async () => {}),
+      fingerprint: vi.fn(async () => "fp"),
+      key: () => new Uint8Array(32),
       today: () => "26/11/2026",
       pages: () => ({ current: 2, total: 3 }),
       ...over,
@@ -144,7 +223,7 @@ describe("watermark flow", () => {
     const o = { text: "x", date: null, code: "ABCDEF", opacity: 0.6, pages: [1, 2] };
     await confirm()(o as never);
     expect(d.backend.savePdfDialog).toHaveBeenCalledWith("/d/id-watermarked.pdf");
-    expect(d.burn).toHaveBeenCalledWith("/tmp/current.pdf", "/d/id-watermarked.pdf", o, "Unique copy", expect.any(Function));
+    expect(d.burn).toHaveBeenCalledWith("/tmp/current.pdf", "/d/id-watermarked.pdf", o, "Unique copy", expect.any(Function), expect.any(Function));
     expect(d.modal.close).toHaveBeenCalled();
     expect(d.ui.notify).toHaveBeenCalledWith("msgWatermarked:id-watermarked.pdf");
   });
@@ -160,7 +239,7 @@ describe("watermark flow", () => {
   it("opens on the page in view and saves nothing without pages", async () => {
     const { d, open, confirm } = deps();
     await open();
-    expect(d.modal.open).toHaveBeenCalledWith(expect.any(Function), "26/11/2026", { current: 2, total: 3 });
+    expect(d.modal.open).toHaveBeenCalledWith(expect.any(Function), "26/11/2026", { current: 2, total: 3 }, expect.any(Function));
     await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [] } as never);
     expect(d.backend.savePdfDialog).not.toHaveBeenCalled();
   });
