@@ -107,20 +107,15 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
         vec![]
     };
     let saved = out.join(format!("{stem}.saved.pdf"));
-    save_annotated_pdf(s(&input), s(&saved), anns.clone(), 0, fields)
+    save_annotated_pdf(s(&input), s(&saved), anns.clone(), fields)
         .unwrap_or_else(|e| panic!("{name}: save failed: {e:?}"));
     check_saved(name, &input, &saved, pages, anns.len());
 
     let resaved = out.join(format!("{stem}.resaved.pdf"));
     let fewer = annotations(1);
-    save_annotated_pdf(s(&saved), s(&resaved), fewer.clone(), 90, vec![])
+    save_annotated_pdf(s(&saved), s(&resaved), fewer.clone(), vec![])
         .unwrap_or_else(|e| panic!("{name}: second save failed: {e:?}"));
     check_saved(name, &saved, &resaved, pages, fewer.len());
-    let doc = Document::load(&resaved).unwrap();
-    for (_, id) in doc.get_pages() {
-        let rotate = doc.get_dictionary(id).unwrap().get(b"Rotate").and_then(Object::as_i64).unwrap_or(0);
-        assert_eq!(rotate % 90, 0, "{name}: rotation");
-    }
     std::fs::remove_file(display).ok();
 }
 
@@ -249,7 +244,7 @@ fn filled_form_reads_back_with_its_appearances() {
         FormFieldValue { name: "civilite".into(), value: "mme".into() },
         FormFieldValue { name: "pays".into(), value: "Belgique".into() },
     ];
-    save_annotated_pdf(s(&input), s(&saved), vec![], 0, fields).unwrap();
+    save_annotated_pdf(s(&input), s(&saved), vec![], fields).unwrap();
     assert_lengths_consistent(&s(&saved));
 
     let doc = Document::load(&saved).unwrap();

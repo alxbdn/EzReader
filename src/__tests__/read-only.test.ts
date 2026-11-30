@@ -11,7 +11,7 @@ describe("blockedWhileProtected", () => {
     { type: "split" },
     { type: "extract-pages" },
     { type: "insert-pdf" },
-    { type: "rotate" },
+    { type: "rotate", quarterTurns: 1 },
     { type: "rename", stem: "x" },
     { type: "adjust", kind: "crop" },
     { type: "signature-use", id: "s" },

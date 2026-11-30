@@ -163,16 +163,16 @@ describe("buildPageAdjustments", () => {
     getPage: async () => ({ rotate, getViewport: ({ rotation }) => viewport(600, 800, rotation) }),
   });
 
-  it("adds the view rotation to the page's own /Rotate", async () => {
-    const { crops } = await buildPageAdjustments(doc(90), 270, [setting({ flipH: true })]);
+  it("follows the page's own /Rotate", async () => {
+    const { crops } = await buildPageAdjustments(doc(0), [setting({ flipH: true })]);
     expect(crops[0]).toMatchObject({ flipH: true, flipV: false });
-    const turned = await buildPageAdjustments(doc(0), 90, [setting({ flipH: true })]);
+    const turned = await buildPageAdjustments(doc(90), [setting({ flipH: true })]);
     expect(turned.crops[0]).toMatchObject({ flipH: false, flipV: true });
   });
 
   it("sends straightened pages apart, with their corners", async () => {
     const quad: AdjustSetting["quad"] = [[0.1, 0], [1, 0], [1, 1], [0, 1]];
-    const { crops, warps } = await buildPageAdjustments(doc(0), 0, [setting({ page: 2, mode: "straighten", quad }), setting({ page: 3 })]);
+    const { crops, warps } = await buildPageAdjustments(doc(0), [setting({ page: 2, mode: "straighten", quad }), setting({ page: 3 })]);
     expect(warps).toEqual([{ page: 2, quad }]);
     expect(crops.map((c) => c.page)).toEqual([3]);
   });

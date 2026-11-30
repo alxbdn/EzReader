@@ -33,7 +33,7 @@ function setUp(pages = 4) {
   document.body.appendChild(root);
   const sidebar = new PageSidebar(root);
   const doc = { getPage: vi.fn(() => new Promise(() => {})) } as unknown as PDFDocumentProxy;
-  sidebar.load(doc, Array.from({ length: pages }, () => ({ width: 595, height: 842 })), 0);
+  sidebar.load(doc, Array.from({ length: pages }, () => ({ width: 595, height: 842 })));
   const goTo = vi.fn();
   const selection = vi.fn();
   sidebar.onGoTo(goTo);

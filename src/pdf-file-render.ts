@@ -34,6 +34,17 @@ async function paintOnWhite(page: PDFPageProxy, viewport: PageViewport, settings
   return canvas;
 }
 
+function unrotated(shown: HTMLCanvasElement, from: PageViewport, to: PageViewport): HTMLCanvasElement {
+  if (!(from.rotation % 360)) return shown;
+  const flat = document.createElement("canvas");
+  flat.width = Math.ceil(to.width);
+  flat.height = Math.ceil(to.height);
+  const ctx = flat.getContext("2d")!;
+  ctx.setTransform(...reproject(from.transform, to.transform));
+  ctx.drawImage(shown, 0, 0);
+  return flat;
+}
+
 function bakedPage(pageNum: number, page: PDFPageProxy, canvas: HTMLCanvasElement): RedactedPage {
   const [v0, v1, v2, v3] = page.view;
   return {
@@ -61,11 +72,13 @@ export async function bakePages(
     const list = (pages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1)).filter((n) => inRange(doc, n));
     for (const [i, pageNum] of list.entries()) {
       const page = await doc.getPage(pageNum);
-      const viewport = page.getViewport({ scale: cappedScale(page, dpi), rotation: 0 });
-      const canvas = await paintOnWhite(page, viewport);
-      draw(canvas.getContext("2d")!, viewport, pageNum);
+      const scale = cappedScale(page, dpi);
+      const viewport = page.getViewport({ scale, rotation: page.rotate });
+      const shown = await paintOnWhite(page, viewport);
+      draw(shown.getContext("2d")!, viewport, pageNum);
+      const canvas = unrotated(shown, viewport, page.getViewport({ scale, rotation: 0 }));
       out.push(bakedPage(pageNum, page, canvas));
-      canvas.width = canvas.height = 0;
+      shown.width = shown.height = canvas.width = canvas.height = 0;
       page.cleanup();
       onProgress?.(i + 1, list.length);
     }
@@ -126,9 +139,9 @@ export function documentFingerprint(filePath: string): Promise<string> {
 export function renderPagePreview(filePath: string, widthPx: number, pageNum = 1): Promise<HTMLCanvasElement> {
   return withPdfFile(filePath, async (doc) => {
     const page = await doc.getPage(Math.min(Math.max(1, pageNum), doc.numPages));
-    const unit = page.getViewport({ scale: 1, rotation: 0 });
+    const unit = page.getViewport({ scale: 1, rotation: page.rotate });
     const dpi = (widthPx / unit.width) * 72;
-    const canvas = await paintOnWhite(page, page.getViewport({ scale: cappedScale(page, dpi), rotation: 0 }));
+    const canvas = await paintOnWhite(page, page.getViewport({ scale: cappedScale(page, dpi), rotation: page.rotate }));
     page.cleanup();
     return canvas;
   });
@@ -176,9 +189,9 @@ export function renderStraightenedPages(
   });
 }
 
-export function renderPagesForPrint(doc: PDFDocumentProxy, pageNumbers: number[], dpi: number, extraRotation: number): Promise<string[]> {
+export function renderPagesForPrint(doc: PDFDocumentProxy, pageNumbers: number[], dpi: number): Promise<string[]> {
   return collectPages(doc, pageNumbers, async (page) => {
-    const viewport = page.getViewport({ scale: dpi / 72, rotation: (page.rotate + extraRotation) % 360 });
+    const viewport = page.getViewport({ scale: dpi / 72, rotation: page.rotate });
     const canvas = document.createElement("canvas");
     canvas.width = viewport.width;
     canvas.height = viewport.height;
@@ -191,7 +204,7 @@ export function renderPagesForPrint(doc: PDFDocumentProxy, pageNumbers: number[]
 }
 
 export function renderFileForPrint(filePath: string, pageNumbers: number[], dpi: number): Promise<string[]> {
-  return withPdfFile(filePath, (doc) => renderPagesForPrint(doc, pageNumbers, dpi, 0));
+  return withPdfFile(filePath, (doc) => renderPagesForPrint(doc, pageNumbers, dpi));
 }
 
 export function renderFilePages(
