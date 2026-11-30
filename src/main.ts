@@ -13,10 +13,11 @@ import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
 import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
-import { renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedPages } from "./pdf-file-render";
+import { documentFingerprint, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
 import { setUpWatermark } from "./watermark-flow";
-import { drawWatermark } from "./watermark";
+import { drawWatermark, type WatermarkSeed } from "./watermark";
+import { watermarkKey } from "./watermark-key";
 import { AdjustView, type PageSetting } from "./adjust-view";
 import { Toolbar } from "./toolbar";
 import { Presentation } from "./presentation";
@@ -459,10 +460,14 @@ const openWatermark = setUpWatermark({
   ui: feedback,
   backend: tauriBackend,
   renderPreview: renderPagePreview,
-  burn: async (input, output, o, copyLabel, onProgress) => {
-    const pages = await renderWatermarkedPages(input, (ctx, w, h) => drawWatermark(ctx, w, h, o, copyLabel), 300, onProgress, o.pages);
+  burn: async (input, output, o, copyLabel, seeds, onProgress) => {
+    const seedByPage = new Map<number, WatermarkSeed>();
+    for (const page of o.pages) seedByPage.set(page, await seeds(page, o.code));
+    const pages = await renderWatermarkedPages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), 300, onProgress, o.pages);
     await watermarkPages(input, output, pages);
   },
+  fingerprint: documentFingerprint,
+  key: () => watermarkKey(),
   today: () => new Date().toLocaleDateString(settingsModal.getSettings().language || undefined),
   pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
 });

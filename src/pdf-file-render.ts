@@ -111,12 +111,16 @@ export function renderRedactedPages(filePath: string, redactions: RedactAnnotati
 
 export function renderWatermarkedPages(
   filePath: string,
-  draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+  draw: (ctx: CanvasRenderingContext2D, pageNum: number) => void,
   dpi = 300,
   onProgress?: (done: number, total: number) => void,
   pages?: number[],
 ): Promise<RedactedPage[]> {
-  return bakePages(filePath, pages, dpi, (ctx) => draw(ctx, ctx.canvas.width, ctx.canvas.height), onProgress);
+  return bakePages(filePath, pages, dpi, (ctx, _viewport, pageNum) => draw(ctx, pageNum), onProgress);
+}
+
+export function documentFingerprint(filePath: string): Promise<string> {
+  return withPdfFile(filePath, async (doc) => doc.fingerprints.filter((f): f is string => !!f).join("|"));
 }
 
 export function renderPagePreview(filePath: string, widthPx: number, pageNum = 1): Promise<HTMLCanvasElement> {

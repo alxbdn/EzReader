@@ -1,11 +1,12 @@
 import { Modal } from "./modal";
 import { ICON_COPY, ICON_LOCK, ICON_WATERMARK } from "./icons";
 import { parsePageRange } from "./page-range";
-import { drawWatermark, newCopyCode, WATERMARK_MAX_CHARS, type WatermarkOptions } from "./watermark";
+import { newCopyCode, prepareWatermark, watermarkPhrase, WATERMARK_MAX_CHARS, type PreparedWatermark, type WatermarkOptions, type WatermarkSeed } from "./watermark";
 
 export type WatermarkRequest = WatermarkOptions & { pages: number[] };
 type ConfirmHandler = (o: WatermarkRequest) => void;
 export type PagePreview = (widthPx: number, page: number) => Promise<HTMLCanvasElement>;
+export type SeedSource = (page: number, code: string | null) => Promise<WatermarkSeed>;
 type PageChoice = "all" | "this" | "pick";
 
 export function watermarkPages(choice: PageChoice, typed: string, current: number, total: number): number[] | null {
@@ -18,7 +19,11 @@ const PREVIEW_CSS_WIDTH = 250;
 const LOUPE_ZOOM = 4;
 const LOUPE_RADIUS = 95;
 const LOUPE_SHARPNESS = 2;
-const LOUPE_MAX_WIDTH = 4000;
+const LOUPE_MAX_WIDTH = 2600;
+const TYPING_PAUSE_MS = 120;
+const LOUPE_PAUSE_MS = 200;
+
+interface Prepared { key: string; prep: PreparedWatermark | null }
 
 export class WatermarkModal extends Modal {
   private handlers: ConfirmHandler[] = [];
@@ -51,6 +56,13 @@ export class WatermarkModal extends Modal {
   private big: HTMLCanvasElement | null = null;
   private bigPending: Promise<void> | null = null;
   private preview: PagePreview | null = null;
+  private seeds: SeedSource | null = null;
+  private seedCache = new Map<string, WatermarkSeed | null>();
+  private prepared: Prepared | null = null;
+  private bigPrepared: Prepared | null = null;
+  private prepareTimer: ReturnType<typeof setTimeout> | undefined;
+  private bigTimer: ReturnType<typeof setTimeout> | undefined;
+  private hovering = false;
   private frame = 0;
   private running = false;
 
@@ -148,7 +160,10 @@ export class WatermarkModal extends Modal {
     this.caption = this.el("span", "wm-hint", "wmHover", "Hover over the preview to zoom in");
     this.pane.append(stage, this.caption);
     stage.addEventListener("mousemove", (e) => this.moveLoupe(e));
-    stage.addEventListener("mouseleave", () => this.loupe.classList.remove("on"));
+    stage.addEventListener("mouseleave", () => {
+      this.hovering = false;
+      this.loupe.classList.remove("on");
+    });
 
     layout.append(form, this.pane);
     this.body.append(layout);
@@ -162,8 +177,12 @@ export class WatermarkModal extends Modal {
 
   onConfirm(h: ConfirmHandler): void { this.handlers.push(h); }
 
-  open(preview: PagePreview, today: string, pages: { current: number; total: number } = { current: 1, total: 1 }): void {
+  open(preview: PagePreview, today: string, pages: { current: number; total: number } = { current: 1, total: 1 }, seeds: SeedSource | null = null): void {
     this.preview = preview;
+    this.seeds = seeds;
+    this.seedCache.clear();
+    this.prepared = this.bigPrepared = null;
+    this.hovering = false;
     this.current = pages.current;
     this.total = pages.total;
     this.choice = "all";
@@ -224,6 +243,10 @@ export class WatermarkModal extends Modal {
   override close(): void {
     if (this.running) return;
     this.preview = null;
+    this.seeds = null;
+    this.prepared = this.bigPrepared = null;
+    clearTimeout(this.prepareTimer);
+    clearTimeout(this.bigTimer);
     super.close();
   }
 
@@ -234,6 +257,7 @@ export class WatermarkModal extends Modal {
     this.shownPage = page;
     this.big = null;
     this.bigPending = null;
+    this.prepared = this.bigPrepared = null;
     const dpr = window.devicePixelRatio || 1;
     void preview(Math.round(PREVIEW_CSS_WIDTH * dpr), page).then((c) => {
       if (this.preview !== preview || this.shownPage !== page) return;
@@ -266,20 +290,72 @@ export class WatermarkModal extends Modal {
     this.refresh();
   }
 
+  private seedKey(): string {
+    return `${this.shownPage}\u0000${this.codeBox.checked ? this.code : ""}`;
+  }
+
+  private layoutKey(): string {
+    return `${this.seedKey()}\u0000${watermarkPhrase(this.options(), this.copyLabel)}`;
+  }
+
+  private currentSeed(): WatermarkSeed | null {
+    const key = this.seedKey();
+    if (this.seedCache.has(key)) return this.seedCache.get(key) ?? null;
+    const seeds = this.seeds;
+    if (!seeds || !this.shownPage) return null;
+    this.seedCache.set(key, null);
+    seeds(this.shownPage, this.codeBox.checked ? this.code : null).then((seed) => {
+      if (this.seeds !== seeds) return;
+      this.seedCache.set(key, seed);
+      this.redraw();
+    }).catch((e) => console.error("watermark seed", e));
+    return null;
+  }
+
+  private prepare(base: HTMLCanvasElement, key: string, seed: WatermarkSeed): Prepared {
+    const o = this.options();
+    return { key, prep: prepareWatermark(base.getContext("2d", { willReadFrequently: true })!, o, this.copyLabel, seed) };
+  }
+
   private redraw(): void {
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(() => {
-      if (!this.base) return;
-      paint(this.view, this.base, this.options(), this.copyLabel);
+      const base = this.base;
+      if (!base) return;
+      const seed = this.currentSeed();
+      const key = this.layoutKey();
+      if (seed && this.prepared?.key !== key) {
+        clearTimeout(this.prepareTimer);
+        this.prepareTimer = setTimeout(() => {
+          if (this.base !== base || this.layoutKey() !== key) return;
+          this.prepared = this.prepare(base, key, seed);
+          this.redraw();
+        }, this.prepared ? TYPING_PAUSE_MS : 0);
+      }
+      paint(this.view, base, this.prepared, this.options().opacity);
       this.view.dataset["ready"] = "true";
       this.view.style.width = `${PREVIEW_CSS_WIDTH}px`;
-      if (this.big) paint(this.loupeCanvas, this.big, this.options(), this.copyLabel);
-      else paint(this.loupeCanvas, this.view, null, this.copyLabel);
+      const big = this.big;
+      if (!this.hovering) return;
+      if (big && this.bigPrepared?.key === key) paint(this.loupeCanvas, big, this.bigPrepared, this.options().opacity);
+      else paint(this.loupeCanvas, this.view, null, 0);
+      if (big && seed && this.hovering && this.bigPrepared?.key !== key) {
+        clearTimeout(this.bigTimer);
+        this.bigTimer = setTimeout(() => {
+          if (this.big !== big || this.layoutKey() !== key || !this.hovering) return;
+          this.bigPrepared = this.prepare(big, key, seed);
+          this.redraw();
+        }, LOUPE_PAUSE_MS);
+      }
     });
   }
 
   private moveLoupe(e: MouseEvent): void {
     if (!this.base || !this.preview) return;
+    if (!this.hovering) {
+      this.hovering = true;
+      this.redraw();
+    }
     if (!this.big) {
       const preview = this.preview;
       const page = this.shownPage;
@@ -312,10 +388,13 @@ export function loupeWidth(baseWidth: number): number {
   return Math.round(Math.min(LOUPE_MAX_WIDTH, Math.max(baseWidth * LOUPE_ZOOM, 1000) * LOUPE_SHARPNESS));
 }
 
-function paint(target: HTMLCanvasElement, base: HTMLCanvasElement, o: WatermarkOptions | null, copyLabel: string): void {
-  target.width = base.width;
-  target.height = base.height;
-  const ctx = target.getContext("2d")!;
+function paint(target: HTMLCanvasElement, base: HTMLCanvasElement, prepared: Prepared | null, opacity: number): void {
+  if (target.width !== base.width || target.height !== base.height) {
+    target.width = base.width;
+    target.height = base.height;
+  }
+  const ctx = target.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(base, 0, 0);
-  if (o) drawWatermark(ctx, base.width, base.height, o, copyLabel);
+  const prep = prepared?.prep;
+  if (prep && prep.width === base.width && prep.height === base.height) prep.apply(ctx, opacity);
 }
