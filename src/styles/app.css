@@ -3972,27 +3972,5 @@ body.fullscreen .window-controls { display: none; }
 .wm-pages .opt-btn, .wm-format .opt-btn { height: 28px; }
 .wm-page-input[hidden], .ez-field[hidden] { display: none; }
 
-.rotate-wrap { position: relative; display: inline-flex; }
-.rotate-pop {
-  display: none;
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
-  translate: -50% 0;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 8px;
-  background: var(--popover);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-lg);
-  z-index: 100;
-  white-space: nowrap;
-}
-.rotate-pop.open { display: flex; animation: pop-in 0.12s ease-out; }
-.rotate-scope { gap: 2px; align-self: center; }
-.rotate-scope[hidden], .rotate-scope .tool-btn[hidden] { display: none; }
-.rotate-turns { display: flex; gap: 6px; }
-.rotate-turns .adj-btn { flex: 1; justify-content: center; gap: 6px; }
-@media (prefers-reduced-motion: reduce) { .rotate-pop.open { animation: none; } }
+.studio-options .opt-turns .opt-btn svg { width: 20px; height: 20px; }
+.studio-options .opt-scope .opt-btn[hidden] { display: none; }

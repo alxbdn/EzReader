@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import { Toolbar, type ToolbarEvent } from "../toolbar";
+import { defaultRotateScope } from "../tool-row";
+
+function mount(where = { current: 2, selection: [] as number[], total: 5 }) {
+  document.body.innerHTML = `<div id="menubar-row"></div><div id="context-toolbar"></div>`;
+  const toolbar = new Toolbar();
+  const events: ToolbarEvent[] = [];
+  const titles: (string | null)[] = [];
+  toolbar.on((e) => events.push(e));
+  toolbar.onToolOptions((title) => titles.push(title));
+  toolbar.setRotateSource(() => where);
+  document.body.append(toolbar.toolOptions);
+  document.querySelector<HTMLButtonElement>('.mode-btn[data-mode="edit"]')!.click();
+  document.querySelector<HTMLButtonElement>('[data-group="rotate"]')!.click();
+  const q = (sel: string) => document.querySelector<HTMLButtonElement>(sel)!;
+  const turns = () => events.filter((e): e is Extract<ToolbarEvent, { type: "rotate" }> => e.type === "rotate");
+  return { toolbar, events, titles, q, turns, where };
+}
+
+describe("defaultRotateScope", () => {
+  it("prefers the selected pages, else the shown page", () => {
+    expect(defaultRotateScope({ current: 1, selection: [3, 4], total: 5 })).toBe("selection");
+    expect(defaultRotateScope({ current: 1, selection: [], total: 5 })).toBe("this");
+    expect(defaultRotateScope(null)).toBe("this");
+  });
+});
+
+describe("Rotate tool", () => {
+  it("is a tool of the Edit row that shows its options in the side panel", () => {
+    const { q, titles } = mount();
+    expect(q('[data-group="rotate"]').classList.contains("active")).toBe(true);
+    expect(titles.at(-1)).toBe("Rotate");
+    q('[data-group="rotate"]').click();
+    expect(titles.at(-1)).toBeNull();
+  });
+
+  it("turns the shown page left or right", () => {
+    const { q, turns } = mount();
+    q("[data-turn='1']").click();
+    q("[data-turn='-1']").click();
+    expect(turns().map((e) => [e.pages, e.quarterTurns])).toEqual([[[2], 1], [[2], -1]]);
+  });
+
+  it("turns every page when All is picked", () => {
+    const { q, turns } = mount();
+    q("[data-scope=all]").click();
+    q("[data-turn='1']").click();
+    expect(turns()[0]).toMatchObject({ pages: [1, 2, 3, 4, 5], quarterTurns: 1 });
+  });
+
+  it("starts on the selection, and hides that choice when nothing is selected", () => {
+    const withSelection = mount({ current: 1, selection: [4, 2], total: 5 });
+    expect(withSelection.q("[data-scope=selection]").classList.contains("active")).toBe(true);
+    withSelection.q("[data-turn='1']").click();
+    expect(withSelection.turns()[0]).toMatchObject({ pages: [2, 4] });
+
+    const without = mount();
+    expect(without.q("[data-scope=selection]").hidden).toBe(true);
+  });
+
+  it("follows the selection while it is open", () => {
+    const { q, toolbar, where } = mount();
+    where.selection = [3];
+    toolbar.refreshRotate();
+    expect(q("[data-scope=selection]").hidden).toBe(false);
+    expect(q("[data-scope=selection]").textContent).toContain("1");
+  });
+});

@@ -52,7 +52,7 @@ import {
   type RgbColor,
   CSS_UNITS,
 } from "./models";
-import { StudioPanel } from "./studio-panel";
+import { StudioPanel, followTool } from "./studio-panel";
 import { StampStore } from "./stamp-store";
 import { pictureKind, StampMakerModal } from "./stamp-maker-modal";
 import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
@@ -331,9 +331,13 @@ void listSystemFonts().then((names) => {
   installedFonts = names ?? [];
   toolbar.setSystemFonts(installedFonts);
 }).catch(() => {});
-toolbar.onToolOptions((title, mode) => {
+let studioTool: string | null = null;
+toolbar.onToolOptions((title, mode, tool) => {
   studio.setOptions(title);
   studio.setShown(mode !== "read");
+  const collapse = followTool(studioTool, tool, mode === "read");
+  studioTool = mode === "read" ? null : tool;
+  if (collapse !== null) studio.setCollapsed(collapse);
 });
 annotations.onContentChange(() => studio.refresh());
 tools.onSelect((ann) => {
@@ -678,7 +682,10 @@ viewer.onRenderActivity((busy) => pageSidebar.setViewerBusy(busy));
 document.getElementById("viewer-scroll")!.addEventListener("focused-page-changed", (e: Event) => {
   const { page } = (e as CustomEvent<{ page: number }>).detail;
   pageSidebar.setCurrentPage(page);
+  toolbar.refreshRotate();
 });
+
+pageSidebar.onSelectionChange(() => toolbar.refreshRotate());
 
 const infoPanel = new InfoPanel(document.getElementById("app")!);
 infoPanel.onClose = () => toolbar.setInfoOpen(false);

@@ -1,3 +1,4 @@
+import { ICON_TURN_LEFT } from "./icons";
 import { slideIn } from "./motion";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
@@ -12,7 +13,6 @@ const AUTOSCROLL_STEP_PX = 14;
 
 const svg = (body: string, size = 12, stroke = 2.5): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-const ICON_ROTATE_LEFT = `<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 4.4A8 8 0 1 1 4.4 15.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M2.2 3.6v6.6h6.6z" fill="currentColor"/></svg>`;
 const ICON_TRASH   = svg(`<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>`, 13, 2);
 const ICON_OUTLINE = svg(`<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>`, 13, 2);
 const ICON_PLUS_LG = svg(`<path d="M12 5v14"/><path d="M5 12h14"/>`, 22, 2);
@@ -682,7 +682,7 @@ export class PageSidebar {
     num.title = this.t("sbShowPage", "Show this page");
     const rotate = document.createElement("button");
     rotate.className = "page-sidebar-rotate";
-    rotate.innerHTML = ICON_ROTATE_LEFT;
+    rotate.innerHTML = ICON_TURN_LEFT;
     rotate.title = this.t("sbRotateLeft", "Rotate left");
     meta.append(num, rotate);
 

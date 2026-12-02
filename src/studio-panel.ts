@@ -74,6 +74,13 @@ export function panelOrder(anns: Annotation[]): { ann: Annotation; layer: number
   });
 }
 
+export function followTool(before: string | null, now: string | null, reading: boolean): boolean | null {
+  if (reading) return true;
+  if (now === before) return null;
+  if (now !== null) return false;
+  return before !== null ? true : null;
+}
+
 export class StudioPanel {
   readonly el: HTMLElement;
   private titleEl: HTMLElement;
