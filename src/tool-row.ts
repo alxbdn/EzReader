@@ -243,6 +243,7 @@ export class ToolRow {
     this.validate.addEventListener("animationend", () => this.validate.classList.remove("shake"));
 
     this.row.append(this.annotateSeg, this.editSeg, this.hint, this.summary, this.validate);
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitRow()).observe(this.row);
 
     this.buildTextPanel();
     this.buildStrokePanel("pencil");
@@ -993,11 +994,21 @@ export class ToolRow {
     };
     if (!this.pending && !this.group && this.mode === "edit") {
       this.hint.textContent = this.tr("hintEditPick", "Pick a tool. Crop and Straighten work on this page, the selected pages or all of them.");
+      this.fitRow();
       return;
     }
     const [key, fb] = this.pending ? ["hintPending", "Validate or discard your changes to continue."] as [Key, string]
       : this.group ? hints[this.group] : ["hintPick", "Pick a tool."] as [Key, string];
     this.hint.textContent = this.tr(key, fb);
+    this.fitRow();
+  }
+
+  private fitRow(): void {
+    const row = this.row;
+    row.classList.remove("tools-nohint", "tools-icons");
+    if (row.hidden || row.clientWidth === 0) return;
+    if (this.hint.scrollWidth > this.hint.clientWidth) row.classList.add("tools-nohint");
+    if (row.scrollWidth > row.clientWidth) row.classList.add("tools-icons");
   }
 
   private syncSummary(): void {
@@ -1006,6 +1017,7 @@ export class ToolRow {
     this.summary.textContent = parts.join(" · ");
     this.summary.title = this.tr("ttStudioShow", "Show the panel");
     this.hint.hidden = !this.summary.hidden && !this.pending;
+    this.fitRow();
   }
 
   private summaryParts(g: ToolGroup): string[] {

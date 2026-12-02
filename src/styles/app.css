@@ -428,7 +428,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .tb-tools {
   min-height: 42px;
   border-top: 1px solid var(--border);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   animation: tb-unfold 0.18s ease-out;
 }
 .tb-tools[hidden], .tb-tool-group[hidden], .tool-seg[hidden] { display: none; }
@@ -3835,6 +3835,9 @@ body.fullscreen .window-controls { display: none; }
 }
 .tb-summary:hover { background: var(--accent); }
 .tb-summary[hidden], .tb-hint[hidden] { display: none; }
+.tb-tools.tools-nohint .tb-hint { display: none; }
+.tb-tools.tools-icons .tool-btn:not(.active) { padding: 0 7px; }
+.tb-tools.tools-icons .tool-btn:not(.active) > span { display: none; }
 
 .opt-field { display: flex; flex-direction: column; gap: 8px; }
 .opt-field[hidden] { display: none; }
