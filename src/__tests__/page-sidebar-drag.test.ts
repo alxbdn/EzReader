@@ -37,7 +37,7 @@ function setUp() {
   document.body.appendChild(root);
   const sidebar = new PageSidebar(root);
   const doc = { getPage: vi.fn(() => new Promise(() => {})) } as unknown as PDFDocumentProxy;
-  sidebar.load(doc, Array.from({ length: 4 }, () => ({ width: 595, height: 842 })), 0);
+  sidebar.load(doc, Array.from({ length: 4 }, () => ({ width: 595, height: 842 })));
   const out = vi.fn();
   const tab = vi.fn();
   const zone = vi.fn();

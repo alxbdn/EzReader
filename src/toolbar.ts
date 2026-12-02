@@ -40,6 +40,7 @@ import {
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
 import { blockedWhileProtected } from "./read-only";
+import type { ScopePages } from "./adjust-view";
 
 export type AppMode = "read" | "annotate" | "edit";
 export type PointerMode = "hand" | "select";
@@ -51,9 +52,10 @@ export type ToolbarEvent =
   | { type: "export" }
   | { type: "compress" }
   | { type: "watermark" }
+  | { type: "identify-copy" }
   | { type: "password" }
   | { type: "ocr" }
-  | { type: "rotate" }
+  | { type: "rotate"; pages?: number[]; quarterTurns: number }
   | { type: "zoom-in" }
   | { type: "zoom-out" }
   | { type: "zoom-set"; scale: number }
@@ -383,6 +385,8 @@ export class Toolbar {
 
   setStamps(list: StampChip[]): void { this.tools.setStamps(list); }
 
+  setRotateSource(pages: () => ScopePages | null): void { this.tools.setRotateSource(pages); }
+
   useStamp(id: string): void { this.tools.useStamp(id); }
 
   setPanelCollapsed(collapsed: boolean, expand: () => void): void {
@@ -450,7 +454,8 @@ export class Toolbar {
           { label: "menuInsertPdf", command: { type: "insert-pdf" }, requiresDoc: true },
           { label: "menuInsertImage", command: { type: "insert-image" }, requiresDoc: true },
           { label: "menuInsertImagePage", command: { type: "insert-image-page" }, requiresDoc: true },
-          { label: "menuRotate90", command: { type: "rotate" }, requiresDoc: true },
+          { label: "ctxRotateRight", shortcut: "Ctrl+R", command: { type: "rotate", quarterTurns: 1 }, requiresDoc: true },
+          { label: "sbRotateLeft", shortcut: "Ctrl+Shift+R", command: { type: "rotate", quarterTurns: -1 }, requiresDoc: true },
           null,
           { label: "menuExtractPages", command: { type: "extract-pages" }, requiresDoc: true },
           { label: "menuSplit", command: { type: "split" }, requiresDoc: true },
@@ -487,6 +492,7 @@ export class Toolbar {
           { label: "btnCompress", shortcut: "Ctrl+Shift+E", command: { type: "compress" }, requiresDoc: true },
           { label: "menuProtect", command: { type: "password" }, requiresDoc: true },
           { label: "menuWatermark", command: { type: "watermark" }, requiresDoc: true },
+          { label: "menuIdentify", command: { type: "identify-copy" }, requiresDoc: true },
           null,
           { label: "menuOcr", command: { type: "ocr" } },
         ],

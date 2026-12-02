@@ -53,6 +53,8 @@ import {
   ICON_STAMP,
 } from "./icons";
 import { tintedPng } from "./stamp-maker";
+import { RotateMenu } from "./rotate-menu";
+import type { ScopePages } from "./adjust-view";
 import { StampStore } from "./stamp-store";
 
 export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "sign"
@@ -122,6 +124,8 @@ export class ToolRow {
   private hint: HTMLElement;
   private validate: HTMLElement;
   private pending = false;
+  private rotateMenu: RotateMenu;
+  private rotatePages: () => ScopePages | null = () => null;
 
   private t: Translations = {} as Translations;
   private texts: [HTMLElement, Key, string][] = [];
@@ -221,6 +225,16 @@ export class ToolRow {
       this.pageButton("crop", ICON_CROP, "toolCrop", "Crop"),
       this.pageButton("straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"),
     );
+    this.rotateMenu = new RotateMenu(
+      () => {
+        if (!this.canSwitch()) return false;
+        if (this.group) this.clearTool();
+        return true;
+      },
+      () => this.rotatePages(),
+      (pages, quarterTurns) => this.emit({ type: "rotate", pages, quarterTurns }),
+    );
+    pageSeg.append(this.rotateMenu.el);
     const sep = document.createElement("span");
     sep.className = "tool-sep";
     this.editSeg.append(contentSeg, sep, pageSeg);
@@ -370,8 +384,13 @@ export class ToolRow {
     });
   }
 
+  setRotateSource(pages: () => ScopePages | null): void { this.rotatePages = pages; }
+
+  closeRotate(): void { this.rotateMenu.close(); }
+
   applyTranslations(t: Translations): void {
     this.t = t;
+    this.rotateMenu.setTranslations(t);
     for (const [el, key, fb] of this.texts) el.textContent = this.tr(key, fb);
     for (const [el, key, fb] of this.titles) { el.title = this.tr(key, fb); el.setAttribute("aria-label", el.title); }
     for (const [row, key, presets, noneKey] of this.colorRows) {
@@ -993,7 +1012,7 @@ export class ToolRow {
       stamp: ["hintStamp", "Click on the page to stamp."],
     };
     if (!this.pending && !this.group && this.mode === "edit") {
-      this.hint.textContent = this.tr("hintEditPick", "Pick a tool. Crop and Straighten work on this page, the selected pages or all of them.");
+      this.hint.textContent = this.tr("hintEditPick", "Pick a tool. Crop, Straighten and Rotate work on this page, the selected pages or all of them.");
       this.fitRow();
       return;
     }

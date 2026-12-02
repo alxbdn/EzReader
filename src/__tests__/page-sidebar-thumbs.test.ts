@@ -46,14 +46,14 @@ describe("PageSidebar thumbnails", () => {
     const sidebar = new PageSidebar(root);
 
     const stuck = { getPage: vi.fn(() => new Promise(() => {})) } as unknown as PDFDocumentProxy;
-    sidebar.load(stuck, dims(3), 0);
+    sidebar.load(stuck, dims(3));
     showAll();
     await flush();
     expect(stuck.getPage).toHaveBeenCalledTimes(1);
 
     const page = { rotate: 0, getViewport: () => ({ width: 595, height: 842 }), cleanup: vi.fn() };
     const next = { getPage: vi.fn(async () => page) } as unknown as PDFDocumentProxy;
-    sidebar.load(next, dims(3), 0);
+    sidebar.load(next, dims(3));
     showAll();
     await flush();
     await flush();
@@ -74,7 +74,7 @@ describe("PageSidebar outline", () => {
     if (expanded !== undefined) sidebar.setOutlineExpanded(expanded);
     const page = { rotate: 0, getViewport: () => ({ width: 595, height: 842 }), cleanup: vi.fn() };
     const doc = { getPage: vi.fn(async () => page), getOutline: vi.fn(async () => outline) } as unknown as PDFDocumentProxy;
-    sidebar.load(doc, dims(2), 0);
+    sidebar.load(doc, dims(2));
     root.querySelector<HTMLButtonElement>(".sb-outline")!.click();
     await flush();
     await flush();

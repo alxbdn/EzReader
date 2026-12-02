@@ -207,7 +207,7 @@ describe("PdfPageView internal link layer", () => {
     };
 
     const view = new PdfPageView(1, new ToolSelection(), new AnnotationSession());
-    await view.render(fakeDoc, 1, 0, new Map(), () => {}, handler);
+    await view.render(fakeDoc, 1, new Map(), () => {}, handler);
 
     const links = Array.from(view.wrapper.querySelectorAll<HTMLAnchorElement>(".page-link-layer a"));
     expect(links).toHaveLength(6);
@@ -266,12 +266,11 @@ describe("PdfPageView internal link layer", () => {
     } as unknown as PDFDocumentProxy;
 
     const view = new PdfPageView(1, new ToolSelection(), new AnnotationSession());
-    expect(view.isRenderedAt(1, 0, 1)).toBe(false);
+    expect(view.isRenderedAt(1, 1)).toBe(false);
 
-    await view.render(fakeDoc, 1, 0, new Map(), () => {});
-    expect(view.isRenderedAt(1, 0, 1)).toBe(true);
-    expect(view.isRenderedAt(1.5, 0, 1)).toBe(false);
-    expect(view.isRenderedAt(1, 90, 1)).toBe(false);
+    await view.render(fakeDoc, 1, new Map(), () => {});
+    expect(view.isRenderedAt(1, 1)).toBe(true);
+    expect(view.isRenderedAt(1.5, 1)).toBe(false);
 
     view.setPlaceholderSize(900, 1200, true);
     const canvas = view.wrapper.querySelector<HTMLCanvasElement>(".page-canvas")!;
@@ -280,7 +279,7 @@ describe("PdfPageView internal link layer", () => {
     expect(canvas.style.height).toBe("1200px");
 
     pendingResolve = () => {};
-    const slowRender = view.render(fakeDoc, 1.5, 0, new Map(), () => {});
+    const slowRender = view.render(fakeDoc, 1.5, new Map(), () => {});
     await Promise.resolve();
     view.cancelRender();
     expect(cancelCalls).toBe(1);
@@ -288,8 +287,8 @@ describe("PdfPageView internal link layer", () => {
     await slowRender;
 
     pendingResolve = null;
-    await view.render(fakeDoc, 2, 0, new Map(), () => {});
-    expect(view.isRenderedAt(2, 0, 1)).toBe(true);
+    await view.render(fakeDoc, 2, new Map(), () => {});
+    expect(view.isRenderedAt(2, 1)).toBe(true);
     const nextCanvas = view.wrapper.querySelector<HTMLCanvasElement>(".page-canvas")!;
     expect(nextCanvas.width).toBe(1200);
     expect(nextCanvas.height).toBe(1600);

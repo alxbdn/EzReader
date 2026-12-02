@@ -19,11 +19,10 @@ pub fn save_annotated_pdf(
     input_path: String,
     output_path: String,
     annotations: Vec<Annotation>,
-    rotation_delta: i64,
     form_fields: Vec<FormFieldValue>,
 ) -> CmdResult<()> {
     crate::grants::check_all([&input_path, &output_path])?;
-    if annotations.is_empty() && rotation_delta == 0 && form_fields.is_empty() {
+    if annotations.is_empty() && form_fields.is_empty() {
         let prev_meta_empty =
             load_stored(&input_path).map(|stored| stored.is_none_or(|s| s.meta.is_empty())).unwrap_or(true);
         if prev_meta_empty {
@@ -33,18 +32,6 @@ pub fn save_annotated_pdf(
     }
 
     let mut inc = fsutil::load_incremental(&input_path)?;
-
-    if rotation_delta != 0 {
-        let page_ids: Vec<ObjectId> = inc.get_prev_documents().get_pages().values().copied().collect();
-        for page_id in page_ids {
-            inc.opt_clone_object_to_new_document(page_id).map_err(|e| e.to_string())?;
-            if let Ok(Object::Dictionary(dict)) = inc.new_document.get_object_mut(page_id) {
-                let current = dict.get(b"Rotate").ok().and_then(|o| o.as_i64().ok()).unwrap_or(0);
-                let new_rotate = (current + rotation_delta).rem_euclid(360);
-                dict.set(b"Rotate", Object::Integer(new_rotate));
-            }
-        }
-    }
 
     let mut meta = writer::load_meta(inc.get_prev_documents());
 
@@ -814,7 +801,7 @@ mod tests {
                 color: RgbColor { r: 255, g: 255, b: 255 },
             }),
         });
-        save_annotated_pdf(input.clone(), output.clone(), vec![replaced], 0, vec![]).unwrap();
+        save_annotated_pdf(input.clone(), output.clone(), vec![replaced], vec![]).unwrap();
 
         let saved = Document::load(&output).unwrap();
         let page = *saved.get_pages().get(&1).unwrap();
@@ -897,7 +884,7 @@ mod tests {
     fn adjust_crops_and_mirrors_without_touching_the_annotation_layer() {
         let annotated = tmp("adjust-in.pdf");
         let out = tmp("adjust-out.pdf");
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 200.0)], 0, vec![])
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 200.0)], vec![])
             .unwrap();
         let layer = writer::load_meta(&Document::load(&annotated).unwrap()).layer(1).unwrap();
 
@@ -950,7 +937,7 @@ mod tests {
     fn open_for_display_strips_the_drawn_layer_in_one_read() {
         let annotated = tmp("display-annotated.pdf");
         let working = tmp("display-working.pdf");
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 40.0)], 0, vec![])
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 40.0)], vec![])
             .unwrap();
 
         let shown = open_for_display(annotated.clone(), working.clone()).unwrap();
@@ -976,7 +963,7 @@ mod tests {
         let plain = std::fs::read(fixture("objstm-indirect-length.pdf")).unwrap();
         assert!(!writer::may_hold_meta(&plain));
         let annotated = tmp("marker-annotated.pdf");
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 40.0)], 0, vec![])
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 40.0)], vec![])
             .unwrap();
         assert!(writer::may_hold_meta(&std::fs::read(&annotated).unwrap()));
         std::fs::remove_file(annotated).ok();
@@ -989,11 +976,10 @@ mod tests {
         let stripped = tmp("stripped.pdf");
         let one_page = tmp("one.pdf");
 
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), first.clone(), vec![rect(1, 200.0)], 0, vec![])
-            .unwrap();
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), first.clone(), vec![rect(1, 200.0)], vec![]).unwrap();
         assert_eq!(read_annotations(first.clone()).unwrap().len(), 1);
 
-        save_annotated_pdf(first.clone(), second.clone(), vec![rect(1, 20.0), rect(1, 30.0)], 0, vec![]).unwrap();
+        save_annotated_pdf(first.clone(), second.clone(), vec![rect(1, 20.0), rect(1, 30.0)], vec![]).unwrap();
         crate::test_util::assert_lengths_consistent(&second);
         assert_eq!(read_annotations(second.clone()).unwrap().len(), 2);
 
@@ -1111,7 +1097,7 @@ mod tests {
     fn rearrange_reorders_pages_and_annotations() {
         let annotated = tmp("rearrange-annotated.pdf");
         let out = tmp("rearrange-out.pdf");
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 50.0)], 0, vec![])
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 50.0)], vec![])
             .unwrap();
         let before = page_order(&annotated);
         assert!(before.len() >= 2);
@@ -1388,14 +1374,8 @@ mod tests {
         let annotated = tmp("extract-annotated.pdf");
         let out = tmp("extract-annotated-out.pdf");
         marked_pdf(&plain);
-        save_annotated_pdf(
-            plain.clone(),
-            annotated.clone(),
-            vec![rect(1, 10.0), rect(2, 20.0), rect(3, 30.0)],
-            0,
-            vec![],
-        )
-        .unwrap();
+        save_annotated_pdf(plain.clone(), annotated.clone(), vec![rect(1, 10.0), rect(2, 20.0), rect(3, 30.0)], vec![])
+            .unwrap();
         let before = page_order(&annotated);
 
         extract_pdf_pages(annotated.clone(), out.clone(), vec![3, 1, 99]).unwrap();
@@ -1458,7 +1438,7 @@ mod tests {
     fn flattened_export_keeps_the_drawing_but_nothing_editable() {
         let annotated = tmp("flat-in.pdf");
         let out = tmp("flat-out.pdf");
-        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 200.0)], 0, vec![])
+        save_annotated_pdf(fixture("objstm-indirect-length.pdf"), annotated.clone(), vec![rect(1, 200.0)], vec![])
             .unwrap();
         assert_eq!(read_annotations(annotated.clone()).unwrap().len(), 1);
 

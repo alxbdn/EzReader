@@ -13,11 +13,14 @@ import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
 import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
-import { documentFingerprint, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
+import { documentFingerprint, readWatermarkDots, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
 import { setUpWatermark } from "./watermark-flow";
 import { drawWatermark, type WatermarkSeed } from "./watermark";
 import { watermarkKey } from "./watermark-key";
+import { CopyRegistry } from "./watermark-registry";
+import { IdentifyModal } from "./identify-modal";
+import { setUpIdentify } from "./identify-flow";
 import { AdjustView, type PageSetting } from "./adjust-view";
 import { Toolbar } from "./toolbar";
 import { Presentation } from "./presentation";
@@ -223,6 +226,8 @@ const pageEditor = new PageEditor({
 });
 const compressModal      = new CompressModal();
 const watermarkModal     = new WatermarkModal();
+const identifyModal      = new IdentifyModal();
+const copyRegistry       = new CopyRegistry();
 const exportModal        = new ExportModal();
 const ocrModal = new OcrModal({
   pageCount: () => (viewer.isLoaded() ? viewer.pageCount : 0),
@@ -415,7 +420,6 @@ const session = new DocumentSession(
   {
     annotations: () => annotations.all(),
     formFields:  () => [...formValues.entries()].map(([name, value]): FormFieldValue => ({ name, value })),
-    rotation:    () => viewer.rotation,
   },
   {
     saveAnnotated: saveAnnotatedPdf,
@@ -475,8 +479,21 @@ const openWatermark = setUpWatermark({
   },
   fingerprint: documentFingerprint,
   key: () => watermarkKey(),
+  remember: (record) => copyRegistry.add(record),
+  now: () => new Date(),
   today: () => new Date().toLocaleDateString(settingsModal.getSettings().language || undefined),
   pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
+});
+
+const openIdentify = setUpIdentify({
+  session,
+  modal: identifyModal,
+  messages,
+  pageCount: () => viewer.pageCount,
+  read: (input, pages) => readWatermarkDots(input, pages),
+  records: () => copyRegistry.list(),
+  key: () => watermarkKey(),
+  formatDate: (iso) => new Date(iso).toLocaleString(settingsModal.getSettings().language || undefined, { dateStyle: "medium", timeStyle: "short" }),
 });
 
 const exportFlow = setUpExport({
@@ -512,8 +529,7 @@ function applyDefaultZoom(): Promise<void> {
 }
 
 function firstPageShown(): { width: number; height: number } {
-  const w = viewer.pageWidthPt, h = viewer.pageHeightPt;
-  return viewer.rotation % 180 === 0 ? { width: w, height: h } : { width: h, height: w };
+  return { width: viewer.pageWidthPt, height: viewer.pageHeightPt };
 }
 
 let autoFitWindow = true;
@@ -788,6 +804,7 @@ function applyLanguage(language: string): void {
   studio.applyTranslations(t);
   compressModal.applyTranslations(t);
   watermarkModal.applyTranslations(t);
+  identifyModal.applyTranslations(t);
   stampMaker.applyTranslations(t);
   exportModal.applyTranslations(t);
   ocrModal.applyTranslations(t);
@@ -1022,7 +1039,7 @@ async function openProtected(fp: string, password?: string | null): Promise<void
 
 function showThumbnails(reload = false): void {
   if (!viewer.document) return;
-  pageSidebar.load(viewer.document, viewer.pageDimensions, viewer.rotation);
+  pageSidebar.load(viewer.document, viewer.pageDimensions);
   pageSidebar.setCurrentPage(viewer.currentPage, !reload);
   docSearch.reset(viewer.document);
   void runSearch(toolbar.search.query, false);
@@ -1180,7 +1197,6 @@ interface ParkedDoc {
   history: { undo: DocState[]; redo: DocState[] };
   forms: [string, string][];
   shownPath: string;
-  rotation: number;
   scale: number;
   fitMode: FitMode;
   page: number;
@@ -1210,7 +1226,6 @@ function parkShown(): ParkedDoc | null {
     history: pageEditor.history.snapshot(),
     forms: [...formValues.entries()],
     shownPath,
-    rotation: viewer.rotation,
     scale: viewer.scale,
     fitMode: zoom.fitMode,
     page: viewer.currentPage,
@@ -1228,7 +1243,7 @@ async function showParked(p: ParkedDoc): Promise<boolean> {
   dropStaleSelection();
   shownPath = p.shownPath;
   try {
-    await viewer.load(p.shownPath, p.rotation);
+    await viewer.load(p.shownPath);
   } catch (err) {
     showToast(msg("msgOpenFailed", { err: String(err) }), true);
     return false;
@@ -1474,7 +1489,7 @@ function openAdjust(kind: "crop" | "straighten"): void {
   signaturePlacement.cancel();
   toolbar.search.close();
   appEl.classList.add("adjusting");
-  adjustView.open(doc, { current: viewer.currentPage, selection: pageSidebar.selection, total: doc.numPages }, kind, viewer.rotation);
+  adjustView.open(doc, { current: viewer.currentPage, selection: pageSidebar.selection, total: doc.numPages }, kind);
 }
 
 async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
@@ -1483,7 +1498,7 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
   if (!source || !doc) return false;
   if (settings.length === 0) return true;
   const done = await pageEditor.apply(async (input) => {
-    const { crops, warps } = await buildPageAdjustments(doc, viewer.rotation, settings);
+    const { crops, warps } = await buildPageAdjustments(doc, settings);
     const name = await basename(source);
     let out = input;
     if (crops.length > 0) {
@@ -1720,6 +1735,10 @@ document.getElementById("welcome-open-btn")?.addEventListener("click", async () 
   await openFile();
 });
 
+toolbar.setRotateSource(() => viewer.isLoaded()
+  ? { current: viewer.currentPage, selection: pageSidebar.selection, total: viewer.pageCount }
+  : null);
+
 toolbar.on(async (e) => {
   if (adjustView.isOpen) {
     await adjustView.finish();
@@ -1746,11 +1765,15 @@ toolbar.on(async (e) => {
       await openWatermark();
       break;
 
+    case "identify-copy":
+      await openIdentify();
+      break;
+
     case "rotate":
       if (viewer.isLoaded()) {
-        await viewer.rotate();
-        pageSidebar.setRotation(viewer.rotation, viewer.pageDimensions);
-        setDirty(true);
+        const selected = pageSidebar.selection;
+        const pages = e.pages ?? (selected.length > 0 ? selected : [viewer.currentPage]);
+        await editPages(planRotate(viewer.pageCount, pages, e.quarterTurns));
       }
       break;
 

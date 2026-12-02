@@ -65,7 +65,6 @@ export class PageSidebar {
   private anchor: number | null = null;
   private current = 0;
   private doc: PDFDocumentProxy | null = null;
-  private rotation = 0;
   private observer: IntersectionObserver;
   private _visible: boolean;
   private busy = false;
@@ -292,11 +291,10 @@ export class PageSidebar {
     this.updateHeader();
   }
 
-  load(doc: PDFDocumentProxy, dims: { width: number; height: number }[], rotation: number): void {
+  load(doc: PDFDocumentProxy, dims: { width: number; height: number }[]): void {
     const scrollTop = this.doc ? this.list.scrollTop : 0;
     this.clear();
     this.doc = doc;
-    this.rotation = rotation;
     const frag = document.createDocumentFragment();
     const template = this.buildCardTemplate();
     for (let i = 0; i < dims.length; i++) {
@@ -340,20 +338,6 @@ export class PageSidebar {
     this.selected = new Set(pages.filter((p) => p >= 1 && p <= this.thumbs.length));
     this.anchor = pages[0] ?? null;
     this.updateSelectionClasses();
-  }
-
-  setRotation(rotation: number, dims: { width: number; height: number }[]): void {
-    if (rotation === this.rotation) return;
-    this.rotation = rotation;
-    this.pendingThumbs.clear();
-    for (const t of this.thumbs) {
-      t.task?.cancel();
-      t.task = null;
-      t.rendered = false;
-      this.sizePlaceholder(t, dims[t.page - 1]);
-      this.observer.unobserve(t.card);
-      this.observer.observe(t.card);
-    }
   }
 
   setCurrentPage(page: number, reveal = true): void {
@@ -763,9 +747,8 @@ export class PageSidebar {
   private sizePlaceholder(thumb: Thumb, dim: { width: number; height: number } | undefined): void {
     const w = dim?.width ?? 595;
     const h = dim?.height ?? 842;
-    const swap = this.rotation % 180 !== 0;
-    thumb.canvas.style.aspectRatio = swap ? `${h} / ${w}` : `${w} / ${h}`;
-    const frameHeight = THUMB_WIDTH * (swap ? w / h : h / w);
+    thumb.canvas.style.aspectRatio = `${w} / ${h}`;
+    const frameHeight = THUMB_WIDTH * (h / w);
     thumb.card.style.containIntrinsicSize = `${THUMB_WIDTH}px ${frameHeight + THUMB_META_HEIGHT}px`;
   }
 
@@ -822,7 +805,7 @@ export class PageSidebar {
     try {
       const page = await doc.getPage(thumb.page);
       if (doc !== this.doc) return;
-      const rotation = (page.rotate + this.rotation) % 360;
+      const rotation = page.rotate;
       const base = page.getViewport({ scale: 1, rotation });
       const dpr = window.devicePixelRatio || 1;
       const viewport = page.getViewport({ scale: (THUMB_WIDTH_CSS * dpr) / base.width, rotation });
