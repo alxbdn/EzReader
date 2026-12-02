@@ -49,7 +49,7 @@ flowchart LR
 
 | Principle | How EzReader applies it | Evidence |
 |-----------|-------------------------|----------|
-| Economy of mechanism | No server, account, plugin system or own cryptography. Small set of commands. | [architecture](../architecture.md) |
+| Economy of mechanism | No server, account, plugin system or own cryptography. Small set of commands. | [architecture](../../architecture.md) |
 | Fail-safe defaults | Document scripts off; a path not in the grants is refused; an update that fails its digest is deleted. | `src/pdf-options.ts`, `src-tauri/src/grants.rs`, `src-tauri/src/commands/update.rs` |
 | Complete mediation | Every file command checks every path through `grants::check`. | `src-tauri/src/grants.rs` and its tests |
 | Open design | All code, workflows and this analysis are public. | this repository |

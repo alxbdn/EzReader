@@ -230,7 +230,7 @@ npm test
 cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Bug reports and ideas are welcome in the [issues](https://github.com/alxbdn/EzReader/issues). See [CONTRIBUTING.md](.github/CONTRIBUTING.md) to send a change, [docs/architecture.md](docs/architecture.md) for how the code is organized, [ROADMAP.md](.github/ROADMAP.md) for what comes next, [GOVERNANCE.md](.github/GOVERNANCE.md) for who decides what, and the [code of conduct](.github/CODE_OF_CONDUCT.md).
+Bug reports and ideas are welcome in the [issues](https://github.com/alxbdn/EzReader/issues). See [CONTRIBUTING.md](.github/CONTRIBUTING.md) to send a change, [architecture.md](architecture.md) for how the code is organized, [ROADMAP.md](.github/ROADMAP.md) for what comes next, [GOVERNANCE.md](.github/GOVERNANCE.md) for who decides what, and the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ---
 
