@@ -130,8 +130,7 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default();
     if !launch::wants_separate_instances() {
-        builder = builder
-            .plugin(tauri_plugin_single_instance::init(launch::on_second_launch));
+        builder = builder.plugin(tauri_plugin_single_instance::init(launch::on_second_launch));
     }
     builder
         .plugin(tauri_plugin_dialog::init())

@@ -5,6 +5,9 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 unmaintained = "all"
 ignore = [
     { id = "RUSTSEC-2024-0370", reason = "build-time macro of gtk-rs 0.18, used by Tauri on Linux" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6, reached through tauri-plugin-single-instance on Linux" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6, reached through tauri-plugin-single-instance on Linux" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6, reached through tauri-plugin-single-instance on Linux" },
 ]
 
 [licenses]
