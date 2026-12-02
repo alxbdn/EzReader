@@ -224,6 +224,9 @@ jobs:
             ezreader_${{ needs.build.outputs.version }}_amd64.deb
             ezreader-portable-${{ needs.build.outputs.version }}-linux-x64
             ezreader-${{ needs.build.outputs.version }}-linux.intoto.jsonl
+            ezreader-${{ needs.build.outputs.version }}-linux-x64.flatpak
+            ezreader-${{ needs.build.outputs.version }}-flatpak.intoto.jsonl
+            io.github.alxbdn.EzReader.metainfo.xml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

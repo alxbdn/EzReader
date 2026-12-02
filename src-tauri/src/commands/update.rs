@@ -129,6 +129,7 @@ struct InstallFacts<'a> {
     has_uninstaller: bool,
     in_caskroom: bool,
     appimage: bool,
+    flatpak: bool,
 }
 
 fn classify(f: &InstallFacts) -> Channel {
@@ -139,7 +140,7 @@ fn classify(f: &InstallFacts) -> Channel {
         "windows" => Channel::Portable,
         "macos" if f.in_caskroom => Channel::Homebrew,
         "macos" => Channel::Dmg,
-        "linux" if f.appimage => Channel::Other,
+        "linux" if f.appimage || f.flatpak => Channel::Other,
         "linux" if exe.starts_with("/usr/") => Channel::Deb,
         "linux" => Channel::Portable,
         _ => Channel::Other,
@@ -170,7 +171,12 @@ fn detect_channel() -> Channel {
             .iter()
             .any(|p| Path::new(p).exists()),
         appimage: std::env::var_os("APPIMAGE").is_some(),
+        flatpak: in_flatpak(),
     })
+}
+
+fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && (std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists())
 }
 
 fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -258,6 +264,9 @@ fn digest_matches(bytes: &[u8], digest: Option<&str>) -> bool {
 #[tauri::command]
 pub async fn check_for_update(app: tauri::AppHandle) -> CmdResult<UpdateStatus> {
     let current = app.package_info().version.to_string();
+    if in_flatpak() {
+        return Ok(UpdateStatus { up_to_date: true, latest: current.clone(), current, channel: Channel::Other });
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let channel = detect_channel();
         let latest = fetch_latest(channel, &current)?;
@@ -742,7 +751,7 @@ mod tests {
     }
 
     fn facts<'a>(os: &'a str, exe: &'a str) -> InstallFacts<'a> {
-        InstallFacts { os, exe, has_uninstaller: false, in_caskroom: false, appimage: false }
+        InstallFacts { os, exe, has_uninstaller: false, in_caskroom: false, appimage: false, flatpak: false }
     }
 
     #[test]
@@ -762,6 +771,10 @@ mod tests {
         assert_eq!(classify(&facts("linux", "/home/a/bin/ezreader")), Channel::Portable);
         assert_eq!(
             classify(&InstallFacts { appimage: true, ..facts("linux", "/tmp/.mount_x/usr/bin/e") }),
+            Channel::Other
+        );
+        assert_eq!(
+            classify(&InstallFacts { flatpak: true, ..facts("linux", "/app/bin/ezreader-portable") }),
             Channel::Other
         );
     }
