@@ -66,7 +66,7 @@ describe("parking a document", () => {
 
   it("brings the session back as it was", () => {
     const io = { saveAnnotated: vi.fn(), redact: vi.fn(), tempPath: vi.fn(), encrypt: vi.fn() };
-    const session = new DocumentSession({ annotations: () => [], formFields: () => [], rotation: () => 0 }, io);
+    const session = new DocumentSession({ annotations: () => [], formFields: () => [] }, io);
     session.opened("/docs/a.pdf", "/tmp/display-a.pdf");
     session.rename("Renamed");
     session.markDirty(true);
@@ -84,7 +84,7 @@ describe("parking a document", () => {
 
   it("saves a document moved from another window back to its own file", () => {
     const io = { saveAnnotated: vi.fn(), redact: vi.fn(), tempPath: vi.fn(), encrypt: vi.fn() };
-    const session = new DocumentSession({ annotations: () => [], formFields: () => [], rotation: () => 0 }, io);
+    const session = new DocumentSession({ annotations: () => [], formFields: () => [] }, io);
     session.opened("/tmp/ezreader-x/annotated.pdf", null);
     session.adoptSavePath("/docs/Report.pdf");
     expect(session.saveTarget).toBe("/docs/Report.pdf");

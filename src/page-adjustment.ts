@@ -220,7 +220,6 @@ export function cropAdjustment(s: AdjustSetting, vp: ViewportLike, rotation: num
 
 export async function buildPageAdjustments(
   doc: DocLike,
-  viewerRotation: number,
   settings: AdjustSetting[],
 ): Promise<{ crops: PageAdjust[]; warps: { page: number; quad: [Point, Point, Point, Point] }[] }> {
   const crops: PageAdjust[] = [];
@@ -231,7 +230,7 @@ export async function buildPageAdjustments(
       continue;
     }
     const page = await doc.getPage(s.page);
-    const rotation = (page.rotate + viewerRotation) % 360;
+    const rotation = page.rotate;
     crops.push(cropAdjustment(s, page.getViewport({ scale: 1, rotation }), rotation));
   }
   return { crops, warps };

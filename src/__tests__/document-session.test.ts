@@ -6,7 +6,6 @@ function makeSession() {
   const state = {
     annotations: [] as Annotation[],
     formFields: [] as FormFieldValue[],
-    rotation: 0,
   };
   const saveAnnotated = vi.fn(async () => {});
   const redact = vi.fn(async () => {});
@@ -16,7 +15,6 @@ function makeSession() {
     {
       annotations: () => state.annotations,
       formFields: () => state.formFields,
-      rotation: () => state.rotation,
     },
     { saveAnnotated, redact, encrypt, tempPath: async (suffix) => `/tmp/${++n}-${suffix}` },
   );
@@ -44,7 +42,6 @@ describe("DocumentSession.materialize", () => {
   it.each([
     ["annotations", (s: ReturnType<typeof makeSession>["state"]) => { s.annotations = [rect]; }],
     ["form values", (s: ReturnType<typeof makeSession>["state"]) => { s.formFields = [{ name: "f", value: "x" }]; }],
-    ["rotation",    (s: ReturnType<typeof makeSession>["state"]) => { s.rotation = 90; }],
   ])("burns pending %s into a temp copy", async (_label, mutate) => {
     const { session, state, saveAnnotated } = makeSession();
     session.opened("/docs/a.pdf", "/tmp/display.pdf");
@@ -52,7 +49,7 @@ describe("DocumentSession.materialize", () => {
     const out = await session.materialize();
     expect(out).toBe("/tmp/1-current.pdf");
     expect(saveAnnotated).toHaveBeenCalledWith(
-      "/tmp/display.pdf", out, state.annotations, state.rotation, state.formFields,
+      "/tmp/display.pdf", out, state.annotations, state.formFields,
     );
   });
 
@@ -70,7 +67,7 @@ describe("DocumentSession save targets", () => {
     expect(session.saveTarget).toBe("/docs/a.pdf");
 
     await session.saveTo("/docs/b.pdf");
-    expect(saveAnnotated).toHaveBeenLastCalledWith("/tmp/display.pdf", "/docs/b.pdf", [], 0, []);
+    expect(saveAnnotated).toHaveBeenLastCalledWith("/tmp/display.pdf", "/docs/b.pdf", [], []);
     expect(session.saveTarget).toBe("/docs/b.pdf");
     expect(session.sourcePath).toBe("/docs/b.pdf");
     expect(session.isDirty).toBe(false);
@@ -86,41 +83,13 @@ describe("DocumentSession save targets", () => {
 });
 
 describe("DocumentSession after a save", () => {
-  it("a page edit writes the view rotation once: the reloaded view starts at 0", async () => {
-    const { session, state, saveAnnotated } = makeSession();
-    session.opened("/docs/a.pdf", null);
-    state.rotation = 90;
-    const input = await session.materialize();
-    expect(saveAnnotated).toHaveBeenLastCalledWith("/docs/a.pdf", input, [], 90, []);
-    session.replacedWorkingCopy("/tmp/pages.pdf");
-    state.rotation = 0;
-    expect(session.hasPendingEdits()).toBe(false);
-    expect(await session.materialize()).toBe("/tmp/pages.pdf");
-  });
-
-  it("builds on the saved file and does not apply the rotation twice", async () => {
-    const { session, state, saveAnnotated } = makeSession();
-    session.opened("/docs/a.pdf", null);
-    state.rotation = 90;
-    await session.saveTo("/docs/a.pdf");
-    expect(saveAnnotated).toHaveBeenLastCalledWith("/docs/a.pdf", "/docs/a.pdf", [], 90, []);
-
-    expect(session.hasPendingEdits()).toBe(false);
-    expect(await session.materialize()).toBe("/docs/a.pdf");
-
-    state.rotation = 180;
-    await session.saveTo("/docs/b.pdf");
-    expect(saveAnnotated).toHaveBeenLastCalledWith("/docs/a.pdf", "/docs/b.pdf", [], 90, []);
-    expect(session.basePath).toBe("/docs/b.pdf");
-  });
-
   it("starts from the saved file, not the old working copy", async () => {
     const { session, state, saveAnnotated } = makeSession();
     session.opened("/docs/a.pdf", "/tmp/display.pdf");
     state.annotations = [rect];
     await session.saveTo("/docs/b.pdf");
     await session.materialize();
-    expect(saveAnnotated).toHaveBeenLastCalledWith("/docs/b.pdf", "/tmp/1-current.pdf", [rect], 0, []);
+    expect(saveAnnotated).toHaveBeenLastCalledWith("/docs/b.pdf", "/tmp/1-current.pdf", [rect], []);
   });
 });
 
@@ -157,7 +126,7 @@ describe("DocumentSession redaction", () => {
     await session.saveTo("/docs/a.pdf");
 
     expect(redact).toHaveBeenCalledWith("/docs/a.pdf", "/tmp/1-redacted.pdf", [blackout]);
-    expect(saveAnnotated).toHaveBeenCalledWith("/tmp/1-redacted.pdf", "/docs/a.pdf", [rect], 0, []);
+    expect(saveAnnotated).toHaveBeenCalledWith("/tmp/1-redacted.pdf", "/docs/a.pdf", [rect], []);
   });
 
   it("applies redactions to exported copies too", async () => {

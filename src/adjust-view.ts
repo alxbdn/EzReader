@@ -81,7 +81,6 @@ export class AdjustView {
   private stage: HTMLElement;
 
   private doc: PDFDocumentProxy | null = null;
-  private rotation = 0;
   private settings: PageSetting[] = [];
   private index = 0;
   private corner = -1;
@@ -177,10 +176,9 @@ export class AdjustView {
 
   get isOpen(): boolean { return this.doc !== null; }
 
-  open(doc: PDFDocumentProxy, pages: ScopePages, kind: AdjustKind, rotation: number): void {
+  open(doc: PDFDocumentProxy, pages: ScopePages, kind: AdjustKind): void {
     this.doc = doc;
     this.opened++;
-    this.rotation = rotation;
     this.scopePagesOf = pages;
     this.scope = defaultScope(pages);
     this.settings = scopePages(this.scope, pages).map((page) => fresh(page, kind));
@@ -344,7 +342,7 @@ export class AdjustView {
       const doc = this.doc!;
       r = (async () => {
         const page = await doc.getPage(pageNum);
-        const rotation = (page.rotate + this.rotation) % 360;
+        const rotation = page.rotate;
         const unit = page.getViewport({ scale: 1, rotation });
         const fit = this.fitSize(unit.width, unit.height);
         const scale = Math.min(ZOOM * fit.w / unit.width * Math.min(window.devicePixelRatio || 1, 2), Math.sqrt(MAX_PIXELS / (unit.width * unit.height)));
@@ -399,7 +397,7 @@ export class AdjustView {
       void (async () => {
         const page = await doc.getPage(s.page);
         if (opened !== this.opened) return;
-        const rotation = (page.rotate + this.rotation) % 360;
+        const rotation = page.rotate;
         const unit = page.getViewport({ scale: 1, rotation });
         const scale = Math.min(156 / unit.width, 200 / unit.height);
         const viewport = page.getViewport({ scale, rotation });

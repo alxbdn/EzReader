@@ -4,7 +4,6 @@ import { isRedaction, type Annotation, type FormFieldValue, type RedactAnnotatio
 export interface PendingEdits {
   annotations(): Annotation[];
   formFields(): FormFieldValue[];
-  rotation(): number;
 }
 
 export interface SessionIO {
@@ -12,7 +11,6 @@ export interface SessionIO {
     input: string,
     output: string,
     annotations: StoredAnnotation[],
-    rotation: number,
     formFields: FormFieldValue[],
   ): Promise<void>;
   redact(input: string, output: string, redactions: RedactAnnotation[]): Promise<void>;
@@ -24,7 +22,6 @@ export interface SessionSnapshot {
   sourcePath: string | null;
   saveTarget: string | null;
   basePath: string | null;
-  baseRotation: number;
   dirty: boolean;
   lock: string | null;
   pending: string | null;
@@ -37,7 +34,6 @@ export class DocumentSession {
   private _sourcePath: string | null = null;
   private _saveTarget: string | null = null;
   private _basePath: string | null = null;
-  private _baseRotation = 0;
   private _dirty = false;
   private _lock: string | null = null;
   private _pending: string | null = null;
@@ -50,7 +46,7 @@ export class DocumentSession {
   snapshot(): SessionSnapshot {
     return {
       sourcePath: this._sourcePath, saveTarget: this._saveTarget, basePath: this._basePath,
-      baseRotation: this._baseRotation, dirty: this._dirty, lock: this._lock, pending: this._pending,
+      dirty: this._dirty, lock: this._lock, pending: this._pending,
       pendingName: this._pendingName, unsavedCopy: this._unsavedCopy, suggestedPath: this._suggestedPath,
     };
   }
@@ -59,7 +55,6 @@ export class DocumentSession {
     this._sourcePath = s?.sourcePath ?? null;
     this._saveTarget = s?.saveTarget ?? null;
     this._basePath = s?.basePath ?? null;
-    this._baseRotation = s?.baseRotation ?? 0;
     this._dirty = s?.dirty ?? false;
     this._lock = s?.lock ?? null;
     this._pending = s?.pending ?? null;
@@ -87,7 +82,6 @@ export class DocumentSession {
     this._sourcePath = sourcePath;
     this._saveTarget = null;
     this._basePath = workingCopy ?? sourcePath;
-    this._baseRotation = 0;
     this._dirty = false;
     this._lock = password;
     this._pending = null;
@@ -157,27 +151,20 @@ export class DocumentSession {
 
   replacedWorkingCopy(workingCopy: string): void {
     this._basePath = workingCopy;
-    this._baseRotation = 0;
   }
 
   saved(target: string, base: string = target): void {
     this._sourcePath = target;
     this._saveTarget = target;
     this._basePath = base;
-    this._baseRotation = this.edits.rotation();
     this._dirty = false;
-  }
-
-  private pendingRotation(): number {
-    return (((this.edits.rotation() - this._baseRotation) % 360) + 360) % 360;
   }
 
   markDirty(dirty: boolean): void { this._dirty = dirty; }
 
   hasPendingEdits(): boolean {
     return this.edits.annotations().length > 0
-      || this.edits.formFields().length > 0
-      || this.pendingRotation() !== 0;
+      || this.edits.formFields().length > 0;
   }
 
   async materialize(opts: { annotations?: boolean } = {}): Promise<string> {
@@ -226,7 +213,6 @@ export class DocumentSession {
       input,
       output,
       others,
-      this.pendingRotation(),
       this.edits.formFields(),
     );
   }

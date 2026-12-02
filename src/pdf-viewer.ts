@@ -180,7 +180,6 @@ export class PdfPageView {
   private _renderTask: RenderTask | null = null;
   private _page: PDFPageProxy | null = null;
   private _renderedScale = 0;
-  private _renderedRotation = -1;
   private _renderedDpr = 0;
 
   constructor(
@@ -249,14 +248,11 @@ export class PdfPageView {
 
   get hasPixels(): boolean { return this._built && this.canvas.width > 0; }
 
-  get renderedRotation(): number { return this._renderedRotation; }
-
-  isRenderedAt(scale: number, rotation: number, dpr = window.devicePixelRatio || 1): boolean {
+  isRenderedAt(scale: number, dpr = window.devicePixelRatio || 1): boolean {
     return (
       this.rendered &&
       this.hasPixels &&
       Math.abs(this._renderedScale - scale) < 1e-6 &&
-      this._renderedRotation === rotation &&
       Math.abs(this._renderedDpr - dpr) < 1e-4
     );
   }
@@ -283,7 +279,6 @@ export class PdfPageView {
   async render(
     pdfDoc: PDFDocumentProxy,
     scale: number,
-    rotation: number,
     formValues: Map<string, string>,
     onFormChange: (name: string, val: string) => void,
     linkHandler?: LinkNavigationHandler,
@@ -304,7 +299,7 @@ export class PdfPageView {
       }
       this._page = page;
       if (stale()) return;
-      const viewport = page.getViewport({ scale, rotation: (page.rotate + rotation) % 360 });
+      const viewport = page.getViewport({ scale, rotation: page.rotate });
       this._viewport = viewport;
 
       const dpr = window.devicePixelRatio || 1;
@@ -368,7 +363,6 @@ export class PdfPageView {
       if (stale()) return;
 
       this._renderedScale = scale;
-      this._renderedRotation = rotation;
       this._renderedDpr = dpr;
       this.rendered = true;
     } finally {
@@ -390,7 +384,6 @@ export class PdfPageView {
       this._overlay!.hide();
     }
     this._renderedScale = 0;
-    this._renderedRotation = -1;
     this._renderedDpr = 0;
     this.rendered = false;
     this.rendering = false;
@@ -783,7 +776,6 @@ export class PdfViewer {
   private _focusedPage = 1;
   private _pageCount  = 0;
   private _scale      = CSS_UNITS;
-  private _rotation   = 0;
   private _tools: ToolSelection = new ToolSelection();
   private _annotations: AnnotationSession = new AnnotationSession();
   private _formValues: Map<string, string> = new Map();
@@ -838,7 +830,6 @@ export class PdfViewer {
   get currentPage(): number   { return this._currentPage; }
   get pageCount():   number   { return this._pageCount; }
   get scale():       number   { return this._scale; }
-  get rotation():    number   { return this._rotation; }
   get forcedColumns(): number | null { return this._forcedColumns; }
   get evenSpread(): boolean { return this._evenSpread; }
   get scrollMode(): "vertical" | "horizontal" { return this._scrollMode; }
@@ -910,8 +901,8 @@ export class PdfViewer {
     this._onFormChange = onFormChange;
   }
 
-  async load(filePath: string, rotation = 0): Promise<void> {
-    await this._openDoc(convertFileSrc(filePath) + `?t=${Date.now()}`, undefined, rotation);
+  async load(filePath: string): Promise<void> {
+    await this._openDoc(convertFileSrc(filePath) + `?t=${Date.now()}`);
   }
 
   async loadWithPassword(filePath: string, password: string): Promise<void> {
@@ -921,7 +912,7 @@ export class PdfViewer {
   async reload(filePath: string): Promise<void> {
     const top = this.scrollEl.scrollTop;
     const left = this.scrollEl.scrollLeft;
-    await this._openDoc(convertFileSrc(filePath) + `?t=${Date.now()}`, undefined, 0);
+    await this._openDoc(convertFileSrc(filePath) + `?t=${Date.now()}`);
     this.scrollEl.scrollTop = top;
     this.scrollEl.scrollLeft = left;
     this._updateFocusedPage();
@@ -935,7 +926,7 @@ export class PdfViewer {
     if (previous) await previous.loadingTask.destroy();
   }
 
-  private async _openDoc(url: string, password?: string, rotation = 0): Promise<void> {
+  private async _openDoc(url: string, password?: string): Promise<void> {
     const opening = ++this._openSeq;
     const superseded = () => opening !== this._openSeq;
     this._renderQueue.clear();
@@ -970,7 +961,6 @@ export class PdfViewer {
     this._pageCount   = doc.numPages;
     this._currentPage = 1;
     this._focusedPage = 1;
-    this._rotation    = rotation;
 
     const initialDims = initialPages.map((p) => {
       const vp = p.getViewport({ scale: 1.0 });
@@ -1001,9 +991,8 @@ export class PdfViewer {
 
     if (!this.pdfDoc || this.pageDimensions.length === 0) return;
 
-    const swapped = this._rotation % 180 !== 0;
     const containerWidth  = Math.max(1, this.scrollEl.clientWidth - 40);
-    const refPageWidthPx  = Math.max(...this.pageDimensions.map(d => swapped ? d.height : d.width)) * this._scale;
+    const refPageWidthPx  = Math.max(...this.pageDimensions.map(d => d.width)) * this._scale;
     this.columnCount = this._columnsFor(containerWidth, refPageWidthPx);
 
     this._shownEvenSpread = this.columnCount === 2 && this._evenSpread;
@@ -1015,10 +1004,7 @@ export class PdfViewer {
       for (const pageNum of row) {
         const view = new PdfPageView(pageNum, this._tools, this._annotations, this.liveText, this.overlayEvents);
         const dim  = this.pageDimensions[pageNum - 1];
-        if (dim) view.setPlaceholderSize(
-          (swapped ? dim.height : dim.width) * this._scale,
-          (swapped ? dim.width : dim.height) * this._scale
-        );
+        if (dim) view.setPlaceholderSize(dim.width * this._scale, dim.height * this._scale);
         rowEl.appendChild(view.wrapper);
         this.pageViews.push(view);
       }
@@ -1194,12 +1180,10 @@ export class PdfViewer {
       this._pumpRenderQueue();
     };
     const expectedScale    = this._scale;
-    const expectedRotation = this._rotation;
     try {
       await pageView.render(
         this.pdfDoc,
         expectedScale,
-        expectedRotation,
         this._formValues,
         this._onFormChange,
         this._linkHandler,
@@ -1207,18 +1191,15 @@ export class PdfViewer {
       );
       if (epoch !== this._renderEpoch) return;
       if (pageView.viewport) {
-        const unitW = pageView.viewport.width / expectedScale;
-        const unitH = pageView.viewport.height / expectedScale;
-        const swapped = expectedRotation % 180 !== 0;
-        const baseW = swapped ? unitH : unitW;
-        const baseH = swapped ? unitW : unitH;
+        const baseW = pageView.viewport.width / expectedScale;
+        const baseH = pageView.viewport.height / expectedScale;
         const prev = this.pageDimensions[pageView.pageNum - 1];
         if (!prev || Math.abs(prev.width - baseW) > 0.5 || Math.abs(prev.height - baseH) > 0.5) {
           this.pageDimensions[pageView.pageNum - 1] = { width: baseW, height: baseH };
           this._pageOffsets = null;
         }
       }
-      if (this._scale !== expectedScale || this._rotation !== expectedRotation) {
+      if (this._scale !== expectedScale) {
         this._queueRender(pageView);
         return;
       }
@@ -1278,7 +1259,7 @@ export class PdfViewer {
       if (!vp) {
         const page = await doc.getPage(resolved.page);
         if (this.pdfDoc !== doc) return;
-        vp = page.getViewport({ scale: this._scale, rotation: (page.rotate + this._rotation) % 360 });
+        vp = page.getViewport({ scale: this._scale, rotation: page.rotate });
       }
       const [, vy] = vp.convertToViewportPoint(resolved.point[0], resolved.point[1]);
       if (vy > vp.height * 0.15 && vy < vp.height) {
@@ -1431,19 +1412,13 @@ export class PdfViewer {
     return best;
   }
 
-  async rotate(): Promise<void> {
-    this._rotation = (this._rotation + 90) % 360;
-    this.reflow();
-  }
-
   reflow(options?: { preserveScroll?: boolean }): void {
     const savedPage = this._focusedPage;
     this._pageOffsets = null;
 
     if (this.pdfDoc && this.pageViews.length === this._pageCount) {
-      const swapped        = this._rotation % 180 !== 0;
       const containerWidth = Math.max(1, this.scrollEl.clientWidth - 40);
-      const refW           = Math.max(...this.pageDimensions.map(d => swapped ? d.height : d.width)) * this._scale;
+      const refW           = Math.max(...this.pageDimensions.map(d => d.width)) * this._scale;
       const newCols        = this._columnsFor(containerWidth, refW);
       const nextEven       = newCols === 2 && this._evenSpread;
       const colsChanged    = newCols !== this.columnCount || nextEven !== this._shownEvenSpread;
@@ -1460,14 +1435,13 @@ export class PdfViewer {
       for (const view of this.pageViews) {
         const dim = this.pageDimensions[view.pageNum - 1];
         if (dim) {
-          const newW = Math.round((swapped ? dim.height : dim.width) * this._scale);
-          const newH = Math.round((swapped ? dim.width  : dim.height) * this._scale);
+          const newW = Math.round(dim.width * this._scale);
+          const newH = Math.round(dim.height * this._scale);
           if (newW !== (parseInt(view.wrapper.style.width) || 0) ||
               newH !== (parseInt(view.wrapper.style.height) || 0)) anySizeChanged = true;
-          const keepStretched = view.renderedRotation === this._rotation;
-          view.setPlaceholderSize(newW, newH, keepStretched);
+          view.setPlaceholderSize(newW, newH, true);
         }
-        if (!view.isRenderedAt(this._scale, this._rotation, dpr)) {
+        if (!view.isRenderedAt(this._scale, dpr)) {
           view.cancelRender();
           view.rendered = false;
         }
@@ -1510,10 +1484,6 @@ export class PdfViewer {
     this._pumpRenderQueue();
   }
 
-  restoreRotation(degrees: number): void {
-    this._rotation = degrees;
-  }
-
   private setupResizeObserver(): void {
     this.resizeObserver?.disconnect();
     this.resizeObserver = new ResizeObserver(() => {
@@ -1529,7 +1499,7 @@ export class PdfViewer {
   async renderPageToFit(n: number, maxW: number, maxH: number): Promise<HTMLCanvasElement | null> {
     if (!this.pdfDoc || n < 1 || n > this.pdfDoc.numPages) return null;
     const page = await this.pdfDoc.getPage(n);
-    const rotation = (page.rotate + this._rotation) % 360;
+    const rotation = page.rotate;
     const unit = page.getViewport({ scale: 1, rotation });
     const dpr = window.devicePixelRatio || 1;
     const fit = Math.min(maxW / unit.width, maxH / unit.height);
@@ -1549,7 +1519,7 @@ export class PdfViewer {
 
   async renderPagesForPrint(pageNumbers: number[], dpi = 200): Promise<string[]> {
     if (!this.pdfDoc) return [];
-    return renderPagesForPrint(this.pdfDoc, pageNumbers, dpi, this._rotation);
+    return renderPagesForPrint(this.pdfDoc, pageNumbers, dpi);
   }
 
   renderFileForPrint(filePath: string, pageNumbers: number[], dpi = 200): Promise<string[]> {

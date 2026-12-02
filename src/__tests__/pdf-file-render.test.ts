@@ -8,18 +8,22 @@ const getDocument = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => `asset://${p}` }));
 vi.mock("../pdfjs", () => ({ pdfjsLib: async () => ({ getDocument }) }));
 
-const { bakePages, renderRedactedPages, withPdfFile } = await import("../pdf-file-render");
+const { bakePages, renderRedactedPages, renderWatermarkedImages, withPdfFile } = await import("../pdf-file-render");
 
-const viewport = (scale: number) => ({
-  width: 100 * scale,
-  height: 200 * scale,
+const viewport = (scale: number, rotation = 0) => ({
+  width: (rotation % 180 ? 200 : 100) * scale,
+  height: (rotation % 180 ? 100 : 200) * scale,
+  rotation,
+  transform: rotation % 180 ? [0, scale, scale, 0, 0, 0] : [scale, 0, 0, -scale, 0, 200 * scale],
   convertToViewportPoint: (x: number, y: number) => [x * scale, y * scale],
 });
 
+let pageRotate = 0;
+
 const fakePage = () => ({
   view: [0, 0, 100, 200],
-  rotate: 0,
-  getViewport: ({ scale }: { scale: number }) => viewport(scale),
+  rotate: pageRotate,
+  getViewport: ({ scale, rotation }: { scale: number; rotation?: number }) => viewport(scale, rotation),
   render: () => ({ promise: Promise.resolve() }),
   cleanup,
 });
@@ -37,11 +41,14 @@ beforeEach(() => {
   cleanup.mockClear();
   getDocument.mockReset();
   drawn.length = 0;
+  pageRotate = 0;
   HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
     return {
       canvas: this,
       fillRect: (...a: number[]) => drawn.push(`fill ${a.join(",")}`),
       beginPath() {}, ellipse() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {},
+      setTransform: (...a: number[]) => drawn.push(`transform ${a.join(",")}`),
+      drawImage: () => drawn.push("draw"),
     };
   } as never;
   HTMLCanvasElement.prototype.toDataURL = () => "data:image/jpeg;base64,AAAA";
@@ -76,6 +83,25 @@ describe("bakePages", () => {
     expect(doc.getPage).toHaveBeenCalledTimes(2);
     expect(cleanup).toHaveBeenCalledTimes(2);
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws on the page as it is shown, then turns the picture back to the page's own orientation", async () => {
+    pageRotate = 90;
+    fakeDoc(1);
+    const shownSizes: [number, number][] = [];
+    const out = await bakePages("/tmp/a.pdf", [1], 72, (ctx) => shownSizes.push([ctx.canvas.width, ctx.canvas.height]));
+    expect(shownSizes).toEqual([[200, 100]]);
+    expect(out[0]).toMatchObject({ widthPx: 100, heightPx: 200 });
+    expect(drawn).toContain("draw");
+  });
+
+  it("keeps a rotated page as it is shown when it becomes a picture", async () => {
+    pageRotate = 90;
+    fakeDoc(1);
+    const written: number[] = [];
+    await renderWatermarkedImages("/tmp/a.pdf", () => {}, async (n) => { written.push(n); }, 72);
+    expect(written).toEqual([1]);
+    expect(drawn).not.toContain("draw");
   });
 
   it("takes every page when none are named", async () => {

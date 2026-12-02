@@ -60,14 +60,12 @@ export async function saveAnnotatedPdf(
   inputPath: string,
   outputPath: string,
   annotations: StoredAnnotation[],
-  rotationDelta = 0,
   formFields: FormFieldValue[] = [],
 ): Promise<void> {
   return call<void>("save_annotated_pdf", {
     inputPath,
     outputPath,
     annotations,
-    rotationDelta,
     formFields,
   });
 }
