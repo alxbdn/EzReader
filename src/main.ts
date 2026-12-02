@@ -13,11 +13,14 @@ import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
 import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
-import { documentFingerprint, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
+import { documentFingerprint, readWatermarkDots, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
 import { setUpWatermark } from "./watermark-flow";
 import { drawWatermark, type WatermarkSeed } from "./watermark";
 import { watermarkKey } from "./watermark-key";
+import { CopyRegistry } from "./watermark-registry";
+import { IdentifyModal } from "./identify-modal";
+import { setUpIdentify } from "./identify-flow";
 import { AdjustView, type PageSetting } from "./adjust-view";
 import { Toolbar } from "./toolbar";
 import { Presentation } from "./presentation";
@@ -223,6 +226,8 @@ const pageEditor = new PageEditor({
 });
 const compressModal      = new CompressModal();
 const watermarkModal     = new WatermarkModal();
+const identifyModal      = new IdentifyModal();
+const copyRegistry       = new CopyRegistry();
 const exportModal        = new ExportModal();
 const ocrModal = new OcrModal({
   pageCount: () => (viewer.isLoaded() ? viewer.pageCount : 0),
@@ -475,8 +480,21 @@ const openWatermark = setUpWatermark({
   },
   fingerprint: documentFingerprint,
   key: () => watermarkKey(),
+  remember: (record) => copyRegistry.add(record),
+  now: () => new Date(),
   today: () => new Date().toLocaleDateString(settingsModal.getSettings().language || undefined),
   pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
+});
+
+const openIdentify = setUpIdentify({
+  session,
+  modal: identifyModal,
+  messages,
+  pageCount: () => viewer.pageCount,
+  read: (input, pages) => readWatermarkDots(input, pages),
+  records: () => copyRegistry.list(),
+  key: () => watermarkKey(),
+  formatDate: (iso) => new Date(iso).toLocaleString(settingsModal.getSettings().language || undefined, { dateStyle: "medium", timeStyle: "short" }),
 });
 
 const exportFlow = setUpExport({
@@ -788,6 +806,7 @@ function applyLanguage(language: string): void {
   studio.applyTranslations(t);
   compressModal.applyTranslations(t);
   watermarkModal.applyTranslations(t);
+  identifyModal.applyTranslations(t);
   stampMaker.applyTranslations(t);
   exportModal.applyTranslations(t);
   ocrModal.applyTranslations(t);
@@ -1744,6 +1763,10 @@ toolbar.on(async (e) => {
 
     case "watermark":
       await openWatermark();
+      break;
+
+    case "identify-copy":
+      await openIdentify();
       break;
 
     case "rotate":

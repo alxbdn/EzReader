@@ -5,6 +5,7 @@ import type { PagePreview, SeedSource, WatermarkModal, WatermarkRequest } from "
 import { watermarkSeed } from "./watermark";
 import { pageFileName } from "./export-modal";
 import { fileNameOf } from "./file-paths";
+import type { CopyRecord } from "./watermark-registry";
 
 export interface WatermarkDeps {
   session: Pick<DocumentSession, "isOpen" | "sourcePath" | "materialize">;
@@ -18,6 +19,8 @@ export interface WatermarkDeps {
   burnImages(input: string, o: WatermarkRequest, copyLabel: string, seeds: SeedSource, write: (page: number, jpegBase64: string) => Promise<void>, onProgress: (done: number, total: number) => void): Promise<void>;
   fingerprint(input: string): Promise<string>;
   key(): Uint8Array;
+  remember(record: CopyRecord): void;
+  now(): Date;
   today(): string;
   pages(): { current: number; total: number };
 }
@@ -37,11 +40,21 @@ export function setUpWatermark(d: WatermarkDeps): () => Promise<void> {
   const { msg, errText } = d.messages;
   let input: Promise<string> | null = null;
   let seeds: SeedSource | null = null;
+  let fingerprint: Promise<string> | null = null;
 
-  const run = async (work: () => Promise<string>): Promise<void> => {
+  const run = async (o: WatermarkRequest, file: string, work: () => Promise<string>): Promise<void> => {
     d.modal.startRunning();
     try {
       const done = await work();
+      d.remember({
+        fingerprint: await fingerprint!,
+        code: o.code,
+        text: o.text.trim(),
+        date: o.date,
+        pages: o.pages,
+        file,
+        madeAt: d.now().toISOString(),
+      });
       d.modal.finishRunning();
       d.modal.close();
       d.ui.notify(done);
@@ -54,7 +67,7 @@ export function setUpWatermark(d: WatermarkDeps): () => Promise<void> {
   d.modal.onConfirm(async (o) => {
     const source = d.session.sourcePath;
     const file = input, pageSeeds = seeds;
-    if (!source || !file || !pageSeeds || o.pages.length === 0) return;
+    if (!source || !file || !pageSeeds || !fingerprint || o.pages.length === 0) return;
     const onProgress = (done: number, total: number) => d.modal.setProgress(done, total);
     if (o.format === "jpeg") {
       const dir = await d.backend.pickDirectory();
@@ -63,7 +76,7 @@ export function setUpWatermark(d: WatermarkDeps): () => Promise<void> {
       const existing = await d.backend.existingFiles(paths);
       if (existing.length > 0 && !await d.ui.ask(msg("msgOverwrite", { n: String(existing.length) }), msg("msgOverwriteTitle"))) return;
       const pathOf = new Map(o.pages.map((n, i) => [n, paths[i]]));
-      await run(async () => {
+      await run(o, paths.length === 1 ? fileNameOf(paths[0]) : `${fileNameOf(paths[0])} … ${fileNameOf(paths[paths.length - 1])}`, async () => {
         await d.burnImages(await file, o, d.modal.copyLabel, pageSeeds, (page, data) => d.backend.writeImageFile(pathOf.get(page)!, data), onProgress);
         return paths.length === 1 ? msg("msgExportedOne") : msg("msgExportedMany", { n: String(paths.length) });
       });
@@ -71,7 +84,7 @@ export function setUpWatermark(d: WatermarkDeps): () => Promise<void> {
     }
     const out = await d.backend.savePdfDialog(watermarkedName(source, msg("msgWmFileSuffix")));
     if (!out) return;
-    await run(async () => {
+    await run(o, fileNameOf(out), async () => {
       await d.burn(await file, out, o, d.modal.copyLabel, pageSeeds, onProgress);
       return msg("msgWatermarked", { name: fileNameOf(out) });
     });
@@ -82,9 +95,10 @@ export function setUpWatermark(d: WatermarkDeps): () => Promise<void> {
     const file = d.session.materialize();
     input = file;
     const key = d.key();
-    const fingerprint = file.then((f) => d.fingerprint(f));
-    fingerprint.catch(() => {});
-    seeds = async (page, code) => watermarkSeed(key, await fingerprint, page, code);
+    const print = file.then((f) => d.fingerprint(f));
+    print.catch(() => {});
+    fingerprint = print;
+    seeds = async (page, code) => watermarkSeed(key, await print, page, code);
     const preview: PagePreview = async (w, page) => d.renderPreview(await file, w, page);
     d.modal.open(preview, d.today(), d.pages(), seeds);
   };

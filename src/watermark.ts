@@ -121,8 +121,67 @@ export function dotCenter(g: DotGrid, i: number, j: number): [number, number, nu
   const jx = ((h & 0xffff) / 0xffff - 0.5) * 2 * DOT_JITTER;
   const jy = ((h >>> 16) / 0xffff - 0.5) * 2 * DOT_JITTER;
   const size = 1 + ((hash(i, j, g.layout[6], g.layout[7]) & 0xff) / 0xff - 0.5) * 2 * DOT_SIZE_SPREAD;
-  const chip = hash(i, j, g.copy[0] ^ g.copy[2], g.copy[1] ^ g.copy[3]) & 1 ? 1 : -1;
-  return [(i + 0.5 + jx) * g.step, (j + 0.5 + jy) * g.step, g.radius * size * (1 + chip * DOT_CODE_DEPTH)];
+  return [(i + 0.5 + jx) * g.step, (j + 0.5 + jy) * g.step, g.radius * size * (1 + dotChip(g.copy, i, j) * DOT_CODE_DEPTH)];
+}
+
+export function dotChip(copy: Uint32Array, i: number, j: number): number {
+  return hash(i, j, copy[0] ^ copy[2], copy[1] ^ copy[3]) & 1 ? 1 : -1;
+}
+
+export interface DotReading {
+  cols: number;
+  cells: Uint32Array;
+  weights: Float32Array;
+}
+
+export function readDots(px: Uint8ClampedArray, w: number, h: number): DotReading {
+  const g = watermarkGeometry(w);
+  const step = g.dotStep;
+  const reach = g.dotRadius * (1 + DOT_SIZE_SPREAD) * (1 + DOT_CODE_DEPTH) + DOT_JITTER * step + 0.5;
+  const bg = backgroundLuma(px, w, h);
+  const cols = Math.ceil(w / step), rows = Math.ceil(h / step);
+  const cells: number[] = [];
+  const masses: number[] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const cx = (i + 0.5) * step, cy = (j + 0.5) * step;
+      const paper = bg(Math.min(w - 1, cx), Math.min(h - 1, cy));
+      const sign = paper > 0.5 ? 1 : -1;
+      let mass = 0;
+      const x0 = Math.max(0, Math.floor(cx - reach)), x1 = Math.min(w - 1, Math.ceil(cx + reach));
+      const y0 = Math.max(0, Math.floor(cy - reach)), y1 = Math.min(h - 1, Math.ceil(cy + reach));
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+          if (dx * dx + dy * dy > reach * reach) continue;
+          const k = (y * w + x) * 4;
+          const lift = (paper - luma(px[k], px[k + 1], px[k + 2])) * sign;
+          if (lift > 0.03 && lift < 0.5) mass += Math.min(lift, 0.25);
+        }
+      }
+      if (mass > 0) {
+        cells.push(j * cols + i);
+        masses.push(mass);
+      }
+    }
+  }
+  const n = masses.length;
+  const mean = masses.reduce((a, m) => a + m, 0) / Math.max(1, n);
+  const sd = Math.sqrt(Math.max(1e-12, masses.reduce((a, m) => a + (m - mean) ** 2, 0) / Math.max(1, n)));
+  const norm = sd * Math.sqrt(Math.max(1, n));
+  return { cols, cells: Uint32Array.from(cells), weights: Float32Array.from(masses, (m) => (n < 50 ? 0 : (m - mean) / norm)) };
+}
+
+export function copyScore(reading: DotReading, copy: Uint32Array): number {
+  const { cols, cells, weights } = reading;
+  const s0 = copy[0] ^ copy[2], s1 = copy[1] ^ copy[3];
+  let score = 0;
+  for (let k = 0; k < cells.length; k++) {
+    const c = cells[k];
+    const j = Math.floor(c / cols);
+    score += hash(c - j * cols, j, s0, s1) & 1 ? weights[k] : -weights[k];
+  }
+  return score;
 }
 
 export function smoothNoise(words: Uint32Array, cols: number, rows: number): (u: number, v: number) => number {

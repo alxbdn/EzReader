@@ -146,3 +146,4 @@ export const ICON_TOC = lucide(`<path d="M3 6h.01"/><path d="M3 12h.01"/><path d
 export const ICON_TEXT_SMALLER = lucide(`<path d="M3.5 13h6"/><path d="m2 16 4.5-9 4.5 9"/><path d="M18 7v9"/><path d="m14 12 4 4 4-4"/>`);
 export const ICON_TEXT_LARGER = lucide(`<path d="M3.5 13h6"/><path d="m2 16 4.5-9 4.5 9"/><path d="M18 16V7"/><path d="m14 11 4-4 4 4"/>`);
 export const ICON_WATERMARK = lucide(`<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m8 17 8-8"/><path d="m8 12 3-3"/><path d="m13 17 3-3"/>`);
+export const ICON_IDENTIFY = lucide(`<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/>`);
