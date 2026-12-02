@@ -8,6 +8,7 @@ EzReader ships as a Flatpak with the app ID `io.github.alxbdn.EzReader`.
 - `flatpak/io.github.alxbdn.EzReader.desktop`: the launcher, with the PDF, EPUB and CBZ file types.
 - `flatpak/io.github.alxbdn.EzReader.metainfo.xml`: the AppStream listing shown in software centers.
 - `scripts/flatpak-local.py`: writes a copy of the manifest that uses a local `.deb` and adds the release being built to the metainfo.
+- `scripts/flathub-manifest.py`: writes the Flathub submission files for a published release.
 
 ## CI and releases
 
@@ -25,19 +26,17 @@ flatpak run io.github.alxbdn.EzReader
 
 ## Flathub
 
-1. Fork `flathub/flathub` and branch from `new-pr`.
-2. Add the manifest, the desktop file and a `flathub.json` containing `{"only-arches": ["x86_64"]}`.
-3. In that manifest, replace the local metainfo source with the release asset, so each release brings its own entry:
+Submit after a release built with the `build-flatpak` job, because the Flathub manifest downloads that release's `.deb` and metainfo.
 
-   ```yaml
-   - type: file
-     url: https://github.com/alxbdn/EzReader/releases/download/vX.Y.Z/io.github.alxbdn.EzReader.metainfo.xml
-     sha256: <sha256 of the asset>
-     x-checker-data:
-       type: json
-       url: https://api.github.com/repos/alxbdn/ezreader/releases/latest
-       url-query: .assets[] | select(.name == "io.github.alxbdn.EzReader.metainfo.xml") | .browser_download_url
+1. Generate the submission files from the release:
+
+   ```bash
+   python3 scripts/flathub-manifest.py vX.Y.Z flathub-submission
    ```
 
-4. Open the pull request against `new-pr`. Once it is merged, Flathub creates `flathub/io.github.alxbdn.EzReader`, and its external data checker opens a pull request there for every new GitHub release.
-5. Verify the app on Flathub by adding the token it gives under `https://alxbdn.github.io/.well-known/org.flathub.VerifiedApps.txt`.
+   This writes the manifest with the release URLs and checksums, the desktop file and `flathub.json` (x86_64 only).
+2. Fork `flathub/flathub` on GitHub, keeping all branches, and create a branch from `new-pr`.
+3. Copy the three files to the root of that branch, commit and push.
+4. Open a pull request against `new-pr` titled `Add io.github.alxbdn.EzReader`, and fill in the checklist. Reviewers comment there, and a `bot, build` comment starts a test build.
+5. Once merged, you are invited to `flathub/io.github.alxbdn.EzReader`. Accept within a week. From then on, Flathub's external data checker opens a pull request there for each new GitHub release, and merging it publishes the update.
+6. To get the verified badge, sign in on flathub.org with the GitHub account `alxbdn` and verify the app from the developer portal.
