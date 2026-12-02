@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { StudioPanel, describeAnnotation } from "../studio-panel";
+import { StudioPanel, describeAnnotation, followTool } from "../studio-panel";
 import { AnnotationSession } from "../annotation-session";
 import { ToolSelection } from "../tool-selection";
 import { ColorRow, hsvToRgb, parseHex, rgbToHsv } from "../color-row";
@@ -26,6 +26,24 @@ describe("describeAnnotation", () => {
     expect(describeAnnotation(ink([[0, 0], [1, 1], [2, 0]])).fb).toBe("Freehand");
     expect(describeAnnotation(ink([[0, 0], [5, 5]])).fb).toBe("Line");
     expect(describeAnnotation(ink([[0, 0], [5, 5]], true)).fb).toBe("Arrow");
+  });
+});
+
+describe("followTool", () => {
+  it("opens the panel when a tool with options is picked and folds it when the tool is dropped", () => {
+    expect(followTool(null, "rotate", false)).toBe(false);
+    expect(followTool("rotate", "redact", false)).toBe(false);
+    expect(followTool("redact", null, false)).toBe(true);
+  });
+
+  it("leaves the panel as it is when no tool changes", () => {
+    expect(followTool(null, null, false)).toBeNull();
+    expect(followTool("text", "text", false)).toBeNull();
+  });
+
+  it("folds the panel in Read mode", () => {
+    expect(followTool(null, null, true)).toBe(true);
+    expect(followTool("text", null, true)).toBe(true);
   });
 });
 

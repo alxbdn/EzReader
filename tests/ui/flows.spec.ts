@@ -649,10 +649,11 @@ test.describe("annotations", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    const box = await pageBox(page);
     const rows = page.locator(".studio-ann");
 
     await tryClick(page.locator("[data-group=note]"));
+    await settle(page, 250);
+    const box = await pageBox(page);
     await page.mouse.click(box.x + 120, box.y + 140);
     await settle(page, 300);
     await page.keyboard.type("Copy me");
@@ -660,7 +661,8 @@ test.describe("annotations", () => {
     await settle(page, 300);
     await expect(rows).toHaveCount(1);
 
-    await page.mouse.click(box.x + 125, box.y + 145);
+    const placed = await pageBox(page);
+    await page.mouse.click(placed.x + 125, placed.y + 145);
     await settle(page, 200);
     await page.keyboard.press("Control+d");
     await expect(rows).toHaveCount(2);

@@ -47,18 +47,20 @@ import {
   ICON_SHAPE_POLY,
   ICON_CROP,
   ICON_STRAIGHTEN,
+  ICON_ROTATE_PAGE,
+  ICON_TURN_LEFT,
+  ICON_TURN_RIGHT,
   ICON_PLUS,
   ICON_LOCK,
   ICON_REDACT_EYE,
   ICON_STAMP,
 } from "./icons";
 import { tintedPng } from "./stamp-maker";
-import { RotateMenu } from "./rotate-menu";
-import type { ScopePages } from "./adjust-view";
+import { scopePages, type PageScope, type ScopePages } from "./adjust-view";
 import { StampStore } from "./stamp-store";
 
 export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "sign"
-  | "etext" | "image" | "redact" | "stamp";
+  | "etext" | "image" | "redact" | "stamp" | "rotate";
 type RedactKind = "text" | "area";
 type StampColorMode = "original" | "recolor";
 type PencilStyle = "ink" | "line";
@@ -73,6 +75,10 @@ const NOTE_COLORS: [string, string][] = NOTE_PRESETS;
 const HIGHLIGHT_COLORS: [string, string][] = HIGHLIGHT_PRESETS;
 const STAMP_COLORS: [string, string][] = STAMP_PRESETS;
 const STAMP_MAX = StampStore.MAX;
+export function defaultRotateScope(p: ScopePages | null): PageScope {
+  return p && p.selection.length > 0 ? "selection" : "this";
+}
+
 export function colorName(t: Partial<Translations>, english: string): string {
   const key = colorKey(english);
   const v = key ? t[key] : undefined;
@@ -124,8 +130,10 @@ export class ToolRow {
   private hint: HTMLElement;
   private validate: HTMLElement;
   private pending = false;
-  private rotateMenu: RotateMenu;
   private rotatePages: () => ScopePages | null = () => null;
+  private rotateScope: PageScope = "this";
+  private rotateScopeBtns = new Map<PageScope, HTMLButtonElement>();
+  private rotateScopeSeg!: HTMLElement;
 
   private t: Translations = {} as Translations;
   private texts: [HTMLElement, Key, string][] = [];
@@ -175,7 +183,7 @@ export class ToolRow {
   private signatures: SignatureChip[] = [];
   private brushBtns = new Map<string, HTMLButtonElement>();
   private brushWrap!: HTMLElement;
-  onSync: ((title: string | null, mode: AppMode) => void) | null = null;
+  onSync: ((title: string | null, mode: AppMode, tool: ToolGroup | null) => void) | null = null;
   onExpand: (() => void) | null = null;
 
   constructor(private emit: (e: ToolbarEvent) => void, private canSwitch: () => boolean) {
@@ -224,17 +232,8 @@ export class ToolRow {
     pageSeg.append(
       this.pageButton("crop", ICON_CROP, "toolCrop", "Crop"),
       this.pageButton("straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"),
+      this.groupButton("rotate", ICON_ROTATE_PAGE, "toolRotate", "Rotate"),
     );
-    this.rotateMenu = new RotateMenu(
-      () => {
-        if (!this.canSwitch()) return false;
-        if (this.group) this.clearTool();
-        return true;
-      },
-      () => this.rotatePages(),
-      (pages, quarterTurns) => this.emit({ type: "rotate", pages, quarterTurns }),
-    );
-    pageSeg.append(this.rotateMenu.el);
     const sep = document.createElement("span");
     sep.className = "tool-sep";
     this.editSeg.append(contentSeg, sep, pageSeg);
@@ -268,6 +267,7 @@ export class ToolRow {
     this.buildImagePanel();
     this.buildRedactPanel();
     this.buildStampPanel();
+    this.buildRotatePanel();
     for (const p of new Set(this.panels.values())) this.options.append(p);
 
     this.syncAll();
@@ -386,11 +386,12 @@ export class ToolRow {
 
   setRotateSource(pages: () => ScopePages | null): void { this.rotatePages = pages; }
 
-  closeRotate(): void { this.rotateMenu.close(); }
+  refreshRotate(): void {
+    if (this.group === "rotate") this.syncRotate();
+  }
 
   applyTranslations(t: Translations): void {
     this.t = t;
-    this.rotateMenu.setTranslations(t);
     for (const [el, key, fb] of this.texts) el.textContent = this.tr(key, fb);
     for (const [el, key, fb] of this.titles) { el.title = this.tr(key, fb); el.setAttribute("aria-label", el.title); }
     for (const [row, key, presets, noneKey] of this.colorRows) {
@@ -429,6 +430,7 @@ export class ToolRow {
       case "etext": return "etext";
       case "image": return "image";
       case "stamp": return "stamp";
+      case "rotate": return "select";
     }
   }
 
@@ -439,6 +441,7 @@ export class ToolRow {
     this.selectionPanel = null;
     this.panel = this.panels.has(g) ? g : null;
     this.state.tool = this.toolFor(g);
+    if (g === "rotate") this.rotateScope = defaultRotateScope(this.rotatePages());
     this.syncAll();
     this.emit({ type: "tool-change", tool: this.state.tool });
     if (g === "stamp") this.emit({ type: "style-change", style: this.getStyle() });
@@ -761,6 +764,58 @@ export class ToolRow {
       this.lockNote("redactNote", "Permanent when saved: what is hidden is removed from the file."));
   }
 
+  private buildRotatePanel(): void {
+    const p = this.panelEl("rotate", "toolRotate", "Rotate");
+    this.rotateScopeSeg = this.segment("opt-seg opt-split opt-scope");
+    for (const scope of ["this", "selection", "all"] as PageScope[]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "opt-btn opt-style";
+      b.dataset["scope"] = scope;
+      b.addEventListener("click", () => { this.rotateScope = scope; this.syncRotate(); });
+      this.rotateScopeBtns.set(scope, b);
+      this.rotateScopeSeg.append(b);
+    }
+    const turns = this.segment("opt-seg opt-tiles opt-marks opt-turns");
+    for (const [icon, key, fb, quarterTurns] of [
+      [ICON_TURN_LEFT, "sbRotateLeft", "Rotate left", -1],
+      [ICON_TURN_RIGHT, "ctxRotateRight", "Rotate right", 1],
+    ] as [string, Key, string, number][]) {
+      const b = this.optButton(icon, key, fb);
+      b.dataset["turn"] = String(quarterTurns);
+      b.addEventListener("click", () => this.turn(quarterTurns));
+      turns.append(b);
+    }
+    p.append(this.labelled("pagesScope", "Pages", this.rotateScopeSeg), turns);
+  }
+
+  private turn(quarterTurns: number): void {
+    const where = this.rotatePages();
+    if (!where) return;
+    if (this.rotateScope === "selection" && where.selection.length === 0) this.rotateScope = "this";
+    this.syncRotate();
+    this.emit({ type: "rotate", pages: scopePages(this.rotateScope, where), quarterTurns });
+  }
+
+  private syncRotate(): void {
+    const p = this.rotatePages() ?? { current: 1, selection: [], total: 1 };
+    if (this.rotateScope === "selection" && p.selection.length === 0) this.rotateScope = "this";
+    if (this.rotateScope === "all" && p.total < 2) this.rotateScope = "this";
+    const labels: Record<PageScope, string> = {
+      this: this.tr("scopeThis", "This one"),
+      selection: this.tr("scopeSelection", "Selection ({n})").replace("{n}", String(p.selection.length)),
+      all: this.tr("scopeAll", "All ({n})").replace("{n}", String(p.total)),
+    };
+    for (const [k, b] of this.rotateScopeBtns) {
+      b.textContent = labels[k];
+      b.classList.toggle("active", k === this.rotateScope);
+      b.setAttribute("aria-pressed", String(k === this.rotateScope));
+    }
+    this.rotateScopeBtns.get("selection")!.hidden = p.selection.length === 0;
+    this.rotateScopeBtns.get("all")!.hidden = p.total < 2;
+    this.rotateScopeSeg.style.gridTemplateColumns = `repeat(${[...this.rotateScopeBtns.values()].filter((b) => !b.hidden).length}, 1fr)`;
+  }
+
   private buildStampPanel(): void {
     const p = this.panelEl("stamp", "toolStamp", "Stamp");
     const marks = this.segment("opt-seg opt-tiles opt-marks");
@@ -927,6 +982,7 @@ export class ToolRow {
     this.options.hidden = !show;
     const shown = this.panel ? this.panels.get(this.panel) : undefined;
     for (const el of this.panels.values()) el.hidden = el !== shown;
+    if (this.panel === "rotate") this.syncRotate();
     const editText = this.panel === "etext";
     this.textTitle.textContent = editText ? this.tr("toolEditText", "Edit text") : this.tr("toolText", "Text");
     this.textBgWrap.hidden = editText;
@@ -991,7 +1047,7 @@ export class ToolRow {
     this.syncHint();
     this.syncSummary();
     const title = show && shown ? shown.querySelector(".opt-title")?.textContent ?? null : null;
-    this.onSync?.(title, this.mode);
+    this.onSync?.(title, this.mode, show && this.panel === this.group ? this.group : null);
   }
 
   get hintText(): string { return this.hint.textContent ?? ""; }
@@ -1010,6 +1066,7 @@ export class ToolRow {
       etext: ["hintEditText", "Click existing text to replace it."],
       image: ["hintImage", "Browse for a picture, or drop one on the page."],
       stamp: ["hintStamp", "Click on the page to stamp."],
+      rotate: ["hintRotate", "Pick the pages, then turn them left or right."],
     };
     if (!this.pending && !this.group && this.mode === "edit") {
       this.hint.textContent = this.tr("hintEditPick", "Pick a tool. Crop, Straighten and Rotate work on this page, the selected pages or all of them.");
@@ -1075,6 +1132,7 @@ export class ToolRow {
       case "sign":
         return [color(SIGNATURE_INKS, st.signatureColor)];
       case "image":
+      case "rotate":
         return [];
     }
   }

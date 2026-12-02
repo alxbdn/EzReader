@@ -7,7 +7,7 @@ import {
   MIN_SCALE,
   MAX_SCALE,
 } from "./models";
-import { ToolRow, type SignatureChip, type StampChip } from "./tool-row";
+import { ToolRow, type SignatureChip, type StampChip, type ToolGroup } from "./tool-row";
 import { getTranslations, type Translations } from "./i18n";
 import { isMac } from "./platform";
 import { MacMenu } from "./mac-menu";
@@ -365,7 +365,7 @@ export class Toolbar {
 
   get toolOptions(): HTMLElement { return this.tools.options; }
 
-  onToolOptions(h: (title: string | null, mode: AppMode) => void): void { this.tools.onSync = h; }
+  onToolOptions(h: (title: string | null, mode: AppMode, tool: ToolGroup | null) => void): void { this.tools.onSync = h; }
 
   setSaving(on: boolean): void {
     this.saveBtn.classList.toggle("saving", on);
@@ -386,6 +386,8 @@ export class Toolbar {
   setStamps(list: StampChip[]): void { this.tools.setStamps(list); }
 
   setRotateSource(pages: () => ScopePages | null): void { this.tools.setRotateSource(pages); }
+
+  refreshRotate(): void { this.tools.refreshRotate(); }
 
   useStamp(id: string): void { this.tools.useStamp(id); }
 
