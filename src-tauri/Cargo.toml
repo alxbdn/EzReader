@@ -7,7 +7,7 @@ license = "MIT"
 edition = "2021"
 
 [[bin]]
-name = "ezreader-portable"
+name = "ezreader"
 path = "src/main.rs"
 
 [lib]

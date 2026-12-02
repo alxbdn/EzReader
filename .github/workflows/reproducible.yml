@@ -67,7 +67,7 @@ jobs:
 
       - name: Compare
         run: |
-          bin=src-tauri/target/release/ezreader-portable
+          bin=src-tauri/target/release/ezreader
           {
             echo "## Reproducible build"
             echo
