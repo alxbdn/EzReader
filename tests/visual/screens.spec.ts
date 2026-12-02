@@ -59,6 +59,7 @@ for (const scheme of ["light", "dark"] as const) {
     }
 
     test("settings", async ({ page }) => {
+      await page.clock.setFixedTime(new Date("2026-01-05T12:00:00Z"));
       await start(page);
       await page.keyboard.press("Control+,");
       await expect(page.locator("#settings-modal")).not.toHaveClass(/hidden/);

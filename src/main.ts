@@ -135,6 +135,7 @@ import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inf
 import { bookToPdf } from "./epub-pdf";
 import { SAFE_PDF } from "./pdf-options";
 import { setInflateFallback } from "./epub-zip";
+import { formatDate } from "./date-format";
 
 const appWindow = getCurrentWindow();
 let unlistenClose: (() => void) | null = null;
@@ -481,7 +482,10 @@ const openWatermark = setUpWatermark({
   key: () => watermarkKey(),
   remember: (record) => copyRegistry.add(record),
   now: () => new Date(),
-  today: () => new Date().toLocaleDateString(settingsModal.getSettings().language || undefined),
+  today: () => {
+    const { dateFormat, language } = settingsModal.getSettings();
+    return formatDate(new Date(), dateFormat, language);
+  },
   pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
 });
 
