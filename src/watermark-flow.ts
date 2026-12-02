@@ -3,6 +3,8 @@ import type { DocumentSession } from "./document-session";
 import type { Messages } from "./messages";
 import type { PagePreview, SeedSource, WatermarkModal, WatermarkRequest } from "./watermark-modal";
 import { watermarkSeed } from "./watermark";
+import { pageFileName } from "./export-modal";
+import { fileNameOf } from "./file-paths";
 
 export interface WatermarkDeps {
   session: Pick<DocumentSession, "isOpen" | "sourcePath" | "materialize">;
@@ -10,9 +12,10 @@ export interface WatermarkDeps {
   refuse(): boolean;
   messages: Messages;
   ui: Feedback;
-  backend: Pick<Backend, "savePdfDialog">;
+  backend: Pick<Backend, "savePdfDialog" | "pickDirectory" | "existingFiles" | "writeImageFile">;
   renderPreview(input: string, widthPx: number, page: number): Promise<HTMLCanvasElement>;
   burn(input: string, output: string, o: WatermarkRequest, copyLabel: string, seeds: SeedSource, onProgress: (done: number, total: number) => void): Promise<void>;
+  burnImages(input: string, o: WatermarkRequest, copyLabel: string, seeds: SeedSource, write: (page: number, jpegBase64: string) => Promise<void>, onProgress: (done: number, total: number) => void): Promise<void>;
   fingerprint(input: string): Promise<string>;
   key(): Uint8Array;
   today(): string;
@@ -23,26 +26,55 @@ export function watermarkedName(source: string, suffix: string): string {
   return source.replace(/(\.pdf)?$/i, `-${suffix}.pdf`);
 }
 
+export function watermarkedImagePaths(dir: string, source: string, suffix: string, pages: number[], total: number): string[] {
+  const sep = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  const base = dir.endsWith(sep) ? dir : dir + sep;
+  const stem = fileNameOf(watermarkedName(source, suffix)).replace(/\.pdf$/i, "");
+  return pages.map((n) => base + pageFileName(stem, n, total, "jpeg"));
+}
+
 export function setUpWatermark(d: WatermarkDeps): () => Promise<void> {
   const { msg, errText } = d.messages;
   let input: Promise<string> | null = null;
   let seeds: SeedSource | null = null;
 
-  d.modal.onConfirm(async (o) => {
-    const source = d.session.sourcePath;
-    if (!source || !input || !seeds || o.pages.length === 0) return;
-    const out = await d.backend.savePdfDialog(watermarkedName(source, msg("msgWmFileSuffix")));
-    if (!out) return;
+  const run = async (work: () => Promise<string>): Promise<void> => {
     d.modal.startRunning();
     try {
-      await d.burn(await input, out, o, d.modal.copyLabel, seeds, (done, total) => d.modal.setProgress(done, total));
+      const done = await work();
       d.modal.finishRunning();
       d.modal.close();
-      d.ui.notify(msg("msgWatermarked", { name: out.split(/[\\/]/).pop() ?? out }));
+      d.ui.notify(done);
     } catch (err) {
       d.modal.finishRunning();
       d.ui.notify(msg("msgWatermarkFailed", { err: errText(err) }), true);
     }
+  };
+
+  d.modal.onConfirm(async (o) => {
+    const source = d.session.sourcePath;
+    const file = input, pageSeeds = seeds;
+    if (!source || !file || !pageSeeds || o.pages.length === 0) return;
+    const onProgress = (done: number, total: number) => d.modal.setProgress(done, total);
+    if (o.format === "jpeg") {
+      const dir = await d.backend.pickDirectory();
+      if (!dir) return;
+      const paths = watermarkedImagePaths(dir, source, msg("msgWmFileSuffix"), o.pages, d.pages().total);
+      const existing = await d.backend.existingFiles(paths);
+      if (existing.length > 0 && !await d.ui.ask(msg("msgOverwrite", { n: String(existing.length) }), msg("msgOverwriteTitle"))) return;
+      const pathOf = new Map(o.pages.map((n, i) => [n, paths[i]]));
+      await run(async () => {
+        await d.burnImages(await file, o, d.modal.copyLabel, pageSeeds, (page, data) => d.backend.writeImageFile(pathOf.get(page)!, data), onProgress);
+        return paths.length === 1 ? msg("msgExportedOne") : msg("msgExportedMany", { n: String(paths.length) });
+      });
+      return;
+    }
+    const out = await d.backend.savePdfDialog(watermarkedName(source, msg("msgWmFileSuffix")));
+    if (!out) return;
+    await run(async () => {
+      await d.burn(await file, out, o, d.modal.copyLabel, pageSeeds, onProgress);
+      return msg("msgWatermarked", { name: fileNameOf(out) });
+    });
   });
 
   return async () => {

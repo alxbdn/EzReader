@@ -13,7 +13,7 @@ import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
 import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
-import { documentFingerprint, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedPages } from "./pdf-file-render";
+import { documentFingerprint, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
 import { setUpWatermark } from "./watermark-flow";
 import { drawWatermark, type WatermarkSeed } from "./watermark";
@@ -451,6 +451,10 @@ const openCompress = setUpCompress({
   backend: tauriBackend,
 });
 
+async function seedsFor(pages: number[], code: string | null, seeds: (page: number, code: string | null) => Promise<WatermarkSeed>): Promise<Map<number, WatermarkSeed>> {
+  return new Map(await Promise.all(pages.map(async (page) => [page, await seeds(page, code)] as const)));
+}
+
 const openWatermark = setUpWatermark({
   session,
   modal: watermarkModal,
@@ -460,10 +464,13 @@ const openWatermark = setUpWatermark({
   backend: tauriBackend,
   renderPreview: renderPagePreview,
   burn: async (input, output, o, copyLabel, seeds, onProgress) => {
-    const seedByPage = new Map<number, WatermarkSeed>();
-    for (const page of o.pages) seedByPage.set(page, await seeds(page, o.code));
+    const seedByPage = await seedsFor(o.pages, o.code, seeds);
     const pages = await renderWatermarkedPages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), 300, onProgress, o.pages);
     await watermarkPages(input, output, pages);
+  },
+  burnImages: async (input, o, copyLabel, seeds, write, onProgress) => {
+    const seedByPage = await seedsFor(o.pages, o.code, seeds);
+    await renderWatermarkedImages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), write, 300, onProgress, o.pages);
   },
   fingerprint: documentFingerprint,
   key: () => watermarkKey(),

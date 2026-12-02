@@ -67,8 +67,21 @@ export async function bakePages(
   draw: (ctx: CanvasRenderingContext2D, viewport: PageViewport, pageNum: number) => void,
   onProgress?: (done: number, total: number) => void,
 ): Promise<RedactedPage[]> {
+  const out: RedactedPage[] = [];
+  await forEachBakedPage(filePath, pages, dpi, draw, async (baked) => { out.push(baked); }, onProgress);
+  return out;
+}
+
+async function forEachBakedPage(
+  filePath: string,
+  pages: number[] | undefined,
+  dpi: number,
+  draw: (ctx: CanvasRenderingContext2D, viewport: PageViewport, pageNum: number) => void,
+  use: (baked: RedactedPage) => Promise<void>,
+  onProgress?: (done: number, total: number) => void,
+  asShown = false,
+): Promise<void> {
   return withPdfFile(filePath, async (doc) => {
-    const out: RedactedPage[] = [];
     const list = (pages ?? Array.from({ length: doc.numPages }, (_, i) => i + 1)).filter((n) => inRange(doc, n));
     for (const [i, pageNum] of list.entries()) {
       const page = await doc.getPage(pageNum);
@@ -76,13 +89,13 @@ export async function bakePages(
       const viewport = page.getViewport({ scale, rotation: page.rotate });
       const shown = await paintOnWhite(page, viewport);
       draw(shown.getContext("2d")!, viewport, pageNum);
-      const canvas = unrotated(shown, viewport, page.getViewport({ scale, rotation: 0 }));
-      out.push(bakedPage(pageNum, page, canvas));
+      const canvas = asShown ? shown : unrotated(shown, viewport, page.getViewport({ scale, rotation: 0 }));
+      const baked = bakedPage(pageNum, page, canvas);
       shown.width = shown.height = canvas.width = canvas.height = 0;
       page.cleanup();
+      await use(baked);
       onProgress?.(i + 1, list.length);
     }
-    return out;
   });
 }
 
@@ -130,6 +143,17 @@ export function renderWatermarkedPages(
   pages?: number[],
 ): Promise<RedactedPage[]> {
   return bakePages(filePath, pages, dpi, (ctx, _viewport, pageNum) => draw(ctx, pageNum), onProgress);
+}
+
+export function renderWatermarkedImages(
+  filePath: string,
+  draw: (ctx: CanvasRenderingContext2D, pageNum: number) => void,
+  write: (pageNum: number, jpegBase64: string) => Promise<void>,
+  dpi = 300,
+  onProgress?: (done: number, total: number) => void,
+  pages?: number[],
+): Promise<void> {
+  return forEachBakedPage(filePath, pages, dpi, (ctx, _viewport, pageNum) => draw(ctx, pageNum), (baked) => write(baked.page, baked.jpegBase64), onProgress, true);
 }
 
 export function documentFingerprint(filePath: string): Promise<string> {

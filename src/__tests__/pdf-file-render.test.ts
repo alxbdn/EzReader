@@ -8,7 +8,7 @@ const getDocument = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => `asset://${p}` }));
 vi.mock("../pdfjs", () => ({ pdfjsLib: async () => ({ getDocument }) }));
 
-const { bakePages, renderRedactedPages, withPdfFile } = await import("../pdf-file-render");
+const { bakePages, renderRedactedPages, renderWatermarkedImages, withPdfFile } = await import("../pdf-file-render");
 
 const viewport = (scale: number, rotation = 0) => ({
   width: (rotation % 180 ? 200 : 100) * scale,
@@ -93,6 +93,15 @@ describe("bakePages", () => {
     expect(shownSizes).toEqual([[200, 100]]);
     expect(out[0]).toMatchObject({ widthPx: 100, heightPx: 200 });
     expect(drawn).toContain("draw");
+  });
+
+  it("keeps a rotated page as it is shown when it becomes a picture", async () => {
+    pageRotate = 90;
+    fakeDoc(1);
+    const written: number[] = [];
+    await renderWatermarkedImages("/tmp/a.pdf", () => {}, async (n) => { written.push(n); }, 72);
+    expect(written).toEqual([1]);
+    expect(drawn).not.toContain("draw");
   });
 
   it("takes every page when none are named", async () => {
