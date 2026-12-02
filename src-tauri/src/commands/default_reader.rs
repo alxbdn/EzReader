@@ -26,6 +26,84 @@ fn mimeapps_list_path() -> Option<std::path::PathBuf> {
 
 #[cfg(not(target_os = "windows"))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
+fn flatpak_desktop_id() -> Option<String> {
+    std::env::var("FLATPAK_ID").ok().filter(|id| !id.is_empty()).map(|id| format!("{id}.desktop"))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn host_mimeapps_list_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config").join("mimeapps.list"))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn default_pdf_in_mimeapps(content: &str) -> Option<String> {
+    let mut in_defaults = false;
+    for line in content.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_defaults = line == "[Default Applications]";
+            continue;
+        }
+        if !in_defaults {
+            continue;
+        }
+        if let Some((lhs, rhs)) = line.split_once('=') {
+            if lhs.trim() == "application/pdf" {
+                return rhs.split(';').map(str::trim).find(|e| !e.is_empty()).map(str::to_string);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn set_default_pdf_in_mimeapps(content: &str, desktop_id: &str) -> String {
+    let entry = format!("application/pdf={desktop_id}");
+    let mut out: Vec<String> = Vec::new();
+    let mut in_defaults = false;
+    let mut found_section = false;
+    let mut written = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if in_defaults && !written {
+                out.push(entry.clone());
+                written = true;
+            }
+            in_defaults = trimmed == "[Default Applications]";
+            found_section |= in_defaults;
+            out.push(line.to_string());
+            continue;
+        }
+        if in_defaults && trimmed.split_once('=').is_some_and(|(lhs, _)| lhs.trim() == "application/pdf") {
+            if !written {
+                out.push(entry.clone());
+                written = true;
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if in_defaults && !written {
+        out.push(entry.clone());
+    }
+    if !found_section {
+        if out.last().is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[Default Applications]".to_string());
+        out.push(entry);
+    }
+    let mut res = out.join("\n");
+    res.push('\n');
+    res
+}
+
+#[cfg(not(target_os = "windows"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn desktop_entry_exists() -> bool {
     desktop_file_path().is_some_and(|p| p.exists())
         || std::path::Path::new("/usr/share/applications/ezreader.desktop").exists()
@@ -54,6 +132,12 @@ fn pdf_association() -> bool {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
+        if let Some(desktop_id) = flatpak_desktop_id() {
+            return host_mimeapps_list_path()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|content| default_pdf_in_mimeapps(&content))
+                .is_some_and(|current| current == desktop_id);
+        }
         if !desktop_entry_exists() {
             return false;
         }
@@ -236,6 +320,16 @@ pub fn register_pdf_handler() -> CmdResult<()> {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
+        if let Some(desktop_id) = flatpak_desktop_id() {
+            let mimeapps = host_mimeapps_list_path()
+                .ok_or_else(|| crate::error::PdfError::from("Could not locate the home folder"))?;
+            if let Some(parent) = mimeapps.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let content = std::fs::read_to_string(&mimeapps).unwrap_or_default();
+            std::fs::write(&mimeapps, set_default_pdf_in_mimeapps(&content, &desktop_id)).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
         let desktop_path = desktop_file_path()
             .ok_or_else(|| crate::error::PdfError::from("Could not locate applications directory"))?;
         if let Some(parent) = desktop_path.parent() {
@@ -264,7 +358,7 @@ pub fn register_pdf_handler() -> CmdResult<()> {
 
 #[cfg(not(target_os = "windows"))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn strip_ezreader_from_mimeapps(content: &str) -> String {
+fn strip_ezreader_from_mimeapps(content: &str, desktop_id: &str) -> String {
     let mut out = Vec::new();
     for line in content.lines() {
         if let Some((lhs, rhs)) = line.split_once('=') {
@@ -273,7 +367,7 @@ fn strip_ezreader_from_mimeapps(content: &str) -> String {
                 let kept: Vec<&str> = rhs
                     .split(';')
                     .map(str::trim)
-                    .filter(|entry| !entry.is_empty() && !entry.eq_ignore_ascii_case("ezreader.desktop"))
+                    .filter(|entry| !entry.is_empty() && !entry.eq_ignore_ascii_case(desktop_id))
                     .collect();
                 if !kept.is_empty() {
                     let mut joined = kept.join(";");
@@ -338,15 +432,20 @@ pub fn unregister_pdf_handler() -> CmdResult<()> {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        if let Some(desktop_path) = desktop_file_path() {
-            if desktop_path.exists() {
-                std::fs::remove_file(&desktop_path).map_err(|e| e.to_string())?;
+        let flatpak_id = flatpak_desktop_id();
+        if flatpak_id.is_none() {
+            if let Some(desktop_path) = desktop_file_path() {
+                if desktop_path.exists() {
+                    std::fs::remove_file(&desktop_path).map_err(|e| e.to_string())?;
+                }
             }
         }
-        if let Some(mimeapps) = mimeapps_list_path() {
+        let mimeapps_path = if flatpak_id.is_some() { host_mimeapps_list_path() } else { mimeapps_list_path() };
+        let desktop_id = flatpak_id.unwrap_or_else(|| "ezreader.desktop".to_string());
+        if let Some(mimeapps) = mimeapps_path {
             if mimeapps.exists() {
                 let content = std::fs::read_to_string(&mimeapps).map_err(|e| e.to_string())?;
-                let updated = strip_ezreader_from_mimeapps(&content);
+                let updated = strip_ezreader_from_mimeapps(&content, &desktop_id);
                 if updated != content {
                     std::fs::write(&mimeapps, updated).map_err(|e| e.to_string())?;
                 }
@@ -505,7 +604,7 @@ mod mimeapps_tests {
             "[Added Associations]\n",
             "application/pdf=ezreader.desktop;org.gnome.Evince.desktop;\n",
         );
-        let cleaned = super::strip_ezreader_from_mimeapps(mimeapps);
+        let cleaned = super::strip_ezreader_from_mimeapps(mimeapps, "ezreader.desktop");
         assert_eq!(
             cleaned,
             concat!(
@@ -514,6 +613,44 @@ mod mimeapps_tests {
                 "[Added Associations]\n",
                 "application/pdf=org.gnome.Evince.desktop;\n",
             )
+        );
+    }
+
+    #[test]
+    fn flatpak_becomes_the_default_pdf_reader() {
+        let id = "io.github.alxbdn.EzReader.desktop";
+        let mimeapps = concat!(
+            "[Added Associations]\n",
+            "application/pdf=org.gnome.Evince.desktop;\n",
+            "[Default Applications]\n",
+            "application/pdf=org.gnome.Evince.desktop\n",
+            "text/plain=gedit.desktop\n",
+        );
+        let updated = super::set_default_pdf_in_mimeapps(mimeapps, id);
+        assert_eq!(
+            updated,
+            concat!(
+                "[Added Associations]\n",
+                "application/pdf=org.gnome.Evince.desktop;\n",
+                "[Default Applications]\n",
+                "application/pdf=io.github.alxbdn.EzReader.desktop\n",
+                "text/plain=gedit.desktop\n",
+            )
+        );
+        assert_eq!(super::default_pdf_in_mimeapps(&updated).as_deref(), Some(id));
+        assert_eq!(super::default_pdf_in_mimeapps(mimeapps).as_deref(), Some("org.gnome.Evince.desktop"));
+    }
+
+    #[test]
+    fn flatpak_adds_the_defaults_section_when_missing() {
+        let id = "io.github.alxbdn.EzReader.desktop";
+        assert_eq!(
+            super::set_default_pdf_in_mimeapps("", id),
+            "[Default Applications]\napplication/pdf=io.github.alxbdn.EzReader.desktop\n"
+        );
+        assert_eq!(
+            super::set_default_pdf_in_mimeapps("[Added Associations]\ntext/plain=gedit.desktop\n", id),
+            "[Added Associations]\ntext/plain=gedit.desktop\n\n[Default Applications]\napplication/pdf=io.github.alxbdn.EzReader.desktop\n"
         );
     }
 }
