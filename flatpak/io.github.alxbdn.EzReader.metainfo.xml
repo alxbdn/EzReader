@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.alxbdn.EzReader</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>EzReader</name>
+  <summary>Read, annotate, sign and edit your PDFs</summary>
+  <developer id="io.github.alxbdn">
+    <name>alxbdn</name>
+  </developer>
+  <description>
+    <p>EzReader is a fast, lightweight PDF reader and editor. Everything runs on your computer: no account, no subscription, no AI, no telemetry.</p>
+    <ul>
+      <li>Read PDF, EPUB and CBZ files with sharp rendering at any zoom</li>
+      <li>Annotate, highlight, draw and add text</li>
+      <li>Fill forms and sign documents</li>
+      <li>Rotate, insert, delete and reorder pages, or merge files</li>
+      <li>Redact, protect with a password, compress and convert</li>
+      <li>Recognize text in scanned pages</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.alxbdn.EzReader.desktop</launchable>
+  <icon type="stock">io.github.alxbdn.EzReader</icon>
+  <url type="homepage">https://github.com/alxbdn/EzReader</url>
+  <url type="bugtracker">https://github.com/alxbdn/EzReader/issues</url>
+  <url type="vcs-browser">https://github.com/alxbdn/EzReader</url>
+  <url type="donation">https://www.buymeacoffee.com/alxbdn</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The home screen with all the tools</caption>
+      <image>https://raw.githubusercontent.com/alxbdn/EzReader/main/.github/readme/launcher.jpg</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <keywords>
+    <keyword>PDF</keyword>
+    <keyword>annotate</keyword>
+    <keyword>sign</keyword>
+    <keyword>form</keyword>
+  </keywords>
+  <provides>
+    <binary>ezreader-portable</binary>
+    <mediatype>application/pdf</mediatype>
+    <mediatype>application/epub+zip</mediatype>
+    <mediatype>application/vnd.comicbook+zip</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">720</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <branding>
+    <color type="primary" scheme_preference="light">#f2b8b5</color>
+    <color type="primary" scheme_preference="dark">#8c1d18</color>
+  </branding>
+  <releases>
+    <release version="1.6.4" date="2026-11-27">
+      <url type="details">https://github.com/alxbdn/EzReader/releases/tag/v1.6.4</url>
+    </release>
+  </releases>
+</component>

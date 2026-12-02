@@ -73,6 +73,13 @@ curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 
 sudo apt install ./ezreader_*_amd64.deb
 ```
 
+On any distribution with Flatpak, this installs the sandboxed version. To update it, install the newer file the same way:
+
+```bash
+curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*-linux-x64\.flatpak' | xargs curl -LO
+flatpak install --user ./ezreader-*-linux-x64.flatpak
+```
+
 On any other distribution, the portable app needs nothing installed:
 
 ```bash
