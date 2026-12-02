@@ -9,6 +9,7 @@ pub mod fuzzing;
 mod grants;
 #[cfg(test)]
 mod hostile_input_tests;
+mod launch;
 #[cfg(target_os = "macos")]
 mod macos;
 mod ocr;
@@ -67,6 +68,7 @@ pub struct AppState {
     pub startup_args: Mutex<StartupArgs>,
     pub startup_taken: std::sync::atomic::AtomicBool,
     pub window_args: Mutex<HashMap<String, StartupArgs>>,
+    pub last_focused: Mutex<Option<String>>,
 }
 
 pub(crate) fn allow_viewing<R: tauri::Runtime, M: Manager<R>>(app: &M, path: &str) {
@@ -126,7 +128,12 @@ pub fn run() {
 
     let startup_file = startup.file_path.clone();
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !launch::wants_separate_instances() {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(launch::on_second_launch));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             std::thread::spawn(tempfiles::sweep_leftovers);
@@ -143,17 +150,23 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
                 for p in paths {
                     allow_viewing(window, &p.to_string_lossy());
                 }
             }
+            WindowEvent::Focused(focused) => {
+                launch::remember_focus(&window.state::<AppState>(), window.label(), *focused)
+            }
+            WindowEvent::Destroyed => launch::forget_window(&window.state::<AppState>(), window.label()),
+            _ => {}
         })
         .manage(AppState {
             startup_args: Mutex::new(startup),
             startup_taken: std::sync::atomic::AtomicBool::new(false),
             window_args: Mutex::new(HashMap::new()),
+            last_focused: Mutex::new(None),
         })
         .manage(commands::compress::CompressCancel::default())
         .manage(commands::update::PendingUpdate::default())
@@ -243,33 +256,10 @@ pub(crate) const TRAFFIC_LIGHTS: (f64, f64) = (14.0, 18.0);
 
 #[cfg(target_os = "macos")]
 fn open_from_finder(app: &tauri::AppHandle, urls: &[url::Url]) {
-    use tauri::Emitter;
-
     let paths: Vec<String> =
         urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
-    let Some((first, rest)) = paths.split_first() else { return };
-    for p in &paths {
-        allow_viewing(app, p);
-    }
-    let state = app.state::<AppState>();
-    let mut to_page = paths.clone();
-    {
-        let mut startup = state.startup_args.lock().unwrap();
-        if !state.startup_taken.load(std::sync::atomic::Ordering::SeqCst) && startup.file_path.is_none() {
-            startup.file_path = Some(first.clone());
-            to_page = rest.to_vec();
-        }
-    }
-    if to_page.is_empty() {
-        return;
-    }
-    if app.get_webview_window("main").is_some() && state.startup_taken.load(std::sync::atomic::Ordering::SeqCst) {
-        let _ = app.emit_to("main", "open-files", to_page);
-    } else {
-        for p in to_page {
-            let args = StartupArgs { file_path: Some(p), ..Default::default() };
-            let _ = commands::window::open_window(app, args, None);
-        }
+    if !paths.is_empty() {
+        launch::deliver_files(app, paths);
     }
 }
 
