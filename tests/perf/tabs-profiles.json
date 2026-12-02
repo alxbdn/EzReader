@@ -1,6 +1,7 @@
 {
   "quick": {
     "rounds": 3,
+    "splitRounds": 1,
     "docs": [
       { "pages": 1500, "annotationsPerPage": 0 },
       { "pages": 800, "annotationsPerPage": 10 },
@@ -10,6 +11,7 @@
   },
   "soak": {
     "rounds": 10,
+    "splitRounds": 3,
     "docs": [
       { "pages": 1500, "annotationsPerPage": 0 },
       { "pages": 1200, "annotationsPerPage": 5 },

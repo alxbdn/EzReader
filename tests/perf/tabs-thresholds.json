@@ -2,6 +2,8 @@
   "open_all_ms": 20000,
   "switch_p95_ms": 2500,
   "jump_p95_ms": 1500,
+  "split_open_p95_ms": 4000,
+  "split_swap_p95_ms": 5000,
   "memory_peak_mb": 5000,
   "memory_leak_per_round_mb": 300,
   "heap_leak_per_round_mb": 20,

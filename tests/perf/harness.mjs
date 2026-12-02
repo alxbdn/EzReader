@@ -153,7 +153,7 @@ export async function openApp(stub, stubArgs) {
   const pageReady = (n, timeout = 15000) => page.evaluate(([n, timeout]) => new Promise((done) => {
     const t0 = performance.now();
     const check = () => {
-      const c = document.querySelector(`.page-wrapper[data-page="${n}"] .page-canvas`);
+      const c = document.querySelector(`#viewer-scroll .page-wrapper[data-page="${n}"] .page-canvas`);
       if (c && c.width > 0) return done(performance.now() - t0);
       if (performance.now() - t0 > timeout) return done(timeout);
       requestAnimationFrame(check);
@@ -161,7 +161,7 @@ export async function openApp(stub, stubArgs) {
     check();
   }), [n, timeout]);
 
-  const goTo = (n) => page.evaluate((n) => document.querySelector(`.page-wrapper[data-page="${n}"]`)?.scrollIntoView({ block: "start" }), n);
+  const goTo = (n) => page.evaluate((n) => document.querySelector(`#viewer-scroll .page-wrapper[data-page="${n}"]`)?.scrollIntoView({ block: "start" }), n);
 
   return { browser, page, errors, samples, sample, pdfWorkerHeapMb, gc, settle, pageReady, goTo, close: () => browser.close() };
 }

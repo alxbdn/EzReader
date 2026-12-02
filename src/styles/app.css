@@ -1128,7 +1128,7 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   font-variant-numeric: tabular-nums;
 }
 
-#viewer-scroll {
+#viewer-scroll, .companion-scroll {
   flex: 1;
   overflow: auto;
   position: relative;
@@ -1156,7 +1156,7 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   min-height: 0;
 }
 
-#viewer-area > #viewer-scroll { min-width: 0; }
+#viewer-area > #viewer-scroll, #viewer-area > .companion-scroll { min-width: 0; }
 
 #app:has(#welcome-screen:not(.hidden)) #page-sidebar > :not(.side-tabs) { display: none; }
 
@@ -3974,3 +3974,90 @@ body.fullscreen .window-controls { display: none; }
 
 .studio-options .opt-turns .opt-btn svg { width: 20px; height: 20px; }
 .studio-options .opt-scope .opt-btn[hidden] { display: none; }
+
+.companion-scroll[hidden], .split-divider[hidden], .pane-pill[hidden], .split-drop[hidden] { display: none; }
+.split-divider { width: 1px; flex-shrink: 0; background: var(--border); }
+.pane-pill {
+  position: fixed;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--popover) 88%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 0.25;
+  cursor: pointer;
+  transition: opacity 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+.pane-pill.near, .pane-pill.renaming, .pane-pill:focus-visible { opacity: 1; box-shadow: var(--shadow-md); }
+.pane-pill-main { color: var(--foreground); cursor: text; }
+.pane-pill-icon { display: inline-flex; flex-shrink: 0; }
+.pane-pill-icon svg { width: 14px; height: 14px; }
+.pane-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-pill-hint { flex-shrink: 0; font-weight: 400; color: var(--muted-foreground); }
+.pane-pill-field {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px 0 4px;
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 30%, transparent);
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.pane-pill-input {
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  user-select: text;
+}
+.split-drop { position: fixed; z-index: 20; padding: 10px; pointer-events: none; }
+.split-drop-zone {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  border: 1.5px dashed var(--ring);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  text-align: center;
+  animation: pop-in 0.12s ease-out;
+}
+.split-drop-tile { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: var(--radius); background: var(--muted); color: var(--foreground); }
+.split-drop-tile svg { width: 20px; height: 20px; }
+.split-drop-title { font-size: 14px; font-weight: 600; color: var(--foreground); }
+.split-drop-hint { max-width: 260px; font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
+.side-tab.paired-first { margin-top: 20px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.side-tab.paired-last { border-top-left-radius: 0; border-top-right-radius: 0; }
+.side-tab.paired-first, .side-tab.paired-last { background: color-mix(in srgb, var(--muted) 60%, var(--background)); }
+.side-tab.paired-first.active, .side-tab.paired-last.active { background: var(--muted); }
+.side-tab.paired-first::after {
+  content: attr(data-pair-label);
+  position: absolute;
+  left: 6px;
+  top: -19px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) { .pane-pill { transition: none; } .split-drop-zone { animation: none; } }
