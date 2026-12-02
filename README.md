@@ -21,7 +21,7 @@ Everything runs on your computer: no account, no subscription, no AI, no telemet
 [![OpenSSF Best Practices](https://img.shields.io/cii/level/16825?style=flat-square&label=openssf%20best%20practices)](https://www.bestpractices.dev/projects/16825)
 [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/alxbdn/EzReader?style=flat-square&label=openssf%20scorecard)](https://scorecard.dev/viewer/?uri=github.com/alxbdn/EzReader)
 
-[Install](#installation) · [Features](#features) · [Security](#security-and-privacy) · [Build](#build-from-source) · [Contributing](.github/CONTRIBUTING.md)
+[Install](#installation) · [Features](#features) · [Security](#security-and-privacy) · [Build](#build-from-source) · [Architecture](architecture.md) · [Contributing](.github/CONTRIBUTING.md)
 
 <br>
 
