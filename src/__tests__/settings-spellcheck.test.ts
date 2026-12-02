@@ -57,3 +57,28 @@ describe("spell checking setting", () => {
     expect(viewer().spellcheck).toBe(false);
   });
 });
+
+describe("date format setting", () => {
+  beforeEach(() => localStorage.clear());
+
+  const select = () => document.getElementById("settings-date-format") as HTMLSelectElement;
+
+  it("starts on YYYY-MM-DD", () => {
+    const settings = mount();
+    expect(settings.getSettings().dateFormat).toBe("YYYY-MM-DD");
+    expect(select().value).toBe("YYYY-MM-DD");
+    expect(select().options.length).toBe(5);
+  });
+
+  it("remembers the chosen format", () => {
+    mount();
+    select().value = "DD/MM/YYYY";
+    select().dispatchEvent(new Event("change"));
+    expect(loadSettings().dateFormat).toBe("DD/MM/YYYY");
+  });
+
+  it("falls back to the default for an unknown stored format", () => {
+    localStorage.setItem("pdf-rider-settings", JSON.stringify({ dateFormat: "nope" }));
+    expect(loadSettings().dateFormat).toBe("YYYY-MM-DD");
+  });
+});

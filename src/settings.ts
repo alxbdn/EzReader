@@ -9,6 +9,7 @@ import {
 } from "./tauri-bridge";
 import { getTranslations } from "./i18n";
 import { LANGUAGES, systemLanguage } from "./languages";
+import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormatLabel, isDateFormat, type DateFormat } from "./date-format";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -20,12 +21,13 @@ export interface AppSettings {
   pageBrightness: number;
   outlineExpanded: boolean;
   spellcheck: boolean;
+  dateFormat: DateFormat;
 }
 
 export const ZOOM_CHOICES = ["fit-width", "fit-page", "50", "75", "100", "125", "150", "200"] as const;
 
 const STORAGE_KEY = "pdf-rider-settings";
-const DEFAULTS: AppSettings = { language: "en", theme: "system", defaultZoom: "100", pxPerInch: 96, pageBrightness: 100, outlineExpanded: false, spellcheck: true };
+const DEFAULTS: AppSettings = { language: "en", theme: "system", defaultZoom: "100", pxPerInch: 96, pageBrightness: 100, outlineExpanded: false, spellcheck: true, dateFormat: DEFAULT_DATE_FORMAT };
 
 const CARD_W_MM = 85.6;
 const CARD_H_MM = 53.98;
@@ -53,7 +55,8 @@ export function loadSettings(): AppSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const stored = JSON.parse(raw) as Partial<AppSettings>;
-      return { ...DEFAULTS, language: stored.language ?? systemLanguage(), ...stored };
+      const merged = { ...DEFAULTS, language: stored.language ?? systemLanguage(), ...stored };
+      return isDateFormat(merged.dateFormat) ? merged : { ...merged, dateFormat: DEFAULT_DATE_FORMAT };
     }
   } catch {
   }
@@ -92,6 +95,7 @@ export class SettingsModal {
 
   open(): void {
     this.backdrop.classList.remove("hidden");
+    this.populateDateSelect();
     void this.refreshDefaultBtn();
     void this.refreshQuickLook();
   }
@@ -127,6 +131,18 @@ export class SettingsModal {
     this.settings[key] = value;
     saveSettings(this.settings);
     this.changeHandlers.forEach(h => h({ ...this.settings }));
+  }
+
+  private populateDateSelect(): void {
+    const sel = document.getElementById("settings-date-format") as HTMLSelectElement | null;
+    if (!sel) return;
+    sel.replaceChildren(...DATE_FORMATS.map((format) => {
+      const opt = document.createElement("option");
+      opt.value = format;
+      opt.textContent = dateFormatLabel(format, this.settings.language);
+      return opt;
+    }));
+    sel.value = this.settings.dateFormat;
   }
 
   private populateLangSelect(): void {
@@ -200,6 +216,7 @@ export class SettingsModal {
     langSelect.value = this.settings.language;
     langSelect.addEventListener("change", () => {
       this.set("language", langSelect.value);
+      this.populateDateSelect();
     });
 
     const themeSelect = document.getElementById("settings-theme") as HTMLSelectElement;
@@ -214,6 +231,14 @@ export class SettingsModal {
     zoomSelect.value = (ZOOM_CHOICES as readonly string[]).includes(this.settings.defaultZoom)
       ? this.settings.defaultZoom : DEFAULTS.defaultZoom;
     zoomSelect.addEventListener("change", () => this.set("defaultZoom", zoomSelect.value));
+
+    const dateSelect = document.getElementById("settings-date-format") as HTMLSelectElement | null;
+    if (dateSelect) {
+      this.populateDateSelect();
+      dateSelect.addEventListener("change", () => {
+        if (isDateFormat(dateSelect.value)) this.set("dateFormat", dateSelect.value);
+      });
+    }
 
     const ppiInput = document.getElementById("settings-ppi") as HTMLInputElement;
     const card = document.getElementById("settings-calib-card") as HTMLElement;
