@@ -13,6 +13,7 @@ finish-args:
   - --filesystem=home
   - --filesystem=xdg-run/gvfsd
   - --talk-name=org.freedesktop.Notifications
+  - --own-name=com.ezreader.app.SingleInstance
 
 modules:
   - name: cups-client
