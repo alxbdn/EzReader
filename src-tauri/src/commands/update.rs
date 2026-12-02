@@ -366,9 +366,6 @@ fn apply(pending: Pending, relaunch: bool) -> Result<(), String> {
         Pending::Homebrew => {}
         #[cfg(not(target_os = "macos"))]
         Pending::Dmg(path) => drop(path),
-        #[cfg(target_os = "windows")]
-        Pending::Store => store::install(relaunch)?,
-        #[cfg(not(target_os = "windows"))]
         Pending::Store => {}
     }
     Ok(())
@@ -381,6 +378,10 @@ pub async fn install_update(app: tauri::AppHandle) -> CmdResult<UpdateOutcome> {
     let ready = app.try_state::<PendingUpdate>().is_some_and(|p| p.is_ready());
     if (restarts || ready) && app.webview_windows().len() > 1 {
         return Ok(UpdateOutcome::OtherWindows);
+    }
+    #[cfg(target_os = "windows")]
+    if ready && channel == Channel::Store {
+        return install_store_update_now(app).await;
     }
     if ready {
         app.state::<PendingUpdate>().relaunch.store(true, Ordering::SeqCst);
@@ -395,6 +396,19 @@ pub async fn install_update(app: tauri::AppHandle) -> CmdResult<UpdateOutcome> {
         app.exit(0);
     }
     Ok(outcome)
+}
+
+#[cfg(target_os = "windows")]
+async fn install_store_update_now(app: tauri::AppHandle) -> CmdResult<UpdateOutcome> {
+    let installed = tauri::async_runtime::spawn_blocking(store::install_now).await.map_err(|e| e.to_string())??;
+    let _ = app.state::<PendingUpdate>().take();
+    if !installed {
+        shell_open(STORE_PAGE)?;
+        return Ok(UpdateOutcome::Opened);
+    }
+    let _ = store::relaunch_after_exit();
+    app.exit(0);
+    Ok(UpdateOutcome::Restarting)
 }
 
 const INSTALLER_ARGS: [&str; 3] = ["/P", "/R", "/UPDATE"];
@@ -652,17 +666,34 @@ mod store {
         Ok(result.OverallState().map_err(msg)? == StorePackageUpdateState::Completed)
     }
 
-    pub fn install(relaunch: bool) -> Result<(), String> {
-        if relaunch {
-            use windows::Win32::System::Recovery::{RegisterApplicationRestart, REGISTER_APPLICATION_RESTART_FLAGS};
-            unsafe {
-                let _ =
-                    RegisterApplicationRestart(windows::core::PCWSTR::null(), REGISTER_APPLICATION_RESTART_FLAGS(0));
-            }
+    fn register_restart() {
+        use windows::Win32::System::Recovery::{RegisterApplicationRestart, REGISTER_APPLICATION_RESTART_FLAGS};
+        unsafe {
+            let _ = RegisterApplicationRestart(windows::core::PCWSTR::null(), REGISTER_APPLICATION_RESTART_FLAGS(0));
         }
+    }
+
+    pub fn install_now() -> Result<bool, String> {
+        register_restart();
         let ctx = context()?;
-        let Some(updates) = pending_updates(&ctx)? else { return Ok(()) };
-        ctx.TrySilentDownloadAndInstallStorePackageUpdatesAsync(&updates).and_then(|op| op.join()).map_err(msg)?;
+        let Some(updates) = pending_updates(&ctx)? else { return Ok(false) };
+        let result =
+            ctx.TrySilentDownloadAndInstallStorePackageUpdatesAsync(&updates).and_then(|op| op.join()).map_err(msg)?;
+        Ok(result.OverallState().map_err(msg)? == StorePackageUpdateState::Completed)
+    }
+
+    pub fn relaunch_after_exit() -> Result<(), String> {
+        let family = windows::ApplicationModel::Package::Current()
+            .and_then(|p| p.Id())
+            .and_then(|id| id.FamilyName())
+            .map_err(msg)?;
+        let script = format!(
+            "Start-Sleep -Seconds 2; Start-Process -FilePath explorer.exe -ArgumentList 'shell:AppsFolder\\{family}!App'"
+        );
+        super::quiet("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .spawn()
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 }
