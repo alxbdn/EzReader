@@ -31,6 +31,16 @@ pub(crate) fn parse_launch(args: &[String], cwd: &Path) -> LaunchRequest {
     request
 }
 
+pub(crate) fn startup_files(request: LaunchRequest) -> (Option<String>, Vec<String>) {
+    let mut files = Vec::new();
+    if let Some(path) = request.print {
+        files.push(path);
+    }
+    files.extend(request.files);
+    let mut files = files.into_iter();
+    (files.next(), files.collect())
+}
+
 pub(crate) fn wants_separate_instances() -> bool {
     std::env::var_os("TAURI_WEBVIEW_AUTOMATION").is_some()
         || std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some()
@@ -72,10 +82,11 @@ pub(crate) fn deliver_files(app: &AppHandle, paths: Vec<String>) {
             }
         }
         None => {
-            for path in rest {
-                let args = StartupArgs { file_path: Some(path), ..Default::default() };
-                let _ = commands::window::open_window(app, args, None);
+            let mut startup = state.startup_args.lock().unwrap();
+            if startup.file_path.is_none() && !rest.is_empty() {
+                startup.file_path = Some(rest.remove(0));
             }
+            startup.extra_files.extend(rest);
         }
     }
 }
@@ -102,7 +113,7 @@ pub(crate) fn forget_window(state: &AppState, label: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_launch, LaunchRequest};
+    use super::{parse_launch, startup_files, LaunchRequest};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -117,6 +128,22 @@ mod tests {
             request,
             LaunchRequest { print: None, files: vec![cwd.join("a.pdf").to_string_lossy().into_owned(), other] }
         );
+    }
+
+    #[test]
+    fn several_files_open_the_first_in_the_window_and_the_rest_as_tabs() {
+        let files = vec!["/a.pdf", "/b.pdf", "/c.pdf", "/d.pdf"].into_iter().map(String::from).collect();
+        let (first, rest) = startup_files(LaunchRequest { print: None, files });
+        assert_eq!(first.as_deref(), Some("/a.pdf"));
+        assert_eq!(rest, vec!["/b.pdf", "/c.pdf", "/d.pdf"]);
+    }
+
+    #[test]
+    fn a_print_launch_keeps_the_printed_file_first() {
+        let request = LaunchRequest { print: Some("/print.pdf".into()), files: vec!["/other.pdf".into()] };
+        let (first, rest) = startup_files(request);
+        assert_eq!(first.as_deref(), Some("/print.pdf"));
+        assert_eq!(rest, vec!["/other.pdf"]);
     }
 
     #[test]

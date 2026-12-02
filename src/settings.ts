@@ -13,6 +13,8 @@ import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormatLabel, isDateFormat, type 
 
 export type ThemePref = "system" | "light" | "dark";
 
+export type OpeningMode = "tabs" | "windows";
+
 export interface AppSettings {
   language: string;
   theme: ThemePref;
@@ -22,12 +24,13 @@ export interface AppSettings {
   outlineExpanded: boolean;
   spellcheck: boolean;
   dateFormat: DateFormat;
+  openingMode: OpeningMode;
 }
 
 export const ZOOM_CHOICES = ["fit-width", "fit-page", "50", "75", "100", "125", "150", "200"] as const;
 
 const STORAGE_KEY = "pdf-rider-settings";
-const DEFAULTS: AppSettings = { language: "en", theme: "system", defaultZoom: "100", pxPerInch: 96, pageBrightness: 100, outlineExpanded: false, spellcheck: true, dateFormat: DEFAULT_DATE_FORMAT };
+const DEFAULTS: AppSettings = { language: "en", theme: "system", defaultZoom: "100", pxPerInch: 96, pageBrightness: 100, outlineExpanded: false, spellcheck: true, dateFormat: DEFAULT_DATE_FORMAT, openingMode: "tabs" };
 
 const CARD_W_MM = 85.6;
 const CARD_H_MM = 53.98;
@@ -56,7 +59,8 @@ export function loadSettings(): AppSettings {
     if (raw) {
       const stored = JSON.parse(raw) as Partial<AppSettings>;
       const merged = { ...DEFAULTS, language: stored.language ?? systemLanguage(), ...stored };
-      return isDateFormat(merged.dateFormat) ? merged : { ...merged, dateFormat: DEFAULT_DATE_FORMAT };
+      const withDate = isDateFormat(merged.dateFormat) ? merged : { ...merged, dateFormat: DEFAULT_DATE_FORMAT };
+      return withDate.openingMode === "windows" ? withDate : { ...withDate, openingMode: "tabs" };
     }
   } catch {
   }
@@ -240,6 +244,13 @@ export class SettingsModal {
       });
     }
 
+    const openingSelect = document.getElementById("settings-opening") as HTMLSelectElement | null;
+    if (openingSelect) {
+      openingSelect.value = this.settings.openingMode;
+      openingSelect.addEventListener("change", () => {
+        this.set("openingMode", openingSelect.value === "windows" ? "windows" : "tabs");
+      });
+    }
     const ppiInput = document.getElementById("settings-ppi") as HTMLInputElement;
     const card = document.getElementById("settings-calib-card") as HTMLElement;
     const drawCard = (ppi: number) => {

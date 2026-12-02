@@ -30,6 +30,7 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 #[serde(rename_all = "camelCase", default)]
 pub struct StartupArgs {
     pub file_path: Option<String>,
+    pub extra_files: Vec<String>,
     pub should_print: bool,
     pub unsaved: bool,
     pub save_path: Option<String>,
@@ -110,23 +111,12 @@ pub(crate) fn with_webdriver_args<'a, R: tauri::Runtime, M: Manager<R>>(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut args = std::env::args().skip(1);
-    let mut startup = StartupArgs::default();
-
-    while let Some(arg) = args.next() {
-        if arg == "--print" {
-            startup.should_print = true;
-            if let Some(path) = args.next() {
-                startup.file_path = Some(grants::absolute(&path).to_string_lossy().into_owned());
-            }
-        } else if startup.file_path.is_none() {
-            if let Some(path) = file_argument(&arg) {
-                startup.file_path = Some(grants::absolute(path).to_string_lossy().into_owned());
-            }
-        }
-    }
-
-    let startup_file = startup.file_path.clone();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let request = launch::parse_launch(&std::env::args().skip(1).collect::<Vec<_>>(), &cwd);
+    let should_print = request.print.is_some();
+    let (file_path, extra_files) = launch::startup_files(request);
+    let startup = StartupArgs { file_path, extra_files, should_print, ..Default::default() };
+    let startup_files: Vec<String> = startup.file_path.iter().chain(startup.extra_files.iter()).cloned().collect();
 
     let mut builder = tauri::Builder::default();
     if !launch::wants_separate_instances() {
@@ -139,7 +129,7 @@ pub fn run() {
             std::thread::spawn(commands::update::remove_leftover);
             let handle = app.handle().clone();
             std::thread::spawn(move || commands::quick_look::resume_quick_look(handle));
-            if let Some(path) = &startup_file {
+            for path in &startup_files {
                 allow_viewing(app, path);
             }
             if let Some(config) = app.config().app.windows.first() {

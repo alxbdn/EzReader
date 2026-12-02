@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::{LazyLock, Mutex};
 
 use crate::error::{CmdResult, ErrorCode, PdfError};
@@ -116,13 +116,10 @@ pub fn check_all<'a>(paths: impl IntoIterator<Item = &'a String>) -> CmdResult<(
     paths.into_iter().try_for_each(|p| check(p))
 }
 
-pub fn absolute(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn root() -> PathBuf {
         if cfg!(windows) {
@@ -237,6 +234,5 @@ mod tests {
         allow_dir(&dir.to_string_lossy());
         assert!(check_dir(&dir.to_string_lossy()).is_ok());
         assert!(check_all([&file.to_string()]).is_ok());
-        assert!(absolute("relative.pdf").is_absolute());
     }
 }
