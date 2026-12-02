@@ -42,6 +42,12 @@ already annotated, and goes round the tabs: on each tab it waits for the documen
 back, jumps to 8 pages, scrolls, and draws a rectangle. At the end every tab is saved and
 the annotations sent to the save are counted. `.github/workflows/perf-tabs.yml` runs it.
 
+After the tab rounds, the side by side rounds (`splitRounds` in the profile, `--split-rounds N`
+on the command line) pair each tab with the one before it: Ctrl+Shift+\\ shows both, a
+rectangle is drawn on the left document, a click on the right document swaps them, a
+rectangle is drawn on the new left document, and Ctrl+Shift+\\ closes the view. These
+rectangles are counted in the save check too. `quick` runs 1 side by side round and `soak` runs 3.
+
 | Profile | When | Tabs | Pages | Annotations | Rounds |
 |---|---|---:|---:|---:|---:|
 | `quick` | Every pull request and push to `main` | 4 | 2,900 | 21,000 | 3 |
@@ -56,6 +62,8 @@ annotations are handed to the app as if read from the file.
 |---|---|
 | `open_all_ms` | Time to open every tab |
 | `switch_p95_ms` | Time from Ctrl+Tab to the page where the tab was left drawn again |
+| `split_open_p95_ms` | Time from Ctrl+Shift+\\ to the right document drawn |
+| `split_swap_p95_ms` | Time from a click on the right document to both documents drawn in their new place |
 | `jump_p95_ms` | Slow redraws after a jump in an annotated document |
 | `memory_peak_mb`, `memory_leak_per_round_mb` | Memory of the whole app, and memory that keeps growing round after round |
 | `heap_leak_per_round_mb` | JS objects kept alive between rounds (tabs in the background, undo history) |

@@ -42,6 +42,8 @@ import type { PageSlot } from "./tauri-bridge";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt, type Translations } from "./i18n";
+import { SplitView } from "./split-view";
+import type { DocTab } from "./doc-tabs";
 import { DocumentSession, uniqueTempName, isMicrosoftPrintToPdf } from "./document-session";
 import { AnnotationSession } from "./annotation-session";
 import { PageEditor } from "./page-editor";
@@ -169,6 +171,7 @@ const docs = new DocWorkspace<ParkedDoc>({
 }, {
   render: (tabs, activeId) => {
     sideTabs.render(tabs, activeId);
+    syncSplit(tabs, activeId);
   },
   dirtyChanged: () => setDirty(session.isDirty),
 }, samePath);
@@ -183,7 +186,104 @@ const sideTabs = new SideTabs({
   detach: (id, x, y) => void detachTab(id, x, y),
   open: () => void openFiles(),
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
+  viewerDrop: {
+    over: (id, x, y) => {
+      const other = splitPartnerFor(id);
+      if (other === null || !split.isOverViewer(x, y)) { split.hideDrop(); return false; }
+      split.showDrop(tabTitle(id), tabTitle(other));
+      return true;
+    },
+    leave: () => split.hideDrop(),
+    drop: (id) => void dropBesideOther(id),
+  },
 });
+
+const split = new SplitView(document.getElementById("viewer-scroll")!, {
+  source: (id) => {
+    const parked = docs.list.find((t) => t.id === id)?.parked;
+    if (!parked) return null;
+    const preview = companionPreviews.get(id);
+    return preview
+      ? { path: preview, password: null, page: parked.page }
+      : { path: parked.shownPath, password: parked.session.lock, page: parked.page };
+  },
+  title: tabTitle,
+  activate: (id) => void swapPanes(id),
+  rename: (stem) => toolbar.dispatch({ type: "rename", stem }),
+  canRename: () => session.isOpen && sideTabs.canRename,
+}, (el) => new PdfViewer(el));
+
+let shownTabId: number | null = null;
+const companionPreviews = new Map<number, string>();
+
+async function previewActiveForCompanion(): Promise<void> {
+  const id = docs.active?.id;
+  if (id === undefined || !session.isOpen) return;
+  annotations.apply();
+  if (session.isProtected || !session.hasPendingEdits()) { companionPreviews.delete(id); return; }
+  try {
+    companionPreviews.set(id, await session.materialize());
+  } catch {
+    companionPreviews.delete(id);
+  }
+}
+
+async function swapPanes(id: number): Promise<void> {
+  await docs.settled();
+  if (!toolbar.allowed() || pageEditor.busy) return;
+  await previewActiveForCompanion();
+  await docs.switchTo(id);
+}
+let previousTabId: number | null = null;
+
+function syncSplit(tabs: readonly DocTab<ParkedDoc>[], activeId: number | null): void {
+  if (activeId !== shownTabId) {
+    if (shownTabId !== null) previousTabId = shownTabId;
+    shownTabId = activeId;
+    if (activeId !== null) companionPreviews.delete(activeId);
+  }
+  for (const id of companionPreviews.keys()) if (!tabs.some((t) => t.id === id)) companionPreviews.delete(id);
+  split.sync(activeId, tabs.map((t) => t.id));
+  sideTabs.setPair(split.pair.members);
+}
+
+function tabTitle(id: number): string {
+  return docs.list.find((t) => t.id === id)?.title ?? "";
+}
+
+function splitPartnerFor(id: number): number | null {
+  const active = docs.active?.id ?? null;
+  const candidate = active !== null && active !== id ? active : previousTabId;
+  return candidate !== null && candidate !== id && docs.list.some((t) => t.id === candidate) ? candidate : null;
+}
+
+async function openSideBySide(id: number, beside: number): Promise<void> {
+  if (id === beside) return;
+  await docs.settled();
+  if (docs.active?.id === id || docs.list.find((t) => t.id === id)?.dirty) {
+    if (docs.active?.id !== id) await docs.switchTo(id);
+    if (docs.active?.id === id) await previewActiveForCompanion();
+  }
+  if (docs.active?.id !== beside) await docs.switchTo(beside);
+  if (docs.active?.id !== beside) return;
+  split.open(beside, id);
+  const order = docs.list.map((t) => t.id).filter((t) => t !== id);
+  docs.move(id, order.indexOf(beside) + 1);
+}
+
+async function dropBesideOther(id: number): Promise<void> {
+  const other = splitPartnerFor(id);
+  if (other !== null) await openSideBySide(id, other);
+}
+
+function toggleSideBySide(): void {
+  if (split.isShown) { split.close(); docs.render(); return; }
+  const active = docs.active?.id;
+  const other = previousTabId ?? docs.neighbour(1)?.id ?? null;
+  if (active !== undefined && other !== null && other !== active && docs.list.some((t) => t.id === other)) {
+    void openSideBySide(other, active);
+  }
+}
 
 const annotations: AnnotationSession = new AnnotationSession({
   gateEnabled: () => false,
@@ -824,7 +924,8 @@ function applyLanguage(language: string): void {
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
   adjustView.applyTranslations(t);
-  sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
+  sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint, pair: t.sideBySideGroup });
+  split.applyTranslations({ editing: t.sideBySideEditing, clickToEdit: t.sideBySideClickToEdit, dropTitle: t.sideBySideOpen, dropHint: t.sideBySideDropHint, rename: t.tabsRenameHint });
   setSelectionPillLabels({
     color: t.selColor ?? "Color",
     copyText: t.selCopyText ?? "Copy text",
@@ -2172,7 +2273,18 @@ function tabMenu(id: number): ContextItem[] {
   const t = getTranslations(settingsModal.getSettings().language);
   const active = docs.active?.id === id;
   const others = docs.list.filter((tab) => tab.id !== id).map((tab) => tab.id);
+  const current = docs.active?.id ?? null;
+  const paired = split.pair.has(id);
+  const splitShortcut = isMac ? macShortcuts("Ctrl+Shift+\\") : "Ctrl+Shift+\\";
   return [
+    paired
+      ? { label: t.sideBySideClose ?? "Close side by side", shortcut: split.isShown ? splitShortcut : undefined,
+        run: () => { split.close(); docs.render(); } }
+      : { label: t.sideBySideOpen ?? "Open side by side", disabled: active || current === null || !toolbar.allowed(),
+        run: () => { if (current !== null) void openSideBySide(id, current); } },
+    { label: t.ctxNewWindow ?? "Open in a new window", disabled: docs.count < 2 || !toolbar.allowed(),
+      run: () => void moveTabToNewWindow(id) },
+    "sep",
     { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: !active || !session.isOpen || !sideTabs.canRename,
       run: () => sideTabs.startRename(id) },
     "sep",
@@ -2180,6 +2292,12 @@ function tabMenu(id: number): ContextItem[] {
     { label: t.ctxCloseOthers ?? "Close the others", disabled: others.length === 0,
       run: () => void (async () => { for (const o of others) await docs.close(o); })() },
   ];
+}
+
+async function moveTabToNewWindow(id: number): Promise<void> {
+  if (docs.active?.id !== id) await docs.switchTo(id);
+  if (docs.active?.id !== id) return;
+  await detachTab(id, window.screenX + 80, window.screenY + 80);
 }
 
 function thumbMenu(page: number): ContextItem[] {
@@ -2266,6 +2384,11 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ".") {
     if (studio.toggle()) e.preventDefault();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.code === "Backslash" || e.key === "\\" || e.key === "|")) {
+    e.preventDefault();
+    toggleSideBySide();
     return;
   }
   if (e.key === "Enter" && toolbar.isPending) {
