@@ -813,8 +813,8 @@ export class PdfViewer {
   private scrollEl: HTMLElement;
   readonly liveText = new LiveText(null);
 
-  constructor() {
-    this.scrollEl = document.getElementById("viewer-scroll") as HTMLElement;
+  constructor(scrollEl: HTMLElement = document.getElementById("viewer-scroll") as HTMLElement) {
+    this.scrollEl = scrollEl;
     this._watchPixelRatio();
   }
 

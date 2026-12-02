@@ -56,6 +56,42 @@ describe("SideTabs", () => {
     tabs.el.remove();
   });
 
+  it("groups two paired tabs and marks which one is being edited", () => {
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const tabs = new SideTabs(on);
+    tabs.applyTranslations({ pair: "Side by side" });
+    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 1);
+    tabs.setPair([1, 2]);
+    const items = [...tabs.el.querySelectorAll<HTMLElement>(".side-tab[data-tab]")];
+    expect(items[0]!.classList.contains("paired-first")).toBe(true);
+    expect(items[0]!.dataset["pairLabel"]).toBe("Side by side");
+    expect(items[1]!.classList.contains("paired-last")).toBe(true);
+    expect(items[2]!.classList.contains("paired")).toBe(false);
+    expect(items[0]!.classList.contains("pair-shown")).toBe(true);
+    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 3);
+    expect(tabs.el.querySelector(".pair-shown")).toBeNull();
+    tabs.setPair(null);
+    expect(tabs.el.querySelector(".paired")).toBeNull();
+  });
+
+  it("hands a tab dropped on the document to the side by side view", () => {
+    const viewerDrop = { over: vi.fn(() => true), leave: vi.fn(), drop: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), viewerDrop };
+    const tabs = new SideTabs(on);
+    document.body.append(tabs.el);
+    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf")], 1);
+    const item = tabs.el.querySelector<HTMLElement>('.side-tab[data-tab="2"]')!;
+    item.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 10, clientY: 10, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 400, clientY: 12, pointerId: 1 }));
+    expect(viewerDrop.over).toHaveBeenCalledWith(2, 400, 12);
+    expect(item.classList.contains("torn")).toBe(true);
+    window.dispatchEvent(new PointerEvent("pointerup", { clientX: 400, clientY: 12, pointerId: 1 }));
+    expect(viewerDrop.drop).toHaveBeenCalledWith(2);
+    expect(on.move).not.toHaveBeenCalled();
+    expect(on.detach).not.toHaveBeenCalled();
+    tabs.el.remove();
+  });
+
   it("drops the new name on Escape, and offers no rename for a book", () => {
     const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
     const tabs = new SideTabs(on);
