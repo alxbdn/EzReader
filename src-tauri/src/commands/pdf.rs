@@ -54,7 +54,11 @@ pub fn save_annotated_pdf(
             inc.opt_clone_object_to_new_document(sid).map_err(|e| e.to_string())?;
         }
 
-        if let Some(sid) = writer::write_annotations_for_page(&mut inc.new_document, page_id, anns, existing)? {
+        let contents = inc.new_document.get_page_contents(page_id);
+        let isolation = writer::content_isolation(inc.get_prev_documents(), &contents, existing);
+        if let Some(sid) =
+            writer::write_annotations_for_page(&mut inc.new_document, page_id, anns, existing, isolation)?
+        {
             layers.insert(page_num, sid);
         }
     }
@@ -811,6 +815,82 @@ mod tests {
         let raw = std::fs::read(&output).unwrap();
         assert!(!raw.windows(10).any(|w| w == b"SecretWord"), "no earlier revision keeps them");
         assert_eq!(read_annotations(output).unwrap().len(), 1, "the replacement stays editable");
+    }
+
+    fn page_ctm_at_first(doc: &Document, page: ObjectId, operator: &str) -> [f64; 6] {
+        let content = lopdf::content::Content::decode(&doc.get_page_content(page)).unwrap();
+        let num = |o: &Object| o.as_float().map(f64::from).or_else(|_| o.as_i64().map(|i| i as f64)).unwrap();
+        let mut ctm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let mut stack = Vec::new();
+        for op in content.operations {
+            match op.operator.as_str() {
+                "q" => stack.push(ctm),
+                "Q" => ctm = stack.pop().unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                "cm" => {
+                    let m: Vec<f64> = op.operands.iter().map(num).collect();
+                    ctm = [
+                        m[0] * ctm[0] + m[1] * ctm[2],
+                        m[0] * ctm[1] + m[1] * ctm[3],
+                        m[2] * ctm[0] + m[3] * ctm[2],
+                        m[2] * ctm[1] + m[3] * ctm[3],
+                        m[4] * ctm[0] + m[5] * ctm[2] + ctm[4],
+                        m[4] * ctm[1] + m[5] * ctm[3] + ctm[5],
+                    ];
+                }
+                name if name == operator => return ctm,
+                _ => {}
+            }
+        }
+        panic!("no {operator} in the page content");
+    }
+
+    #[test]
+    fn signatures_ignore_a_transform_the_page_leaves_open() {
+        use crate::pdf::models::{InkVector, SignatureAnnotation};
+        use lopdf::{dictionary, Stream};
+
+        let mut doc = Document::with_version("1.7");
+        let content = b"0.24 0 0 -0.24 0 841.92 cm\nq\n0 0 2480 3508 re\nW* n\nq\n0 0 10 10 re f\n".to_vec();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content));
+        let pages_id = doc.new_object_id();
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => dictionary! {},
+            "Contents" => content_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 }),
+        );
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        let input = crate::test_util::tmp("open-ctm-in.pdf");
+        let first = crate::test_util::tmp("open-ctm-first.pdf");
+        let second = crate::test_util::tmp("open-ctm-second.pdf");
+        doc.save(&input).unwrap();
+
+        let signature = Annotation::Signature(SignatureAnnotation {
+            page: 1,
+            x: 100.0,
+            y: 120.0,
+            width: 100.0,
+            height: 40.0,
+            image_data: String::new(),
+            vector: Some(InkVector { w: 50.0, h: 20.0, segs: vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 2.5] }),
+            color: None,
+        });
+        save_annotated_pdf(input, first.clone(), vec![signature.clone()], vec![]).unwrap();
+        save_annotated_pdf(first, second.clone(), vec![signature], vec![]).unwrap();
+
+        let saved = Document::load(&second).unwrap();
+        let page = *saved.get_pages().get(&1).unwrap();
+        let ctm = page_ctm_at_first(&saved, page, "S");
+        let expected = [2.0, 0.0, 0.0, -2.0, 100.0, 160.0];
+        for (got, want) in ctm.iter().zip(expected) {
+            assert!((got - want).abs() < 1e-3, "signature drawn in page space, got {ctm:?}");
+        }
+        assert_eq!(saved.get_page_contents(page).len(), 3, "saving again adds no stream");
     }
 
     #[test]

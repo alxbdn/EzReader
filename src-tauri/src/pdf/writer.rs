@@ -912,11 +912,82 @@ fn append_content_stream(doc: &mut Document, page_id: ObjectId, new_ops: Vec<u8>
     Ok(new_id)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Isolation {
+    add_opening_save: bool,
+    restores: usize,
+}
+
+const OPENING_SAVE: &[u8] = b"q\n";
+const MAX_SCANNED_CONTENT: usize = 64 * 1024 * 1024;
+
+fn stream_bytes(source: &Document, id: ObjectId, budget: usize) -> Option<Vec<u8>> {
+    let stream = source.get_object(id).and_then(Object::as_stream).ok()?;
+    if stream.dict.has(b"Filter") {
+        stream.decompressed_content_with_limit(budget).ok()
+    } else {
+        Some(stream.content.clone())
+    }
+}
+
+fn unclosed_saves(data: &[u8]) -> Option<usize> {
+    let content = lopdf::content::Content::decode(data).ok()?;
+    Some(content.operations.iter().fold(0usize, |depth, op| match op.operator.as_str() {
+        "q" => depth + 1,
+        "Q" => depth.saturating_sub(1),
+        _ => depth,
+    }))
+}
+
+pub fn content_isolation(source: &Document, contents: &[ObjectId], layer: Option<ObjectId>) -> Isolation {
+    let theirs: Vec<ObjectId> = contents.iter().copied().filter(|id| Some(*id) != layer).collect();
+    let Some(&first) = theirs.first() else { return Isolation::default() };
+    let first_is_opening_save =
+        stream_bytes(source, first, OPENING_SAVE.len() + 16).is_some_and(|b| b.trim_ascii() == b"q");
+    let mut data = Vec::new();
+    for id in &theirs {
+        match stream_bytes(source, *id, MAX_SCANNED_CONTENT.saturating_sub(data.len())) {
+            Some(bytes) if data.len() + bytes.len() <= MAX_SCANNED_CONTENT => {
+                data.extend_from_slice(&bytes);
+                data.push(b'\n');
+            }
+            _ => {
+                data.clear();
+                break;
+            }
+        }
+    }
+    let scanned = if data.is_empty() { None } else { unclosed_saves(&data) };
+    if first_is_opening_save {
+        Isolation { add_opening_save: false, restores: scanned.unwrap_or(1) }
+    } else {
+        Isolation { add_opening_save: true, restores: scanned.map_or(1, |n| n + 1) }
+    }
+}
+
+fn add_opening_save(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
+    let existing: Vec<Object> = {
+        let dict = doc.get_object(page_id).and_then(Object::as_dict).map_err(|e| e.to_string())?;
+        match dict.get(b"Contents") {
+            Ok(Object::Reference(id)) => vec![Object::Reference(*id)],
+            Ok(Object::Array(arr)) => arr.clone(),
+            _ => return Ok(()),
+        }
+    };
+    let save_id = doc.add_object(Stream::new(dictionary! {}, OPENING_SAVE.to_vec()));
+    let mut refs = vec![Object::Reference(save_id)];
+    refs.extend(existing);
+    let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
+    page.set("Contents", Object::Array(refs));
+    Ok(())
+}
+
 pub fn write_annotations_for_page(
     doc: &mut Document,
     page_id: ObjectId,
     annotations: &[Annotation],
     existing_stream_id: Option<ObjectId>,
+    isolation: Isolation,
 ) -> Result<Option<ObjectId>, String> {
     let mut ops: Vec<u8> = Vec::new();
     let mut fonts_needed: HashMap<&'static str, &'static str> = HashMap::new();
@@ -982,6 +1053,11 @@ pub fn write_annotations_for_page(
         }
         return Ok(None);
     }
+
+    if isolation.add_opening_save {
+        add_opening_save(doc, page_id)?;
+    }
+    let ops = [b"Q\n".repeat(isolation.restores), ops].concat();
 
     for (fkey, fname) in &fonts_needed {
         add_font_to_page(doc, page_id, fkey, fname)?;
@@ -1463,7 +1539,9 @@ mod tests {
         ann.font_name = Some("No Such Font".into());
         let (mut doc, _) = make_doc_with_catalog();
         let page_id = doc.add_object(dictionary! { "Type" => "Page", "Resources" => dictionary! {} });
-        let sid = write_annotations_for_page(&mut doc, page_id, &[Annotation::Text(ann)], None).unwrap().unwrap();
+        let sid = write_annotations_for_page(&mut doc, page_id, &[Annotation::Text(ann)], None, Isolation::default())
+            .unwrap()
+            .unwrap();
         let s = String::from_utf8(doc.get_object(sid).unwrap().as_stream().unwrap().content.clone()).unwrap();
         assert!(s.contains("/Helv 12.0000 Tf"), "{s}");
         assert!(s.contains("(Hello) Tj"), "{s}");
@@ -1795,7 +1873,8 @@ mod tests {
 
         let mut meta = load_meta(&doc);
         let existing = meta.layer(1);
-        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing)
+        let isolation = content_isolation(&doc, &doc.get_page_contents(page_id), existing);
+        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing, isolation)
             .unwrap()
             .expect("should return a stream id");
 
@@ -1867,7 +1946,10 @@ mod tests {
 
         let mut meta = load_meta(&doc);
         let existing = meta.layer(1);
-        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing).unwrap().unwrap();
+        let isolation = content_isolation(&doc, &doc.get_page_contents(page_id), existing);
+        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing, isolation)
+            .unwrap()
+            .unwrap();
         meta.annotations = vec![ann.clone()];
         meta.set_layers([(1, sid)]);
         save_meta(&mut doc, &meta).unwrap();
@@ -1880,8 +1962,10 @@ mod tests {
         let pages2 = doc2.get_pages();
         let page_id2 = *pages2.get(&1).unwrap();
         let existing2 = meta2.layer(1);
-        let sid2 =
-            write_annotations_for_page(&mut doc2, page_id2, std::slice::from_ref(&ann), existing2).unwrap().unwrap();
+        let isolation2 = content_isolation(&doc2, &doc2.get_page_contents(page_id2), existing2);
+        let sid2 = write_annotations_for_page(&mut doc2, page_id2, std::slice::from_ref(&ann), existing2, isolation2)
+            .unwrap()
+            .unwrap();
         let new_meta = AnnotationMeta::new(vec![ann], [(1, sid2)]);
         save_meta(&mut doc2, &new_meta).unwrap();
         doc2.save(&tmp).unwrap();
@@ -1895,8 +1979,8 @@ mod tests {
             Object::Array(arr) => {
                 assert_eq!(
                     arr.len(),
-                    2,
-                    "Contents should have exactly 2 entries (original + annotation), got {}",
+                    3,
+                    "Contents should have exactly 3 entries (save, original, annotation), got {}",
                     arr.len()
                 );
             }
