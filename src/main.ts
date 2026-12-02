@@ -954,6 +954,9 @@ settingsModal.onChange(s => {
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
       for (const p of payload) await openPath(p);
     });
+    await appWindow.listen("already-running", () => {
+      showToast(msg("msgAlreadyRunning"));
+    });
   } catch {
   }
   const app = document.getElementById("app")!;

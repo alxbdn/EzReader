@@ -67,7 +67,10 @@ pub(crate) fn deliver_files(app: &AppHandle, paths: Vec<String>) {
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
-            if !rest.is_empty() {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+            if rest.is_empty() {
+                let _ = window.emit_to(window.label(), "already-running", true);
+            } else {
                 let _ = window.emit_to(window.label(), "open-files", rest);
             }
         }
