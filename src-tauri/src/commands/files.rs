@@ -3,8 +3,6 @@ use std::path::Path;
 
 use tauri::AppHandle;
 
-/// Moves `from` to `to` unless `to` already exists, so a rename never
-/// overwrites another file. Both paths must be in the same folder.
 pub(crate) fn rename_no_clobber(from: &Path, to: &Path) -> CmdResult<()> {
     if from.parent() != to.parent() {
         return Err(PdfError::new(ErrorCode::InvalidName, "invalid"));
@@ -16,8 +14,6 @@ pub(crate) fn rename_no_clobber(from: &Path, to: &Path) -> CmdResult<()> {
     if from == to {
         return Ok(());
     }
-    // A case-only change ("a.pdf" -> "A.pdf") is the same file on Windows,
-    // and on macOS (its disks ignore case by default).
     let same_file = is_same_file(from, to);
     if to.exists() && !same_file {
         return Err(PdfError::new(ErrorCode::Exists, "exists"));
@@ -30,7 +26,6 @@ fn is_same_file(from: &Path, to: &Path) -> bool {
     from.to_string_lossy().eq_ignore_ascii_case(&to.to_string_lossy())
 }
 
-/// Both names lead to the same file on disk (a case-insensitive disk).
 #[cfg(unix)]
 fn is_same_file(from: &Path, to: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -40,12 +35,8 @@ fn is_same_file(from: &Path, to: &Path) -> bool {
     }
 }
 
-/// Renames the open document on disk (the title bar rename, applied on save).
-/// Fails with [`ErrorCode::Exists`] when another file already has that name.
 #[tauri::command]
 pub fn rename_file(app: AppHandle, from: String, to: String) -> CmdResult<()> {
-    // Only a document the user opened or saved can be renamed (and only
-    // within its folder: see `rename_no_clobber`).
     if !crate::grants::is_granted_file(&from) {
         return Err(PdfError::new(ErrorCode::NotAllowed, "not a file you opened"));
     }
@@ -102,8 +93,6 @@ mod tests {
         std::fs::write(&lower, b"lower").unwrap();
         std::fs::write(&upper, b"upper").unwrap();
         if std::fs::read(&lower).unwrap() == b"upper" {
-            // A disk that ignores case (macOS by default): both names are
-            // one file, and the rename only changes its case.
             assert_eq!(rename_no_clobber(&lower, &upper), Ok(()));
             let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
             assert_eq!(names, ["A.pdf"]);
@@ -166,10 +155,8 @@ mod tests {
     }
 }
 
-/// Largest picture accepted from disk.
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The bytes of a picture file, checked by extension and size.
 pub fn read_image_bytes(path: &str) -> CmdResult<Vec<u8>> {
     let p = std::path::Path::new(path);
     let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
@@ -183,7 +170,6 @@ pub fn read_image_bytes(path: &str) -> CmdResult<Vec<u8>> {
     std::fs::read(p).map_err(|e| e.to_string()).map_err(PdfError::from)
 }
 
-/// A picture ready to place on a page: base64 PNG or JPEG, and its size in pixels.
 #[derive(Debug, serde::Serialize, PartialEq)]
 pub struct Picture {
     pub data: String,
@@ -191,20 +177,14 @@ pub struct Picture {
     pub height: u32,
 }
 
-/// Longest side kept for a picture; larger ones are scaled down.
 const MAX_PICTURE_SIDE: u32 = 4096;
 
-/// Reads the picture at `path` for placing on a page. PNG and JPEG files
-/// that are not too large are kept byte for byte; other formats (WebP, GIF,
-/// BMP) and very large pictures are re-encoded: as JPEG when they were
-/// JPEG, as PNG otherwise (the PDF writer takes both).
 #[tauri::command(async)]
 pub fn load_picture(path: String) -> CmdResult<Picture> {
     crate::grants::check(&path)?;
     picture_from_bytes(&read_image_bytes(&path)?)
 }
 
-/// [`load_picture`] on bytes already read (and the fuzzing entry point).
 pub(crate) fn picture_from_bytes(bytes: &[u8]) -> CmdResult<Picture> {
     use base64::Engine;
     let not_an_image = |e: image::ImageError| PdfError::new(ErrorCode::NotAnImage, e.to_string());
@@ -235,22 +215,68 @@ pub(crate) fn picture_from_bytes(bytes: &[u8]) -> CmdResult<Picture> {
     Ok(Picture { data: b64(&out), width: img.width(), height: img.height() })
 }
 
-/// What this app's temp file names start with, after `ezreader-`: the
-/// app removes them on exit (see [`crate::tempfiles`]).
+const MAX_SVG_BYTES: u64 = 2 * 1024 * 1024;
+
+#[tauri::command(async)]
+pub fn load_svg(path: String) -> CmdResult<String> {
+    crate::grants::check(&path)?;
+    svg_from_file(std::path::Path::new(&path))
+}
+
+pub(crate) fn svg_from_file(p: &std::path::Path) -> CmdResult<String> {
+    use base64::Engine;
+    let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    if ext != "svg" {
+        return Err(PdfError::new(ErrorCode::NotAnImage, "not an SVG picture"));
+    }
+    let len = std::fs::metadata(p).map_err(|e| e.to_string())?.len();
+    if len > MAX_SVG_BYTES {
+        return Err(PdfError::new(ErrorCode::TooLarge, "too large"));
+    }
+    let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| PdfError::new(ErrorCode::NotAnImage, "not an SVG picture"))?;
+    if !text.contains("<svg") {
+        return Err(PdfError::new(ErrorCode::NotAnImage, "not an SVG picture"));
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(&bytes))
+}
+
+#[cfg(test)]
+mod svg_tests {
+    use super::*;
+
+    fn file(name: &str, body: &[u8]) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ezreader-svg-{}-{}", std::process::id(), name));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join(name);
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    #[test]
+    fn reads_an_svg_file() {
+        let p = file("stamp.svg", br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#);
+        assert!(svg_from_file(&p).unwrap().starts_with("PHN2Zy"));
+    }
+
+    #[test]
+    fn refuses_other_files() {
+        assert_eq!(svg_from_file(&file("a.txt", b"<svg/>")).unwrap_err().code, ErrorCode::NotAnImage);
+        assert_eq!(svg_from_file(&file("b.svg", b"hello")).unwrap_err().code, ErrorCode::NotAnImage);
+        assert_eq!(svg_from_file(&file("c.svg", &[0xff, 0xfe, 0])).unwrap_err().code, ErrorCode::NotAnImage);
+    }
+}
+
 #[tauri::command]
 pub fn temp_tag() -> String {
     crate::tempfiles::tag()
 }
 
-/// Which of `paths` already exist (export asks before replacing them).
-/// Only paths the export may write are looked at.
 #[tauri::command]
 pub fn existing_files(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|p| crate::grants::check(p).is_ok() && std::path::Path::new(p).exists()).collect()
 }
 
-/// Writes base64 `data` (a page picture of an export) to `path`, atomically.
-/// Only PNG and JPEG files can be written this way.
 #[tauri::command(async)]
 pub fn write_image_file(path: String, data: String) -> CmdResult<()> {
     use base64::Engine;
@@ -268,4 +294,114 @@ pub fn write_image_file(path: String, data: String) -> CmdResult<()> {
         base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("invalid image data: {e}"))?;
     crate::fsutil::write_atomic(&path, |tmp| std::fs::write(tmp, &bytes).map_err(|e| e.to_string()))
         .map_err(PdfError::from)
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use base64::Engine;
+
+    fn dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "ezreader-export-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn writes_png_and_jpeg_pictures_from_base64() {
+        let d = dir();
+        let png = d.join("page.png").to_string_lossy().into_owned();
+        let data = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"png bytes"));
+        write_image_file(png.clone(), data).unwrap();
+        assert_eq!(std::fs::read(&png).unwrap(), b"png bytes");
+
+        let jpg = d.join("page.JPG").to_string_lossy().into_owned();
+        write_image_file(jpg.clone(), base64::engine::general_purpose::STANDARD.encode(b"jpg")).unwrap();
+        assert_eq!(std::fs::read(&jpg).unwrap(), b"jpg");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn refuses_other_extensions_and_bad_data() {
+        let d = dir();
+        let exe = d.join("page.exe").to_string_lossy().into_owned();
+        assert_eq!(write_image_file(exe.clone(), String::new()).unwrap_err().code, ErrorCode::NotAnImage);
+        assert!(!Path::new(&exe).exists());
+        let png = d.join("page.png").to_string_lossy().into_owned();
+        assert!(write_image_file(png.clone(), "not base64!".into()).is_err());
+        assert!(!Path::new(&png).exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn lists_only_the_files_that_exist() {
+        let d = dir();
+        let there = d.join("there.png").to_string_lossy().into_owned();
+        let missing = d.join("missing.png").to_string_lossy().into_owned();
+        std::fs::write(&there, b"x").unwrap();
+        assert_eq!(existing_files(vec![there.clone(), missing]), vec![there]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn temp_tag_matches_the_temp_files() {
+        assert_eq!(temp_tag(), crate::tempfiles::tag());
+    }
+
+    #[test]
+    fn reads_picture_bytes_within_limits() {
+        let d = dir();
+        let png = d.join("a.png");
+        std::fs::write(&png, b"bytes").unwrap();
+        assert_eq!(read_image_bytes(&png.to_string_lossy()).unwrap(), b"bytes");
+        assert_eq!(read_image_bytes(&d.join("a.txt").to_string_lossy()).unwrap_err().code, ErrorCode::NotAnImage);
+        assert!(read_image_bytes(&d.join("gone.png").to_string_lossy()).is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+const MAX_INFLATED: u64 = 64 * 1024 * 1024;
+
+#[tauri::command]
+pub fn inflate_raw(request: tauri::ipc::Request<'_>) -> CmdResult<tauri::ipc::Response> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err(PdfError::new(ErrorCode::Other, "expected raw bytes"));
+    };
+    inflate_limited(data).map(tauri::ipc::Response::new)
+}
+
+pub(crate) fn inflate_limited(data: &[u8]) -> CmdResult<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(data)
+        .take(MAX_INFLATED + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| PdfError::new(ErrorCode::Other, e.to_string()))?;
+    if out.len() as u64 > MAX_INFLATED {
+        return Err(PdfError::new(ErrorCode::TooLarge, "entry too large"));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod inflate_tests {
+    use super::inflate_limited;
+    use std::io::Write;
+
+    #[test]
+    fn inflates_a_deflated_entry() {
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(b"<html>chapter one</html>").unwrap();
+        let packed = enc.finish().unwrap();
+        assert_eq!(inflate_limited(&packed).unwrap(), b"<html>chapter one</html>");
+    }
+
+    #[test]
+    fn refuses_garbage() {
+        assert!(inflate_limited(&[0xff, 0xff, 0xff, 0xff]).is_err());
+    }
 }

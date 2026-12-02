@@ -13,26 +13,19 @@ export interface ExportDeps {
     renderFilePages(path: string, pages: number[], dpi: number, type: string, write: (data: string) => Promise<void>): Promise<void>;
   };
   modal: ExportModal;
-  /** The name typed in the title bar and not saved yet, if any. */
   pendingRename(): string | null;
   messages: Messages;
   ui: Feedback;
   backend: Pick<Backend,
-    "savePdfDialog" | "saveAsDialog" | "pickDirectory" | "pickImages" | "existingFiles" | "writeImageFile"
-    | "imagesToPdf" | "exportFlattenedPages" | "extractText" | "convertText">;
+    "savePdfDialog" | "saveAsDialog" | "pickDirectory" | "existingFiles" | "writeImageFile"
+    | "exportFlattenedPages" | "extractText" | "convertText">;
 }
 
 export interface ExportFlow {
-  /** Opens Export on a tab. */
-  open(tab: "pdf" | "images"): void;
-  /** Name of the open document without its extension (for exported files). */
+  open(): void;
   docStem(): string;
 }
 
-/**
- * Export: pictures of the pages, a flattened PDF copy, the text as Word /
- * Excel / RTF / HTML / text / XML, or pictures to a new PDF.
- */
 export function setUpExport(d: ExportDeps): ExportFlow {
   const { msg, errText } = d.messages;
   const { backend, ui } = d;
@@ -45,17 +38,8 @@ export function setUpExport(d: ExportDeps): ExportFlow {
 
   const run = async (req: ExportRequest): Promise<void> => {
     try {
-      if (req.kind === "images") {
-        const out = await backend.savePdfDialog(`${req.paths.length === 1 ? fileNameOf(req.paths[0]).replace(/\.[^.]+$/, "") : "Images"}.pdf`);
-        if (!out) return;
-        await backend.imagesToPdf(req.paths, out);
-        ui.notify(msg("msgImagesPdfSaved", { n: req.paths.length }));
-        return;
-      }
       if (!d.session.isOpen || !d.viewer.isLoaded()) return;
       if (isDocFormat(req.format)) {
-        // The text only: annotations are drawings, and redactions are already
-        // burnt into the materialized file, so nothing hidden can leak.
         const input = await d.session.materialize({ annotations: false });
         const doc = await backend.extractText(input, req.pages, docStem());
         if (textLength(doc) === 0) {
@@ -96,11 +80,10 @@ export function setUpExport(d: ExportDeps): ExportFlow {
     }
   };
 
-  d.modal.onPickImages(() => backend.pickImages());
   d.modal.onExport((req) => void run(req));
 
   return {
-    open: (tab) => d.modal.open(d.viewer.isLoaded() ? d.viewer.pageCount : 0, docStem(), tab),
+    open: () => { if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, docStem()); },
     docStem,
   };
 }

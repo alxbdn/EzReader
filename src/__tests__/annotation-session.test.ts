@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { AnnotationSession } from "../annotation-session";
 import type { RectAnnotation, RedactAnnotation } from "../models";
 
-// Each rect is told apart by its width.
 const rect = (width: number, page = 1): RectAnnotation => ({
   page, kind: "rect", x: 0, y: 0, width, height: 10,
   color: { r: 0, g: 0, b: 0 }, strokeWidth: 1,
@@ -42,10 +41,10 @@ describe("AnnotationSession page index", () => {
     expect(s.moveLayer(a, 1)).toBe(true);
     expect(widths(s)).toEqual([2, 1, 3]);
 
-    expect(s.moveLayer(c, 1)).toBe(false); // already on top
+    expect(s.moveLayer(c, 1)).toBe(false);
     expect(widths(s)).toEqual([2, 1, 3]);
 
-    expect(s.moveLayer(b, -1)).toBe(false); // already at the bottom
+    expect(s.moveLayer(b, -1)).toBe(false);
     s.moveLayer(c, -1);
     expect(widths(s)).toEqual([2, 3, 1]);
   });
@@ -55,7 +54,7 @@ describe("AnnotationSession page index", () => {
     const a = rect(1);
     s.add(a);
     s.beginEdit(); a.x = 5; s.edited();
-    s.moveLayer(a, 1); // no-op: no notification
+    s.moveLayer(a, 1);
     s.remove(a);
     expect(changed).toHaveBeenCalledTimes(3);
     s.undo(); s.redo(); s.load([rect(4)]);
@@ -85,7 +84,7 @@ describe("AnnotationSession undo / redo", () => {
     expect(s.redo()).toBe(true);
     expect(s.redo()).toBe(true);
     expect(widths(s)).toEqual([9]);
-    s.add(rect(3)); // a new change drops what could be redone
+    s.add(rect(3));
     expect(s.redo()).toBe(false);
   });
 
@@ -140,7 +139,7 @@ describe("AnnotationSession redaction gate", () => {
     const { s } = setup({ dirty: true });
     s.add(rect(1));
     s.add(redact(0));
-    s.add(rect(2)); // later changes go with the pending ones
+    s.add(rect(2));
     expect(s.discard()).toBe(true);
     expect(s.pending).toBe(false);
     expect(s.all().map(a => a.kind)).toEqual(["rect"]);
@@ -231,5 +230,88 @@ describe("AnnotationSession.relocate", () => {
     s.relocate(r, 3);
     s.settle();
     expect(s.pending).toBe(true);
+  });
+});
+
+describe("AnnotationSession undo memory", () => {
+  it("keeps a copy only of the annotation an edit names", () => {
+    const { s } = setup();
+    const all = Array.from({ length: 100 }, (_, i) => rect(i + 1));
+    s.load(all);
+    s.beginEdit(all[3]!);
+    all[3]!.width = 500;
+    s.edited();
+    const [step] = s.snapshot().undo;
+    expect(step!.refs).toHaveLength(100);
+    expect([...step!.pinned.keys()]).toEqual([all[3]]);
+    s.undo();
+    expect(widths(s)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+    s.redo();
+    expect(s.all()[3]!.width).toBe(500);
+  });
+
+  it("takes back a chain of named edits on several annotations, both ways", () => {
+    const { s } = setup();
+    const a = rect(1), b = rect(2);
+    s.load([a, b]);
+    s.beginEdit(a); a.width = 10; s.edited();
+    s.beginEdit(b); b.width = 20; s.edited();
+    s.beginEdit(a); a.width = 100; s.edited();
+    expect(widths(s)).toEqual([100, 20]);
+    s.undo(); expect(widths(s)).toEqual([10, 20]);
+    s.undo(); expect(widths(s)).toEqual([10, 2]);
+    s.undo(); expect(widths(s)).toEqual([1, 2]);
+    s.redo(); expect(widths(s)).toEqual([10, 2]);
+    s.redo(); expect(widths(s)).toEqual([10, 20]);
+    s.redo(); expect(widths(s)).toEqual([100, 20]);
+  });
+
+  it("an edit made after an undo does not change what redo brings back", () => {
+    const { s } = setup();
+    const a = rect(1);
+    s.load([a]);
+    s.beginEdit(a); a.width = 5; s.edited();
+    s.undo();
+    const shown = s.all()[0]!;
+    s.beginEdit(shown); shown.width = 7; s.edited();
+    expect(s.redo()).toBe(false);
+    s.undo();
+    expect(widths(s)).toEqual([1]);
+  });
+
+  it("an annotation edited after it was undone away leaves the history alone", () => {
+    const { s } = setup();
+    const a = rect(1);
+    s.load([a]);
+    s.beginEdit(a); a.width = 5; s.edited();
+    s.undo();
+    s.beginEdit(a); a.width = 99; s.edited();
+    expect(widths(s)).toEqual([1]);
+    s.undo();
+    expect(widths(s)).toEqual([1]);
+    s.redo();
+    expect(widths(s)).toEqual([1]);
+  });
+
+  it("an edit that names nothing still keeps every step right", () => {
+    const { s } = setup();
+    const a = rect(1), b = rect(2);
+    s.load([a, b]);
+    s.beginEdit(a); a.width = 10; s.edited();
+    s.beginEdit(); a.width = 11; b.width = 22; s.edited();
+    s.undo(); expect(widths(s)).toEqual([10, 2]);
+    s.undo(); expect(widths(s)).toEqual([1, 2]);
+  });
+
+  it("a parked tab brings its history back with it", () => {
+    const { s } = setup();
+    const a = rect(1);
+    s.load([a]);
+    s.beginEdit(a); a.width = 3; s.edited();
+    const parked = s.snapshot();
+    s.load([rect(50)]);
+    s.restoreParked(parked);
+    s.undo();
+    expect(widths(s)).toEqual([1]);
   });
 });

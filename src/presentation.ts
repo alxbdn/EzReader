@@ -1,13 +1,7 @@
-/**
- * Presentation mode: one page at a time over a black screen, fitted so the
- * whole page shows. Keys, clicks and the wheel turn pages; a small pill with
- * ‹ n / total › ✕ shows while the mouse moves. Esc or ✕ ends it.
- */
 import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE } from "./icons";
 
 export type PresentAction = "next" | "prev" | "first" | "last" | "exit";
 
-/** What a key does while presenting (null: nothing). */
 export function presentActionForKey(key: string): PresentAction | null {
   switch (key) {
     case "ArrowRight": case "ArrowDown": case "PageDown": case " ": case "Enter":
@@ -21,7 +15,6 @@ export function presentActionForKey(key: string): PresentAction | null {
   }
 }
 
-/** The page shown after `action`, kept within 1…count. */
 export function stepPage(page: number, count: number, action: Exclude<PresentAction, "exit">): number {
   const target = action === "next" ? page + 1
     : action === "prev" ? page - 1
@@ -38,17 +31,37 @@ export interface PresentationLabels {
 
 export interface PresentationHost {
   pageCount: number;
-  /** Renders page `n` to fit `w` × `h` CSS pixels. */
   render(n: number, w: number, h: number): Promise<HTMLCanvasElement | null>;
-  /** Called once when presenting ends, with the last page shown. */
   onExit(page: number): void;
 }
 
-/** Idle time before the controls and the cursor hide. */
 const IDLE_MS = 2000;
-/** Wheel travel that turns one page, and the pause before the next turn. */
 const WHEEL_STEP = 40;
 const WHEEL_PAUSE_MS = 350;
+const SETTLE_QUIET_MS = 120;
+const SETTLE_MAX_MS = 1200;
+const SETTLE_POLL_MS = 30;
+
+export function waitForStableSize(
+  measure: () => { w: number; h: number },
+  quietMs = SETTLE_QUIET_MS,
+  maxMs = SETTLE_MAX_MS,
+  pollMs = SETTLE_POLL_MS,
+): Promise<{ w: number; h: number }> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let last = measure();
+    let since = start;
+    const tick = () => {
+      const now = Date.now();
+      const cur = measure();
+      if (cur.w !== last.w || cur.h !== last.h) { last = cur; since = now; }
+      if (now - since >= quietMs || now - start >= maxMs) { resolve(cur); return; }
+      setTimeout(tick, pollMs);
+    };
+    setTimeout(tick, pollMs);
+  });
+}
 
 export class Presentation {
   readonly el: HTMLElement;
@@ -57,7 +70,6 @@ export class Presentation {
   private prevBtn: HTMLButtonElement;
   private nextBtn: HTMLButtonElement;
   private page: number;
-  /** Rendered pages for the current screen size, keyed by page number. */
   private cache = new Map<number, Promise<HTMLCanvasElement | null>>();
   private cacheSize = "";
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,8 +77,8 @@ export class Presentation {
   private wheelSum = 0;
   private wheelLockedUntil = 0;
   private closed = false;
-  /** Bumped on every page change so a slow render never replaces a newer page. */
   private showToken = 0;
+  private holding = false;
 
   constructor(private host: PresentationHost, startPage: number, labels: PresentationLabels) {
     this.page = Math.min(Math.max(1, startPage), Math.max(1, host.pageCount));
@@ -101,7 +113,6 @@ export class Presentation {
     const sep = document.createElement("span");
     sep.className = "presentation-sep";
     bar.append(this.prevBtn, this.counter, this.nextBtn, sep, exitBtn);
-    // Clicks on the bar never turn pages.
     bar.addEventListener("mousedown", (e) => e.stopPropagation());
 
     this.el.append(this.stage, bar);
@@ -116,15 +127,37 @@ export class Presentation {
 
   get currentPage(): number { return this.page; }
 
-  /** Puts the presentation on screen and shows the start page. */
-  open(): void {
+  open(opts: { hold?: boolean } = {}): void {
+    this.holding = !!opts.hold;
+    this.el.classList.toggle("holding", this.holding);
     document.body.append(this.el);
     this.el.focus();
     this.wake();
-    void this.show();
+    if (!this.holding) void this.show();
   }
 
-  /** Ends presenting; the host hears about it once. */
+  prefetch(w: number, h: number): void {
+    if (this.closed || w <= 0 || h <= 0) return;
+    void this.renderCached(this.page, Math.round(w), Math.round(h));
+  }
+
+  async reveal(): Promise<void> {
+    if (!this.holding || this.closed) return;
+    await waitForStableSize(() => this.size());
+    if (this.closed) return;
+    await this.show();
+    if (this.closed) return;
+    this.holding = false;
+    requestAnimationFrame(() => this.el.classList.remove("holding"));
+  }
+
+  private size(): { w: number; h: number } {
+    return {
+      w: this.el.clientWidth || window.innerWidth,
+      h: this.el.clientHeight || window.innerHeight,
+    };
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
@@ -143,6 +176,7 @@ export class Presentation {
     const target = stepPage(this.page, this.host.pageCount, action);
     if (target === this.page) return;
     this.page = target;
+    if (this.holding) { this.counter.textContent = `${target} / ${this.host.pageCount}`; return; }
     void this.show();
   }
 
@@ -165,28 +199,18 @@ export class Presentation {
     this.prevBtn.disabled = n <= 1;
     this.nextBtn.disabled = n >= count;
 
-    const w = this.el.clientWidth || window.innerWidth;
-    const h = this.el.clientHeight || window.innerHeight;
+    const { w, h } = this.size();
     const canvas = await this.renderCached(n, w, h);
     if (token !== this.showToken || this.closed) return;
     if (canvas) this.stage.replaceChildren(canvas);
 
-    // Keep the pages around this one ready, drop the rest.
     for (const k of this.cache.keys()) if (Math.abs(k - n) > 1) this.cache.delete(k);
     if (n < count) void this.renderCached(n + 1, w, h);
     if (n > 1) void this.renderCached(n - 1, w, h);
   }
 
-  /** Where the pointer was at the last mouse move, in screen pixels. */
   private lastPointer: { x: number; y: number } | null = null;
 
-  /**
-   * Only a pointer that really moved wakes the controls. On Windows the
-   * page also gets mouse moves without any movement, for instance when
-   * what lies under the pointer changes (the pill fading out, a tooltip
-   * closing): each one woke the controls, so the pill and the cursor kept
-   * coming back and going away with the mouse standing still.
-   */
   private onMouseMove = (e: MouseEvent): void => {
     const last = this.lastPointer;
     this.lastPointer = { x: e.screenX, y: e.screenY };
@@ -194,7 +218,6 @@ export class Presentation {
     this.wake();
   };
 
-  /** Shows the controls and the cursor, then hides them after a pause. */
   private wake = (): void => {
     this.el.classList.remove("idle");
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -217,12 +240,10 @@ export class Presentation {
     this.wheelLockedUntil = now + WHEEL_PAUSE_MS;
   };
 
-  /** Takes every key while presenting so the viewer behind never reacts. */
   private onKey = (e: KeyboardEvent): void => {
     if (e.key === "F12") return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    // A focused control keeps Enter and Space for itself.
     if ((e.key === "Enter" || e.key === " ") && document.activeElement instanceof HTMLButtonElement
         && this.el.contains(document.activeElement)) {
       document.activeElement.click();
@@ -233,6 +254,7 @@ export class Presentation {
   };
 
   private onResize = (): void => {
+    if (this.holding) return;
     if (this.resizeTimer) clearTimeout(this.resizeTimer);
     this.resizeTimer = setTimeout(() => { void this.show(); }, 120);
   };

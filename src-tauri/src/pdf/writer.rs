@@ -9,70 +9,15 @@ use super::models::{
     RectAnnotation, RgbColor, SignatureAnnotation, StampAnnotation, StampMark, TextAlignment, TextAnnotation,
 };
 
-// ── Annotation metadata (JSON + stream-ID tracking) ──────────────────────────
-
-use serde::{Deserialize, Serialize};
-
 use super::sysfont;
 
-/// Stored in the PDF catalog under `CCAnnot`.
-/// Holds the editable annotation data AND the object IDs of the burned content
-/// streams so they can be updated in-place on re-save (preventing accumulation).
-#[derive(Serialize, Deserialize, Clone, Default)]
-pub struct AnnotationMeta {
-    pub annotations: Vec<Annotation>,
-    /// Per-page annotation stream object IDs: page_num → [object_id, generation].
-    pub stream_ids: HashMap<u32, [u32; 2]>,
-}
+#[cfg(test)]
+use super::annotation_layer::catalog_id;
+pub use super::annotation_layer::{load_meta, may_hold_meta, save_meta, AnnotationMeta};
 
-fn catalog_id(doc: &Document) -> Result<ObjectId, String> {
-    doc.trailer
-        .get(b"Root")
-        .map_err(|_| "No Root in trailer".to_string())?
-        .as_reference()
-        .map_err(|_| "Root is not a reference".to_string())
-}
-
-/// Read annotation metadata from the `CCAnnot` catalog entry.
-/// Returns a default (empty) meta if the entry is absent or unreadable.
-pub fn load_meta(doc: &Document) -> AnnotationMeta {
-    let Ok(cat_id) = catalog_id(doc) else { return AnnotationMeta::default() };
-    let Ok(cat) = doc.get_object(cat_id) else { return AnnotationMeta::default() };
-    let Ok(dict) = cat.as_dict() else { return AnnotationMeta::default() };
-
-    let Ok(Object::Reference(meta_ref)) = dict.get(b"CCAnnot") else {
-        return AnnotationMeta::default();
-    };
-    let Ok(obj) = doc.get_object(*meta_ref) else { return AnnotationMeta::default() };
-    let Object::Stream(stream) = obj else { return AnnotationMeta::default() };
-    let Ok(json) = String::from_utf8(stream.content.clone()) else {
-        return AnnotationMeta::default();
-    };
-    serde_json::from_str(&json).unwrap_or_default()
-}
-
-/// Serialize `meta` and store it in the PDF catalog under `CCAnnot`.
-pub fn save_meta(doc: &mut Document, meta: &AnnotationMeta) -> Result<(), String> {
-    let json = serde_json::to_string(meta).map_err(|e| e.to_string())?;
-    let stream = Stream::new(dictionary! {}, json.into_bytes());
-    let stream_id = doc.add_object(Object::Stream(stream));
-
-    let cat_id = catalog_id(doc)?;
-    let catalog = doc.get_object_mut(cat_id).map_err(|e| e.to_string())?;
-    if let Object::Dictionary(d) = catalog {
-        d.set("CCAnnot", Object::Reference(stream_id));
-    }
-    Ok(())
-}
-
-// ── PDF operator builders ─────────────────────────────────────────────────────
-
-/// Transparency an annotation needs: an ExtGState resource on its page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Alpha {
-    /// Opacity in percent (0–100).
     pct: u32,
-    /// Multiply blending, so highlighted text stays readable.
     multiply: bool,
 }
 
@@ -82,7 +27,6 @@ impl Alpha {
     }
 }
 
-/// `None` when the drawing is opaque and plainly painted.
 fn alpha(opacity: Option<f64>, multiply: bool) -> Option<Alpha> {
     let o = opacity.unwrap_or(1.0);
     let o = if o.is_finite() { o.clamp(0.0, 1.0) } else { 1.0 };
@@ -106,8 +50,6 @@ fn rgb_stroke(c: &RgbColor) -> String {
     format!("{:.4} {:.4} {:.4} RG\n", c.r_f(), c.g_f(), c.b_f())
 }
 
-/// Fill colour operator and the path-painting operator for a shape:
-/// `B` fill + outline, `f` fill only, `S` outline only, `n` nothing.
 fn shape_paint(fill: Option<&RgbColor>, stroke_width: f64) -> (String, &'static str) {
     let fill_op = fill.map(|c| format!("{:.4} {:.4} {:.4} rg\n", c.r_f(), c.g_f(), c.b_f())).unwrap_or_default();
     let paint = match (fill.is_some(), stroke_width > 0.0) {
@@ -119,8 +61,6 @@ fn shape_paint(fill: Option<&RgbColor>, stroke_width: f64) -> (String, &'static 
     (fill_op, paint)
 }
 
-/// Append rect operators (outline and optional fill) to `buf`.
-/// Returns the transparency to register, if any.
 pub fn write_rect(buf: &mut Vec<u8>, ann: &RectAnnotation) -> Option<Alpha> {
     let (fill_op, paint) = shape_paint(ann.fill_color.as_ref(), ann.stroke_width);
     let a = alpha(ann.opacity, false);
@@ -142,12 +82,9 @@ pub fn write_rect(buf: &mut Vec<u8>, ann: &RectAnnotation) -> Option<Alpha> {
     a
 }
 
-/// Append ellipse operators (4-arc Bézier, outline and optional fill) to `buf`.
-/// Returns the transparency to register, if any.
 pub fn write_circle(buf: &mut Vec<u8>, ann: &CircleAnnotation) -> Option<Alpha> {
     let (fill_op, paint) = shape_paint(ann.fill_color.as_ref(), ann.stroke_width);
     let a = alpha(ann.opacity, false);
-    // Bézier approximation constant κ ≈ 0.5523
     const K: f64 = 0.5523;
     let cx = ann.x + ann.width / 2.0;
     let cy = ann.y + ann.height / 2.0;
@@ -160,15 +97,10 @@ pub fn write_circle(buf: &mut Vec<u8>, ann: &CircleAnnotation) -> Option<Alpha> 
             "{}{}",
             "{:.4} {:.4} {:.4} RG\n",
             "{:.4} w\n",
-            // Move to top centre
             "{:.4} {:.4} m\n",
-            // Arc 1: top → right
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
-            // Arc 2: right → bottom
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
-            // Arc 3: bottom → left
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
-            // Arc 4: left → top
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
             "{}\nQ\n"
         ),
@@ -178,31 +110,26 @@ pub fn write_circle(buf: &mut Vec<u8>, ann: &CircleAnnotation) -> Option<Alpha> 
         ann.color.g_f(),
         ann.color.b_f(),
         ann.stroke_width,
-        // Move to top
         cx,
         cy + ry,
-        // Arc 1
         cx + K * rx,
         cy + ry,
         cx + rx,
         cy + K * ry,
         cx + rx,
         cy,
-        // Arc 2
         cx + rx,
         cy - K * ry,
         cx + K * rx,
         cy - ry,
         cx,
         cy - ry,
-        // Arc 3
         cx - K * rx,
         cy - ry,
         cx - rx,
         cy - K * ry,
         cx - rx,
         cy,
-        // Arc 4
         cx - rx,
         cy + K * ry,
         cx - K * rx,
@@ -215,8 +142,6 @@ pub fn write_circle(buf: &mut Vec<u8>, ann: &CircleAnnotation) -> Option<Alpha> 
     a
 }
 
-/// Append a pencil stroke, straight line or arrow to `buf`.
-/// Returns the transparency to register, if any.
 pub fn write_ink(buf: &mut Vec<u8>, ann: &InkAnnotation) -> Option<Alpha> {
     let mut pts: Vec<(f64, f64)> = ann
         .points
@@ -230,7 +155,6 @@ pub fn write_ink(buf: &mut Vec<u8>, ann: &InkAnnotation) -> Option<Alpha> {
     let a = alpha(ann.opacity, false);
     let mut ops = format!("q\n{}{}{:.4} w\n1 J\n1 j\n", gs_op(a), rgb_stroke(&ann.color), ann.stroke_width,);
 
-    // Arrowhead at the last point; the shaft stops at its base.
     let mut head = String::new();
     if ann.arrow {
         let (tx, ty) = pts[pts.len() - 1];
@@ -277,7 +201,6 @@ pub fn write_ink(buf: &mut Vec<u8>, ann: &InkAnnotation) -> Option<Alpha> {
     a
 }
 
-/// Append highlighted-text rectangles (multiplied, so the text shows through).
 pub fn write_highlight(buf: &mut Vec<u8>, ann: &HighlightAnnotation) -> Option<Alpha> {
     if ann.rects.is_empty() {
         return None;
@@ -292,12 +215,9 @@ pub fn write_highlight(buf: &mut Vec<u8>, ann: &HighlightAnnotation) -> Option<A
     a
 }
 
-/// Font size of sticky-note text, in points.
 const NOTE_FONT_SIZE: f64 = 10.0;
 const NOTE_PADDING: f64 = 6.0;
 
-/// Append a sticky note: a coloured square with its text, clipped to the square.
-/// Returns the font to register.
 pub fn write_note(buf: &mut Vec<u8>, ann: &NoteAnnotation) -> (&'static str, &'static str) {
     let border = RgbColor {
         r: (ann.color.r as f64 * 0.8) as u8,
@@ -340,7 +260,6 @@ pub fn write_note(buf: &mut Vec<u8>, ann: &NoteAnnotation) -> (&'static str, &'s
     font
 }
 
-/// Select the PDF standard Type1 font name for the given style flags.
 fn font_name(family: FontFamily, bold: bool, italic: bool) -> &'static str {
     match (family, bold, italic) {
         (FontFamily::Helvetica, true, true) => "Helvetica-BoldOblique",
@@ -358,7 +277,6 @@ fn font_name(family: FontFamily, bold: bool, italic: bool) -> &'static str {
     }
 }
 
-/// Short resource key for a font name (no hyphens, fits in name dict).
 fn font_key(family: FontFamily, bold: bool, italic: bool) -> &'static str {
     match (family, bold, italic) {
         (FontFamily::Helvetica, true, true) => "HelvBO",
@@ -376,7 +294,6 @@ fn font_key(family: FontFamily, bold: bool, italic: bool) -> &'static str {
     }
 }
 
-/// Average glyph width as a fraction of the font size, for wrapping and alignment.
 fn avg_char_width(family: FontFamily) -> f64 {
     match family {
         FontFamily::Helvetica => 0.5,
@@ -385,7 +302,6 @@ fn avg_char_width(family: FontFamily) -> f64 {
     }
 }
 
-/// Escape a string for use inside PDF literal string parentheses.
 fn pdf_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -399,8 +315,6 @@ fn pdf_escape(s: &str) -> String {
     out
 }
 
-/// Split `text` on explicit `\n` then word-wrap each paragraph to `max_width`,
-/// measuring with `width`.
 fn wrap_text_by(text: &str, max_width: f64, width: &dyn Fn(&str) -> f64) -> Vec<String> {
     let space_w = width(" ");
     let mut result = Vec::new();
@@ -413,7 +327,6 @@ fn wrap_text_by(text: &str, max_width: f64, width: &dyn Fn(&str) -> f64) -> Vec<
         let mut line_w = 0.0_f64;
         for word in para.split(' ') {
             let word_w = width(word);
-            // Width if we append this word (with a leading space if line is non-empty)
             let candidate_w = if line.is_empty() { word_w } else { line_w + space_w + word_w };
             if !line.is_empty() && candidate_w > max_width {
                 result.push(line.clone());
@@ -433,8 +346,6 @@ fn wrap_text_by(text: &str, max_width: f64, width: &dyn Fn(&str) -> f64) -> Vec<
     result
 }
 
-/// Append text operators to `buf`.
-/// Returns the resource key and base font name so the caller can register it.
 pub fn write_text(buf: &mut Vec<u8>, ann: &TextAnnotation) -> (&'static str, &'static str) {
     let fkey = font_key(ann.font_family, ann.bold, ann.italic);
     let fname = font_name(ann.font_family, ann.bold, ann.italic);
@@ -442,7 +353,6 @@ pub fn write_text(buf: &mut Vec<u8>, ann: &TextAnnotation) -> (&'static str, &'s
     (fkey, fname)
 }
 
-/// The font text is written in: a standard one, or one embedded from the computer.
 pub enum TextFace<'a> {
     Standard(FontFamily),
     Embedded(&'a sysfont::EmbeddedFont),
@@ -464,7 +374,6 @@ impl TextFace<'_> {
     }
 }
 
-/// Appends the text operators of `ann` in `face`, its resource being `fkey`.
 pub fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: &TextFace) {
     let line_h = ann.font_size * 1.2;
     let measure = |s: &str| face.width(s, ann.font_size);
@@ -475,7 +384,6 @@ pub fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: 
         ops.push_str(&format!("{}{:.4} {:.4} {:.4} {:.4} re\nf\n", rgb_fill(&c.color), c.x, c.y, c.width, c.height,));
     }
     if let Some(bg) = &ann.background_color {
-        // Box behind all lines, from the first line's ascent to the last one's descent.
         let n = lines.len().max(1) as f64;
         let bottom = ann.y - (n - 1.0) * line_h - ann.font_size * 0.3 - 2.0;
         let height = (n - 1.0) * line_h + ann.font_size * 1.25 + 4.0;
@@ -497,7 +405,6 @@ pub fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: 
         ann.font_size,
     ));
 
-    // Collect underline segments to draw after ET (outside text object)
     let mut underlines: Vec<(f64, f64, f64)> = Vec::new();
 
     for (i, line) in lines.iter().enumerate() {
@@ -510,7 +417,6 @@ pub fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: 
         let x = ann.x + x_off;
         let y = ann.y - i as f64 * line_h;
 
-        // 1 0 0 1 x y Tm = absolute text position
         ops.push_str(&format!("1 0 0 1 {:.4} {:.4} Tm\n{} Tj\n", x, y, face.show(line)));
 
         if ann.underline {
@@ -537,29 +443,21 @@ pub fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: 
     buf.extend_from_slice(ops.as_bytes());
 }
 
-/// Decode a base64 picture (PNG, JPEG, …), embed it as an image XObject and
-/// append the `Do` operators that draw it in `ann`'s box to `buf`.
-/// An opaque JPEG is embedded as is; anything else is decoded, with its
-/// transparency as an SMask, and Flate-compressed.
-/// Returns `(xobj_name, xobj_id, smask_id)` so the caller can add page resources.
 pub fn write_image(
     buf: &mut Vec<u8>,
     ann: &SignatureAnnotation,
     doc: &mut Document,
 ) -> Result<(String, ObjectId, Option<ObjectId>), String> {
-    // Decode base64 (strip data URI prefix if present)
     let b64 = ann.image_data.split_once(',').map_or(ann.image_data.as_str(), |(_, data)| data);
     let bytes =
         base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("base64 decode error: {e}"))?;
 
     let (img_id, smask_id) = embed_image(doc, &bytes)?;
 
-    // A unique resource name for this image
     static IMG_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = IMG_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let xobj_name = format!("Sig{n}");
 
-    // Build transformation matrix: scale to (width, height), translate to (x, y)
     let ops =
         format!("q\n{:.4} 0 0 {:.4} {:.4} {:.4} cm\n/{} Do\nQ\n", ann.width, ann.height, ann.x, ann.y, xobj_name,);
     buf.extend_from_slice(ops.as_bytes());
@@ -567,7 +465,6 @@ pub fn write_image(
     Ok((xobj_name, img_id, smask_id))
 }
 
-/// A vector that can be drawn: a non-empty box and whole, finite segments.
 fn write_vector_ok(v: &InkVector) -> bool {
     v.w > 0.0
         && v.h > 0.0
@@ -576,8 +473,6 @@ fn write_vector_ok(v: &InkVector) -> bool {
         && v.segs.iter().all(|n| n.is_finite())
 }
 
-/// A drawn signature as curves: each segment stroked with its own width,
-/// round caps, the box mapped onto the annotation (y flipped), like the canvas.
 pub fn write_signature_vector(buf: &mut Vec<u8>, ann: &SignatureAnnotation) {
     let Some(v) = ann.vector.as_ref() else { return };
     let ink = match &ann.color {
@@ -601,12 +496,9 @@ pub fn write_signature_vector(buf: &mut Vec<u8>, ann: &SignatureAnnotation) {
     buf.extend_from_slice(ops.as_bytes());
 }
 
-/// Adds the picture in `bytes` to `doc` as an image XObject (and its SMask).
 pub fn embed_image(doc: &mut Document, bytes: &[u8]) -> Result<(ObjectId, Option<ObjectId>), String> {
     let reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     if reader.format() == Some(image::ImageFormat::Jpeg) {
-        // Photos stay as they are: no re-encoding, no loss, no growth.
-        // CMYK and grey JPEGs are converted to RGB below; plain RGB passes through.
         use image::ImageDecoder;
         let dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
         let (w, h) = dec.dimensions();
@@ -678,27 +570,223 @@ pub fn embed_image(doc: &mut Document, bytes: &[u8]) -> Result<(ObjectId, Option
     Ok((doc.add_object(stream), smask_id))
 }
 
-/// Append a check mark or a cross, drawn with round strokes in its box.
+const STAMP_CHECK_0: &[(f64, f64)] = &[
+    (0.124, 0.549),
+    (0.158, 0.522),
+    (0.195, 0.488),
+    (0.232, 0.450),
+    (0.270, 0.406),
+    (0.308, 0.358),
+    (0.346, 0.303),
+    (0.384, 0.244),
+    (0.388, 0.208),
+    (0.316, 0.211),
+    (0.339, 0.249),
+    (0.362, 0.288),
+    (0.386, 0.327),
+    (0.410, 0.367),
+    (0.435, 0.406),
+    (0.460, 0.445),
+    (0.486, 0.485),
+    (0.513, 0.524),
+    (0.540, 0.562),
+    (0.569, 0.601),
+    (0.597, 0.638),
+    (0.627, 0.676),
+    (0.657, 0.712),
+    (0.687, 0.748),
+    (0.718, 0.783),
+    (0.750, 0.816),
+    (0.782, 0.849),
+    (0.815, 0.881),
+    (0.848, 0.911),
+    (0.882, 0.940),
+    (0.916, 0.968),
+    (0.931, 0.975),
+    (0.947, 0.976),
+    (0.962, 0.969),
+    (0.972, 0.957),
+    (0.977, 0.941),
+    (0.974, 0.925),
+    (0.964, 0.912),
+    (0.933, 0.884),
+    (0.903, 0.854),
+    (0.873, 0.823),
+    (0.844, 0.791),
+    (0.816, 0.757),
+    (0.788, 0.723),
+    (0.760, 0.688),
+    (0.733, 0.652),
+    (0.707, 0.615),
+    (0.682, 0.577),
+    (0.656, 0.539),
+    (0.632, 0.501),
+    (0.608, 0.462),
+    (0.585, 0.423),
+    (0.562, 0.383),
+    (0.541, 0.343),
+    (0.519, 0.304),
+    (0.499, 0.264),
+    (0.479, 0.225),
+    (0.460, 0.185),
+    (0.443, 0.146),
+    (0.332, 0.072),
+    (0.257, 0.161),
+    (0.219, 0.217),
+    (0.183, 0.267),
+    (0.150, 0.314),
+    (0.119, 0.355),
+    (0.090, 0.392),
+    (0.063, 0.423),
+    (0.036, 0.451),
+    (0.019, 0.475),
+    (0.014, 0.504),
+    (0.022, 0.532),
+    (0.042, 0.554),
+    (0.069, 0.566),
+    (0.099, 0.564),
+];
+const STAMP_CROSS_0: &[(f64, f64)] = &[
+    (0.221, 0.898),
+    (0.253, 0.866),
+    (0.285, 0.835),
+    (0.316, 0.803),
+    (0.348, 0.770),
+    (0.379, 0.738),
+    (0.409, 0.705),
+    (0.440, 0.672),
+    (0.470, 0.639),
+    (0.500, 0.606),
+    (0.530, 0.572),
+    (0.560, 0.539),
+    (0.590, 0.505),
+    (0.620, 0.471),
+    (0.650, 0.436),
+    (0.680, 0.402),
+    (0.710, 0.368),
+    (0.740, 0.333),
+    (0.771, 0.299),
+    (0.802, 0.264),
+    (0.833, 0.230),
+    (0.865, 0.195),
+    (0.898, 0.161),
+    (0.912, 0.140),
+    (0.916, 0.116),
+    (0.908, 0.092),
+    (0.891, 0.074),
+    (0.868, 0.065),
+    (0.843, 0.067),
+    (0.822, 0.079),
+    (0.785, 0.110),
+    (0.748, 0.142),
+    (0.712, 0.174),
+    (0.677, 0.207),
+    (0.642, 0.239),
+    (0.608, 0.272),
+    (0.575, 0.306),
+    (0.543, 0.339),
+    (0.511, 0.373),
+    (0.480, 0.407),
+    (0.450, 0.441),
+    (0.420, 0.476),
+    (0.391, 0.510),
+    (0.362, 0.545),
+    (0.333, 0.580),
+    (0.305, 0.615),
+    (0.277, 0.650),
+    (0.249, 0.684),
+    (0.222, 0.719),
+    (0.194, 0.754),
+    (0.167, 0.788),
+    (0.139, 0.822),
+    (0.126, 0.844),
+    (0.125, 0.869),
+    (0.134, 0.892),
+    (0.152, 0.909),
+    (0.176, 0.916),
+    (0.201, 0.912),
+];
+const STAMP_CROSS_1: &[(f64, f64)] = &[
+    (0.916, 0.797),
+    (0.887, 0.770),
+    (0.859, 0.744),
+    (0.830, 0.716),
+    (0.800, 0.688),
+    (0.771, 0.659),
+    (0.741, 0.630),
+    (0.710, 0.600),
+    (0.679, 0.569),
+    (0.648, 0.539),
+    (0.615, 0.508),
+    (0.583, 0.476),
+    (0.549, 0.445),
+    (0.515, 0.413),
+    (0.480, 0.381),
+    (0.445, 0.349),
+    (0.409, 0.316),
+    (0.372, 0.284),
+    (0.334, 0.251),
+    (0.296, 0.218),
+    (0.257, 0.185),
+    (0.218, 0.152),
+    (0.178, 0.119),
+    (0.157, 0.107),
+    (0.132, 0.105),
+    (0.109, 0.114),
+    (0.092, 0.132),
+    (0.084, 0.156),
+    (0.088, 0.180),
+    (0.102, 0.201),
+    (0.138, 0.238),
+    (0.173, 0.275),
+    (0.208, 0.312),
+    (0.243, 0.348),
+    (0.278, 0.383),
+    (0.312, 0.418),
+    (0.347, 0.453),
+    (0.381, 0.486),
+    (0.415, 0.520),
+    (0.448, 0.552),
+    (0.482, 0.584),
+    (0.516, 0.614),
+    (0.550, 0.645),
+    (0.583, 0.674),
+    (0.616, 0.703),
+    (0.650, 0.731),
+    (0.683, 0.758),
+    (0.715, 0.784),
+    (0.748, 0.810),
+    (0.780, 0.835),
+    (0.813, 0.860),
+    (0.844, 0.883),
+    (0.867, 0.894),
+    (0.891, 0.895),
+    (0.914, 0.884),
+    (0.930, 0.865),
+    (0.936, 0.841),
+    (0.931, 0.817),
+];
+const STAMP_CHECK: &[&[(f64, f64)]] = &[STAMP_CHECK_0];
+const STAMP_CROSS: &[&[(f64, f64)]] = &[STAMP_CROSS_0, STAMP_CROSS_1];
+
 pub fn write_stamp(buf: &mut Vec<u8>, ann: &StampAnnotation) {
     let (x, y, w, h) = (ann.x, ann.y, ann.width, ann.height);
-    let lw = (w.min(h) * 0.14).max(0.5);
-    let pt = |u: f64, v: f64| format!("{:.4} {:.4}", x + u * w, y + v * h);
-    let path = match ann.mark {
-        StampMark::Check => format!("{} m\n{} l\n{} l\nS\n", pt(0.12, 0.52), pt(0.4, 0.22), pt(0.9, 0.82)),
-        StampMark::Cross => {
-            format!("{} m\n{} l\nS\n{} m\n{} l\nS\n", pt(0.15, 0.85), pt(0.85, 0.15), pt(0.85, 0.85), pt(0.15, 0.15),)
-        }
+    let outlines = match ann.mark {
+        StampMark::Check => STAMP_CHECK,
+        StampMark::Cross => STAMP_CROSS,
     };
-    let ops = format!("q\n{}{:.4} w\n1 J\n1 j\n{}Q\n", rgb_stroke(&ann.color), lw, path);
+    let mut path = String::new();
+    for outline in outlines {
+        for (i, (u, v)) in outline.iter().enumerate() {
+            path.push_str(&format!("{:.4} {:.4} {}\n", x + u * w, y + v * h, if i == 0 { "m" } else { "l" }));
+        }
+        path.push_str("h\n");
+    }
+    let ops = format!("q\n{}{}f\nQ\n", rgb_fill(&ann.color), path);
     buf.extend_from_slice(ops.as_bytes());
 }
 
-// ── Resource helpers ──────────────────────────────────────────────────────────
-
-/// Add a standard Type1 font resource to a page (or its Resources dict).
-/// `fkey` is the resource alias (e.g. "Helv"), `base_font` is the PDF font name.
 fn add_font_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, base_font: &str) -> Result<(), String> {
-    // Build a minimal font dict object
     let font_obj = dictionary! {
         "Type" => Object::Name(b"Font".to_vec()),
         "Subtype" => Object::Name(b"Type1".to_vec()),
@@ -708,21 +796,17 @@ fn add_font_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, base_font
     add_font_ref_to_page(doc, page_id, fkey, font_id)
 }
 
-/// Adds the font object `font_id` to the page's Resources.Font dict as `fkey`.
 fn add_font_ref_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, font_id: ObjectId) -> Result<(), String> {
-    // Mutably access the page dict
     let page = doc.get_object_mut(page_id).map_err(|e| e.to_string())?;
     let page_dict = match page {
         Object::Dictionary(d) => d,
         _ => return Err("page is not a dictionary".into()),
     };
 
-    // Ensure Resources entry exists as an inline dict
     if !page_dict.has(b"Resources") {
         page_dict.set("Resources", Object::Dictionary(lopdf::Dictionary::new()));
     }
 
-    // Navigate into Resources.Font
     let resources = page_dict.get_mut(b"Resources").map_err(|e| e.to_string())?;
     let res_dict = match resources {
         Object::Dictionary(d) => d,
@@ -741,7 +825,6 @@ fn add_font_ref_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, font_
     Ok(())
 }
 
-/// Add an image XObject reference to the page's Resources.XObject dict.
 fn add_xobject_to_page(doc: &mut Document, page_id: ObjectId, name: &str, xobj_id: ObjectId) -> Result<(), String> {
     let page = doc.get_object_mut(page_id).map_err(|e| e.to_string())?;
     let page_dict = match page {
@@ -771,7 +854,6 @@ fn add_xobject_to_page(doc: &mut Document, page_id: ObjectId, name: &str, xobj_i
     Ok(())
 }
 
-/// Add a transparency graphics state to the page's Resources.ExtGState dict.
 fn add_extgstate_to_page(doc: &mut Document, page_id: ObjectId, a: Alpha) -> Result<(), String> {
     let o = a.pct as f32 / 100.0;
     let mut gs = dictionary! {
@@ -805,13 +887,10 @@ fn add_extgstate_to_page(doc: &mut Document, page_id: ObjectId, a: Alpha) -> Res
     Ok(())
 }
 
-/// Append `new_ops` as an additional content stream to the page.
-/// Returns the `ObjectId` of the newly created stream.
 fn append_content_stream(doc: &mut Document, page_id: ObjectId, new_ops: Vec<u8>) -> Result<ObjectId, String> {
     let new_stream = Stream::new(dictionary! {}, new_ops);
     let new_id = doc.add_object(Object::Stream(new_stream));
 
-    // Read the current Contents value (clone to avoid borrow conflict)
     let existing: Vec<Object> = {
         let page = doc.get_object(page_id).map_err(|e| e.to_string())?;
         let dict = page.as_dict().map_err(|e| e.to_string())?;
@@ -833,21 +912,82 @@ fn append_content_stream(doc: &mut Document, page_id: ObjectId, new_ops: Vec<u8>
     Ok(new_id)
 }
 
-// ── Public entry point ────────────────────────────────────────────────────────
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Isolation {
+    add_opening_save: bool,
+    restores: usize,
+}
 
-/// Write all annotations for a single page into the document.
-///
-/// If `existing_stream_id` is `Some`, the operators are written into that
-/// existing stream object in-place (prevents cumulative burn layers on re-save).
-/// Otherwise a new content stream is appended.
-///
-/// Returns the `ObjectId` of the stream that was written, or `None` if there
-/// were no annotations and no existing stream to clear.
+const OPENING_SAVE: &[u8] = b"q\n";
+const MAX_SCANNED_CONTENT: usize = 64 * 1024 * 1024;
+
+fn stream_bytes(source: &Document, id: ObjectId, budget: usize) -> Option<Vec<u8>> {
+    let stream = source.get_object(id).and_then(Object::as_stream).ok()?;
+    if stream.dict.has(b"Filter") {
+        stream.decompressed_content_with_limit(budget).ok()
+    } else {
+        Some(stream.content.clone())
+    }
+}
+
+fn unclosed_saves(data: &[u8]) -> Option<usize> {
+    let content = lopdf::content::Content::decode(data).ok()?;
+    Some(content.operations.iter().fold(0usize, |depth, op| match op.operator.as_str() {
+        "q" => depth + 1,
+        "Q" => depth.saturating_sub(1),
+        _ => depth,
+    }))
+}
+
+pub fn content_isolation(source: &Document, contents: &[ObjectId], layer: Option<ObjectId>) -> Isolation {
+    let theirs: Vec<ObjectId> = contents.iter().copied().filter(|id| Some(*id) != layer).collect();
+    let Some(&first) = theirs.first() else { return Isolation::default() };
+    let first_is_opening_save =
+        stream_bytes(source, first, OPENING_SAVE.len() + 16).is_some_and(|b| b.trim_ascii() == b"q");
+    let mut data = Vec::new();
+    for id in &theirs {
+        match stream_bytes(source, *id, MAX_SCANNED_CONTENT.saturating_sub(data.len())) {
+            Some(bytes) if data.len() + bytes.len() <= MAX_SCANNED_CONTENT => {
+                data.extend_from_slice(&bytes);
+                data.push(b'\n');
+            }
+            _ => {
+                data.clear();
+                break;
+            }
+        }
+    }
+    let scanned = if data.is_empty() { None } else { unclosed_saves(&data) };
+    if first_is_opening_save {
+        Isolation { add_opening_save: false, restores: scanned.unwrap_or(1) }
+    } else {
+        Isolation { add_opening_save: true, restores: scanned.map_or(1, |n| n + 1) }
+    }
+}
+
+fn add_opening_save(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
+    let existing: Vec<Object> = {
+        let dict = doc.get_object(page_id).and_then(Object::as_dict).map_err(|e| e.to_string())?;
+        match dict.get(b"Contents") {
+            Ok(Object::Reference(id)) => vec![Object::Reference(*id)],
+            Ok(Object::Array(arr)) => arr.clone(),
+            _ => return Ok(()),
+        }
+    };
+    let save_id = doc.add_object(Stream::new(dictionary! {}, OPENING_SAVE.to_vec()));
+    let mut refs = vec![Object::Reference(save_id)];
+    refs.extend(existing);
+    let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
+    page.set("Contents", Object::Array(refs));
+    Ok(())
+}
+
 pub fn write_annotations_for_page(
     doc: &mut Document,
     page_id: ObjectId,
     annotations: &[Annotation],
     existing_stream_id: Option<ObjectId>,
+    isolation: Isolation,
 ) -> Result<Option<ObjectId>, String> {
     let mut ops: Vec<u8> = Vec::new();
     let mut fonts_needed: HashMap<&'static str, &'static str> = HashMap::new();
@@ -867,7 +1007,6 @@ pub fn write_annotations_for_page(
                 None
             }
             Annotation::Text(t) => {
-                // A font of the computer, embedded; the standard one when it is not installed.
                 let font = t
                     .font_name
                     .as_deref()
@@ -905,7 +1044,6 @@ pub fn write_annotations_for_page(
     }
 
     if ops.is_empty() {
-        // If we had a previous stream, empty it so stale operators are gone
         if let Some(sid) = existing_stream_id {
             let obj = doc.get_object_mut(sid).map_err(|e| e.to_string())?;
             if let Object::Stream(s) = obj {
@@ -916,7 +1054,11 @@ pub fn write_annotations_for_page(
         return Ok(None);
     }
 
-    // Register font resources
+    if isolation.add_opening_save {
+        add_opening_save(doc, page_id)?;
+    }
+    let ops = [b"Q\n".repeat(isolation.restores), ops].concat();
+
     for (fkey, fname) in &fonts_needed {
         add_font_to_page(doc, page_id, fkey, fname)?;
     }
@@ -925,17 +1067,14 @@ pub fn write_annotations_for_page(
         add_font_ref_to_page(doc, page_id, fkey, font_id)?;
     }
 
-    // Register image XObject resources
     for (name, xobj_id) in xobjects {
         add_xobject_to_page(doc, page_id, &name, xobj_id)?;
     }
 
-    // Register transparency
     for a in alphas {
         add_extgstate_to_page(doc, page_id, a)?;
     }
 
-    // Update existing stream in-place, or append a new one
     if let Some(sid) = existing_stream_id {
         let obj = doc.get_object_mut(sid).map_err(|e| e.to_string())?;
         if let Object::Stream(s) = obj {
@@ -947,18 +1086,8 @@ pub fn write_annotations_for_page(
     Ok(Some(new_id))
 }
 
-// ── AcroForm field writing ────────────────────────────────────────────────────
-
 pub use super::forms::{write_form_fields, FormFieldValue};
 
-/// Clear the content streams referenced by `meta.stream_ids` directly on a
-/// loaded `Document`. Production code uses `IncrementalDocument` paths (see
-/// `commands::pdf::strip_annotation_streams`) — this helper remains only as a
-/// building block for the round-trip tests below.
-/// Replaces a stream's bytes with uncompressed `content`, keeping `/Length` in
-/// sync and dropping any `/Filter` left over from a previous encoding (for
-/// example after the compress command flate-encoded every stream). Assigning
-/// `stream.content` directly leaves a stale `/Length`, which corrupts the file.
 pub(crate) fn set_raw_content(s: &mut lopdf::Stream, content: Vec<u8>) {
     s.dict.remove(b"Filter");
     s.dict.remove(b"DecodeParms");
@@ -967,8 +1096,7 @@ pub(crate) fn set_raw_content(s: &mut lopdf::Stream, content: Vec<u8>) {
 
 #[cfg(test)]
 fn clear_annotation_streams(doc: &mut Document, meta: &AnnotationMeta) -> Result<(), String> {
-    for arr in meta.stream_ids.values() {
-        let sid = (arr[0], arr[1] as u16);
+    for (_, sid) in meta.layers() {
         if let Ok(Object::Stream(s)) = doc.get_object_mut(sid) {
             set_raw_content(s, vec![]);
         }
@@ -976,11 +1104,25 @@ fn clear_annotation_streams(doc: &mut Document, meta: &AnnotationMeta) -> Result
     Ok(())
 }
 
-// ── Tests (TDD — must fail before implementation) ────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_standard_font_has_its_own_name_and_key() {
+        let mut names = std::collections::HashSet::new();
+        let mut keys = std::collections::HashSet::new();
+        for family in [FontFamily::Helvetica, FontFamily::Times, FontFamily::Courier] {
+            for bold in [false, true] {
+                for italic in [false, true] {
+                    assert!(names.insert(font_name(family, bold, italic)));
+                    assert!(keys.insert(font_key(family, bold, italic)));
+                }
+            }
+        }
+        assert_eq!(names.len(), 12);
+        assert!(names.contains("Times-BoldItalic") && names.contains("Courier"));
+    }
     use crate::pdf::models::PdfRect;
     use crate::pdf::models::{RgbColor, TextAlignment};
     use lopdf::StringFormat;
@@ -1031,7 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn test_stamps_are_round_strokes() {
+    fn test_stamps_are_filled_marker_strokes() {
         let mut ann = StampAnnotation {
             page: 1,
             x: 10.0,
@@ -1044,10 +1186,13 @@ mod tests {
         let mut buf = Vec::new();
         write_stamp(&mut buf, &ann);
         let check = String::from_utf8(buf).unwrap();
-        assert!(check.contains("1 J\n1 j"), "round caps and joins: {check}");
-        assert!(check.contains("2.8000 w"), "line width from the box: {check}");
+        assert!(check.contains("0.1176 0.2275 0.5412 rg"), "filled in the stamp colour: {check}");
+        assert!(check.ends_with("h\nf\nQ\n"), "closed outlines, filled: {check}");
         assert_eq!(check.matches(" m\n").count(), 1, "a check is one stroke");
-        assert!(check.contains("0.1176 0.2275 0.5412 RG"));
+        for line in check.lines().filter(|l| l.ends_with(" l") || l.ends_with(" m")) {
+            let n: Vec<f64> = line.split(' ').take(2).map(|v| v.parse().unwrap()).collect();
+            assert!((10.0..=30.0).contains(&n[0]) && (20.0..=40.0).contains(&n[1]), "inside the box: {line}");
+        }
 
         ann.mark = StampMark::Cross;
         let mut buf = Vec::new();
@@ -1112,7 +1257,6 @@ mod tests {
         assert!(s.contains("re"), "missing rect operator");
         assert!(s.contains("\nS\n"), "missing stroke operator");
         assert!(s.contains("RG"), "missing stroke colour");
-        // Red component should be 1.0000
         assert!(s.contains("1.0000"), "red channel not 1.0");
     }
 
@@ -1395,7 +1539,9 @@ mod tests {
         ann.font_name = Some("No Such Font".into());
         let (mut doc, _) = make_doc_with_catalog();
         let page_id = doc.add_object(dictionary! { "Type" => "Page", "Resources" => dictionary! {} });
-        let sid = write_annotations_for_page(&mut doc, page_id, &[Annotation::Text(ann)], None).unwrap().unwrap();
+        let sid = write_annotations_for_page(&mut doc, page_id, &[Annotation::Text(ann)], None, Isolation::default())
+            .unwrap()
+            .unwrap();
         let s = String::from_utf8(doc.get_object(sid).unwrap().as_stream().unwrap().content.clone()).unwrap();
         assert!(s.contains("/Helv 12.0000 Tf"), "{s}");
         assert!(s.contains("(Hello) Tj"), "{s}");
@@ -1411,7 +1557,6 @@ mod tests {
 
     #[test]
     fn test_write_image_embeds_xobject() {
-        // Create a 2×2 solid red PNG in memory
         use image::{DynamicImage, ImageBuffer, Rgba};
         let mut img: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(2, 2);
         for p in img.pixels_mut() {
@@ -1460,7 +1605,6 @@ mod tests {
         let mut buf = Vec::new();
         write_signature_vector(&mut buf, &ann);
         let s = String::from_utf8(buf).unwrap();
-        // Box 50 × 20 onto 100 × 40 at (10, 20), y flipped from the top edge.
         assert!(s.contains("2.000000 0 0 -2.000000 10.0000 60.0000 cm"), "{s}");
         assert!(s.contains("2.500 w\n1.00 2.00 m\n3.00 4.00 5.00 6.00 7.00 8.00 c\nS"), "{s}");
         assert!(s.contains("1 J"));
@@ -1484,8 +1628,6 @@ mod tests {
         assert!(!serde_json::to_string(&ann).unwrap().contains("vector"));
     }
 
-    /// Helper: create a minimal valid PDF document with a catalog that has a Root
-    /// entry in the trailer.
     fn make_doc_with_catalog() -> (Document, ObjectId) {
         use lopdf::dictionary;
         let mut doc = Document::new();
@@ -1502,8 +1644,6 @@ mod tests {
         (doc, cat_id)
     }
 
-    /// Build a minimal PDF with an AcroForm containing one text field and one checkbox,
-    /// then verify that write_form_fields persists the values through save/load.
     #[test]
     fn test_write_form_fields_persists_values() {
         use lopdf::dictionary;
@@ -1562,7 +1702,6 @@ mod tests {
         }
     }
 
-    /// Same as above but with AcroForm as an inline dictionary (not a reference).
     #[test]
     fn test_write_form_fields_inline_acroform() {
         use lopdf::dictionary;
@@ -1593,7 +1732,6 @@ mod tests {
         }
     }
 
-    /// Verify that values survive a save-to-bytes/reload round-trip.
     #[test]
     fn test_write_form_fields_roundtrip() {
         use lopdf::dictionary;
@@ -1616,12 +1754,10 @@ mod tests {
         let fields = vec![FormFieldValue { name: "Name1".into(), value: "Hello World".into() }];
         write_form_fields(&mut doc, &fields).unwrap();
 
-        // Save to a byte buffer and reload
         let mut buf = Vec::new();
         doc.save_to(&mut buf).unwrap();
         let doc2 = Document::load_mem(&buf).unwrap();
 
-        // Find the text field in the reloaded document and check /V
         let cat2 = doc2.get_object(catalog_id(&doc2).unwrap()).unwrap().as_dict().unwrap();
         let af_id = cat2.get(b"AcroForm").unwrap().as_reference().unwrap();
         let af = doc2.get_object(af_id).unwrap().as_dict().unwrap();
@@ -1635,14 +1771,12 @@ mod tests {
         }
     }
 
-    /// Verify that field names stored as PDFDocEncoding (Latin-1) are matched correctly.
     #[test]
     fn test_write_form_fields_pdfdocencoding_name() {
         use lopdf::dictionary;
 
         let (mut doc, cat_id) = make_doc_with_catalog();
 
-        // "État" in Latin-1: É=0xC9, t=0x74, a=0x61, t=0x74
         let latin1_name: Vec<u8> = vec![0xC9, b't', b'a', b't'];
         let text_field_id = doc.add_object(dictionary! {
             b"T" => Object::String(latin1_name, StringFormat::Literal),
@@ -1657,7 +1791,6 @@ mod tests {
             cat.set(b"AcroForm", Object::Reference(acroform_id));
         }
 
-        // Frontend sends the name as proper Unicode "État"
         let fields = vec![FormFieldValue { name: "\u{00C9}tat".into(), value: "test".into() }];
         write_form_fields(&mut doc, &fields).unwrap();
 
@@ -1668,14 +1801,12 @@ mod tests {
         }
     }
 
-    /// Verify that UTF-16BE field names are matched correctly.
     #[test]
     fn test_write_form_fields_utf16be_name() {
         use lopdf::dictionary;
 
         let (mut doc, cat_id) = make_doc_with_catalog();
 
-        // "État" as UTF-16BE with BOM: FE FF 00C9 0074 0061 0074
         let utf16_name: Vec<u8> = vec![0xFE, 0xFF, 0x00, 0xC9, 0x00, 0x74, 0x00, 0x61, 0x00, 0x74];
         let text_field_id = doc.add_object(dictionary! {
             b"T" => Object::String(utf16_name, StringFormat::Literal),
@@ -1700,13 +1831,10 @@ mod tests {
         }
     }
 
-    /// Full save → load → strip cycle: annotation must be readable from meta
-    /// and its burned content stream must be clearable by stream_id.
     #[test]
     fn test_save_strip_roundtrip() {
         use lopdf::dictionary;
 
-        // 1. Build a one-page PDF
         let (mut doc, _cat_id) = make_doc_with_catalog();
         let content_stream = Stream::new(dictionary! {}, b"q Q".to_vec());
         let cs_id = doc.add_object(Object::Stream(content_stream));
@@ -1716,7 +1844,6 @@ mod tests {
             b"Resources" => Object::Dictionary(lopdf::Dictionary::new()),
         });
 
-        // Register the page in the Pages tree
         let pages_id = {
             let cat = doc.get_object(catalog_id(&doc).unwrap()).unwrap().as_dict().unwrap();
             cat.get(b"Pages").unwrap().as_reference().unwrap()
@@ -1726,7 +1853,6 @@ mod tests {
             d.set("Count", Object::Integer(1));
         }
 
-        // 2. Burn a text annotation
         let ann = Annotation::Text(TextAnnotation {
             page: 1,
             x: 50.0,
@@ -1746,49 +1872,43 @@ mod tests {
         });
 
         let mut meta = load_meta(&doc);
-        let existing = meta.stream_ids.get(&1).map(|arr| (arr[0], arr[1] as u16));
-        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing)
+        let existing = meta.layer(1);
+        let isolation = content_isolation(&doc, &doc.get_page_contents(page_id), existing);
+        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing, isolation)
             .unwrap()
             .expect("should return a stream id");
 
         meta.annotations = vec![ann];
-        meta.stream_ids.insert(1, [sid.0, sid.1 as u32]);
+        meta.set_layers([(1, sid)]);
         save_meta(&mut doc, &meta).unwrap();
 
-        // 3. Save to a temp file, reload
         let tmp = std::env::temp_dir().join("test_roundtrip.pdf");
         doc.save(&tmp).unwrap();
         let doc2 = Document::load(&tmp).unwrap();
 
-        // 4. Verify meta is readable
         let meta2 = load_meta(&doc2);
         assert_eq!(meta2.annotations.len(), 1, "should read back 1 annotation");
-        assert!(meta2.stream_ids.contains_key(&1), "should have stream id for page 1");
+        assert!(meta2.layer(1).is_some(), "should have stream id for page 1");
 
-        // 5. Verify the annotation stream has content
-        let sid2 = meta2.stream_ids.get(&1).unwrap();
-        let stream_obj = doc2.get_object((sid2[0], sid2[1] as u16)).unwrap();
+        let sid2 = meta2.layer(1).unwrap();
+        let stream_obj = doc2.get_object(sid2).unwrap();
         let stream = stream_obj.as_stream().unwrap();
         assert!(!stream.content.is_empty(), "annotation stream should have content before strip");
 
-        // 6. Strip and verify stream is empty
         let mut doc3 = Document::load(&tmp).unwrap();
         let meta3 = load_meta(&doc3);
         clear_annotation_streams(&mut doc3, &meta3).unwrap();
-        let stream_obj3 = doc3.get_object((sid2[0], sid2[1] as u16)).unwrap();
+        let stream_obj3 = doc3.get_object(sid2).unwrap();
         let stream3 = stream_obj3.as_stream().unwrap();
         assert!(stream3.content.is_empty(), "annotation stream should be empty after strip");
 
         let _ = std::fs::remove_file(&tmp);
     }
 
-    /// Simulate: save with annotation → save again from same file (no strip).
-    /// The annotation stream should be updated in-place, not duplicated.
     #[test]
     fn test_double_save_no_duplicate_streams() {
         use lopdf::dictionary;
 
-        // 1. Build a one-page PDF
         let (mut doc, _cat_id) = make_doc_with_catalog();
         let content_stream = Stream::new(dictionary! {}, b"q Q".to_vec());
         let cs_id = doc.add_object(Object::Stream(content_stream));
@@ -1824,31 +1944,32 @@ mod tests {
             cover: None,
         });
 
-        // 2. First save (no existing meta)
         let mut meta = load_meta(&doc);
-        let existing = meta.stream_ids.get(&1).map(|arr| (arr[0], arr[1] as u16));
-        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing).unwrap().unwrap();
+        let existing = meta.layer(1);
+        let isolation = content_isolation(&doc, &doc.get_page_contents(page_id), existing);
+        let sid = write_annotations_for_page(&mut doc, page_id, std::slice::from_ref(&ann), existing, isolation)
+            .unwrap()
+            .unwrap();
         meta.annotations = vec![ann.clone()];
-        meta.stream_ids.insert(1, [sid.0, sid.1 as u32]);
+        meta.set_layers([(1, sid)]);
         save_meta(&mut doc, &meta).unwrap();
 
         let tmp = std::env::temp_dir().join("test_double_save.pdf");
         doc.save(&tmp).unwrap();
 
-        // 3. Second save from the same file (simulates Ctrl+S without reopen)
         let mut doc2 = Document::load(&tmp).unwrap();
         let meta2 = load_meta(&doc2);
         let pages2 = doc2.get_pages();
         let page_id2 = *pages2.get(&1).unwrap();
-        let existing2 = meta2.stream_ids.get(&1).map(|arr| (arr[0], arr[1] as u16));
-        let sid2 =
-            write_annotations_for_page(&mut doc2, page_id2, std::slice::from_ref(&ann), existing2).unwrap().unwrap();
-        let new_meta =
-            AnnotationMeta { annotations: vec![ann], stream_ids: HashMap::from([(1, [sid2.0, sid2.1 as u32])]) };
+        let existing2 = meta2.layer(1);
+        let isolation2 = content_isolation(&doc2, &doc2.get_page_contents(page_id2), existing2);
+        let sid2 = write_annotations_for_page(&mut doc2, page_id2, std::slice::from_ref(&ann), existing2, isolation2)
+            .unwrap()
+            .unwrap();
+        let new_meta = AnnotationMeta::new(vec![ann], [(1, sid2)]);
         save_meta(&mut doc2, &new_meta).unwrap();
         doc2.save(&tmp).unwrap();
 
-        // 4. Verify: Contents should have exactly 2 entries (original + annotation)
         let doc3 = Document::load(&tmp).unwrap();
         let pages3 = doc3.get_pages();
         let page_id3 = *pages3.get(&1).unwrap();
@@ -1858,21 +1979,20 @@ mod tests {
             Object::Array(arr) => {
                 assert_eq!(
                     arr.len(),
-                    2,
-                    "Contents should have exactly 2 entries (original + annotation), got {}",
+                    3,
+                    "Contents should have exactly 3 entries (save, original, annotation), got {}",
                     arr.len()
                 );
             }
             _ => panic!("Contents should be an array after append"),
         }
 
-        // 5. Strip and verify annotation stream is empty
         let mut doc4 = Document::load(&tmp).unwrap();
         let meta4 = load_meta(&doc4);
         assert_eq!(meta4.annotations.len(), 1);
         clear_annotation_streams(&mut doc4, &meta4).unwrap();
-        let sid4 = meta4.stream_ids.get(&1).unwrap();
-        let s = doc4.get_object((sid4[0], sid4[1] as u16)).unwrap().as_stream().unwrap();
+        let sid4 = meta4.layer(1).unwrap();
+        let s = doc4.get_object(sid4).unwrap().as_stream().unwrap();
         assert!(s.content.is_empty(), "annotation stream should be empty after strip");
 
         let _ = std::fs::remove_file(&tmp);

@@ -12,9 +12,10 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "EzReader",
-        "width": 1100,
-        "height": 840,
+        "width": 910,
+        "height": 1075,
         "center": true,
         "resizable": true,
         "fullscreen": false,
@@ -61,6 +62,18 @@
         "name": "PDF Document",
         "description": "Portable Document Format",
         "role": "Editor"
+      },
+      {
+        "ext": ["epub"],
+        "name": "EPUB Book",
+        "description": "EPUB electronic book",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["cbz"],
+        "name": "Comic Book Archive",
+        "description": "Comic book (ZIP of pictures)",
+        "role": "Viewer"
       }
     ]
   }

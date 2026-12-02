@@ -20,8 +20,6 @@ function fakeSession(over: Partial<{ isOpen: boolean; sourcePath: string | null;
   };
 }
 
-// ── Compress ──────────────────────────────────────────────────────────────────
-
 function compressModal(wontShrink = false) {
   let confirm: ((level: CompressLevel, target?: number) => Promise<void>) | null = null;
   const modal = {
@@ -87,8 +85,6 @@ describe("Compress flow", () => {
   });
 });
 
-// ── Export ────────────────────────────────────────────────────────────────────
-
 function exportModal() {
   let run: ((req: ExportRequest) => void) | null = null;
   const modal = {
@@ -107,7 +103,6 @@ const viewer = {
   }),
 };
 
-/** Lets the flow's fire-and-forget run finish. */
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("Export flow", () => {
@@ -155,16 +150,5 @@ describe("Export flow", () => {
     expect(backend.extractText).toHaveBeenCalledWith("/tmp/bare.pdf", [1], "report");
     expect(backend.convertText).not.toHaveBeenCalled();
     expect(toasts).toEqual([{ text: messages.msg("msgNoTextFound"), isError: true }]);
-  });
-
-  it("turns pictures into a new PDF", async () => {
-    const { backend } = fakeBackend();
-    const { ui } = fakeFeedback();
-    const { modal, run } = exportModal();
-    setUpExport({ session: fakeSession(), viewer, modal, pendingRename: () => null, messages, ui, backend });
-    run({ kind: "images", paths: ["/pics/scan.jpg"] });
-    await settle();
-    expect(backend.savePdfDialog).toHaveBeenCalledWith("scan.pdf");
-    expect(backend.imagesToPdf).toHaveBeenCalledWith(["/pics/scan.jpg"], "/out/saved.pdf");
   });
 });

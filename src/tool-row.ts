@@ -1,10 +1,16 @@
 import {
+  colorKey,
   defaultToolState,
   FONT_FAMILIES,
   HIGHLIGHT_PRESETS,
+  INK_PRESETS,
+  NOTE_PRESETS,
+  SIGNATURE_PRESETS,
+  STAMP_PRESETS,
   SYSTEM_FONTS,
   type ActiveToolState,
   type FontFamilyValue,
+  rgbToHex,
   type RedactShape,
   type RgbColor,
   type ToolKind,
@@ -31,6 +37,7 @@ import {
   ICON_CHECK,
   ICON_DISCARD,
   ICON_EDIT_TEXT,
+  ICON_WATERMARK,
   ICON_IMAGE,
   ICON_REDACT_TEXT,
   ICON_REDACT_AREA,
@@ -40,39 +47,46 @@ import {
   ICON_SHAPE_POLY,
   ICON_CROP,
   ICON_STRAIGHTEN,
+  ICON_ROTATE_PAGE,
+  ICON_TURN_LEFT,
+  ICON_TURN_RIGHT,
+  ICON_PLUS,
+  ICON_LOCK,
+  ICON_REDACT_EYE,
+  ICON_STAMP,
 } from "./icons";
+import { tintedPng } from "./stamp-maker";
+import { scopePages, type PageScope, type ScopePages } from "./adjust-view";
+import { StampStore } from "./stamp-store";
 
-/** A button of the tool row; pencil and shapes each cover several tools. */
 export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "sign"
-  | "etext" | "image" | "redact-text" | "redact" | "check" | "cross";
+  | "etext" | "image" | "redact" | "stamp" | "rotate";
+type RedactKind = "text" | "area";
+type StampColorMode = "original" | "recolor";
 type PencilStyle = "ink" | "line";
 type ShapeStyle = "rect" | "circle" | "arrow";
 type Key = keyof Translations;
 
-const INK_COLORS: [string, string][] = [
-  ["#000000", "Black"], ["#e53935", "Red"], ["#2563eb", "Blue"], ["#16a34a", "Green"], ["#facc15", "Yellow"],
-];
+const INK_COLORS: [string, string][] = INK_PRESETS;
 const BACKGROUNDS: [string, string][] = [
   ["#ffffff", "White"], ["#fde047", "Yellow"], ["#fca5a5", "Pink"], ["#93c5fd", "Blue"], ["#86efac", "Green"],
 ];
-const NOTE_COLORS: [string, string][] = [
-  ["#fde047", "Yellow"], ["#f9a8d4", "Pink"], ["#93c5fd", "Blue"], ["#86efac", "Green"], ["#fdba74", "Orange"],
-];
+const NOTE_COLORS: [string, string][] = NOTE_PRESETS;
 const HIGHLIGHT_COLORS: [string, string][] = HIGHLIGHT_PRESETS;
-const STAMP_COLORS: [string, string][] = [
-  ["#000000", "Black"], ["#1e3a8a", "Ink blue"], ["#16a34a", "Green"], ["#dc2626", "Red"], ["#2563eb", "Blue"],
-];
-const COLOR_KEYS: Record<string, Key> = {
-  Black: "colBlack", Red: "colRed", Blue: "colBlue", Green: "colGreen", Yellow: "colYellow",
-  White: "colWhite", Pink: "colPink", Orange: "colOrange", "Ink blue": "colInkBlue",
-};
-const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
-/** Classic pen inks for drawn signatures. */
-const SIGNATURE_INKS: [string, string][] = [
-  ["#18181b", "Black"], ["#1d4ed8", "Blue"], ["#dc2626", "Red"], ["#15803d", "Green"],
-];
+const STAMP_COLORS: [string, string][] = STAMP_PRESETS;
+const STAMP_MAX = StampStore.MAX;
+export function defaultRotateScope(p: ScopePages | null): PageScope {
+  return p && p.selection.length > 0 ? "selection" : "this";
+}
 
-/** Pencil brushes: each one is a thickness and an opacity, saved as such in the PDF. */
+export function colorName(t: Partial<Translations>, english: string): string {
+  const key = colorKey(english);
+  const v = key ? t[key] : undefined;
+  return typeof v === "string" ? v : english;
+}
+const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
+const SIGNATURE_INKS: [string, string][] = SIGNATURE_PRESETS;
+
 export const BRUSHES: { id: string; key: Key; fb: string; width: number; opacity: number }[] = [
   { id: "ballpoint", key: "brushBallpoint", fb: "Ballpoint pen", width: 1, opacity: 1 },
   { id: "fineliner", key: "brushFineliner", fb: "Fineliner", width: 2, opacity: 1 },
@@ -86,18 +100,13 @@ export const BRUSHES: { id: string; key: Key; fb: string; width: number; opacity
   { id: "watercolor", key: "brushWatercolor", fb: "Watercolor", width: 8, opacity: 0.4 },
 ];
 
-/** The brush with this thickness and opacity, if one has them. */
 export function brushOf(width: number, opacity: number): string | null {
   return BRUSHES.find((b) => b.width === width && Math.abs(b.opacity - opacity) < 0.005)?.id ?? null;
 }
 
 export interface SignatureChip { id: string; dataUrl: string }
+export interface StampChip { id: string; name: string; dataUrl: string; ratio: number }
 
-/**
- * The tools of the Annotate and Edit modes (second toolbar row), the options
- * of the chosen tool (third row, unfolded under it), and the round
- * validate / discard buttons that every change has to go through.
- */
 export class ToolRow {
   readonly row: HTMLElement;
   readonly options: HTMLElement;
@@ -105,10 +114,14 @@ export class ToolRow {
   private state: ActiveToolState = defaultToolState();
   private mode: AppMode = "read";
   private group: ToolGroup | null = null;
-  /** Options panel on show: the chosen tool's, or the selected annotation's. */
   private panel: ToolGroup | null = null;
   private pencilStyle: PencilStyle = "ink";
   private shapeStyle: ShapeStyle = "rect";
+  private redactKind: RedactKind = "text";
+  private customStamp: string | null = null;
+  private stampColorMode: StampColorMode = "original";
+  private stamps: StampChip[] = [];
+  private stampImgs = new Map<string, HTMLImageElement>();
 
   private groupBtns = new Map<ToolGroup, HTMLButtonElement>();
   private annotateSeg: HTMLElement;
@@ -117,9 +130,10 @@ export class ToolRow {
   private hint: HTMLElement;
   private validate: HTMLElement;
   private pending = false;
-  /** Pages selected in the side panel: Crop and Straighten need some. */
-  private selectedPages = 0;
-  private pageBtns: [HTMLButtonElement, Key, string, Key, string][] = [];
+  private rotatePages: () => ScopePages | null = () => null;
+  private rotateScope: PageScope = "this";
+  private rotateScopeBtns = new Map<PageScope, HTMLButtonElement>();
+  private rotateScopeSeg!: HTMLElement;
 
   private t: Translations = {} as Translations;
   private texts: [HTMLElement, Key, string][] = [];
@@ -128,7 +142,6 @@ export class ToolRow {
   private sliders: [SliderRow, Key, string][] = [];
   private fontGroups: [HTMLOptGroupElement, Key, string][] = [];
 
-  // Text options
   private fontSelect!: HTMLSelectElement;
   private stdFonts!: HTMLOptGroupElement;
   private sysFonts!: HTMLOptGroupElement;
@@ -136,23 +149,33 @@ export class ToolRow {
   private biuBtns: HTMLButtonElement[] = [];
   private textColor!: ColorRow;
   private textBg!: ColorRow;
-  // Pencil / shapes options (they share their style values)
   private styleBtns = new Map<string, HTMLButtonElement>();
   private outline: ColorRow[] = [];
+  private shapeOutline!: ColorRow;
+  private lastStrokeWidth = 2;
   private fill: ColorRow[] = [];
   private shapeFillWrap!: HTMLElement;
   private pencilFillWrap!: HTMLElement;
   private thickness: SliderRow[] = [];
   private opacity: SliderRow[] = [];
-  // Sticky note / highlighter
   private noteColor!: ColorRow;
   private hlColor!: ColorRow;
   private hlOpacity!: SliderRow;
-  // Edit mode
   private textTitle!: HTMLElement;
   private textBgWrap!: HTMLElement;
   private stampColor!: ColorRow;
-  // Signatures
+  private stampColorWrap!: HTMLElement;
+  private stampModeSeg!: HTMLElement;
+  private stampModeBtns = new Map<StampColorMode, HTMLButtonElement>();
+  private markBtns = new Map<string, HTMLButtonElement>();
+  private stampList!: HTMLElement;
+  private stampCount!: HTMLElement;
+  private stampSize!: SliderRow;
+  private stampSizeWrap!: HTMLElement;
+  private redactBtns = new Map<RedactKind, HTMLButtonElement>();
+  private redactShapes!: HTMLElement;
+  private summary!: HTMLButtonElement;
+  private panelCollapsed = false;
   private sigList!: HTMLElement;
   private sigNew!: HTMLButtonElement;
   private sigCount!: HTMLElement;
@@ -160,8 +183,8 @@ export class ToolRow {
   private signatures: SignatureChip[] = [];
   private brushBtns = new Map<string, HTMLButtonElement>();
   private brushWrap!: HTMLElement;
-  /** Told after every sync: the title of the options on show, or null when none are. */
-  onSync: ((title: string | null, mode: AppMode) => void) | null = null;
+  onSync: ((title: string | null, mode: AppMode, tool: ToolGroup | null) => void) | null = null;
+  onExpand: (() => void) | null = null;
 
   constructor(private emit: (e: ToolbarEvent) => void, private canSwitch: () => boolean) {
     this.row = document.createElement("div");
@@ -181,30 +204,47 @@ export class ToolRow {
     ];
     this.annotateSeg = this.segment("tool-seg");
     for (const [g, icon, key, fb] of defs) this.annotateSeg.append(this.groupButton(g, icon, key, fb));
-    // Edit tools are icons only, in three groups: page content, redaction, stamps.
     this.editSeg = document.createElement("div");
     this.editSeg.className = "tool-seg edit-tools";
     const contentSeg = this.segment("");
+    const pageSeg = this.segment("");
+    const watermark = document.createElement("button");
+    watermark.type = "button";
+    watermark.className = "tool-btn";
+    watermark.dataset["tool"] = "watermark";
+    watermark.innerHTML = ICON_WATERMARK;
+    const wmLabel = document.createElement("span");
+    this.text(wmLabel, "toolWatermark", "Watermark");
+    watermark.append(wmLabel);
+    this.title(watermark, "ttWatermark", "Watermark: burn a text into every page of a copy");
+    watermark.addEventListener("click", () => {
+      if (!this.canSwitch()) return;
+      if (this.group) this.clearTool();
+      this.emit({ type: "watermark" });
+    });
     contentSeg.append(
       this.groupButton("etext", ICON_EDIT_TEXT, "toolEditText", "Edit text"),
       this.groupButton("image", ICON_IMAGE, "toolImage", "Image"),
-      this.pageButton("crop", ICON_CROP, "toolCrop", "Crop", "ttCropOff", "Crop: select pages in the side panel first"),
-      this.pageButton("straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten", "ttStraightenOff", "Straighten: select pages in the side panel first"),
+      this.groupButton("redact", ICON_REDACT_EYE, "toolRedact", "Redact", "ttRedact", "Redact: hide text or an area for good"),
+      watermark,
+      this.groupButton("stamp", ICON_STAMP, "toolStamp", "Stamps", "ttStamp", "Stamps: a check mark, a cross or one of your stamps"),
     );
-    const redactSeg = this.segment("");
-    redactSeg.append(
-      this.groupButton("redact-text", ICON_REDACT_TEXT, "toolRedactText", "Redact text"),
-      this.groupButton("redact", ICON_REDACT_AREA, "toolRedactArea", "Redact an area"),
+    pageSeg.append(
+      this.pageButton("crop", ICON_CROP, "toolCrop", "Crop"),
+      this.pageButton("straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"),
+      this.groupButton("rotate", ICON_ROTATE_PAGE, "toolRotate", "Rotate"),
     );
-    const stampSeg = this.segment("");
-    stampSeg.append(
-      this.groupButton("check", ICON_STAMP_CHECK, "toolCheck", "Check mark"),
-      this.groupButton("cross", ICON_STAMP_CROSS, "toolCross", "Cross"),
-    );
-    this.editSeg.append(contentSeg, this.groupLabel("grpRedact", "Redact"), redactSeg, this.groupLabel("grpStamps", "Stamps"), stampSeg);
+    const sep = document.createElement("span");
+    sep.className = "tool-sep";
+    this.editSeg.append(contentSeg, sep, pageSeg);
 
     this.hint = document.createElement("span");
     this.hint.className = "tb-hint";
+    this.summary = document.createElement("button");
+    this.summary.type = "button";
+    this.summary.className = "tb-summary";
+    this.summary.hidden = true;
+    this.summary.addEventListener("click", () => this.onExpand?.());
 
     this.validate = document.createElement("div");
     this.validate.className = "tb-validate";
@@ -215,7 +255,8 @@ export class ToolRow {
     this.validate.append(ok, no);
     this.validate.addEventListener("animationend", () => this.validate.classList.remove("shake"));
 
-    this.row.append(this.annotateSeg, this.editSeg, this.hint, this.validate);
+    this.row.append(this.annotateSeg, this.editSeg, this.hint, this.summary, this.validate);
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitRow()).observe(this.row);
 
     this.buildTextPanel();
     this.buildStrokePanel("pencil");
@@ -226,13 +267,11 @@ export class ToolRow {
     this.buildImagePanel();
     this.buildRedactPanel();
     this.buildStampPanel();
+    this.buildRotatePanel();
     for (const p of new Set(this.panels.values())) this.options.append(p);
 
-    this.syncPageBtns();
     this.syncAll();
   }
-
-  // ── Public API ──────────────────────────────────────────────────────────────
 
   getStyle(): ActiveToolState { return { ...this.state }; }
   get activeGroup(): ToolGroup | null { return this.group; }
@@ -244,22 +283,19 @@ export class ToolRow {
     this.syncAll();
   }
 
-  /** Shows the round ✓ / ✕ buttons while changes wait for validation. */
   setPending(pending: boolean): void {
     this.pending = pending;
     this.validate.classList.toggle("on", pending);
     this.syncHint();
   }
 
-  /** Shakes ✓ / ✕: validate or discard before doing anything else. */
   shake(): void {
     this.validate.classList.remove("shake");
-    void this.validate.offsetWidth; // restart the animation
+    void this.validate.offsetWidth;
     this.validate.classList.add("shake");
     this.syncHint();
   }
 
-  /** Drops the active tool (back to selecting and moving annotations). */
   clearTool(): void {
     this.group = null;
     this.state.tool = "select";
@@ -268,7 +304,6 @@ export class ToolRow {
     this.emit({ type: "tool-change", tool: "select" });
   }
 
-  /** Options of the selected text annotation (or of new text). */
   showTextStyles(st: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & { fontFamily?: FontFamilyValue; fontName?: string | null; backgroundColor?: RgbColor | null }): void {
     this.state.color = { ...st.color };
     this.state.fontFamily = st.fontFamily ?? "helvetica";
@@ -288,7 +323,6 @@ export class ToolRow {
     this.hideSelectionPanel("etext");
   }
 
-  /** Options of the selected shape or pencil stroke. */
   showShapeStyles(st: { color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
     this.state.shapeColor = { ...st.color };
     this.state.strokeWidth = st.strokeWidth;
@@ -304,7 +338,6 @@ export class ToolRow {
     this.hideSelectionPanel("shapes");
   }
 
-  /** Ink of the selected drawn signature. */
   showSignatureStyles(color: RgbColor): void {
     this.state.signatureColor = { ...color };
     this.selectionPanel = "sign";
@@ -314,7 +347,6 @@ export class ToolRow {
 
   hideSignatureStyles(): void { this.hideSelectionPanel("sign"); }
 
-  /** Colour and opacity of the selected highlight annotation. */
   showHighlightStyles(st: { color: RgbColor; opacity: number }): void {
     this.state.highlightColor = { ...st.color };
     this.state.highlightOpacity = st.opacity;
@@ -325,14 +357,6 @@ export class ToolRow {
 
   hideHighlightStyles(): void { this.hideSelectionPanel("highlight"); }
 
-  /** Number of pages selected in the side panel (Crop and Straighten need some). */
-  setPageSelection(count: number): void {
-    this.selectedPages = count;
-    this.syncPageBtns();
-    this.syncHint();
-  }
-
-  /** The fonts of SYSTEM_FONTS installed on this computer. */
   setSystemFonts(names: string[]): void {
     this.sysFonts.replaceChildren(...SYSTEM_FONTS.filter((f) => names.includes(f.name)).map((f) => {
       const o = document.createElement("option");
@@ -350,7 +374,6 @@ export class ToolRow {
     this.renderSignatures();
   }
 
-  /** The saved signature being placed (outlined in red), or null. */
   private activeSignature: string | null = null;
   setActiveSignature(id: string | null): void {
     this.activeSignature = id;
@@ -361,22 +384,28 @@ export class ToolRow {
     });
   }
 
+  setRotateSource(pages: () => ScopePages | null): void { this.rotatePages = pages; }
+
+  refreshRotate(): void {
+    if (this.group === "rotate") this.syncRotate();
+  }
+
   applyTranslations(t: Translations): void {
     this.t = t;
     for (const [el, key, fb] of this.texts) el.textContent = this.tr(key, fb);
     for (const [el, key, fb] of this.titles) { el.title = this.tr(key, fb); el.setAttribute("aria-label", el.title); }
     for (const [row, key, presets, noneKey] of this.colorRows) {
-      row.setTitles(this.tr(key, ""), presets.map(([, n]) => this.tr(COLOR_KEYS[n], n)),
-        noneKey ? this.tr(noneKey, "No background") : undefined, this.tr("optCustomColor", "Custom color"));
+      row.setTitles(this.tr(key, ""), presets.map(([, n]) => colorName(this.t, n)),
+        noneKey ? this.tr(noneKey, noneKey === "optNoOutline" ? "No outline" : "No background") : undefined,
+        this.tr("optCustomColor", "Custom color"), this.tr("optEyedropper", "Pick a color from the screen"));
     }
     for (const [s, key, fb] of this.sliders) s.setLabel(this.tr(key, fb));
     for (const [g, key, fb] of this.fontGroups) g.label = this.tr(key, fb);
     this.renderSignatures();
-    this.syncPageBtns();
+    this.renderStamps();
     this.syncHint();
+    this.syncSummary();
   }
-
-  // ── Tools ───────────────────────────────────────────────────────────────────
 
   private selectionPanel: ToolGroup | null = null;
   private get isSelectionPanel(): boolean { return this.panel !== null && this.panel === this.selectionPanel && this.group !== this.panel; }
@@ -397,11 +426,11 @@ export class ToolRow {
       case "note": return "note";
       case "highlight": return "highlight";
       case "sign": return "signature";
-      case "redact": return "redact";
+      case "redact": return this.redactKind === "text" ? "redact-text" : "redact";
       case "etext": return "etext";
       case "image": return "image";
-      case "redact-text": return "redact-text";
-      case "check": case "cross": return "stamp";
+      case "stamp": return "stamp";
+      case "rotate": return "select";
     }
   }
 
@@ -412,14 +441,65 @@ export class ToolRow {
     this.selectionPanel = null;
     this.panel = this.panels.has(g) ? g : null;
     this.state.tool = this.toolFor(g);
-    if (g === "check" || g === "cross") this.state.stampMark = g;
+    if (g === "rotate") this.rotateScope = defaultRotateScope(this.rotatePages());
     this.syncAll();
     this.emit({ type: "tool-change", tool: this.state.tool });
-    // The pages draw a check or a cross from the style.
-    if (g === "check" || g === "cross") this.emit({ type: "style-change", style: this.getStyle() });
+    if (g === "stamp") this.emit({ type: "style-change", style: this.getStyle() });
   }
 
-  /** Freeform / straight, or rectangle / ellipse / arrow: same tool button, another drawing. */
+  private pickRedact(kind: RedactKind): void {
+    this.redactKind = kind;
+    this.syncAll();
+    if (this.group === "redact") {
+      this.state.tool = this.toolFor("redact");
+      this.emit({ type: "tool-change", tool: this.state.tool });
+    }
+  }
+
+  private pickMark(mark: "check" | "cross"): void {
+    this.state.stampMark = mark;
+    this.customStamp = null;
+    this.state.stampImage = null;
+    this.changed();
+  }
+
+  private pickStamp(id: string): void {
+    this.customStamp = id;
+    this.syncStampImage();
+    this.changed();
+  }
+
+  private syncStampImage(): void {
+    const chip = this.stamps.find((s) => s.id === this.customStamp);
+    if (!chip) {
+      this.customStamp = null;
+      this.state.stampImage = null;
+      return;
+    }
+    const data = chip.dataUrl.split(",")[1] ?? "";
+    this.state.stampImage = { data, ratio: chip.ratio };
+    if (this.stampColorMode !== "recolor") return;
+    const img = this.stampImg(chip);
+    const tint = () => {
+      const tinted = tintedPng(img, this.state.stampColor);
+      if (tinted && this.customStamp === chip.id && this.stampColorMode === "recolor") {
+        this.state.stampImage = { data: tinted, ratio: chip.ratio };
+      }
+    };
+    if (img.complete && img.naturalWidth) tint();
+    else img.addEventListener("load", () => { tint(); this.emit({ type: "style-change", style: this.getStyle() }); }, { once: true });
+  }
+
+  private stampImg(chip: StampChip): HTMLImageElement {
+    let img = this.stampImgs.get(chip.id);
+    if (!img) {
+      img = new Image();
+      img.src = chip.dataUrl;
+      this.stampImgs.set(chip.id, img);
+    }
+    return img;
+  }
+
   private pickStyle(group: "pencil" | "shapes", style: PencilStyle | ShapeStyle): void {
     if (group === "pencil") this.pencilStyle = style as PencilStyle;
     else this.shapeStyle = style as ShapeStyle;
@@ -435,17 +515,13 @@ export class ToolRow {
     this.emit({ type: "style-change", style: this.getStyle() });
   }
 
-  // ── Panels ──────────────────────────────────────────────────────────────────
-
   private buildTextPanel(): void {
     const p = this.panelEl("text", "toolText", "Text");
-    // Edit text shows the same options, without the background.
     this.panels.set("etext", p);
     this.textTitle = p.querySelector(".opt-title")!;
     this.fontSelect = document.createElement("select");
     this.fontSelect.className = "opt-select";
     this.title(this.fontSelect, "optFont", "Font");
-    // The standard fonts, then the common fonts installed on this computer.
     this.stdFonts = document.createElement("optgroup");
     this.fontGroups.push([this.stdFonts, "optFontsStandard", "Standard"]);
     for (const f of FONT_FAMILIES) {
@@ -513,7 +589,6 @@ export class ToolRow {
     p.append(this.fontSelect, line, this.divider(), this.textColor.el, this.textBgWrap);
   }
 
-  /** Pencil and shapes: drawing style, outline, background, thickness, opacity. */
   private buildStrokePanel(group: "pencil" | "shapes"): void {
     const p = this.panelEl(group, group === "pencil" ? "toolPencil" : "toolShapes", group === "pencil" ? "Pencil" : "Shapes");
     const styles: [string, string, Key, string][] = group === "pencil"
@@ -533,8 +608,15 @@ export class ToolRow {
       seg.append(b);
     }
 
-    const outline = this.colorRow(ICON_OPT_OUTLINE, "optOutline", INK_COLORS, null, (c) => {
-      if (c) this.state.shapeColor = c;
+    const shapes = group === "shapes";
+    const outline = this.colorRow(ICON_OPT_OUTLINE, "optOutline", INK_COLORS, shapes ? "optNoOutline" : null, (c) => {
+      if (c) {
+        this.state.shapeColor = c;
+        if (this.state.strokeWidth === 0) this.state.strokeWidth = this.lastStrokeWidth;
+      } else {
+        if (this.state.strokeWidth > 0) this.lastStrokeWidth = this.state.strokeWidth;
+        this.state.strokeWidth = 0;
+      }
       this.changed();
     });
     const fill = this.colorRow(ICON_OPT_FILL, "optBackground", BACKGROUNDS, "optNoBackground", (c) => {
@@ -546,15 +628,16 @@ export class ToolRow {
     fillWrap.append(this.divider(), fill.el);
     if (group === "pencil") this.pencilFillWrap = fillWrap; else this.shapeFillWrap = fillWrap;
 
-    const thick = this.slider(1, 12, " px", "optThickness", "Thickness", (v) => {
+    const thick = this.slider(shapes ? 0 : 1, 12, " px", "optThickness", "Thickness", (v) => {
       this.state.strokeWidth = v;
+      if (v > 0) this.lastStrokeWidth = v;
       this.changed();
     });
     const op = this.slider(10, 100, " %", "optOpacity", "Opacity", (v) => {
       this.state.opacity = v / 100;
       this.changed();
     });
-    this.outline.push(outline);
+    if (shapes) this.shapeOutline = outline; else this.outline.push(outline);
     this.fill.push(fill);
     this.thickness.push(thick);
     this.opacity.push(op);
@@ -565,7 +648,6 @@ export class ToolRow {
     }
   }
 
-  /** The brush list of the pencil: a name and a sample stroke each. */
   private buildBrushes(): HTMLElement {
     this.brushWrap = document.createElement("div");
     this.brushWrap.className = "opt-brushes";
@@ -650,39 +732,211 @@ export class ToolRow {
     p.append(browse, note);
   }
 
-  /** Redaction areas: rectangle, ellipse, freeform or stretchable. */
   private buildRedactPanel(): void {
-    const p = this.panelEl("redact", "optAreaShape", "Area shape");
+    const p = this.panelEl("redact", "toolRedact", "Redact");
+    const kinds: [RedactKind, string, Key, string][] = [
+      ["text", ICON_REDACT_TEXT, "redactText", "Text"],
+      ["area", ICON_REDACT_AREA, "redactArea", "An area"],
+    ];
+    const kindSeg = this.segment("opt-seg opt-split");
+    for (const [kind, icon, key, fb] of kinds) {
+      const b = this.optButton(icon, key, fb);
+      b.dataset["redact"] = kind;
+      b.addEventListener("click", () => this.pickRedact(kind));
+      this.redactBtns.set(kind, b);
+      kindSeg.append(b);
+    }
     const shapes: [RedactShape, string, Key, string][] = [
       ["rect", ICON_SHAPE_RECT, "shapeRect", "Rectangle"],
       ["ellipse", ICON_SHAPE_ELLIPSE, "shapeEllipse", "Ellipse"],
       ["lasso", ICON_SHAPE_LASSO, "styleFreeform", "Freeform"],
       ["poly", ICON_SHAPE_POLY, "shapeStretch", "Stretchable"],
     ];
-    const seg = this.segment("opt-seg");
+    const seg = this.segment("opt-seg opt-tiles");
     for (const [shape, icon, key, fb] of shapes) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "opt-btn opt-style";
-      b.innerHTML = icon;
-      const label = document.createElement("span");
-      this.text(label, key, fb);
-      b.append(label);
+      const b = this.optButton(icon, key, fb);
       b.addEventListener("click", () => { this.state.redactShape = shape; this.changed(); });
       this.styleBtns.set(`redact:${shape}`, b);
       seg.append(b);
     }
-    p.append(seg);
+    this.redactShapes = this.labelled("optShape", "Shape", seg);
+    p.append(this.labelled("toolRedact", "Redact", kindSeg), this.redactShapes,
+      this.lockNote("redactNote", "Permanent when saved: what is hidden is removed from the file."));
+  }
+
+  private buildRotatePanel(): void {
+    const p = this.panelEl("rotate", "toolRotate", "Rotate");
+    this.rotateScopeSeg = this.segment("opt-seg opt-split opt-scope");
+    for (const scope of ["this", "selection", "all"] as PageScope[]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "opt-btn opt-style";
+      b.dataset["scope"] = scope;
+      b.addEventListener("click", () => { this.rotateScope = scope; this.syncRotate(); });
+      this.rotateScopeBtns.set(scope, b);
+      this.rotateScopeSeg.append(b);
+    }
+    const turns = this.segment("opt-seg opt-tiles opt-marks opt-turns");
+    for (const [icon, key, fb, quarterTurns] of [
+      [ICON_TURN_LEFT, "sbRotateLeft", "Rotate left", -1],
+      [ICON_TURN_RIGHT, "ctxRotateRight", "Rotate right", 1],
+    ] as [string, Key, string, number][]) {
+      const b = this.optButton(icon, key, fb);
+      b.dataset["turn"] = String(quarterTurns);
+      b.addEventListener("click", () => this.turn(quarterTurns));
+      turns.append(b);
+    }
+    p.append(this.labelled("pagesScope", "Pages", this.rotateScopeSeg), turns);
+  }
+
+  private turn(quarterTurns: number): void {
+    const where = this.rotatePages();
+    if (!where) return;
+    if (this.rotateScope === "selection" && where.selection.length === 0) this.rotateScope = "this";
+    this.syncRotate();
+    this.emit({ type: "rotate", pages: scopePages(this.rotateScope, where), quarterTurns });
+  }
+
+  private syncRotate(): void {
+    const p = this.rotatePages() ?? { current: 1, selection: [], total: 1 };
+    if (this.rotateScope === "selection" && p.selection.length === 0) this.rotateScope = "this";
+    if (this.rotateScope === "all" && p.total < 2) this.rotateScope = "this";
+    const labels: Record<PageScope, string> = {
+      this: this.tr("scopeThis", "This one"),
+      selection: this.tr("scopeSelection", "Selection ({n})").replace("{n}", String(p.selection.length)),
+      all: this.tr("scopeAll", "All ({n})").replace("{n}", String(p.total)),
+    };
+    for (const [k, b] of this.rotateScopeBtns) {
+      b.textContent = labels[k];
+      b.classList.toggle("active", k === this.rotateScope);
+      b.setAttribute("aria-pressed", String(k === this.rotateScope));
+    }
+    this.rotateScopeBtns.get("selection")!.hidden = p.selection.length === 0;
+    this.rotateScopeBtns.get("all")!.hidden = p.total < 2;
+    this.rotateScopeSeg.style.gridTemplateColumns = `repeat(${[...this.rotateScopeBtns.values()].filter((b) => !b.hidden).length}, 1fr)`;
   }
 
   private buildStampPanel(): void {
-    const p = this.panelEl("check", "optStampColor", "Stamp color");
-    this.panels.set("cross", p);
+    const p = this.panelEl("stamp", "toolStamp", "Stamp");
+    const marks = this.segment("opt-seg opt-tiles opt-marks");
+    for (const [mark, icon, key, fb] of [
+      ["check", ICON_STAMP_CHECK, "toolCheck", "Check mark"], ["cross", ICON_STAMP_CROSS, "toolCross", "Cross"],
+    ] as ["check" | "cross", string, Key, string][]) {
+      const b = this.optButton(icon, key, fb);
+      b.dataset["mark"] = mark;
+      b.addEventListener("click", () => this.pickMark(mark));
+      this.markBtns.set(mark, b);
+      marks.append(b);
+    }
+
+    this.stampList = document.createElement("div");
+    this.stampList.className = "stamp-chips";
+    const mine = document.createElement("div");
+    mine.className = "opt-field";
+    const head = document.createElement("div");
+    head.className = "opt-field-head";
+    const label = document.createElement("span");
+    label.className = "opt-label";
+    this.text(label, "stampMine", "My stamps");
+    this.stampCount = document.createElement("span");
+    this.stampCount.className = "opt-label";
+    head.append(label, this.stampCount);
+    mine.append(head, this.stampList);
+
+    this.stampModeSeg = this.segment("opt-seg opt-split");
+    for (const [mode, key, fb] of [["original", "stmOriginal", "Original"], ["recolor", "stmRecolor", "Recolor"]] as [StampColorMode, Key, string][]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "opt-btn";
+      this.text(b, key, fb);
+      b.addEventListener("click", () => {
+        this.stampColorMode = mode;
+        this.syncStampImage();
+        this.changed();
+      });
+      this.stampModeBtns.set(mode, b);
+      this.stampModeSeg.append(b);
+    }
     this.stampColor = this.colorRow(ICON_OPT_COLOR, "optColor", STAMP_COLORS, null, (c) => {
       if (c) this.state.stampColor = c;
+      this.syncStampImage();
       this.changed();
     });
-    p.append(this.stampColor.el);
+    this.stampColorWrap = document.createElement("div");
+    this.stampColorWrap.className = "opt-field";
+    this.stampColorWrap.append(this.stampModeSeg, this.stampColor.el);
+
+    this.stampSize = this.slider(4, 80, " mm", "optSize", "Size", (v) => {
+      if (this.customStamp) this.state.stampSize = v;
+      else this.state.markSize = v;
+      this.changed();
+    });
+    this.stampSizeWrap = this.stampSize.el;
+
+    p.append(this.labelled("optType", "Type", marks), mine, this.stampColorWrap, this.stampSizeWrap);
+  }
+
+  setStamps(list: StampChip[]): void {
+    this.stamps = list;
+    for (const id of [...this.stampImgs.keys()]) if (!list.some((s) => s.id === id)) this.stampImgs.delete(id);
+    if (this.customStamp && !list.some((s) => s.id === this.customStamp)) {
+      this.customStamp = null;
+      this.state.stampImage = null;
+    }
+    this.renderStamps();
+    this.syncAll();
+  }
+
+  useStamp(id: string): void {
+    if (this.group !== "stamp") this.pickGroup("stamp");
+    this.pickStamp(id);
+  }
+
+  setPanelCollapsed(collapsed: boolean): void {
+    this.panelCollapsed = collapsed;
+    this.syncSummary();
+  }
+
+  get summaryText(): string { return this.summary.hidden ? "" : this.summary.textContent ?? ""; }
+
+  private renderStamps(): void {
+    if (!this.stampList) return;
+    const chips = this.stamps.map((s) => {
+      const chip = document.createElement("div");
+      chip.className = "stamp-chip";
+      chip.dataset.id = s.id;
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "stamp-chip-use";
+      use.title = s.name;
+      use.setAttribute("aria-label", s.name);
+      const img = document.createElement("img");
+      img.src = s.dataUrl;
+      img.alt = "";
+      use.append(img);
+      use.addEventListener("click", () => this.pickStamp(s.id));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "sig-chip-del";
+      del.textContent = "×";
+      del.title = this.tr("stampDelete", "Delete this stamp");
+      del.setAttribute("aria-label", del.title);
+      del.addEventListener("click", () => this.emit({ type: "stamp-delete", id: s.id }));
+      chip.append(use, del);
+      return chip;
+    });
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "stamp-new";
+    add.innerHTML = ICON_PLUS;
+    const addLabel = document.createElement("span");
+    addLabel.textContent = this.tr("stampCreate", "Create…");
+    add.append(addLabel);
+    add.title = this.tr("ttStampCreate", "Create a stamp from a PNG, JPEG or SVG picture");
+    add.hidden = this.stamps.length >= STAMP_MAX;
+    add.addEventListener("click", () => this.emit({ type: "stamp-create" }));
+    this.stampList.replaceChildren(...chips, add);
+    this.stampCount.textContent = this.stamps.length ? `${this.stamps.length}/${STAMP_MAX}` : "";
   }
 
   private renderSignatures(): void {
@@ -715,8 +969,6 @@ export class ToolRow {
     this.sigCount.textContent = this.tr("sigSavedCount", "{n}/3 saved").replace("{n}", String(this.signatures.length));
   }
 
-  // ── Sync ────────────────────────────────────────────────────────────────────
-
   private syncAll(): void {
     this.row.hidden = this.mode === "read";
     this.annotateSeg.hidden = this.mode !== "annotate";
@@ -730,6 +982,7 @@ export class ToolRow {
     this.options.hidden = !show;
     const shown = this.panel ? this.panels.get(this.panel) : undefined;
     for (const el of this.panels.values()) el.hidden = el !== shown;
+    if (this.panel === "rotate") this.syncRotate();
     const editText = this.panel === "etext";
     this.textTitle.textContent = editText ? this.tr("toolEditText", "Edit text") : this.tr("toolText", "Text");
     this.textBgWrap.hidden = editText;
@@ -737,7 +990,6 @@ export class ToolRow {
     const st = this.state;
     this.fontSelect.value = st.fontName ? `sys:${st.fontName}` : st.fontFamily;
     if (st.fontName && this.fontSelect.value !== `sys:${st.fontName}`) {
-      // A font of another computer (from an opened file): shown, kept as is.
       const o = document.createElement("option");
       o.value = `sys:${st.fontName}`;
       o.textContent = st.fontName;
@@ -747,7 +999,6 @@ export class ToolRow {
     }
     this.sizeSelect.value = String(st.fontSize);
     if (this.sizeSelect.value !== String(st.fontSize)) {
-      // A size not in the list (from an existing annotation): show it anyway.
       const o = document.createElement("option");
       o.value = o.textContent = String(st.fontSize);
       this.sizeSelect.append(o);
@@ -757,6 +1008,7 @@ export class ToolRow {
     this.textColor.set(st.color);
     this.textBg.set(st.textBackground);
     for (const r of this.outline) r.set(st.shapeColor);
+    this.shapeOutline.set(st.strokeWidth === 0 ? null : st.shapeColor);
     for (const r of this.fill) r.set(st.fillColor);
     for (const s of this.thickness) s.set(st.strokeWidth);
     for (const s of this.opacity) s.set(st.opacity * 100);
@@ -769,6 +1021,19 @@ export class ToolRow {
       b.classList.toggle("active", style === current);
     }
     this.stampColor.set(st.stampColor);
+    for (const [k, b] of this.redactBtns) b.classList.toggle("active", k === this.redactKind);
+    this.redactShapes.hidden = this.redactKind !== "area";
+    const custom = this.customStamp !== null;
+    for (const [m, b] of this.markBtns) b.classList.toggle("active", !custom && m === st.stampMark);
+    this.stampList.querySelectorAll<HTMLElement>(".stamp-chip").forEach((c) => {
+      const on = c.dataset.id === this.customStamp;
+      c.classList.toggle("active", on);
+      c.querySelector(".stamp-chip-use")?.setAttribute("aria-pressed", String(on));
+    });
+    this.stampModeSeg.hidden = !custom;
+    for (const [m, b] of this.stampModeBtns) b.classList.toggle("active", m === this.stampColorMode);
+    this.stampColor.el.hidden = custom && this.stampColorMode === "original";
+    this.stampSize.set(custom ? st.stampSize : st.markSize);
     this.sigInk.set(st.signatureColor);
     const brush = brushOf(st.strokeWidth, st.opacity);
     for (const [id, b] of this.brushBtns) {
@@ -776,17 +1041,15 @@ export class ToolRow {
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", String(on));
     }
-    // Straight lines and arrows have no inside to fill.
     this.pencilFillWrap.hidden = this.pencilStyle !== "ink" && this.selectionPanel !== "pencil";
     this.shapeFillWrap.hidden = this.shapeStyle === "arrow" && this.selectionPanel !== "shapes";
-    // Brushes are for free drawing.
     this.brushWrap.hidden = this.pencilStyle !== "ink" && this.selectionPanel !== "pencil";
     this.syncHint();
+    this.syncSummary();
     const title = show && shown ? shown.querySelector(".opt-title")?.textContent ?? null : null;
-    this.onSync?.(title, this.mode);
+    this.onSync?.(title, this.mode, show && this.panel === this.group ? this.group : null);
   }
 
-  /** The tool hint of the moment (shown when no options are). */
   get hintText(): string { return this.hint.textContent ?? ""; }
 
   private syncHint(): void {
@@ -797,25 +1060,82 @@ export class ToolRow {
       note: ["hintNote", "Click to stick a note, or drag to set its size. Double-click a note to write in it."],
       highlight: ["hintHighlight", "Select text to highlight it. Select it again to remove the highlight."],
       sign: ["hintSign", "Pick a signature, then click where it goes."],
-      redact: ["hintRedact", "Drag over what must disappear."],
+      redact: this.redactKind === "text"
+        ? ["hintRedactText", "Select text to redact it. Select it again to undo."]
+        : ["hintRedact", "Drag over what must disappear."],
       etext: ["hintEditText", "Click existing text to replace it."],
       image: ["hintImage", "Browse for a picture, or drop one on the page."],
-      "redact-text": ["hintRedactText", "Select text to redact it. Select it again to undo."],
-      check: ["hintStamp", "Click on the page to stamp."],
-      cross: ["hintStamp", "Click on the page to stamp."],
+      stamp: ["hintStamp", "Click on the page to stamp."],
+      rotate: ["hintRotate", "Pick the pages, then turn them left or right."],
     };
     if (!this.pending && !this.group && this.mode === "edit") {
-      this.hint.textContent = this.selectedPages > 0
-        ? this.tr("hintEditPagesReady", "{n} page(s) selected: Crop and Straighten are ready.").replace("{n}", String(this.selectedPages))
-        : this.tr("hintEditPages", "Select pages to crop or straighten them.");
+      this.hint.textContent = this.tr("hintEditPick", "Pick a tool. Crop, Straighten and Rotate work on this page, the selected pages or all of them.");
+      this.fitRow();
       return;
     }
     const [key, fb] = this.pending ? ["hintPending", "Validate or discard your changes to continue."] as [Key, string]
       : this.group ? hints[this.group] : ["hintPick", "Pick a tool."] as [Key, string];
     this.hint.textContent = this.tr(key, fb);
+    this.fitRow();
   }
 
-  // ── DOM helpers ─────────────────────────────────────────────────────────────
+  private fitRow(): void {
+    const row = this.row;
+    row.classList.remove("tools-nohint", "tools-icons");
+    if (row.hidden || row.clientWidth === 0) return;
+    if (this.hint.scrollWidth > this.hint.clientWidth) row.classList.add("tools-nohint");
+    if (row.scrollWidth > row.clientWidth) row.classList.add("tools-icons");
+  }
+
+  private syncSummary(): void {
+    const parts = this.panelCollapsed && this.mode !== "read" && this.group ? this.summaryParts(this.group) : [];
+    this.summary.hidden = parts.length === 0;
+    this.summary.textContent = parts.join(" · ");
+    this.summary.title = this.tr("ttStudioShow", "Show the panel");
+    this.hint.hidden = !this.summary.hidden && !this.pending;
+    this.fitRow();
+  }
+
+  private summaryParts(g: ToolGroup): string[] {
+    const st = this.state;
+    const color = (presets: [string, string][], c: RgbColor) => {
+      const hex = rgbToHex(c).toLowerCase();
+      const p = presets.find(([h]) => h.toLowerCase() === hex);
+      return p ? colorName(this.t, p[1]) : hex;
+    };
+    switch (g) {
+      case "redact": {
+        if (this.redactKind === "text") return [this.tr("redactText", "Text")];
+        const shape = this.styleBtns.get(`redact:${st.redactShape}`)?.textContent ?? "";
+        return [this.tr("redactArea", "An area"), shape];
+      }
+      case "stamp": {
+        const chip = this.stamps.find((s) => s.id === this.customStamp);
+        if (chip) {
+          return [chip.name, this.stampColorMode === "recolor" ? color(STAMP_COLORS, st.stampColor) : this.tr("stmOriginal", "Original"), `${st.stampSize} mm`];
+        }
+        const mark = st.stampMark === "cross" ? this.tr("toolCross", "Cross") : this.tr("toolCheck", "Check mark");
+        return [mark, color(STAMP_COLORS, st.stampColor), `${st.markSize} mm`];
+      }
+      case "etext":
+      case "text": {
+        const font = st.fontName ?? FONT_FAMILIES.find((f) => f.value === st.fontFamily)?.label ?? "";
+        return [font, String(st.fontSize)];
+      }
+      case "pencil":
+      case "shapes":
+        return [color(INK_COLORS, st.shapeColor), `${st.strokeWidth} px`];
+      case "highlight":
+        return [color(HIGHLIGHT_COLORS, st.highlightColor), `${Math.round(st.highlightOpacity * 100)} %`];
+      case "note":
+        return [color(NOTE_COLORS, st.noteColor)];
+      case "sign":
+        return [color(SIGNATURE_INKS, st.signatureColor)];
+      case "image":
+      case "rotate":
+        return [];
+    }
+  }
 
   private tr(key: Key, fb: string): string {
     const v = this.t[key];
@@ -839,20 +1159,13 @@ export class ToolRow {
     return d;
   }
 
-  private groupLabel(key: Key, fb: string): HTMLElement {
-    const l = document.createElement("span");
-    l.className = "tool-group-label";
-    this.text(l, key, fb);
-    return l;
-  }
-
   private divider(): HTMLElement {
     const d = document.createElement("span");
     d.className = "opt-divider";
     return d;
   }
 
-  private groupButton(g: ToolGroup, icon: string, key: Key, fb: string): HTMLButtonElement {
+  private groupButton(g: ToolGroup, icon: string, key: Key, fb: string, ttKey: Key = key, ttFb: string = fb): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tool-btn";
@@ -861,14 +1174,13 @@ export class ToolRow {
     const label = document.createElement("span");
     this.text(label, key, fb);
     b.append(label);
-    this.title(b, key, fb);
+    this.title(b, ttKey, ttFb);
     b.addEventListener("click", () => this.pickGroup(g));
     this.groupBtns.set(g, b);
     return b;
   }
 
-  /** Crop / Straighten: they open the adjust view on the selected pages. */
-  private pageButton(kind: "crop" | "straighten", icon: string, key: Key, fb: string, offKey: Key, offFb: string): HTMLButtonElement {
+  private pageButton(kind: "crop" | "straighten", icon: string, key: Key, fb: string): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tool-btn";
@@ -877,23 +1189,44 @@ export class ToolRow {
     const label = document.createElement("span");
     this.text(label, key, fb);
     b.append(label);
+    this.title(b, key, fb);
     b.addEventListener("click", () => {
       if (!this.canSwitch()) return;
       if (this.group) this.clearTool();
       this.emit({ type: "adjust", kind });
     });
-    this.pageBtns.push([b, key, fb, offKey, offFb]);
     return b;
   }
 
-  private syncPageBtns(): void {
-    const off = this.selectedPages === 0;
-    for (const [b, key, fb, offKey, offFb] of this.pageBtns) {
-      b.classList.toggle("off", off);
-      b.setAttribute("aria-disabled", String(off));
-      b.title = off ? this.tr(offKey, offFb) : this.tr(key, fb);
-      b.setAttribute("aria-label", b.title);
-    }
+  private optButton(icon: string, key: Key, fb: string): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "opt-btn opt-style";
+    b.innerHTML = icon;
+    const label = document.createElement("span");
+    this.text(label, key, fb);
+    b.append(label);
+    return b;
+  }
+
+  private labelled(key: Key, fb: string, el: HTMLElement): HTMLElement {
+    const f = document.createElement("div");
+    f.className = "opt-field";
+    const label = document.createElement("span");
+    label.className = "opt-label";
+    this.text(label, key, fb);
+    f.append(label, el);
+    return f;
+  }
+
+  private lockNote(key: Key, fb: string): HTMLElement {
+    const n = document.createElement("div");
+    n.className = "opt-lock";
+    n.innerHTML = ICON_LOCK;
+    const t = document.createElement("span");
+    this.text(t, key, fb);
+    n.append(t);
+    return n;
   }
 
   private roundBtn(cls: string, icon: string, key: Key, fb: string): HTMLButtonElement {
@@ -920,7 +1253,7 @@ export class ToolRow {
   private colorRow(icon: string, key: Key, presets: [string, string][], noneKey: Key | null, onPick: (c: RgbColor | null) => void): ColorRow {
     const row = new ColorRow({
       icon, title: key, presets, customTitle: "Custom color", onPick,
-      ...(noneKey ? { noneTitle: "No background" } : {}),
+      ...(noneKey ? { noneTitle: noneKey === "optNoOutline" ? "No outline" : "No background" } : {}),
     });
     this.colorRows.push([row, key, presets, noneKey]);
     return row;

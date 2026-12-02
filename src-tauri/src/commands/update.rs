@@ -1,37 +1,19 @@
-//! "Up to date?" on the welcome screen, and the update behind its button.
-//!
-//! The check asks GitHub for the latest release, once per launch, with the
-//! system's `curl` (in Windows since 10 1803, in macOS, a dependency of the
-//! .deb): no HTTP or TLS stack of our own in the app. Nothing about the user
-//! or their documents is sent.
-//!
-//! What "update" means depends on how EzReader was installed:
-//! - Microsoft Store: the Store updates the app; the button opens its page.
-//! - Windows installer: the new setup runs in passive mode and restarts
-//!   EzReader when done.
-//! - Portable exe or Linux binary: the new file replaces this one, which
-//!   restarts.
-//! - .deb: `pkexec apt-get install` the new package, then restart.
-//! - Homebrew: `brew upgrade --cask`, then restart.
-//! - macOS without Homebrew: the new .dmg opens.
-//! - Anything else: the release page opens in the browser.
-//!
-//! Every downloaded file is checked against the SHA-256 GitHub gives for it.
-
 use crate::error::CmdResult;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::Manager;
 
 const LATEST_URL: &str = "https://api.github.com/repos/alxbdn/EzReader/releases/latest";
+const MAC_LATEST_URL: &str = "https://api.github.com/repos/alxbdn/homebrew-ezreader/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/alxbdn/EzReader/releases/latest";
 #[cfg(target_os = "windows")]
 const STORE_PAGE: &str = "ms-windows-store://pdp/?productid=9P9PVN4DRVS8";
 #[cfg(target_os = "macos")]
 const BREW_CASK: &str = "alxbdn/ezreader/ezreader";
 
-/// How this copy of EzReader was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Channel {
@@ -53,16 +35,50 @@ pub struct UpdateStatus {
     pub channel: Channel,
 }
 
-/// What the update button did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateOutcome {
-    /// The new version is installed (or installing) and EzReader restarts.
     Restarting,
-    /// The Store page, the .dmg or the release page is open: the user finishes there.
     Opened,
-    /// Other windows are open (maybe with unsaved work): nothing was done.
     OtherWindows,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Prepared {
+    Ready,
+    Manual,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pending {
+    Installer(PathBuf),
+    Swapped(PathBuf),
+    Homebrew,
+    Dmg(PathBuf),
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    Store,
+}
+
+#[derive(Default)]
+pub struct PendingUpdate {
+    slot: Mutex<Option<Pending>>,
+    busy: Mutex<()>,
+    relaunch: AtomicBool,
+}
+
+impl PendingUpdate {
+    fn take(&self) -> Option<Pending> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn is_ready(&self) -> bool {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn set(&self, pending: Pending) {
+        *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(pending);
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -80,14 +96,12 @@ struct Asset {
     digest: Option<String>,
 }
 
-/// The numbers of a version ("v1.10.0-beta.1" → [1, 10, 0]); suffixes are ignored.
 fn version_parts(v: &str) -> Vec<u64> {
     let v = v.trim().trim_start_matches(['v', 'V']);
     let core = v.split(['-', '+']).next().unwrap_or("");
     core.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect()
 }
 
-/// True when `latest` is a higher version than `current`.
 fn is_newer(latest: &str, current: &str) -> bool {
     let (mut a, mut b) = (version_parts(latest), version_parts(current));
     let n = a.len().max(b.len());
@@ -96,7 +110,6 @@ fn is_newer(latest: &str, current: &str) -> bool {
     a > b
 }
 
-/// The release file for `channel` (`windows`: running on Windows).
 fn pick_asset(assets: &[Asset], channel: Channel, windows: bool) -> Option<&Asset> {
     let wanted = |n: &str| match channel {
         Channel::Installer => n.ends_with("-win-x64-setup.exe"),
@@ -109,18 +122,14 @@ fn pick_asset(assets: &[Asset], channel: Channel, windows: bool) -> Option<&Asse
     assets.iter().find(|a| wanted(&a.name))
 }
 
-/// The channel, from facts about this install (kept apart from the
-/// filesystem so it can be tested).
 #[cfg_attr(not(test), allow(dead_code))]
 struct InstallFacts<'a> {
     os: &'a str,
     exe: &'a str,
-    /// Windows: `uninstall.exe` sits next to the exe (NSIS install).
     has_uninstaller: bool,
-    /// macOS: Homebrew's Caskroom has an `ezreader` entry.
     in_caskroom: bool,
-    /// Linux: running as an AppImage.
     appimage: bool,
+    flatpak: bool,
 }
 
 fn classify(f: &InstallFacts) -> Channel {
@@ -131,7 +140,7 @@ fn classify(f: &InstallFacts) -> Channel {
         "windows" => Channel::Portable,
         "macos" if f.in_caskroom => Channel::Homebrew,
         "macos" => Channel::Dmg,
-        "linux" if f.appimage => Channel::Other,
+        "linux" if f.appimage || f.flatpak => Channel::Other,
         "linux" if exe.starts_with("/usr/") => Channel::Deb,
         "linux" => Channel::Portable,
         _ => Channel::Other,
@@ -162,10 +171,14 @@ fn detect_channel() -> Channel {
             .iter()
             .any(|p| Path::new(p).exists()),
         appimage: std::env::var_os("APPIMAGE").is_some(),
+        flatpak: in_flatpak(),
     })
 }
 
-/// A command that shows no console window on Windows.
+fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && (std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists())
+}
+
 fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
@@ -194,7 +207,6 @@ fn curl() -> Command {
     }
 }
 
-/// Common options: HTTPS only (redirects too), fail on HTTP errors.
 fn curl_get(version: &str, max_secs: u32) -> Command {
     let mut cmd = curl();
     cmd.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-time"])
@@ -204,9 +216,16 @@ fn curl_get(version: &str, max_secs: u32) -> Command {
     cmd
 }
 
-fn fetch_latest(version: &str) -> Result<Release, String> {
+fn latest_url(channel: Channel) -> &'static str {
+    match channel {
+        Channel::Dmg | Channel::Homebrew => MAC_LATEST_URL,
+        _ => LATEST_URL,
+    }
+}
+
+fn fetch_latest(channel: Channel, version: &str) -> Result<Release, String> {
     let out = curl_get(version, 15)
-        .args(["-H", "Accept: application/vnd.github+json", LATEST_URL])
+        .args(["-H", "Accept: application/vnd.github+json", latest_url(channel)])
         .output()
         .map_err(|e| format!("could not run curl ({e})"))?;
     if !out.status.success() {
@@ -215,7 +234,6 @@ fn fetch_latest(version: &str) -> Result<Release, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("unexpected answer from GitHub ({e})"))
 }
 
-/// Downloads `asset` to `dest` and checks its SHA-256.
 fn download(asset: &Asset, dest: &Path, version: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(dest);
     let out = curl_get(version, 900)
@@ -236,7 +254,6 @@ fn download(asset: &Asset, dest: &Path, version: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// True when `bytes` hash to `digest` ("sha256:<hex>"). No digest: false.
 fn digest_matches(bytes: &[u8], digest: Option<&str>) -> bool {
     use sha2::{Digest, Sha256};
     let Some(expected) = digest.and_then(|d| d.strip_prefix("sha256:")) else { return false };
@@ -244,33 +261,132 @@ fn digest_matches(bytes: &[u8], digest: Option<&str>) -> bool {
     got.eq_ignore_ascii_case(expected.trim())
 }
 
-/// Asks GitHub for the latest release and compares it with this version.
 #[tauri::command]
 pub async fn check_for_update(app: tauri::AppHandle) -> CmdResult<UpdateStatus> {
     let current = app.package_info().version.to_string();
+    if in_flatpak() {
+        return Ok(UpdateStatus { up_to_date: true, latest: current.clone(), current, channel: Channel::Other });
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        let latest = fetch_latest(&current)?;
+        let channel = detect_channel();
+        let latest = fetch_latest(channel, &current)?;
         let latest_v = latest.tag_name.trim_start_matches(['v', 'V']).to_string();
-        Ok(UpdateStatus {
-            up_to_date: !is_newer(&latest_v, &current),
-            latest: latest_v,
-            current,
-            channel: detect_channel(),
-        })
+        Ok(UpdateStatus { up_to_date: !is_newer(&latest_v, &current), latest: latest_v, current, channel })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Installs the latest release the way this copy was installed (see the
-/// module doc). Refuses while other windows are open, since restarting
-/// would close them.
+#[tauri::command]
+pub async fn prepare_update(app: tauri::AppHandle) -> CmdResult<Prepared> {
+    if cfg!(debug_assertions) {
+        return Ok(Prepared::Manual);
+    }
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let pending = app.state::<PendingUpdate>();
+        let _one_at_a_time = pending.busy.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.is_ready() {
+            return Ok(Prepared::Ready);
+        }
+        match stage(detect_channel(), &current)? {
+            Some(p) => {
+                pending.set(p);
+                Ok(Prepared::Ready)
+            }
+            None => Ok(Prepared::Manual),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn installs_silently(channel: Channel) -> bool {
+    matches!(channel, Channel::Installer | Channel::Portable | Channel::Homebrew | Channel::Dmg | Channel::Store)
+}
+
+fn stage(channel: Channel, version: &str) -> Result<Option<Pending>, String> {
+    if !installs_silently(channel) {
+        return Ok(None);
+    }
+    if channel == Channel::Homebrew {
+        return Ok(Some(Pending::Homebrew));
+    }
+    if channel == Channel::Store {
+        #[cfg(target_os = "windows")]
+        return store::download().map(|ready| ready.then_some(Pending::Store));
+        #[cfg(not(target_os = "windows"))]
+        return Ok(None);
+    }
+    let release = fetch_latest(channel, version)?;
+    if !is_newer(&release.tag_name, version) {
+        return Ok(None);
+    }
+    let Some(asset) = pick_asset(&release.assets, channel, cfg!(target_os = "windows")) else { return Ok(None) };
+    match channel {
+        Channel::Portable => swap_self(asset, version).map(|exe| Some(Pending::Swapped(exe))),
+        Channel::Installer | Channel::Dmg => {
+            let dest = std::env::temp_dir().join(&asset.name);
+            download(asset, &dest, version)?;
+            Ok(Some(if channel == Channel::Dmg { Pending::Dmg(dest) } else { Pending::Installer(dest) }))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub fn apply_on_exit(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<PendingUpdate>() else { return };
+    let Some(pending) = state.take() else { return };
+    let _ = apply(pending, state.relaunch.load(Ordering::SeqCst));
+}
+
+const SILENT_INSTALLER_ARGS: [&str; 2] = ["/S", "/UPDATE"];
+
+fn apply(pending: Pending, relaunch: bool) -> Result<(), String> {
+    match pending {
+        Pending::Installer(path) => {
+            let args: &[&str] = if relaunch { &INSTALLER_ARGS } else { &SILENT_INSTALLER_ARGS };
+            quiet(&path).args(args).spawn().map_err(|e| format!("could not start the installer ({e})"))?;
+        }
+        Pending::Swapped(exe) => {
+            if relaunch {
+                quiet(&exe).spawn().map_err(|e| format!("could not restart EzReader ({e})"))?;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Pending::Homebrew => brew_upgrade_after_exit(relaunch)?,
+        #[cfg(target_os = "macos")]
+        Pending::Dmg(path) => {
+            let bundle = replace_bundle(&path)?;
+            if relaunch {
+                reopen(&bundle)?;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        Pending::Homebrew => {}
+        #[cfg(not(target_os = "macos"))]
+        Pending::Dmg(path) => drop(path),
+        Pending::Store => {}
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn install_update(app: tauri::AppHandle) -> CmdResult<UpdateOutcome> {
     let channel = detect_channel();
     let restarts = !matches!(channel, Channel::Store | Channel::Dmg | Channel::Other);
-    if restarts && app.webview_windows().len() > 1 {
+    let ready = app.try_state::<PendingUpdate>().is_some_and(|p| p.is_ready());
+    if (restarts || ready) && app.webview_windows().len() > 1 {
         return Ok(UpdateOutcome::OtherWindows);
+    }
+    #[cfg(target_os = "windows")]
+    if ready && channel == Channel::Store {
+        return install_store_update_now(app).await;
+    }
+    if ready {
+        app.state::<PendingUpdate>().relaunch.store(true, Ordering::SeqCst);
+        app.exit(0);
+        return Ok(UpdateOutcome::Restarting);
     }
     let current = app.package_info().version.to_string();
     let outcome = tauri::async_runtime::spawn_blocking(move || run_update(channel, &current))
@@ -281,6 +397,21 @@ pub async fn install_update(app: tauri::AppHandle) -> CmdResult<UpdateOutcome> {
     }
     Ok(outcome)
 }
+
+#[cfg(target_os = "windows")]
+async fn install_store_update_now(app: tauri::AppHandle) -> CmdResult<UpdateOutcome> {
+    let installed = tauri::async_runtime::spawn_blocking(store::install_now).await.map_err(|e| e.to_string())??;
+    let _ = app.state::<PendingUpdate>().take();
+    if !installed {
+        shell_open(STORE_PAGE)?;
+        return Ok(UpdateOutcome::Opened);
+    }
+    let _ = store::relaunch_after_exit();
+    app.exit(0);
+    Ok(UpdateOutcome::Restarting)
+}
+
+const INSTALLER_ARGS: [&str; 3] = ["/P", "/R", "/UPDATE"];
 
 fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
     #[cfg(target_os = "windows")]
@@ -293,7 +424,7 @@ fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
         return brew_upgrade();
     }
 
-    let release = fetch_latest(version)?;
+    let release = fetch_latest(channel, version)?;
     let windows = cfg!(target_os = "windows");
     let Some(asset) = pick_asset(&release.assets, channel, windows) else {
         return open_release_page();
@@ -304,9 +435,7 @@ fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
         Channel::Installer => {
             let dest = std::env::temp_dir().join(&asset.name);
             download(asset, &dest, version)?;
-            // Passive: a progress bar only; it closes EzReader if needed
-            // and starts it again when done (/R).
-            quiet(&dest).args(["/P", "/R"]).spawn().map_err(|e| format!("could not start the installer ({e})"))?;
+            quiet(&dest).args(INSTALLER_ARGS).spawn().map_err(|e| format!("could not start the installer ({e})"))?;
             Ok(UpdateOutcome::Restarting)
         }
         Channel::Deb => install_deb(asset, version),
@@ -320,30 +449,33 @@ fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
     }
 }
 
-/// Portable exe / Linux binary: the new file takes this one's place, then
-/// starts. A running exe can be renamed (not overwritten) on Windows: it
-/// becomes `<name>.old`, removed at the next start (`remove_leftover`).
 fn replace_self(asset: &Asset, version: &str) -> CmdResult<UpdateOutcome> {
+    let Ok(exe) = swap_self(asset, version) else { return open_release_page() };
+    quiet(&exe).spawn().map_err(|e| format!("could not restart EzReader ({e})"))?;
+    Ok(UpdateOutcome::Restarting)
+}
+
+fn swap_self(asset: &Asset, version: &str) -> Result<PathBuf, String> {
     let exe = current_exe().ok_or("could not find EzReader's own file")?;
     let new = with_suffix(&exe, ".new");
     let old = with_suffix(&exe, ".old");
-    if download(asset, &new, version).is_err() {
-        // Not writable (read-only folder…): the browser can still get it.
-        return open_release_page();
-    }
+    download(asset, &new, version)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
     }
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old).map_err(|e| format!("could not replace EzReader ({e})"))?;
+    if let Err(e) = std::fs::rename(&exe, &old) {
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("could not replace EzReader ({e})"));
+    }
     if let Err(e) = std::fs::rename(&new, &exe) {
         let _ = std::fs::rename(&old, &exe);
-        return Err(format!("could not replace EzReader ({e})").into());
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("could not replace EzReader ({e})"));
     }
-    quiet(&exe).spawn().map_err(|e| format!("could not restart EzReader ({e})"))?;
-    Ok(UpdateOutcome::Restarting)
+    Ok(exe)
 }
 
 fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
@@ -352,7 +484,6 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Removes the `.old` file a portable update leaves behind. Best effort.
 pub fn remove_leftover() {
     if let Some(exe) = current_exe() {
         let old = with_suffix(&exe, ".old");
@@ -366,7 +497,6 @@ pub fn remove_leftover() {
 fn install_deb(asset: &Asset, version: &str) -> CmdResult<UpdateOutcome> {
     let dest = std::env::temp_dir().join(&asset.name);
     download(asset, &dest, version)?;
-    // pkexec asks for the password in a window of its own.
     let status = Command::new("pkexec").args(["apt-get", "install", "-y"]).arg(&dest).status();
     match status {
         Ok(s) if s.success() => {
@@ -374,8 +504,6 @@ fn install_deb(asset: &Asset, version: &str) -> CmdResult<UpdateOutcome> {
             Command::new(exe).spawn().map_err(|e| format!("could not restart EzReader ({e})"))?;
             Ok(UpdateOutcome::Restarting)
         }
-        // Cancelled (126/127) or no pkexec: the package opens in the
-        // desktop's software installer instead.
         _ => {
             shell_open(&dest.to_string_lossy())?;
             Ok(UpdateOutcome::Opened)
@@ -390,8 +518,7 @@ fn install_deb(_asset: &Asset, _version: &str) -> CmdResult<UpdateOutcome> {
 
 #[cfg(target_os = "macos")]
 fn brew_upgrade() -> CmdResult<UpdateOutcome> {
-    let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].into_iter().find(|p| Path::new(p).exists());
-    let Some(brew) = brew else { return open_release_page() };
+    let Some(brew) = find_brew() else { return open_release_page() };
     let out = Command::new(brew)
         .args(["upgrade", "--cask", BREW_CASK])
         .env("HOMEBREW_NO_ENV_HINTS", "1")
@@ -402,17 +529,173 @@ fn brew_upgrade() -> CmdResult<UpdateOutcome> {
             format!("Homebrew could not update EzReader ({})", String::from_utf8_lossy(&out.stderr).trim()).into()
         );
     }
-    // …/EzReader.app/Contents/MacOS/<exe> → …/EzReader.app
-    let bundle = current_exe()
+    reopen(&running_bundle().unwrap_or_else(|| PathBuf::from("/Applications/EzReader.app")))?;
+    Ok(UpdateOutcome::Restarting)
+}
+
+#[cfg(target_os = "macos")]
+fn find_brew() -> Option<&'static str> {
+    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].into_iter().find(|p| Path::new(p).exists())
+}
+
+#[cfg(target_os = "macos")]
+fn brew_upgrade_after_exit(relaunch: bool) -> Result<(), String> {
+    let brew = find_brew().ok_or("Homebrew not found")?;
+    let bundle = running_bundle().unwrap_or_else(|| PathBuf::from("/Applications/EzReader.app"));
+    let script = r#""$0" upgrade --cask "$1" >/dev/null 2>&1; [ -n "$2" ] && /usr/bin/open -n "$2""#;
+    let reopen_arg = if relaunch { bundle.into_os_string() } else { Default::default() };
+    Command::new("/bin/sh")
+        .args(["-c", script, brew, BREW_CASK])
+        .arg(reopen_arg)
+        .env("HOMEBREW_NO_ENV_HINTS", "1")
+        .env("HOMEBREW_NO_INSTALL_CLEANUP", "1")
+        .spawn()
+        .map_err(|e| format!("could not run Homebrew ({e})"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn running_bundle() -> Option<PathBuf> {
+    current_exe()
         .and_then(|e| e.ancestors().nth(3).map(Path::to_path_buf))
         .filter(|b| b.extension().is_some_and(|x| x == "app"))
-        .unwrap_or_else(|| PathBuf::from("/Applications/EzReader.app"));
+}
+
+#[cfg(target_os = "macos")]
+fn reopen(bundle: &Path) -> Result<(), String> {
     Command::new("/usr/bin/open")
         .arg("-n")
         .arg(bundle)
         .spawn()
         .map_err(|e| format!("could not restart EzReader ({e})"))?;
-    Ok(UpdateOutcome::Restarting)
+    Ok(())
+}
+
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+fn bundle_is_replaceable(bundle: &Path) -> bool {
+    let s = bundle.to_string_lossy();
+    !s.starts_with("/Volumes/") && !s.contains("/AppTranslocation/")
+}
+
+#[cfg(target_os = "macos")]
+fn replace_bundle(dmg: &Path) -> Result<PathBuf, String> {
+    let bundle = running_bundle().ok_or("not running from an app bundle")?;
+    if !bundle_is_replaceable(&bundle) {
+        return Err("EzReader runs from a place it cannot replace".into());
+    }
+    let mount = std::env::temp_dir().join(format!("ezreader-update-{}", std::process::id()));
+    std::fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
+    let attached = Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint"])
+        .arg(&mount)
+        .arg(dmg)
+        .status()
+        .is_ok_and(|s| s.success());
+    let result = if attached { copy_bundle_from(&mount, &bundle) } else { Err("could not open the disk image".into()) };
+    if attached {
+        let _ = Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount).status();
+    }
+    let _ = std::fs::remove_dir(&mount);
+    let _ = std::fs::remove_file(dmg);
+    result.map(|()| bundle)
+}
+
+#[cfg(target_os = "macos")]
+fn copy_bundle_from(mount: &Path, bundle: &Path) -> Result<(), String> {
+    let source = std::fs::read_dir(mount)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "app"))
+        .ok_or("no app in the disk image")?;
+    let new = with_suffix(bundle, ".new");
+    let old = with_suffix(bundle, ".old");
+    let _ = std::fs::remove_dir_all(&new);
+    let _ = std::fs::remove_dir_all(&old);
+    let copied = Command::new("/usr/bin/ditto").arg(&source).arg(&new).status().is_ok_and(|s| s.success());
+    if !copied {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err("could not copy the new version".into());
+    }
+    let _ = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&new).status();
+    if let Err(e) = std::fs::rename(bundle, &old) {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(format!("could not replace EzReader ({e})"));
+    }
+    if let Err(e) = std::fs::rename(&new, bundle) {
+        let _ = std::fs::rename(&old, bundle);
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(format!("could not replace EzReader ({e})"));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+mod store {
+    use windows::core::Interface;
+    use windows::Services::Store::{StoreContext, StorePackageUpdate, StorePackageUpdateState};
+    use windows_collections::IIterable;
+
+    fn msg(e: windows::core::Error) -> String {
+        e.message()
+    }
+
+    fn context() -> Result<StoreContext, String> {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
+        }
+        StoreContext::GetDefault().map_err(msg)
+    }
+
+    fn pending_updates(ctx: &StoreContext) -> Result<Option<IIterable<StorePackageUpdate>>, String> {
+        let list = ctx.GetAppAndOptionalStorePackageUpdatesAsync().and_then(|op| op.join()).map_err(msg)?;
+        if list.Size().map_err(msg)? == 0 {
+            return Ok(None);
+        }
+        list.cast::<IIterable<StorePackageUpdate>>().map(Some).map_err(msg)
+    }
+
+    pub fn download() -> Result<bool, String> {
+        let ctx = context()?;
+        if !ctx.CanSilentlyDownloadStorePackageUpdates().map_err(msg)? {
+            return Ok(false);
+        }
+        let Some(updates) = pending_updates(&ctx)? else { return Ok(false) };
+        let result = ctx.TrySilentDownloadStorePackageUpdatesAsync(&updates).and_then(|op| op.join()).map_err(msg)?;
+        Ok(result.OverallState().map_err(msg)? == StorePackageUpdateState::Completed)
+    }
+
+    fn register_restart() {
+        use windows::Win32::System::Recovery::{RegisterApplicationRestart, REGISTER_APPLICATION_RESTART_FLAGS};
+        unsafe {
+            let _ = RegisterApplicationRestart(windows::core::PCWSTR::null(), REGISTER_APPLICATION_RESTART_FLAGS(0));
+        }
+    }
+
+    pub fn install_now() -> Result<bool, String> {
+        register_restart();
+        let ctx = context()?;
+        let Some(updates) = pending_updates(&ctx)? else { return Ok(false) };
+        let result =
+            ctx.TrySilentDownloadAndInstallStorePackageUpdatesAsync(&updates).and_then(|op| op.join()).map_err(msg)?;
+        Ok(result.OverallState().map_err(msg)? == StorePackageUpdateState::Completed)
+    }
+
+    pub fn relaunch_after_exit() -> Result<(), String> {
+        let family = windows::ApplicationModel::Package::Current()
+            .and_then(|p| p.Id())
+            .and_then(|id| id.FamilyName())
+            .map_err(msg)?;
+        let script = format!(
+            "Start-Sleep -Seconds 2; Start-Process -FilePath explorer.exe -ArgumentList 'shell:AppsFolder\\{family}!App'"
+        );
+        super::quiet("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 fn open_release_page() -> CmdResult<UpdateOutcome> {
@@ -420,7 +703,6 @@ fn open_release_page() -> CmdResult<UpdateOutcome> {
     Ok(UpdateOutcome::Opened)
 }
 
-/// Opens a file or a link with what the system uses for it.
 fn shell_open(target: &str) -> CmdResult<()> {
     #[cfg(target_os = "windows")]
     {
@@ -428,7 +710,6 @@ fn shell_open(target: &str) -> CmdResult<()> {
         use winapi::um::winuser::SW_SHOWNORMAL;
         let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
         let (verb, target) = (wide("open"), wide(target));
-        // SAFETY: both strings are NUL-terminated and outlive the call.
         let code = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -472,6 +753,14 @@ mod tests {
     }
 
     #[test]
+    fn macos_looks_for_updates_in_the_tap() {
+        assert_eq!(latest_url(Channel::Dmg), MAC_LATEST_URL);
+        assert_eq!(latest_url(Channel::Homebrew), MAC_LATEST_URL);
+        assert_eq!(latest_url(Channel::Installer), LATEST_URL);
+        assert_eq!(latest_url(Channel::Deb), LATEST_URL);
+    }
+
+    #[test]
     fn each_channel_gets_its_file() {
         let assets = [
             asset("ezreader-1.1.0-macos-universal.dmg"),
@@ -493,7 +782,7 @@ mod tests {
     }
 
     fn facts<'a>(os: &'a str, exe: &'a str) -> InstallFacts<'a> {
-        InstallFacts { os, exe, has_uninstaller: false, in_caskroom: false, appimage: false }
+        InstallFacts { os, exe, has_uninstaller: false, in_caskroom: false, appimage: false, flatpak: false }
     }
 
     #[test]
@@ -515,6 +804,10 @@ mod tests {
             classify(&InstallFacts { appimage: true, ..facts("linux", "/tmp/.mount_x/usr/bin/e") }),
             Channel::Other
         );
+        assert_eq!(
+            classify(&InstallFacts { flatpak: true, ..facts("linux", "/app/bin/ezreader-portable") }),
+            Channel::Other
+        );
     }
 
     #[test]
@@ -532,5 +825,122 @@ mod tests {
         let r: Release = serde_json::from_str(json).unwrap();
         assert_eq!(r.tag_name, "v1.1.0");
         assert_eq!(r.assets[0].digest.as_deref(), Some("sha256:00"));
+    }
+
+    #[test]
+    fn curl_only_speaks_https() {
+        let cmd = curl_get("1.2.3", 15);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        for pair in [["--proto", "=https"], ["--proto-redir", "=https"], ["--max-time", "15"], ["-A", "EzReader/1.2.3"]]
+        {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} missing from {args:?}");
+        }
+        assert!(args.contains(&"--tlsv1.2".to_string()));
+    }
+
+    #[test]
+    fn a_failed_download_leaves_no_file() {
+        let dest = std::env::temp_dir().join(format!("ezreader-update-test-{}", std::process::id()));
+        std::fs::write(&dest, b"stale").unwrap();
+        let mut a = asset("EzReader.exe");
+        a.browser_download_url = "http://127.0.0.1:1/EzReader.exe".into();
+        assert!(download(&a, &dest, "1.0.0").is_err());
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn this_build_has_a_channel_and_no_leftover() {
+        let _ = detect_channel();
+        assert!(current_exe().is_some());
+        remove_leftover();
+        assert!(!with_suffix(&current_exe().unwrap(), ".old").exists());
+    }
+
+    #[test]
+    fn only_quiet_channels_update_on_their_own() {
+        for c in [Channel::Installer, Channel::Portable, Channel::Homebrew, Channel::Dmg, Channel::Store] {
+            assert!(installs_silently(c), "{c:?}");
+        }
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(stage(Channel::Store, "1.0.0"), Ok(None));
+        for c in [Channel::Deb, Channel::Other] {
+            assert!(!installs_silently(c), "{c:?}");
+            assert_eq!(stage(c, "1.0.0"), Ok(None));
+        }
+    }
+
+    #[test]
+    fn the_silent_installer_shows_nothing_and_keeps_settings() {
+        assert_eq!(SILENT_INSTALLER_ARGS, ["/S", "/UPDATE"]);
+        assert!(INSTALLER_ARGS.contains(&"/UPDATE"));
+    }
+
+    #[test]
+    fn an_update_waits_for_exit_and_runs_once() {
+        let state = PendingUpdate::default();
+        assert!(!state.is_ready());
+        state.set(Pending::Homebrew);
+        assert!(state.is_ready());
+        assert_eq!(state.take(), Some(Pending::Homebrew));
+        assert_eq!(state.take(), None);
+    }
+
+    #[test]
+    fn a_bundle_on_the_disk_image_is_left_alone() {
+        assert!(bundle_is_replaceable(Path::new("/Applications/EzReader.app")));
+        assert!(bundle_is_replaceable(Path::new("/Users/a/Applications/EzReader.app")));
+        assert!(!bundle_is_replaceable(Path::new("/Volumes/EzReader/EzReader.app")));
+        assert!(!bundle_is_replaceable(Path::new("/private/var/folders/x/AppTranslocation/1/d/EzReader.app")));
+    }
+
+    #[test]
+    fn suffix_is_appended_to_the_whole_name() {
+        assert_eq!(with_suffix(Path::new("dir/EzReader.exe"), ".old"), PathBuf::from("dir/EzReader.exe.old"));
+    }
+
+    #[test]
+    fn a_failed_download_leaves_nothing_behind() {
+        let dest = std::env::temp_dir().join(format!("ezreader-update-{}-failed.bin", std::process::id()));
+        std::fs::write(&dest, b"stale").unwrap();
+        let source = std::env::temp_dir().join(format!("ezreader-update-{}-source.bin", std::process::id()));
+        std::fs::write(&source, b"new build").unwrap();
+        let local = Asset {
+            name: "x".into(),
+            browser_download_url: url::Url::from_file_path(&source).unwrap().to_string(),
+            digest: None,
+        };
+        let err = download(&local, &dest, "1.0.0").unwrap_err();
+        assert!(err.starts_with("download failed"), "{err}");
+        assert!(!dest.exists());
+        let _ = std::fs::remove_file(source);
+    }
+
+    #[test]
+    fn only_some_channels_stage_an_update_in_the_background() {
+        assert!(installs_silently(Channel::Installer));
+        assert!(installs_silently(Channel::Portable));
+        assert!(installs_silently(Channel::Homebrew));
+        assert!(installs_silently(Channel::Dmg));
+        assert!(installs_silently(Channel::Store));
+        assert!(!installs_silently(Channel::Deb));
+        assert!(!installs_silently(Channel::Other));
+        assert_eq!(stage(Channel::Deb, "1.0.0"), Ok(None));
+        assert_eq!(stage(Channel::Other, "1.0.0"), Ok(None));
+        assert_eq!(stage(Channel::Homebrew, "1.0.0"), Ok(Some(Pending::Homebrew)));
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(stage(Channel::Store, "1.0.0"), Ok(None));
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[test]
+    fn updates_that_belong_to_other_systems_do_nothing_here() {
+        assert_eq!(apply(Pending::Homebrew, true), Ok(()));
+        assert_eq!(apply(Pending::Store, true), Ok(()));
+        assert_eq!(apply(Pending::Dmg(PathBuf::from("/nowhere/EzReader.dmg")), true), Ok(()));
+        assert_eq!(apply(Pending::Swapped(PathBuf::from("/nowhere/ezreader")), false), Ok(()));
+        let err = apply(Pending::Swapped(PathBuf::from("/nowhere/ezreader")), true).unwrap_err();
+        assert!(err.starts_with("could not restart"), "{err}");
+        let err = apply(Pending::Installer(PathBuf::from("/nowhere/setup.exe")), false).unwrap_err();
+        assert!(err.starts_with("could not start the installer"), "{err}");
     }
 }

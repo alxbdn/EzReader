@@ -1,11 +1,9 @@
-/** True in the macOS app: menus at the top of the screen, ⌘ instead of Ctrl. */
 export const isMac: boolean =
   typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent || "");
 
-/**
- * A shortcut written the Windows way ("Ctrl+Shift+S", "Ctrl+click") the way
- * macOS writes it ("⇧⌘S", "⌘-click"). Redo is ⇧⌘Z there, not Ctrl+Y.
- */
+export const isLinux: boolean =
+  typeof navigator !== "undefined" && !isMac && /Linux/i.test(navigator.userAgent || "") && !/Android/i.test(navigator.userAgent || "");
+
 export function macShortcuts(text: string): string {
   return text
     .replace(/Ctrl\+Y\b/g, "⇧⌘Z")

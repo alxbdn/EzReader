@@ -1,12 +1,3 @@
-//! Permanent redaction.
-//!
-//! A redacted page is replaced by a picture of itself with the redacted areas
-//! already blacked out (rendered by pdf.js on the frontend). Its original
-//! content streams, resources, links and form widgets are dropped and the
-//! file is fully rewritten, so neither the hidden text nor an earlier
-//! incremental revision survives in the bytes. The cost is that the text of a
-//! redacted page is no longer selectable.
-
 use std::collections::HashSet;
 use std::io::Cursor;
 
@@ -16,28 +7,39 @@ use serde::Deserialize;
 
 use crate::pdf::writer;
 
-/// One page as rendered by the frontend.
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RedactedPage {
-    /// 1-based page number.
     pub page: u32,
-    /// Base64 JPEG of the page's visible area, unrotated, redactions filled.
     pub jpeg_base64: String,
     pub width_px: u32,
     pub height_px: u32,
-    /// Area the image covers, in PDF user space: [x0, y0, x1, y1].
     pub view: [f64; 4],
 }
 
-/// Name of the image XObject drawn on each redacted page.
 const IMAGE_NAME: &str = "EzRedacted";
 
-/// Page entries that can carry or point at the original content.
 const DROPPED_PAGE_KEYS: [&[u8]; 9] =
     [b"Annots", b"Thumb", b"PieceInfo", b"StructParents", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Metadata"];
 
 pub fn redact_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(), String> {
+    replace_pages(doc, pages, true)
+}
+
+pub fn watermark_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(), String> {
+    if pages.is_empty() {
+        return Err("no page to watermark".into());
+    }
+    let count = doc.get_pages().len() as u32;
+    let mut seen = HashSet::new();
+    if pages.iter().any(|p| p.page == 0 || p.page > count || !seen.insert(p.page)) {
+        return Err("invalid page list".into());
+    }
+    crate::pdf::annotation_layer::drop_meta(doc);
+    replace_pages(doc, pages, false)
+}
+
+fn replace_pages(doc: &mut Document, pages: &[RedactedPage], keep_layer: bool) -> Result<(), String> {
     if pages.is_empty() {
         return Ok(());
     }
@@ -50,7 +52,11 @@ pub fn redact_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(), St
 
         let (img_id, ops) = add_picture(doc, rp)?;
         let content_id = doc.add_object(Stream::new(dictionary! {}, ops.into_bytes()));
-        let contents = with_annotation_layer(doc, &meta, rp.page, content_id);
+        let contents = if keep_layer {
+            with_annotation_layer(doc, &meta, rp.page, content_id)
+        } else {
+            vec![Object::Reference(content_id)]
+        };
         let [x0, y0, x1, y1] = rp.view;
 
         let annots = doc.get_dictionary(page_id).ok().and_then(|d| d.get(b"Annots").ok().cloned());
@@ -73,8 +79,6 @@ pub fn redact_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(), St
     Ok(())
 }
 
-/// Adds the page picture of `rp` as an image XObject. Returns its id and
-/// the content that draws it over the page's view as `/EzRedacted`.
 pub(crate) fn add_picture(doc: &mut Document, rp: &RedactedPage) -> Result<(ObjectId, String), String> {
     let jpeg = base64::engine::general_purpose::STANDARD
         .decode(&rp.jpeg_base64)
@@ -106,9 +110,6 @@ pub(crate) fn add_picture(doc: &mut Document, rp: &RedactedPage) -> Result<(Obje
     Ok((img_id, ops))
 }
 
-/// `content_id`, followed by EzReader's own annotation layer of `page` when
-/// it has one: that layer (emptied in the display copy, refilled on save)
-/// stays so its metadata keeps pointing at a live stream.
 pub(crate) fn with_annotation_layer(
     doc: &Document,
     meta: &writer::AnnotationMeta,
@@ -116,8 +117,7 @@ pub(crate) fn with_annotation_layer(
     content_id: ObjectId,
 ) -> Vec<Object> {
     let mut contents = vec![Object::Reference(content_id)];
-    if let Some(arr) = meta.stream_ids.get(&page) {
-        let sid = (arr[0], arr[1] as u16);
+    if let Some(sid) = meta.layer(page) {
         if doc.get_object(sid).is_ok() {
             contents.push(Object::Reference(sid));
         }
@@ -125,7 +125,6 @@ pub(crate) fn with_annotation_layer(
     contents
 }
 
-/// Name of the page picture in the resources of a redacted or straightened page.
 pub(crate) const PICTURE_NAME: &str = IMAGE_NAME;
 
 pub(crate) fn fmt(v: f64) -> String {
@@ -152,15 +151,10 @@ fn collect_widgets(doc: &Document, annots: &Object, out: &mut HashSet<ObjectId>)
     }
 }
 
-/// Removes the form fields whose widgets sat on redacted pages: a field's
-/// value (/V) lives in the field dictionary, so dropping only the widget
-/// from the page would leave the text in the file.
 fn remove_form_fields(doc: &mut Document, mut dead: HashSet<ObjectId>) {
     if dead.is_empty() {
         return;
     }
-    // Strip dead refs from every /Kids array; a field left without kids is
-    // dead too. Page-tree /Kids never reference widgets, so they are untouched.
     loop {
         let mut newly_dead = Vec::new();
         for (&id, obj) in doc.objects.iter_mut() {
@@ -213,8 +207,6 @@ fn acroform_id_or_catalog(doc: &Document) -> Option<AcroForm> {
     }
 }
 
-/// Tagged PDFs repeat page text in the structure tree (ActualText, Alt).
-/// It cannot be kept consistent with rasterised pages, so it goes.
 fn drop_structure_tree(doc: &mut Document) {
     let Some(cat) = catalog_id(doc) else { return };
     if let Ok(dict) = doc.get_object_mut(cat).and_then(Object::as_dict_mut) {
@@ -245,7 +237,6 @@ mod tests {
         }
     }
 
-    /// One page with "TOP SECRET" in its content and in a filled form field.
     fn secret_pdf() -> Document {
         let mut doc = Document::with_version("1.7");
         let pages_id = doc.new_object_id();
@@ -315,6 +306,46 @@ mod tests {
         assert!(!reloaded.extract_text(&[1]).unwrap_or_default().contains("Page 1"));
         assert!(reloaded.extract_text(&[2]).unwrap().contains("Page 2"));
         std::fs::remove_file(&out).ok();
+    }
+
+    #[test]
+    fn watermark_flattens_every_page_and_drops_the_annotation_record() {
+        let mut doc = secret_pdf();
+        let meta = crate::pdf::annotation_layer::AnnotationMeta::default();
+        crate::pdf::annotation_layer::save_meta(&mut doc, &meta).unwrap();
+        watermark_pages(&mut doc, &[page(1)]).unwrap();
+        let out = tmp("watermarked.pdf");
+        doc.save(&out).unwrap();
+        let bytes = std::fs::read(&out).unwrap();
+        let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        assert!(!has(b"SECRET"), "page text survived");
+        assert!(!has(b"CCAnnot"), "annotation record survived");
+        let reloaded = Document::load(&out).unwrap();
+        let pid = reloaded.get_pages()[&1];
+        let contents = reloaded.get_dictionary(pid).unwrap().get(b"Contents").unwrap().as_array().unwrap().len();
+        assert_eq!(contents, 1, "only the picture is drawn");
+        std::fs::remove_file(&out).ok();
+    }
+
+    #[test]
+    fn watermark_checks_the_page_list() {
+        let mut doc = Document::load(fixture("objstm-indirect-length.pdf")).unwrap();
+        assert!(watermark_pages(&mut doc, &[]).is_err());
+        assert!(watermark_pages(&mut doc, &[page(0)]).is_err());
+        assert!(watermark_pages(&mut doc, &[page(1), page(1)]).is_err());
+        let count = doc.get_pages().len() as u32;
+        assert!(watermark_pages(&mut doc, &[page(count + 1)]).is_err());
+    }
+
+    #[test]
+    fn watermark_can_leave_other_pages_alone() {
+        let mut doc = Document::load(fixture("objstm-indirect-length.pdf")).unwrap();
+        let count = doc.get_pages().len();
+        assert!(count > 1, "the fixture needs several pages");
+        let before = doc.get_page_content(doc.get_pages()[&2]);
+        watermark_pages(&mut doc, &[page(1)]).unwrap();
+        assert_eq!(doc.get_pages().len(), count);
+        assert_eq!(doc.get_page_content(doc.get_pages()[&2]), before);
     }
 
     #[test]

@@ -1,4 +1,3 @@
-/** The languages the app is translated into (the 20 most spoken). */
 export const LANGUAGES: { code: string; native: string; label: string }[] = [
   { code: "en", native: "English",          label: "English" },
   { code: "zh", native: "中文",              label: "Mandarin Chinese" },
@@ -21,3 +20,11 @@ export const LANGUAGES: { code: string; native: string; label: string }[] = [
   { code: "vi", native: "Tiếng Việt",       label: "Vietnamese" },
   { code: "ko", native: "한국어",             label: "Korean" },
 ];
+
+export function systemLanguage(preferred: readonly string[] = navigator.languages?.length ? navigator.languages : [navigator.language]): string {
+  for (const tag of preferred) {
+    const base = tag?.toLowerCase().split(/[-_]/)[0];
+    if (base && LANGUAGES.some((l) => l.code === base)) return base;
+  }
+  return "en";
+}

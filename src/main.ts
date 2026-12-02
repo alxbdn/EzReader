@@ -7,9 +7,20 @@ import type { Feedback } from "./backend";
 import { tauriBackend } from "./tauri-backend";
 import { fileNameOf } from "./file-paths";
 import { mountWelcomeDots } from "./welcome-dots";
+import { mountWelcomeFit } from "./welcome-fit";
+import { pdfjsLib } from "./pdfjs";
 import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
-import { PdfViewer, PdfPageView, renderRedactedPages, renderStraightenedPages } from "./pdf-viewer";
+import { UpdateToast } from "./update-toast";
+import { PdfViewer, PdfPageView } from "./pdf-viewer";
+import { documentFingerprint, readWatermarkDots, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
+import { WatermarkModal } from "./watermark-modal";
+import { setUpWatermark } from "./watermark-flow";
+import { drawWatermark, type WatermarkSeed } from "./watermark";
+import { watermarkKey } from "./watermark-key";
+import { CopyRegistry } from "./watermark-registry";
+import { IdentifyModal } from "./identify-modal";
+import { setUpIdentify } from "./identify-flow";
 import { AdjustView, type PageSetting } from "./adjust-view";
 import { Toolbar } from "./toolbar";
 import { Presentation } from "./presentation";
@@ -20,6 +31,7 @@ import { PasswordModal } from "./password-modal";
 import { PrintModal } from "./print-modal";
 import { SignatureModal } from "./signature-modal";
 import { SignatureStore } from "./signature-store";
+import { SignaturePlacement } from "./signature-placement";
 import { SettingsModal, applyPageBrightness } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
 import { PageSidebar } from "./page-sidebar";
@@ -32,44 +44,48 @@ import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt, type Translations } from "./i18n";
 import { DocumentSession, uniqueTempName, isMicrosoftPrintToPdf } from "./document-session";
 import { AnnotationSession } from "./annotation-session";
-import { PageHistory } from "./page-history";
+import { PageEditor } from "./page-editor";
 import { ToolSelection } from "./tool-selection";
 import {
   type Annotation,
   type FormFieldValue,
-  type HighlightAnnotation,
-  type TextAnnotation,
-  type FontFamilyValue,
   type RgbColor,
   CSS_UNITS,
-  type InkVector,
-  type SignatureAnnotation,
 } from "./models";
-import { StudioPanel } from "./studio-panel";
-import { SIGNATURE_INK } from "./signature-ink";
-import type { PageTextItem, ShapeAnnotation } from "./canvas-overlay";
+import { StudioPanel, followTool } from "./studio-panel";
+import { StampStore } from "./stamp-store";
+import { pictureKind, StampMakerModal } from "./stamp-maker-modal";
+import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
+import { setSelectionPillLabels, type PageTextItem } from "./canvas-overlay";
+import { colorName } from "./tool-row";
 import { fitWithin, isImagePath, openKind, picturesDocument, type Picture } from "./pictures";
 import {
-  openPdfDialog,
+  openPagesDialog,
   openDocumentDialog,
+  openDocumentsDialog,
   picturesToNewPdf,
   getPageCount,
   listSystemFonts,
+  listPdfFonts,
   savePdfDialog,
   loadPictureFile,
+  loadSvgFile,
+  openStampDialog,
   saveAnnotatedPdf,
   stripAnnotationStreams,
   ocrImage,
   ocrLanguages,
-  readAnnotations,
+  openForDisplay,
   getStartupArgs,
   printPages,
   extractPdfPages,
   openPagesInNewWindow,
+  extractPagesToTemp,
   rearrangePages,
   splitPdf,
   pickDirectoryDialog,
   redactPages,
+  watermarkPages,
   straightenPages,
   renameFile,
   openImageDialog,
@@ -78,50 +94,48 @@ import {
   encryptPdf,
   decryptPdf,
   tempTag,
-  setLauncherRatioLock,
   setResizeBorder,
   isDefaultPdfReader,
   checkForUpdate,
   installUpdate,
+  prepareUpdate,
   registerPdfHandler,
   registerPrintVerb,
   unregisterPdfHandler,
   openDefaultAppsSettings,
-  tabDragHover,
+  quickLookState,
   tabDragEnd,
   moveTab,
   type StartupArgs,
 } from "./tauri-bridge";
-import { DocTabs, type DocTab } from "./doc-tabs";
-import { isMac, macShortcuts } from "./platform";
-import { TabStrip } from "./tab-strip";
+import { DocWorkspace } from "./doc-workspace";
+import { AnnotationEditor } from "./annotation-editor";
+import { AnnotationClipboard, copyable } from "./annotation-clipboard";
+import { isLinux, isMac, macShortcuts } from "./platform";
+import { SideTabs } from "./side-tabs";
+import { ContextMenu, type ContextItem } from "./context-menu";
 import type { SessionSnapshot } from "./document-session";
 import type { AnnotationSnapshot } from "./annotation-session";
 import type { DocState } from "./page-history";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
-import { keepCentred, pageFitScale, planWindowFit, VIEWER_PADDING } from "./window-fit";
+import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
+import { showQuickLookCard } from "./welcome-quick-look";
 import { mountWindowControls } from "./window-controls";
 import { menuOwnsKey } from "./mac-menu";
 import { InfoPanel } from "./info-panel";
+import { SmoothWheelScroller, normalizeWheelDelta } from "./wheel-scroll";
 import { tempDir, basename } from "@tauri-apps/api/path";
 import { ask } from "@tauri-apps/plugin-dialog";
-
-// ── Zoom levels ───────────────────────────────────────────────────────────────
-
-// Zoom levels in internal (pdf.js) scale.  Each entry = user-visible fraction × CSS_UNITS.
-const ZOOM_LEVELS = [0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0]
-  .map(z => Math.round(z * CSS_UNITS * 1000) / 1000);
-
-function snapZoom(current: number, dir: 1 | -1): number {
-  if (dir === 1) {
-    return ZOOM_LEVELS.find(z => z > current + 0.005) ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
-  } else {
-    return [...ZOOM_LEVELS].reverse().find(z => z < current - 0.005) ?? ZOOM_LEVELS[0];
-  }
-}
-
-// ── State ─────────────────────────────────────────────────────────────────────
+import { ViewZoom, type FitMode } from "./view-zoom";
+import { EpubReader } from "./epub-reader";
+import { EpubError } from "./epub-book";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, printHtmlPages, finishBookPdf } from "./tauri-bridge";
+import { bookToPdf } from "./epub-pdf";
+import { SAFE_PDF } from "./pdf-options";
+import { setInflateFallback } from "./epub-zip";
+import { formatDate } from "./date-format";
 
 const appWindow = getCurrentWindow();
 let unlistenClose: (() => void) | null = null;
@@ -129,54 +143,92 @@ let unlistenClose: (() => void) | null = null;
 const formValues = new Map<string, string>();
 
 let guardRegistering = false;
-let fitMode: "none" | "fit-width" | "fit-height" | "fit-page" = "none";
-let pendingSignature: string | null = null;
-/** The pen strokes of the pending signature, when it was drawn. */
-let pendingSignatureVector: InkVector | undefined;
-let editingTextAnn:      TextAnnotation | null = null;
-let editingShapeAnn:     ShapeAnnotation | null = null;
-let editingHighlightAnn: HighlightAnnotation | null = null;
-/** The selected drawn signature, whose ink the Sign options change. */
-let editingSignatureAnn: SignatureAnnotation | null = null;
-
-// ── Instances ─────────────────────────────────────────────────────────────────
 
 const viewer = new PdfViewer();
-// Scans and photos: their words can be selected and copied, read in the
-// background by the OCR built into the system.
 viewer.liveText.setRecognizer((data) => ocrImage(data, ocrLanguage()));
-/** The active tool, its style presets and the one selected annotation. */
 const tools = new ToolSelection();
 const toolState = tools.state;
 const toolbar   = new Toolbar();
-/** The documents open in this window. Only the active one is loaded. */
-const docTabs = new DocTabs<ParkedDoc>();
-/** The file the viewer shows for the active tab. */
 let shownPath: string | null = null;
-/** A tab is being parked or brought back. */
-let tabSwitch: Promise<void> | null = null;
+const docs = new DocWorkspace<ParkedDoc>({
+  isOpen: () => session.isOpen,
+  title: () => session.displayName,
+  isDirty: () => session.isDirty,
+  canLeave: () => !pageEditor.busy && toolbar.allowed(),
+  canOpen: () => toolbar.allowed(),
+  fileOf: (p) => {
+    const s = p ? p.session : null;
+    if (s) return s.unsavedCopy ? null : s.sourcePath;
+    return session.isUnsavedCopy ? null : session.sourcePath;
+  },
+  park: parkShown,
+  show: showParked,
+  clear: () => session.restore(null),
+  close: closeDocument,
+  settleUnsaved: () => settleUnsaved("msgSaveBeforeClose"),
+}, {
+  render: (tabs, activeId) => {
+    sideTabs.render(tabs, activeId);
+  },
+  dirtyChanged: () => setDirty(session.isDirty),
+}, samePath);
 
-const tabStrip = new TabStrip(document.getElementById("menubar-row")!, toolbar.titleElement, {
-  activate: (id) => void switchTab(id),
-  close: (id) => void closeTab(id),
-  move: (id, index) => { docTabs.move(id, index); renderTabs(); },
-  hover: (x, y) => tabDragHover(x, y),
-  hoverEnd: () => void tabDragEnd().catch(() => {}),
+const menubarRow = document.getElementById("menubar-row")!;
+const setTitleBarDropTarget = (on: boolean): void => { menubarRow.classList.toggle("tab-drop-target", on); };
+
+const sideTabs = new SideTabs({
+  activate: (id) => void docs.switchTo(id),
+  close: (id) => void docs.close(id),
+  move: (id, index) => docs.move(id, index),
   detach: (id, x, y) => void detachTab(id, x, y),
+  open: () => void openFiles(),
+  rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
 });
 
-/** Annotations and undo / redo. */
 const annotations: AnnotationSession = new AnnotationSession({
   gateEnabled: () => false,
   isDirty: (): boolean => session.isDirty,
 });
-annotations.onChange(() => { setDirty(true); pageHistory.clearRedo(); });
+annotations.onChange(() => { setDirty(true); pageEditor.history.clearRedo(); });
+
+const editor = new AnnotationEditor({
+  overlayOf: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.overlay ?? null,
+  redraw: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.builtOverlay?.redrawCommitted(),
+  has: (ann) => annotations.has(ann),
+  beginEdit: (changing) => annotations.beginEdit(changing),
+  edited: () => annotations.edited(),
+  markDirty: () => setDirty(true),
+}, {
+  showText: (ann) => toolbar.showTextStyles(ann),
+  showShape: (ann, panel) => toolbar.showShapeStyles(ann, panel),
+  showHighlight: (ann) => toolbar.showHighlightStyles(ann),
+  showSignature: (color) => toolbar.showSignatureStyles(color),
+  hide: (panel) => {
+    if (panel === "text") toolbar.hideTextStyles();
+    else if (panel === "shape") toolbar.hideShapeStyles();
+    else if (panel === "highlight") toolbar.hideHighlightStyles();
+    else toolbar.hideSignatureStyles();
+  },
+});
 annotations.onPendingChange((pending) => toolbar.setPending(pending));
-/** Page edits of the open document, undone once its annotation changes are. */
-const pageHistory = new PageHistory();
-/** A page edit or its undo is being applied. */
-let pageEditBusy = false;
+const pageEditor = new PageEditor({
+  ready: () => session.isOpen && viewer.isLoaded(),
+  refused: () => refuseIfProtected() || !toolbar.allowed(),
+  current: async () => ({ path: await session.materialize(), page: viewer.currentPage, dirty: session.isDirty }),
+  show: async (path) => {
+    const workingCopy = await showInViewer(path, true);
+    session.replacedWorkingCopy(workingCopy ?? path);
+    dropStaleSelection();
+  },
+  setDirty: (dirty) => setDirty(dirty),
+  goToPage: (page) => { if (page !== viewer.currentPage) viewer.goToPage(Math.min(page, viewer.pageCount), "instant"); },
+  setBusy: (busy) => pageSidebar.setBusy(busy),
+  failed: (kind, err) => showToast(msg(kind === "adjust" ? "msgAdjustFailed" : "msgPagesFailed", { err: errText(err) }), true),
+});
 const compressModal      = new CompressModal();
+const watermarkModal     = new WatermarkModal();
+const identifyModal      = new IdentifyModal();
+const copyRegistry       = new CopyRegistry();
 const exportModal        = new ExportModal();
 const ocrModal = new OcrModal({
   pageCount: () => (viewer.isLoaded() ? viewer.pageCount : 0),
@@ -203,9 +255,25 @@ const passwordModal      = new PasswordModal();
 const printModal         = new PrintModal();
 const sigStore           = new SignatureStore();
 const sigModal           = new SignatureModal(sigStore);
+const signaturePlacement = new SignaturePlacement({
+  scrollEl: document.getElementById("viewer-scroll")!,
+  overlayOf: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.overlay ?? null,
+  started: () => {
+    updateHandMode();
+    showToast(msg("msgPlaceSignature"));
+  },
+  ended: () => {
+    toolbar.setActiveSignature(null);
+    updateHandMode();
+  },
+  placed: () => {
+    if (toolState.tool !== "select") toolbar.clearActiveTool();
+  },
+});
 const settingsModal      = new SettingsModal();
 const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
+document.getElementById("page-sidebar")!.prepend(sideTabs.el);
 const docSearch          = new DocSearch();
 const appEl              = document.getElementById("app")!;
 const adjustView         = new AdjustView(appEl, applyAdjust, () => {
@@ -214,39 +282,73 @@ const adjustView         = new AdjustView(appEl, applyAdjust, () => {
 });
 document.getElementById("viewer-area")!.after(adjustView.el);
 
-// ── Studio panel: tool options and the list of annotations ──────────────────
-
 const studio = new StudioPanel(toolbar.toolOptions, {
   list: () => annotations.all(),
   selected: () => tools.selected,
   pick: (ann) => pickAnnotation(ann),
   remove: (ann) => removeAnnotation(ann),
+  reorder: (ann, index) => {
+    if (annotations.moveTo(ann, index)) viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay?.redrawCommitted();
+  },
 });
 document.getElementById("viewer-area")!.append(studio.el);
-// The common fonts of this computer, offered for text (embedded when saved).
-void listSystemFonts().then((names) => toolbar.setSystemFonts(names ?? [])).catch(() => {});
-toolbar.onToolOptions((title, mode) => {
+studio.onCollapse = (collapsed) => toolbar.setPanelCollapsed(collapsed, () => studio.setCollapsed(false));
+toolbar.setPanelCollapsed(studio.isCollapsed, () => studio.setCollapsed(false));
+
+const stampStore = new StampStore();
+const stampMaker = new StampMakerModal(async () => {
+  try {
+    const path = await openStampDialog();
+    if (!path) return null;
+    const name = path.split(/[\\/]/).pop() ?? path;
+    if (/\.svg$/i.test(path)) return { name, kind: "svg", data: await loadSvgFile(path) };
+    const pic = await loadPictureFile(path);
+    return { name, kind: pictureKind(pic.data), data: pic.data };
+  } catch (err) {
+    showToast(msg("msgImageFailed", { err: errText(err) }), true);
+    return null;
+  }
+});
+function refreshStamps(): void {
+  toolbar.setStamps(stampStore.getAll());
+}
+refreshStamps();
+stampMaker.onCreate((s) => {
+  const stamp = stampStore.add(s.name, s.dataUrl, s.ratio);
+  if (!stamp) {
+    stampMaker.showError(stampStore.full
+      ? msg("msgStampsFull", { n: StampStore.MAX })
+      : msg("msgStampFailed", { err: "storage full" }));
+    return;
+  }
+  stampMaker.close();
+  refreshStamps();
+  toolbar.useStamp(stamp.id);
+  showToast(msg("msgStampAdded"));
+});
+let installedFonts: string[] = [];
+void listSystemFonts().then((names) => {
+  installedFonts = names ?? [];
+  toolbar.setSystemFonts(installedFonts);
+}).catch(() => {});
+let studioTool: string | null = null;
+toolbar.onToolOptions((title, mode, tool) => {
   studio.setOptions(title);
   studio.setShown(mode !== "read");
+  const collapse = followTool(studioTool, tool, mode === "read");
+  studioTool = mode === "read" ? null : tool;
+  if (collapse !== null) studio.setCollapsed(collapse);
 });
 annotations.onContentChange(() => studio.refresh());
 tools.onSelect((ann) => {
   studio.setSelected(ann);
-  if (ann?.kind === "signature" && ann.vector) {
-    editingSignatureAnn = ann;
-    toolbar.showSignatureStyles(ann.color ?? SIGNATURE_INK);
-  } else if (editingSignatureAnn) {
-    editingSignatureAnn = null;
-    toolbar.hideSignatureStyles();
-  }
+  editor.selectionChanged(ann);
 });
 
-/** Shows the page of `ann` and selects it, ready to move or restyle. */
 function pickAnnotation(ann: Annotation): void {
   if (!annotations.has(ann)) return;
   if (toolState.tool !== "select") toolbar.clearActiveTool();
   if (ann.page !== viewer.currentPage) viewer.goToPage(ann.page, "instant");
-  // The page may still be drawing: try again for a second at most.
   let tries = 60;
   const attempt = (): void => {
     const pv = viewer.pageViews.find((p) => p.pageNum === ann.page);
@@ -259,16 +361,57 @@ function pickAnnotation(ann: Annotation): void {
   attempt();
 }
 
-/** The trash of a row in the studio panel. */
 function removeAnnotation(ann: Annotation): void {
   if (!annotations.has(ann)) return;
   if (tools.selected === ann) tools.select(null);
-  if (editingTextAnn === ann) { editingTextAnn = null; toolbar.hideTextStyles(); }
-  if (editingShapeAnn === ann) { editingShapeAnn = null; toolbar.hideShapeStyles(); }
-  if (editingHighlightAnn === ann) { editingHighlightAnn = null; toolbar.hideHighlightStyles(); }
+  editor.removed(ann);
   annotations.remove(ann);
-  viewer.pageViews.find((p) => p.pageNum === ann.page)?.overlay.redrawCommitted();
+  viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay?.redrawCommitted();
 }
+
+const clipboard = new AnnotationClipboard();
+
+function typingInField(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+}
+
+function copyableSelection(): Annotation | null {
+  const ann = tools.selected;
+  if (!ann || !annotations.has(ann) || !copyable(ann) || typingInField()) return null;
+  return window.getSelection()?.isCollapsed === false ? null : ann;
+}
+
+function copyAnnotation(): boolean {
+  const ann = copyableSelection();
+  if (!ann) return false;
+  void navigator.clipboard.writeText(clipboard.copy(ann)).catch(() => {});
+  return true;
+}
+
+function pasteAnnotation(): void {
+  if (refuseIfProtected() || !toolbar.allowed()) return;
+  toolbar.setMode("annotate");
+  if (toolbar.currentMode !== "annotate") return;
+  const pv = viewer.pageViews.find((p) => p.pageNum === viewer.currentPage);
+  const next = pv ? clipboard.next(pv.pageNum) : null;
+  if (!pv || !next) return;
+  if (toolState.tool !== "select") toolbar.clearActiveTool();
+  pv.overlay.placeCopy(next.ann, next.steps);
+}
+
+function duplicateAnnotation(): void {
+  const ann = copyableSelection();
+  const pv = ann && viewer.pageViews.find((p) => p.pageNum === ann.page);
+  if (ann && pv) pv.overlay.placeCopy(structuredClone(ann), 1);
+}
+
+document.addEventListener("copy", (e) => {
+  const ann = copyableSelection();
+  if (!ann || !e.clipboardData) return;
+  e.preventDefault();
+  e.clipboardData.setData("text/plain", clipboard.copy(ann));
+});
 
 let tempPrefix: Promise<[string, string]> | null = null;
 
@@ -278,12 +421,10 @@ async function newTempPath(suffix: string): Promise<string> {
   return uniqueTempName(dir, tag, suffix);
 }
 
-/** The open document: paths, dirty flag and the edits not yet written to disk. */
 const session = new DocumentSession(
   {
     annotations: () => annotations.all(),
     formFields:  () => [...formValues.entries()].map(([name, value]): FormFieldValue => ({ name, value })),
-    rotation:    () => viewer.rotation,
   },
   {
     saveAnnotated: saveAnnotatedPdf,
@@ -297,7 +438,6 @@ const session = new DocumentSession(
 const messages = createMessages(() => settingsModal.getSettings().language);
 const { msg, errText } = messages;
 
-/** Password rules as the user meets them (read-only while protected, the padlock). */
 const protection = new Protection({
   session,
   toolbar,
@@ -307,7 +447,6 @@ const protection = new Protection({
   setDirty: (dirty) => setDirty(dirty),
 });
 
-/** Toasts and warning questions, for the dialog flows. */
 const feedback: Feedback = {
   notify: (text, isError) => showToast(text, isError),
   ask: (text, title) => ask(text, title === undefined ? { kind: "warning" } : { title, kind: "warning" }),
@@ -322,6 +461,49 @@ const openCompress = setUpCompress({
   backend: tauriBackend,
 });
 
+async function seedsFor(pages: number[], code: string | null, seeds: (page: number, code: string | null) => Promise<WatermarkSeed>): Promise<Map<number, WatermarkSeed>> {
+  return new Map(await Promise.all(pages.map(async (page) => [page, await seeds(page, code)] as const)));
+}
+
+const openWatermark = setUpWatermark({
+  session,
+  modal: watermarkModal,
+  refuse: () => protection.refuse(),
+  messages,
+  ui: feedback,
+  backend: tauriBackend,
+  renderPreview: renderPagePreview,
+  burn: async (input, output, o, copyLabel, seeds, onProgress) => {
+    const seedByPage = await seedsFor(o.pages, o.code, seeds);
+    const pages = await renderWatermarkedPages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), 300, onProgress, o.pages);
+    await watermarkPages(input, output, pages);
+  },
+  burnImages: async (input, o, copyLabel, seeds, write, onProgress) => {
+    const seedByPage = await seedsFor(o.pages, o.code, seeds);
+    await renderWatermarkedImages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), write, 300, onProgress, o.pages);
+  },
+  fingerprint: documentFingerprint,
+  key: () => watermarkKey(),
+  remember: (record) => copyRegistry.add(record),
+  now: () => new Date(),
+  today: () => {
+    const { dateFormat, language } = settingsModal.getSettings();
+    return formatDate(new Date(), dateFormat, language);
+  },
+  pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
+});
+
+const openIdentify = setUpIdentify({
+  session,
+  modal: identifyModal,
+  messages,
+  pageCount: () => viewer.pageCount,
+  read: (input, pages) => readWatermarkDots(input, pages),
+  records: () => copyRegistry.list(),
+  key: () => watermarkKey(),
+  formatDate: (iso) => new Date(iso).toLocaleString(settingsModal.getSettings().language || undefined, { dateStyle: "medium", timeStyle: "short" }),
+});
+
 const exportFlow = setUpExport({
   session,
   viewer,
@@ -332,15 +514,6 @@ const exportFlow = setUpExport({
   backend: tauriBackend,
 });
 
-/**
- * The room the pages get in the viewer, CSS px, whether its scroll bars show
- * right now or not. Fitting to the room left by the scroll bars of the
- * moment looped: the fitted page made a scroll bar appear, which narrowed
- * the room, which made the page smaller, which made the bar go away, and so
- * on, the page flickering between two sizes. So the vertical bar keeps its
- * place even when hidden (scrollbar-gutter in app.css) and the horizontal
- * one is counted only where it is always there, pages side by side.
- */
 function pageRoom(): { width: number; height: number } {
   const scroll = document.getElementById("viewer-scroll")!;
   const horizontal = viewer.scrollMode === "horizontal";
@@ -350,52 +523,25 @@ function pageRoom(): { width: number; height: number } {
   };
 }
 
-async function applyFitMode(): Promise<void> {
-  if (!viewer.isLoaded() || fitMode === "none") return;
-  const room = pageRoom();
-  const page = firstPageShown();
-  let scale: number;
-  if (fitMode === "fit-width") {
-    scale = (room.width - VIEWER_PADDING) / page.width;
-  } else if (fitMode === "fit-page") {
-    // The whole page, portrait or landscape: whichever side is tighter.
-    scale = pageFitScale(page, room);
-  } else {
-    scale = (room.height - VIEWER_PADDING) / page.height;
-  }
-  // Same zoom as now (the window only grew a scroll bar, say): nothing to redraw.
-  if (Math.abs(viewer.clampScale(scale) - viewer.scale) > 1e-6) await viewer.setScale(scale);
-  else viewer.reflow();
-  toolbar.updateZoom(viewer.scale);
+const zoom = new ViewZoom(viewer, {
+  showFitMode: (mode) => toolbar.updateFitMode(mode),
+  showZoom: (scale) => toolbar.updateZoom(scale),
+  room: pageRoom,
+  page: firstPageShown,
+  center: viewerCenter,
+  pixelsPerInch: () => settingsModal.getSettings().pxPerInch,
+});
+
+function applyDefaultZoom(): Promise<void> {
+  return zoom.applyPreference(settingsModal.getSettings().defaultZoom);
 }
 
-/** Applies the zoom chosen in Settings (on open, Ctrl+0 and the magnifier button). */
-async function applyDefaultZoom(): Promise<void> {
-  if (!viewer.isLoaded()) return;
-  const pref = settingsModal.getSettings().defaultZoom;
-  if (pref === "fit-width" || pref === "fit-page") {
-    fitMode = pref === "fit-width" ? "fit-width" : "fit-page";
-    toolbar.updateFitMode(fitMode);
-    await applyFitMode();
-  } else {
-    fitMode = "none";
-    toolbar.updateFitMode(fitMode);
-    const pct = parseFloat(pref);
-    await viewer.setScale((Number.isFinite(pct) ? pct : 100) / 100 * CSS_UNITS);
-  }
-  toolbar.updateZoom(viewer.scale);
-}
-
-/** The first page's size in points, as shown (view rotation applied). */
 function firstPageShown(): { width: number; height: number } {
-  const w = viewer.pageWidthPt, h = viewer.pageHeightPt;
-  return viewer.rotation % 180 === 0 ? { width: w, height: h } : { width: h, height: w };
+  return { width: viewer.pageWidthPt, height: viewer.pageHeightPt };
 }
 
-/** False while a window opened only to print: it closes again at once. */
 let autoFitWindow = true;
 
-/** Width of the viewer's scroll bars (they are styled, see app.css). */
 function scrollbarSize(): number {
   const probe = document.createElement("div");
   probe.style.cssText = "position:absolute;visibility:hidden;width:100px;height:100px;overflow:scroll;";
@@ -405,28 +551,48 @@ function scrollbarSize(): number {
   return size;
 }
 
-/**
- * Gives the window the shape of one page of the document just opened,
- * portrait or landscape (see window-fit.ts), and frees its proportions,
- * which stay locked only on the launcher. A maximized or full-screen
- * window keeps its size. Returns false when the zoom from Settings does not
- * show a whole page in the window as it ends up (too big for the screen,
- * or a window that keeps its size): the page is fitted instead.
- */
+async function fitWindowToWelcome(): Promise<void> {
+  if (!("__TAURI_INTERNALS__" in window)) return;
+  try {
+    if (fullscreen || await appWindow.isMaximized()) return;
+    const monitor = await currentMonitor();
+    const welcome = document.getElementById("welcome-screen");
+    if (!monitor || !welcome) return;
+    const sf = monitor.scaleFactor || 1;
+    const target = a4WelcomeWindow(
+      { width: window.innerWidth, height: window.innerHeight },
+      { width: welcome.offsetWidth, height: welcome.offsetHeight },
+      { width: monitor.workArea.size.width / sf, height: monitor.workArea.size.height / sf },
+    );
+    if (Math.abs(target.width - window.innerWidth) <= 1 && Math.abs(target.height - window.innerHeight) <= 1) return;
+    const pos = await appWindow.outerPosition();
+    const outer = await appWindow.outerSize();
+    const inner = await appWindow.innerSize();
+    const next = {
+      width: Math.round(target.width * sf) + outer.width - inner.width,
+      height: Math.round(target.height * sf) + outer.height - inner.height,
+    };
+    const at = keepCentred(pos, outer, next, {
+      x: monitor.workArea.position.x, y: monitor.workArea.position.y,
+      width: monitor.workArea.size.width, height: monitor.workArea.size.height,
+    });
+    await appWindow.setSize(new LogicalSize(target.width, target.height));
+    await appWindow.setPosition(new PhysicalPosition(at.x, at.y));
+  } catch (err) {
+    console.warn("fit window to welcome:", err);
+  }
+}
+
 async function fitWindowToDocument(): Promise<boolean> {
   if (!("__TAURI_INTERNALS__" in window)) return true;
   const pref = parseFloat(settingsModal.getSettings().defaultZoom);
   try {
-    await setLauncherRatioLock(false);
     if (!autoFitWindow) return true;
-    // Another tab's document already gave the window its size: it stays.
-    if (fullscreen || docTabs.count > 1 || await appWindow.isMaximized()) return preferredZoomShowsPage(pref);
+    if (fullscreen || docs.count > 1 || await appWindow.isMaximized()) return preferredZoomShowsPage(pref);
     const monitor = await currentMonitor();
     if (!monitor) return preferredZoomShowsPage(pref);
     const sf = monitor.scaleFactor || 1;
     const scroll = document.getElementById("viewer-scroll")!;
-    // The vertical scroll bar's place is always kept, the horizontal one is
-    // counted when pages sit side by side (see pageRoom).
     const bar = scrollbarSize();
     const horizontal = viewer.scrollMode === "horizontal";
     const plan = planWindowFit({
@@ -454,8 +620,6 @@ async function fitWindowToDocument(): Promise<boolean> {
       await appWindow.setPosition(new PhysicalPosition(at.x, at.y));
       await windowSizeSettles(target);
     }
-    // Judged on the window as it really ended up, not as planned: Windows
-    // may give it another size (a snapped window, a size it refuses).
     return plan.preferredFits && preferredZoomShowsPage(pref);
   } catch (err) {
     console.warn("fit window:", err);
@@ -463,19 +627,13 @@ async function fitWindowToDocument(): Promise<boolean> {
   }
 }
 
-/**
- * True when the zoom from Settings (`pref`, in percent) shows the whole
- * first page in the viewer as it is now, or when Settings asks for a fit.
- */
 function preferredZoomShowsPage(pref: number): boolean {
   if (!Number.isFinite(pref)) return true;
   const room = pageRoom();
-  // A pixel or two of slack: the window's size is rounded.
   const biggest = pageFitScale(firstPageShown(), { width: room.width + 2, height: room.height + 2 });
   return pref / 100 * CSS_UNITS <= biggest + 1e-6;
 }
 
-/** Waits (half a second at most) until the page sees the window's new size. */
 async function windowSizeSettles(target: { width: number; height: number }): Promise<void> {
   for (let i = 0; i < 30; i++) {
     if (Math.abs(window.innerWidth - target.width) <= 2 && Math.abs(window.innerHeight - target.height) <= 2) break;
@@ -484,24 +642,17 @@ async function windowSizeSettles(target: { width: number; height: number }): Pro
   await new Promise((r) => requestAnimationFrame(() => r(null)));
 }
 
-/** A document was just opened: the window fits one page, then the zoom from Settings. */
 async function showOpenedDocument(): Promise<void> {
   if (await fitWindowToDocument()) {
     await applyDefaultZoom();
   } else {
-    fitMode = "fit-page";
-    toolbar.updateFitMode(fitMode);
-    await applyFitMode();
+    await zoom.fit("fit-page");
   }
 }
 
-viewer.onResizeCb = async () => {
-  if (fitMode !== "none") await applyFitMode();
-  else viewer.reflow();
-};
+viewer.onResizeCb = () => zoom.refit();
 
 function onFormChange(name: string, val: string): void {
-  // Form fields of a protected file are disabled (body.read-only); this is the backstop.
   if (refuseIfProtected()) return;
   formValues.set(name, val);
   setDirty(true);
@@ -509,79 +660,32 @@ function onFormChange(name: string, val: string): void {
 
 viewer.setup(tools, annotations, formValues, onFormChange);
 
-// ── Per-page overlay event wiring ─────────────────────────────────────────────
+viewer.overlayEvents.onPick((ann, ov) => {
+  if (toolState.tool !== "select") toolbar.clearActiveTool();
+  ov.select(ann);
+});
 
-function wirePageOverlay(pv: PdfPageView): void {
-  const ov = pv.overlay;
+viewer.overlayEvents.onTextSelected((ann) => editor.textSelected(ann));
+viewer.overlayEvents.onShapeSelected((ann) => editor.shapeSelected(ann));
+viewer.overlayEvents.onHighlightSelected((ann) => editor.highlightSelected(ann));
 
-  ov.onPick((ann) => {
-    if (toolState.tool !== "select") toolbar.clearActiveTool();
-    ov.select(ann);
-  });
-
-  ov.onTextAnnotationSelected((ann: TextAnnotation | null) => {
-    editingTextAnn = ann;
-    if (ann) {
-      editingShapeAnn = null;
-      editingHighlightAnn = null;
-      toolbar.showTextStyles(ann);
-      toolbar.hideShapeStyles();
-      toolbar.hideHighlightStyles();
-    } else {
-      toolbar.hideTextStyles();
-    }
-  });
-
-  ov.onShapeAnnotationSelected((ann: ShapeAnnotation | null) => {
-    editingShapeAnn = ann;
-    if (ann) {
-      editingTextAnn = null;
-      editingHighlightAnn = null;
-      toolbar.showShapeStyles(ann, ann.kind === "ink" && !ann.arrow ? "pencil" : "shapes");
-      toolbar.hideTextStyles();
-      toolbar.hideHighlightStyles();
-    } else {
-      toolbar.hideShapeStyles();
-    }
-  });
-
-  ov.onHighlightAnnotationSelected((ann: HighlightAnnotation | null) => {
-    editingHighlightAnn = ann;
-    if (ann) {
-      editingTextAnn = null;
-      editingShapeAnn = null;
-      toolbar.showHighlightStyles(ann);
-      toolbar.hideTextStyles();
-      toolbar.hideShapeStyles();
-    } else {
-      toolbar.hideHighlightStyles();
-    }
-  });
-}
-
-const wiredOverlays = new WeakSet<object>();
 viewer.onLayoutChanged((pageViews) => {
   toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
   for (const pv of pageViews) {
-    if (!wiredOverlays.has(pv.overlay)) {
-      wirePageOverlay(pv);
-      wiredOverlays.add(pv.overlay);
-    }
-    pv.overlay.setTool(tools.tool);
-    pv.overlay.refreshStyle();
+    pv.builtOverlay?.setTool(tools.tool);
+    pv.builtOverlay?.refreshStyle();
   }
 });
 
 viewer.onRenderActivity((busy) => pageSidebar.setViewerBusy(busy));
 
-// ── Focused-page tracking → toolbar page indicator ────────────────────────────
-
 document.getElementById("viewer-scroll")!.addEventListener("focused-page-changed", (e: Event) => {
   const { page } = (e as CustomEvent<{ page: number }>).detail;
   pageSidebar.setCurrentPage(page);
+  toolbar.refreshRotate();
 });
 
-// ── Document info ─────────────────────────────────────────────────────────────
+pageSidebar.onSelectionChange(() => toolbar.refreshRotate());
 
 const infoPanel = new InfoPanel(document.getElementById("app")!);
 infoPanel.onClose = () => toolbar.setInfoOpen(false);
@@ -592,12 +696,12 @@ async function showInfo(): Promise<void> {
   const s = settingsModal.getSettings();
   const name = session.displayName ?? "";
   toolbar.setInfoOpen(true);
-  await infoPanel.show(doc, name, getTranslations(s.language), s.language);
+  const path = session.sourcePath;
+  const fonts = async () => (path ? await listPdfFonts(path, session.filePassword) : []);
+  await infoPanel.show(doc, name, getTranslations(s.language), s.language, fonts);
 }
 
-// ── Title bar (native decorations are off) ──────────────────────────────────
-
-mountWindowControls(document.getElementById("menubar-row")!, () => {
+const relabelWindowControls = mountWindowControls(document.getElementById("menubar-row")!, () => {
   const t = getTranslations(settingsModal.getSettings().language);
   return {
     minimize: t.wcMinimize ?? "Minimize",
@@ -607,13 +711,112 @@ mountWindowControls(document.getElementById("menubar-row")!, () => {
   };
 });
 
-// ── Translations ──────────────────────────────────────────────────────────────
+setInflateFallback(inflateRaw);
+const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
+  openUrl: (url) => void openExternalUrl(url).catch(() => {}),
+  titleChanged: (title) => {
+    sideTabs.setRenamable(!title);
+    if (title) {
+      toolbar.setDocTitle(title, false);
+      document.title = `${title} – EzReader`;
+    } else {
+      setDirty(session.isDirty);
+    }
+  },
+  closeRequested: () => closeEpub(),
+  convertRequested: () => void convertEpubToPdf(),
+  forwardKey: (e) => {
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true,
+    }));
+  },
+});
 
-{
-  const t = getTranslations(settingsModal.getSettings().language);
+void canPrintHtmlToPdf().then((can) => epubReader.setCanConvert(can)).catch(() => {});
+
+let convertingEpub = false;
+
+async function convertEpubToPdf(): Promise<void> {
+  const book = epubReader.current;
+  if (!book || convertingEpub) return;
+  const out = await savePdfDialog(`${epubReader.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Book"}.pdf`);
+  if (!out) return;
+  convertingEpub = true;
+  epubReader.setConverting(true);
+  try {
+    await bookToPdf(book, {
+      printPages: printHtmlPages,
+      pageCount: getPageCount,
+      pageTexts: pdfPageTexts,
+      merge: async (parts) => {
+        if (parts.length === 1) return parts[0]!.path;
+        const merged = await newTempPath("book.pdf");
+        const slots: PageSlot[] = parts.flatMap((p, i) => Array.from({ length: p.pages }, (_, k): PageSlot =>
+          i === 0 ? { kind: "original", page: k + 1, rotation: 0 } : { kind: "imported", path: p.path, page: k + 1, rotation: 0 }));
+        await rearrangePages(parts[0]!.path, merged, slots);
+        return merged;
+      },
+      finish: (input, marks, title, author) => finishBookPdf(input, out, marks, title, author),
+    }, (done, total) => showToast(msg("msgEpubPdfProgress", { done, total })));
+    showToast(msg("msgEpubPdfDone", { name: fileNameOf(out) }));
+  } catch (err) {
+    showToast(msg("msgEpubPdfFailed", { err: errText(err) }), true);
+  } finally {
+    convertingEpub = false;
+    epubReader.setConverting(false);
+  }
+}
+
+async function pdfPageTexts(path: string): Promise<string[]> {
+  const doc = await (await pdfjsLib()).getDocument({ ...SAFE_PDF, url: convertFileSrc(path) + `?t=${Date.now()}` }).promise;
+  try {
+    const out: string[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const content = await page.getTextContent();
+      out.push(content.items.map((it) => ("str" in it ? it.str : "")).join(" "));
+      page.cleanup();
+    }
+    return out;
+  } finally {
+    void doc.loadingTask.destroy();
+  }
+}
+
+function closeEpub(): void {
+  epubReader.close();
+  if (!session.isOpen) setWelcomeVisible(true);
+}
+
+async function openEpub(path: string): Promise<void> {
+  if (session.isOpen || docs.count > 0 || epubReader.isOpen) {
+    try {
+      await openInNewWindow(path);
+    } catch (err) {
+      showToast(msg("msgEpubFailed", { err: errText(err) }), true);
+    }
+    return;
+  }
+  try {
+    const res = await fetch(convertFileSrc(path));
+    if (!res.ok) throw new Error(res.statusText || String(res.status));
+    await epubReader.open(path, new Uint8Array(await res.arrayBuffer()));
+    setWelcomeVisible(false);
+  } catch (err) {
+    const drm = err instanceof EpubError && err.kind === "drm";
+    showToast(drm ? msg("msgEpubDrm") : msg("msgEpubFailed", { err: errText(err) }), true);
+  }
+}
+
+function applyLanguage(language: string): void {
+  const t = getTranslations(language);
+  epubReader.applyTranslations(t);
   toolbar.applyTranslations(t);
   studio.applyTranslations(t);
   compressModal.applyTranslations(t);
+  watermarkModal.applyTranslations(t);
+  identifyModal.applyTranslations(t);
+  stampMaker.applyTranslations(t);
   exportModal.applyTranslations(t);
   ocrModal.applyTranslations(t);
   passwordModal.applyTranslations(t);
@@ -621,68 +824,81 @@ mountWindowControls(document.getElementById("menubar-row")!, () => {
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
   adjustView.applyTranslations(t);
-  tabStrip.applyTranslations({ close: tabCloseLabel(t), dragNew: t.sbDragOut, dragMerge: t.tabDragMerge });
+  sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
+  setSelectionPillLabels({
+    color: t.selColor ?? "Color",
+    copyText: t.selCopyText ?? "Copy text",
+    duplicate: `${t.menuDuplicate ?? "Duplicate"} (${isMac ? "⌘D" : "Ctrl+D"})`,
+    delete: `${t.selDelete ?? "Delete"} (${isMac ? "⌫" : "Del"})`,
+    colorName: (n) => colorName(t, n),
+  });
   applyTranslationsToDOM(t);
+  relabelWindowControls();
 }
-// Page brightness button in the toolbar, kept in step with Settings.
+applyLanguage(settingsModal.getSettings().language);
 toolbar.brightness.value = settingsModal.getSettings().pageBrightness;
 toolbar.brightness.onInput((v) => applyPageBrightness(v));
 toolbar.brightness.onCommit((v) => settingsModal.setPageBrightness(v));
 
+pageSidebar.setOutlineExpanded(settingsModal.getSettings().outlineExpanded);
+
 settingsModal.onChange(s => {
   toolbar.brightness.value = s.pageBrightness;
-  const t = getTranslations(s.language);
-  toolbar.applyTranslations(t);
-  studio.applyTranslations(t);
-  compressModal.applyTranslations(t);
-  exportModal.applyTranslations(t);
-  ocrModal.applyTranslations(t);
-  passwordModal.applyTranslations(t);
-  pageSidebar.applyTranslations(t);
-  printModal.applyTranslations(t);
-  splitModal.applyTranslations(t);
-  adjustView.applyTranslations(t);
-  tabStrip.applyTranslations({ close: tabCloseLabel(t), dragNew: t.sbDragOut, dragMerge: t.tabDragMerge });
-  applyTranslationsToDOM(t);
+  pageSidebar.setOutlineExpanded(s.outlineExpanded);
+  applyLanguage(s.language);
 });
-
-// ── Startup handling ──────────────────────────────────────────────────────────
 
 (async () => {
   try {
-    // macOS: documents opened from the Finder while the app runs. The first
-    // one replaces the launcher, the others (or all, when a document is
-    // already open) get windows of their own.
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
       for (const p of payload) await openPath(p);
     });
   } catch {
-    // Not running in Tauri (browser preview)
   }
+  const app = document.getElementById("app")!;
+  const reveal = () => app.classList.remove("booting");
   try {
     const startup = await getStartupArgs();
-    if (startup.filePath) {
-      if (startup.shouldPrint) {
-        autoFitWindow = false;
-        document.getElementById("toolbar-container")!.style.display = "none";
-        document.getElementById("welcome-screen")!.classList.add("hidden");
-        await loadPdf(startup.filePath);
-        const all = Array.from({ length: viewer.pageCount }, (_, i) => i + 1);
-        await printPages(await renderForPrint(all));
-        await appWindow.close();
-      } else if (openKind(startup.filePath) === "pictures") {
-        await openPictures([startup.filePath]);
-      } else {
-        // Pages or a tab dragged out of another window, or a file to open.
-        await openTransferred(startup);
+    if (!startup.filePath) {
+      await fitWindowToWelcome();
+      reveal();
+      requestAnimationFrame(() => setTimeout(() => void pdfjsLib(), 0));
+    } else {
+      void pdfjsLib();
+      setWelcomeVisible(false);
+      const slow = setTimeout(reveal, 1500);
+      try {
+        await openStartupFile(startup);
+      } finally {
+        clearTimeout(slow);
+        if (!session.isOpen && !epubReader.isOpen) setWelcomeVisible(true);
+        reveal();
       }
     }
   } catch {
-    // Not running in Tauri (browser preview) — skip
+    reveal();
   }
 })();
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+async function openStartupFile(startup: StartupArgs): Promise<void> {
+  const file = startup.filePath!;
+  if (startup.shouldPrint) {
+    autoFitWindow = false;
+    document.getElementById("toolbar-container")!.style.display = "none";
+    document.getElementById("status-bar")!.style.display = "none";
+    await loadPdf(file);
+    document.getElementById("app")!.classList.remove("booting");
+    const all = Array.from({ length: viewer.pageCount }, (_, i) => i + 1);
+    await printPages(await renderForPrint(all));
+    await appWindow.close();
+  } else if (openKind(file) === "pictures") {
+    await openPictures([file]);
+  } else if (openKind(file) === "epub") {
+    await openEpub(file);
+  } else {
+    await openTransferred(startup);
+  }
+}
 
 function showToast(msg: string, isError = false): void {
   const toast = document.getElementById("toast")!;
@@ -694,29 +910,15 @@ function showToast(msg: string, isError = false): void {
 function setDirty(val: boolean): void {
   session.markDirty(val);
   toolbar.setDocTitle(session.displayName, val);
-  // The first document opened in the window gets its tab here.
-  if (session.isOpen && !docTabs.active) docTabs.add();
-  syncActiveTab();
-  if (docTabs.anyDirty) { void registerCloseGuard(); }
+  docs.sync();
+  if (docs.anyDirty) { void registerCloseGuard(); }
   else                  { unregisterCloseGuard(); }
 }
 
-// ── Changes waiting for ✓ / ✕ ───────────────────────────────────────────────
-
-/** The selected annotation objects were replaced: drop the stale ones. */
 function dropStaleSelection(): void {
-  editingTextAnn = null;
-  editingShapeAnn = null;
-  editingHighlightAnn = null;
-  toolbar.hideTextStyles();
-  toolbar.hideShapeStyles();
-  toolbar.hideHighlightStyles();
+  editor.drop();
 }
 
-/**
- * Ctrl+Z / Ctrl+Y: annotation changes first; once there are none left, the
- * page edits (delete, move, rotate, insert, crop, straighten) before them.
- */
 async function undoRedo(redo: boolean): Promise<void> {
   if (redo ? annotations.redo() : annotations.undo()) {
     dropStaleSelection();
@@ -724,27 +926,9 @@ async function undoRedo(redo: boolean): Promise<void> {
     setDirty(true);
     return;
   }
-  if (!(redo ? pageHistory.canRedo : pageHistory.canUndo) || pageEditBusy) return;
-  pageEditBusy = true;
-  pageSidebar.setBusy(true);
-  try {
-    const current = { path: await session.materialize(), page: viewer.currentPage, dirty: session.isDirty };
-    const target = redo ? pageHistory.redo(current) : pageHistory.undo(current);
-    if (!target) return;
-    const workingCopy = await showInViewer(target.path, true);
-    session.replacedWorkingCopy(workingCopy ?? target.path);
-    dropStaleSelection();
-    setDirty(target.dirty);
-    if (target.page !== viewer.currentPage) viewer.goToPage(Math.min(target.page, viewer.pageCount), "instant");
-  } catch (err) {
-    showToast(msg("msgPagesFailed", { err: errText(err) }), true);
-  } finally {
-    pageEditBusy = false;
-    pageSidebar.setBusy(false);
-  }
+  await pageEditor.step(redo);
 }
 
-/** ✕: the pending changes are thrown away. */
 function discardDraft(): void {
   const dirty = annotations.discard();
   if (dirty === null) return;
@@ -754,20 +938,15 @@ function discardDraft(): void {
 }
 
 let closeGuardBusy = false;
-/** "Save before closing?" was answered Yes and the save is running. */
 let savingBeforeLeaving = false;
 
 async function registerCloseGuard(): Promise<void> {
-  // guardRegistering is a synchronous flag that prevents a second async call
-  // from registering a second listener before the first await resolves.
   if (unlistenClose || guardRegistering) return;
   guardRegistering = true;
   try {
     unlistenClose = await appWindow.onCloseRequested(async (event) => {
-      if (!docTabs.anyDirty) { return; }
-      // Saving before closing: wait for it.
+      if (!docs.anyDirty) { return; }
       if (savingBeforeLeaving) { event.preventDefault(); return; }
-      // If the dialog is already open (e.g. user clicked close twice), force-close.
       if (closeGuardBusy) {
         setDirty(false);
         await appWindow.destroy();
@@ -776,7 +955,7 @@ async function registerCloseGuard(): Promise<void> {
       event.preventDefault();
       closeGuardBusy = true;
       try {
-        const ok = await settleAllTabs();
+        const ok = await docs.settleAll();
         if (ok) {
           setDirty(false);
           await appWindow.destroy();
@@ -795,7 +974,6 @@ function unregisterCloseGuard(): void {
   unlistenClose = null;
 }
 
-/** Re-sync annotation overlays for all currently-rendered pages. */
 function syncAllPageOverlays(): void {
   for (const pv of viewer.pageViews) {
     if (!pv.rendered || !pv.viewport) continue;
@@ -808,10 +986,6 @@ function syncAllPageOverlays(): void {
   }
 }
 
-/**
- * "Save the changes before …?" Yes saves and goes on once the save went
- * through, No goes on without saving, Cancel stays. True when it may go on.
- */
 async function settleUnsaved(key: "msgSaveBeforeClose" | "msgSaveBeforeOpen"): Promise<boolean> {
   if (!session.isDirty) return true;
   const answer = await saveChangesDialog({
@@ -830,30 +1004,14 @@ async function settleUnsaved(key: "msgSaveBeforeClose" | "msgSaveBeforeOpen"): P
   return !session.isDirty;
 }
 
-// ── Load / Save ───────────────────────────────────────────────────────────────
-
-/**
- * Shows the protection state: the padlock is closed while the file has (or
- * will be saved with) a password, and a protected file is read-only.
- */
 function syncProtection(): void {
   protection.sync();
 }
 
-/**
- * Refuses an action on a protected document, saying how to unlock it.
- * Returns true when the action must stop.
- */
 function refuseIfProtected(): boolean {
   return protection.refuse();
 }
 
-/**
- * Opens a password-protected file read-only: it is shown from an
- * unencrypted temp copy, and nothing can change or copy it until its
- * password is removed. `password` is tried first when known (after saving
- * a protected file).
- */
 async function openProtected(fp: string, password?: string | null): Promise<void> {
   const name = fileNameOf(fp);
   let plain: string | null = null;
@@ -879,7 +1037,7 @@ async function openProtected(fp: string, password?: string | null): Promise<void
   }
   try {
     const workingCopy = await showInViewer(plain);
-    pageHistory.clear();
+    pageEditor.history.clear();
     session.opened(fp, workingCopy ?? plain, used);
     syncProtection();
     setDirty(false);
@@ -890,18 +1048,13 @@ async function openProtected(fp: string, password?: string | null): Promise<void
   }
 }
 
-/** Fills the thumbnails sidebar from the document the viewer just opened. */
 function showThumbnails(reload = false): void {
   if (!viewer.document) return;
-  pageSidebar.load(viewer.document, viewer.pageDimensions, viewer.rotation);
-  // After an edit the panel stays where the user left it.
+  pageSidebar.load(viewer.document, viewer.pageDimensions);
   pageSidebar.setCurrentPage(viewer.currentPage, !reload);
-  // The text changed: search again (without jumping) if a term is entered.
   docSearch.reset(viewer.document);
   void runSearch(toolbar.search.query, false);
 }
-
-// ── Search in the document ───────────────────────────────────────────────────
 
 let searchMatches: SearchMatch[] = [];
 let searchIndex = -1;
@@ -910,7 +1063,6 @@ function searchText(key: "sbSearchNone" | "sbSearching", fallback: string): stri
   return getTranslations(settingsModal.getSettings().language)[key] ?? fallback;
 }
 
-/** Finds `query` in the whole document and highlights it; `jump` shows the first match from the current page on. */
 async function runSearch(query: string, jump = true): Promise<void> {
   if (!query) {
     docSearch.reset(viewer.document);
@@ -924,7 +1076,7 @@ async function runSearch(query: string, jump = true): Promise<void> {
   toolbar.search.setStatus(searchText("sbSearching", "Searching…"));
   const found = await docSearch.find(query, (done, total) =>
     toolbar.search.setStatus(`${Math.round((done / total) * 100)}%`));
-  if (!found) return; // superseded by a newer search
+  if (!found) return;
   searchMatches = found;
   const hits = new Map<number, number>();
   for (const m of found) hits.set(m.page, (hits.get(m.page) ?? 0) + 1);
@@ -959,25 +1111,14 @@ function setWelcomeVisible(visible: boolean): void {
   if (el) el.classList.toggle("hidden", !visible);
 }
 
-/**
- * Loads `path` into the viewer with its saved annotations. Returns the
- * working copy actually displayed, or null when `path` itself is shown.
- */
 async function showInViewer(path: string, reload = false): Promise<string | null> {
   annotations.clear();
   formValues.clear();
 
-  // Read annotations BEFORE viewer.load() so IntersectionObserver finds them populated
-  const saved = await readAnnotations(path);
-  annotations.load(saved);
-
-  // A file with saved annotations is shown from a copy whose burned layer
-  // is stripped, so the overlay can draw the annotations editable.
-  let workingCopy: string | null = null;
-  if (saved.length > 0) {
-    workingCopy = await newTempPath(`display-${await basename(path)}`);
-    await stripAnnotationStreams(path, workingCopy);
-  }
+  const working = await newTempPath(`display-${fileNameOf(path)}`);
+  const shown = await openForDisplay(path, working);
+  annotations.load(shown.annotations);
+  const workingCopy = shown.workingCopy ? working : null;
 
   if (reload) await viewer.reload(workingCopy ?? path);
   else await viewer.load(workingCopy ?? path);
@@ -992,19 +1133,17 @@ async function showInViewer(path: string, reload = false): Promise<string | null
 
 async function loadPdf(path: string, password?: string | null): Promise<void> {
   session.forgetName();
-  // Changes still waiting for ✓ / ✕ are kept as they are.
   annotations.apply();
   if (password) { await openProtected(path, password); return; }
   try {
     const workingCopy = await showInViewer(path);
-    pageHistory.clear();
+    pageEditor.history.clear();
     session.opened(path, workingCopy);
     syncProtection();
     setDirty(false);
     await showOpenedDocument();
     if (infoPanel.isOpen) await showInfo();
   } catch (err: unknown) {
-    // pdf.js's own error (not a command's): it has no code.
     const why = String(err);
     if (why.includes("PasswordException") || why.includes("password")) {
       await openProtected(path);
@@ -1020,26 +1159,33 @@ async function openFile(): Promise<void> {
   await openPath(path);
 }
 
-/**
- * Opens `path` in a new tab: a PDF as it is, a picture as a new one-page
- * PDF. A PDF already open in a tab is shown there instead.
- */
+async function openFiles(): Promise<void> {
+  const paths = await openDocumentsDialog();
+  await openInTabs(paths);
+}
+
+async function openInTabs(paths: string[]): Promise<void> {
+  const images = paths.filter(isImagePath);
+  for (const p of paths) if (!isImagePath(p)) await openPath(p);
+  if (images.length > 0) await openPictures(images);
+}
+
 async function openPath(path: string): Promise<void> {
+  if (openKind(path) === "epub") { await openEpub(path); return; }
+  if (epubReader.isOpen) {
+    try { await openInNewWindow(path); } catch (err) { showToast(msg("msgOpenFailed", { err: errText(err) }), true); }
+    return;
+  }
   if (openKind(path) === "pictures") { await openPictures([path]); return; }
-  const open = tabShowing(path);
-  if (open) { await switchTab(open.id); return; }
-  await inNewTab(() => loadPdf(path));
+  const open = docs.showing(path);
+  if (open) { await docs.switchTo(open.id); return; }
+  await docs.inNewTab(() => loadPdf(path), fileNameOf(path));
 }
 
-/** Opens the pictures in a new tab, as a new PDF (see `picturesToTab`). */
 async function openPictures(paths: string[]): Promise<void> {
-  await inNewTab(() => picturesToTab(paths));
+  await docs.inNewTab(() => picturesToTab(paths));
 }
 
-/**
- * Opens the pictures as a new PDF, one page each. It was never saved: the
- * first Save asks where to put it, suggesting the pictures' folder.
- */
 async function picturesToTab(paths: string[]): Promise<void> {
   const { name, suggested } = picturesDocument(paths);
   let pdf: string;
@@ -1056,49 +1202,21 @@ async function picturesToTab(paths: string[]): Promise<void> {
   }
 }
 
-// ── Tabs ──────────────────────────────────────────────────────────────────────
-
-/** What a tab in the background needs to come back as it was left. */
 interface ParkedDoc {
   session: SessionSnapshot;
   annotations: AnnotationSnapshot;
   history: { undo: DocState[]; redo: DocState[] };
   forms: [string, string][];
-  /** The file the viewer showed (a working copy, or the file itself). */
   shownPath: string;
-  rotation: number;
   scale: number;
-  fitMode: "none" | "fit-width" | "fit-height" | "fit-page";
+  fitMode: FitMode;
   page: number;
   scrollTop: number;
   scrollLeft: number;
 }
 
-/** "Close tab (Ctrl+W)", with the macOS shortcut there. */
 function tabCloseLabel(t: { tabClose?: string }): string | undefined {
   return t.tabClose && (isMac ? macShortcuts(t.tabClose) : t.tabClose);
-}
-
-function renderTabs(): void {
-  tabStrip.render(docTabs.tabs, docTabs.active?.id ?? null);
-}
-
-/** The active tab shows the open document's name and dirty flag. */
-function syncActiveTab(): void {
-  const tab = docTabs.active;
-  if (tab && session.isOpen) {
-    tab.title = session.displayName ?? "";
-    tab.dirty = session.isDirty;
-  }
-  renderTabs();
-}
-
-/** The tab showing the file at `path`, if one does. */
-function tabShowing(path: string): DocTab<ParkedDoc> | null {
-  const same = (p: string | null | undefined) => !!p && samePath(p, path);
-  return docTabs.tabs.find((t) => t.parked
-    ? same(t.parked.session.sourcePath) && !t.parked.session.unsavedCopy
-    : same(session.sourcePath) && !session.isUnsavedCopy) ?? null;
 }
 
 function samePath(a: string, b: string): boolean {
@@ -1108,147 +1226,59 @@ function samePath(a: string, b: string): boolean {
     : norm(a) === norm(b);
 }
 
-/** Waits for a tab switch in progress. */
-async function tabsSettled(): Promise<void> {
-  while (tabSwitch) await tabSwitch;
-}
-
-/**
- * Puts the active document in the background: its state goes into its tab
- * and the viewer is free for another one. Changes waiting for ✓ / ✕ are
- * applied, as when another file was opened.
- */
-function parkActive(): void {
-  const tab = docTabs.active;
-  if (!tab || !session.isOpen || !shownPath || !viewer.isLoaded()) return;
+function parkShown(): ParkedDoc | null {
+  if (!shownPath || !viewer.isLoaded()) return null;
   annotations.apply();
   dropStaleSelection();
-  cancelSignaturePlacement();
-  tab.title = session.displayName ?? tab.title;
-  tab.dirty = session.isDirty;
-  tab.parked = {
+  signaturePlacement.cancel();
+  return {
     session: session.snapshot(),
     annotations: annotations.snapshot(),
-    history: pageHistory.snapshot(),
+    history: pageEditor.history.snapshot(),
     forms: [...formValues.entries()],
     shownPath,
-    rotation: viewer.rotation,
     scale: viewer.scale,
-    fitMode,
+    fitMode: zoom.fitMode,
     page: viewer.currentPage,
     scrollTop: viewerScroll.scrollTop,
     scrollLeft: viewerScroll.scrollLeft,
   };
 }
 
-/** Brings a parked tab back into the viewer, as it was left. */
-async function showTab(tab: DocTab<ParkedDoc>): Promise<void> {
-  const p = tab.parked;
-  docTabs.activate(tab.id);
-  if (!p) return;
-  tab.parked = null;
+async function showParked(p: ParkedDoc): Promise<boolean> {
   session.restore(p.session);
   annotations.restoreParked(p.annotations);
-  pageHistory.restore(p.history);
+  pageEditor.history.restore(p.history);
   formValues.clear();
   for (const [name, value] of p.forms) formValues.set(name, value);
   dropStaleSelection();
   shownPath = p.shownPath;
   try {
-    await viewer.load(p.shownPath, p.rotation);
+    await viewer.load(p.shownPath);
   } catch (err) {
-    // The file went away meanwhile (a temp folder cleaned up): the tab goes too.
     showToast(msg("msgOpenFailed", { err: String(err) }), true);
-    const next = docTabs.remove(tab.id);
-    if (next) await showTab(next);
-    else await closeDocument();
-    return;
+    return false;
   }
   showThumbnails();
   setWelcomeVisible(false);
   toolbar.setLoaded(true);
-  fitMode = p.fitMode;
-  toolbar.updateFitMode(fitMode);
-  if (fitMode !== "none") await applyFitMode();
-  else await viewer.setScale(p.scale);
-  toolbar.updateZoom(viewer.scale);
+  await zoom.restore(p.fitMode, p.scale);
   viewerScroll.scrollTop = p.scrollTop;
   viewerScroll.scrollLeft = p.scrollLeft;
   syncProtection();
   setDirty(session.isDirty);
   if (infoPanel.isOpen) await showInfo();
+  return true;
 }
 
-/** Shows tab `id`, parking the active one. */
-async function switchTab(id: number): Promise<void> {
-  await tabsSettled();
-  const tab = docTabs.get(id);
-  if (!tab || tab === docTabs.active || pageEditBusy || !toolbar.allowed()) { renderTabs(); return; }
-  const run = (async () => {
-    parkActive();
-    await showTab(tab);
-  })();
-  tabSwitch = run;
-  try { await run; } finally { tabSwitch = null; renderTabs(); }
-}
-
-/**
- * Opens a document in a new tab: `open` loads it into the viewer, the
- * active document parked first. When nothing opens (an error, a password
- * not given), the tab goes away and the one before comes back.
- */
-async function inNewTab(open: () => Promise<void>): Promise<void> {
-  await tabsSettled();
-  if (!toolbar.allowed()) return;
-  const before = session.isOpen ? docTabs.active : null;
-  if (before) parkActive();
-  const tab = docTabs.add();
-  session.restore(null);
-  renderTabs();
-  try {
-    await open();
-  } finally {
-    if (!session.isOpen) {
-      docTabs.remove(tab.id);
-      if (before) await showTab(before);
-      else renderTabs();
-    }
-  }
-}
-
-/** Closes tab `id`, asking first when it has unsaved changes. */
-async function closeTab(id: number): Promise<void> {
-  await tabsSettled();
-  const tab = docTabs.get(id);
-  if (!tab) return;
-  if (tab !== docTabs.active) {
-    if (!tab.dirty) { docTabs.remove(id); renderTabs(); setDirty(session.isDirty); return; }
-    // Shown first, so the question is about what the user sees.
-    await switchTab(id);
-    if (docTabs.active !== tab) return;
-  }
-  if (!await settleUnsaved("msgSaveBeforeClose")) return;
-  await dropActiveTab();
-}
-
-/** The active tab goes away: the next one shows, or the launcher. */
-async function dropActiveTab(): Promise<void> {
-  const tab = docTabs.active;
-  if (!tab) return;
-  const next = docTabs.remove(tab.id);
-  if (next) await showTab(next);
-  else await closeDocument();
-}
-
-/** No document left: back to the launcher, the viewer emptied. */
 async function closeDocument(): Promise<void> {
   annotations.clear();
-  pageHistory.clear();
+  pageEditor.history.clear();
   formValues.clear();
   session.restore(null);
   shownPath = null;
   dropStaleSelection();
-  cancelSignaturePlacement();
+  signaturePlacement.cancel();
   if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
   searchMatches = [];
   searchIndex = -1;
@@ -1261,65 +1291,38 @@ async function closeDocument(): Promise<void> {
   setDirty(false);
 }
 
-/**
- * Closing the window: each tab with unsaved changes is shown in turn and
- * asked about. False when the user cancelled.
- */
-async function settleAllTabs(): Promise<boolean> {
-  await tabsSettled();
-  for (const tab of [...docTabs.tabs]) {
-    if (!tab.dirty) continue;
-    if (tab !== docTabs.active) {
-      await switchTab(tab.id);
-      if (docTabs.active !== tab) return false;
-    }
-    if (!await settleUnsaved("msgSaveBeforeClose")) return false;
-    // "Don't save": nothing to ask about this one any more.
-    tab.dirty = false;
-  }
-  return true;
-}
-
-/**
- * Tab `id` was dropped outside the title bar at the screen point (`x`,
- * `y`): it moves to the EzReader window there, or to a new window. Its
- * unsaved changes go with it, in a temp copy that saves back to its file.
- */
 async function detachTab(id: number, x: number, y: number): Promise<void> {
-  await tabsSettled();
-  const tab = docTabs.get(id);
-  if (!tab || tab !== docTabs.active || !session.isOpen || pageEditBusy || !toolbar.allowed()) {
+  await docs.settled();
+  const tab = docs.active;
+  if (!tab || tab.id !== id || !session.isOpen || pageEditor.busy || !toolbar.allowed()) {
     void tabDragEnd().catch(() => {});
     return;
   }
   let result: "merged" | "window" | "stayed";
   try {
     const { args, name } = await transferOfActive();
-    result = await moveTab(x, y, args, name, docTabs.count > 1);
+    result = await moveTab(x, y, args, name, docs.count > 1);
   } catch (err) {
     void tabDragEnd().catch(() => {});
     showToast(msg("msgOpenFailed", { err: errText(err) }), true);
     return;
   }
   if (result === "stayed") return;
-  // The document lives in the other window now: forgotten here, no question.
   session.markDirty(false);
   tab.dirty = false;
-  if (docTabs.count > 1) {
-    await dropActiveTab();
+  if (docs.count > 1) {
+    await docs.dropActive();
   } else {
     unregisterCloseGuard();
     await appWindow.destroy();
   }
 }
 
-/** The active document, as another window opens it (see `openTransferred`). */
 async function transferOfActive(): Promise<{ args: StartupArgs; name: string | null }> {
   const page = viewer.currentPage;
   annotations.apply();
   const base = { shouldPrint: false, page };
   if (session.isProtected) {
-    // Read-only, so nothing pending: the file itself, and its password.
     return { args: { ...base, filePath: session.sourcePath, password: session.filePassword }, name: null };
   }
   const unsaved = session.isUnsavedCopy;
@@ -1329,41 +1332,35 @@ async function transferOfActive(): Promise<{ args: StartupArgs; name: string | n
   const file = await session.materialize();
   return {
     args: { ...base, filePath: file, unsaved, dirty: session.isDirty, savePath: unsaved ? null : session.saveTarget },
-    // A temp copy: the other window shows it under its own name.
     name: unsaved ? session.displayName : null,
   };
 }
 
-/**
- * Opens what another window handed over in a new tab: a file, pages
- * dragged out (a copy never saved), or a tab with its pending edits.
- */
 async function openTransferred(t: StartupArgs): Promise<void> {
   const file = t.filePath;
   if (!file) return;
   if (!t.unsaved && !t.dirty && !t.savePath) {
-    const open = tabShowing(file);
-    if (open) { await switchTab(open.id); return; }
+    const open = docs.showing(file);
+    if (open) { await docs.switchTo(open.id); return; }
   }
-  await inNewTab(async () => {
+  await docs.inNewTab(async () => {
     await loadPdf(file, t.password ?? null);
     if (!session.isOpen) return;
     if (t.unsaved) session.markUnsavedCopy();
     else if (t.savePath) session.adoptSavePath(t.savePath);
     setDirty(!!(t.dirty || t.unsaved));
     if (t.page && t.page > 1) viewer.goToPage(Math.min(t.page, viewer.pageCount), "instant");
-  });
+  }, fileNameOf(file));
 }
 
 void (async () => {
   try {
     await appWindow.listen<StartupArgs>("tab-received", ({ payload }) => {
-      tabStrip.setDropTarget(false);
+      setTitleBarDropTarget(false);
       void openTransferred(payload);
     });
-    await appWindow.listen<boolean>("tab-drag-hover", ({ payload }) => tabStrip.setDropTarget(payload));
+    await appWindow.listen<boolean>("tab-drag-hover", ({ payload }) => setTitleBarDropTarget(payload));
   } catch {
-    // Not running in Tauri (browser preview)
   }
 })();
 
@@ -1371,7 +1368,6 @@ async function saveFile(forceDialog: boolean): Promise<void> {
   const current = session.saveTarget;
   if (!current || refuseIfProtected()) return;
   let target = current;
-  // A plain Save also applies the name typed in the title bar.
   const { dialog, renameTo } = session.planSave(forceDialog);
   if (dialog !== null) {
     const picked = await savePdfDialog(dialog);
@@ -1398,10 +1394,9 @@ async function saveFile(forceDialog: boolean): Promise<void> {
         showToast(code === "exists" ? msg("msgRenameExists")
           : code === "invalid-name" ? msg("msgRenameInvalid")
           : msg("msgRenameFailed", { err: errText(err) }), true);
-        toolbar.flashSave("ok"); // the content was saved, only the rename failed
+        toolbar.flashSave("ok");
         return;
       }
-      // Show the file under its new name (pdf.js reads it from its path).
       const password = session.filePassword;
       session.saved(renameTo);
       await loadPdf(renameTo, password);
@@ -1412,13 +1407,10 @@ async function saveFile(forceDialog: boolean): Promise<void> {
     }
     setDirty(false);
     if (redacting) {
-      // Show the saved file: the redacted pages are now images and the
-      // redaction boxes are gone from the editable annotations.
       const page = viewer.currentPage;
       await loadPdf(target, session.filePassword);
       viewer.goToPage(page);
     }
-    // Saved with a new password: the file is now protected, so read-only.
     syncProtection();
     showToast(msg(session.isProtected ? "msgSavedProtected" : "msgSaved"));
     toolbar.flashSave("ok");
@@ -1430,27 +1422,23 @@ async function saveFile(forceDialog: boolean): Promise<void> {
   }
 }
 
-/** Name of the open document without its extension (for exported files). */
 function docStem(): string {
   return exportFlow.docStem();
 }
 
-function openExport(tab: "pdf" | "images"): void {
-  exportFlow.open(tab);
+function openExport(): void {
+  exportFlow.open();
 }
 
-/** The padlock (see protection.ts). */
 async function editPassword(): Promise<void> {
   await protection.edit();
 }
-
-// ── Hand tool: drag the pages around ─────────────────────────────────────────
 
 const viewerScroll = document.getElementById("viewer-scroll")!;
 let panStart: { x: number; y: number; left: number; top: number; id: number } | null = null;
 
 function handActive(): boolean {
-  return toolbar.pointerMode === "hand" && toolState.tool === "select" && !pendingSignature;
+  return toolbar.pointerMode === "hand" && toolState.tool === "select" && !signaturePlacement.active;
 }
 
 function updateHandMode(): void {
@@ -1480,109 +1468,56 @@ const endPan = (e: PointerEvent) => {
 viewerScroll.addEventListener("pointerup", endPan);
 viewerScroll.addEventListener("pointercancel", endPan);
 
-/**
- * Rasterises pages for printing exactly as the user sees them, including
- * annotations, form values and rotation that are not saved yet.
- */
 async function renderForPrint(pages: number[]): Promise<string[]> {
   if (!session.hasPendingEdits()) {
-    // What the viewer shows (its document plus view rotation) is exactly the
-    // base file, so render from it directly. This also works for
-    // password-protected files, which the viewer already has open.
     return viewer.renderPagesForPrint(pages, 200);
   }
   return viewer.renderFileForPrint(await session.materialize(), pages, 200);
 }
 
-
-// ── Page panel (thumbnails sidebar) ──────────────────────────────────────────
-
-/**
- * Replaces the open document's pages with `slots` and shows the result.
- * Returns false when it failed (a toast says why).
- */
-/** `keepPage` is the page to show afterwards; null stays exactly where the view is. */
-async function applyPageLayout({ slots, keepPage, select }: PagePlan): Promise<boolean> {
+async function editPages({ slots, keepPage, select }: PagePlan): Promise<boolean> {
   const source = session.sourcePath;
   if (!source) return false;
-  try {
-    // Burn pending edits first (no-op when there are none: the viewed file is
-    // used as is), then apply the new page layout as an incremental update.
-    const input   = await session.materialize();
-    const before  = { path: input, page: viewer.currentPage, dirty: session.isDirty };
-    const tmpPath = await newTempPath(`pages-${await basename(source)}`);
-    await rearrangePages(input, tmpPath, slots);
-    // Still the same document: Save keeps writing to the source / Save As target.
-    const workingCopy = await showInViewer(tmpPath, true);
-    session.replacedWorkingCopy(workingCopy ?? tmpPath);
-    pageHistory.record(before); // Ctrl+Z shows `input` again
-    setDirty(true);
-    if (keepPage !== null && keepPage !== viewer.currentPage) viewer.goToPage(keepPage, "instant");
-    pageSidebar.setSelection(select);
-    return true;
-  } catch (err) {
-    showToast(msg("msgPagesFailed", { err: errText(err) }), true);
-    return false;
-  }
+  const done = await pageEditor.apply(async (input) => {
+    const out = await newTempPath(`pages-${await basename(source)}`);
+    await rearrangePages(input, out, slots);
+    return out;
+  });
+  if (!done) return false;
+  if (keepPage !== null && keepPage !== viewer.currentPage) viewer.goToPage(keepPage, "instant");
+  pageSidebar.setSelection(select);
+  return true;
 }
 
-/** Runs a page edit from the panel, with the panel locked meanwhile. */
-async function editPages(plan: PagePlan): Promise<boolean> {
-  if (!session.isOpen || !viewer.isLoaded() || pageEditBusy) return false;
-  if (refuseIfProtected() || !toolbar.allowed()) return false;
-  pageSidebar.setBusy(true);
-  try {
-    return await applyPageLayout(plan);
-  } finally {
-    pageSidebar.setBusy(false);
-  }
-}
-
-/** Inserts `inserted` after page `after` (0 = at the start). */
 async function insertSlots(after: number, inserted: PageSlot[]): Promise<void> {
   if (await editPages(planInsert(viewer.pageCount, after, inserted))) showToast(msg("msgPagesUpdated"));
 }
 
-pageSidebar.onSelectionChange((pages) => toolbar.setPageSelection(pages.length));
 
-// ── Crop / Straighten ────────────────────────────────────────────────────────
-
-/** Opens Crop / Straighten on the pages selected in the side panel. */
 function openAdjust(kind: "crop" | "straighten"): void {
   const doc = viewer.document;
   if (!doc || adjustView.isOpen) return;
-  // The checked pages, or else the page shown.
-  const pages = pageSidebar.selection.length > 0 ? pageSidebar.selection : [viewer.currentPage];
-  cancelSignaturePlacement();
+  signaturePlacement.cancel();
   toolbar.search.close();
   appEl.classList.add("adjusting");
-  adjustView.open(doc, pages, kind, viewer.rotation);
+  adjustView.open(doc, { current: viewer.currentPage, selection: pageSidebar.selection, total: doc.numPages }, kind);
 }
 
-/**
- * ✓ of Crop / Straighten. Crops and flips stay vector (CropBox and a
- * mirroring matrix); straightened pages become pictures of the page, with
- * their text laid back invisibly (still searchable and selectable) and their
- * links and fields moved with the warp.
- */
 async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
   const source = session.sourcePath;
   const doc = viewer.document;
   if (!source || !doc) return false;
   if (settings.length === 0) return true;
-  try {
-    const { crops, warps } = await buildPageAdjustments(doc, viewer.rotation, settings);
+  const done = await pageEditor.apply(async (input) => {
+    const { crops, warps } = await buildPageAdjustments(doc, settings);
     const name = await basename(source);
-    let out = await session.materialize();
-    const before = { path: out, page: viewer.currentPage, dirty: session.isDirty };
+    let out = input;
     if (crops.length > 0) {
       const tmp = await newTempPath(`adjust-${name}`);
       await adjustPages(out, tmp, crops);
       out = tmp;
     }
     if (warps.length > 0) {
-      // Pictures are taken without our annotation layer: the annotations
-      // stay editable on top, where they were.
       const bare = await newTempPath(`straighten-src-${name}`);
       await stripAnnotationStreams(out, bare);
       const pictures = await renderStraightenedPages(bare, warps);
@@ -1590,19 +1525,14 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
       await straightenPages(out, tmp, pictures);
       out = tmp;
     }
-    const workingCopy = await showInViewer(out, true);
-    session.replacedWorkingCopy(workingCopy ?? out);
-    pageHistory.record(before);
-    setDirty(true);
-    const pages = settings.map((s) => s.page);
-    viewer.goToPage(pages[0], "instant");
-    pageSidebar.setSelection(pages);
-    showToast(pages.length === 1 ? msg("msgPageAdjusted") : msg("msgPagesAdjusted", { n: pages.length }));
-    return true;
-  } catch (err) {
-    showToast(msg("msgAdjustFailed", { err: errText(err) }), true);
-    return false;
-  }
+    return out;
+  }, { kind: "adjust", guarded: false });
+  if (!done) return false;
+  const pages = settings.map((s) => s.page);
+  viewer.goToPage(pages[0], "instant");
+  pageSidebar.setSelection(pages);
+  showToast(pages.length === 1 ? msg("msgPageAdjusted") : msg("msgPagesAdjusted", { n: pages.length }));
+  return true;
 }
 
 pageSidebar.onGoTo((page, instant) => viewer.goToPage(page, instant ? "instant" : "smooth"));
@@ -1630,7 +1560,6 @@ pageSidebar.onMove(async (pages, insertAt) => {
 });
 
 pageSidebar.onInsertBlank(async (after) => {
-  // Same size as the page it follows (or the first page).
   const ref = viewer.pageDimensions[Math.max(0, after - 1)] ?? { width: 595.28, height: 841.89 };
   await insertSlots(after, [{ kind: "blank", width: ref.width, height: ref.height, rotation: 0 }]);
 });
@@ -1641,11 +1570,30 @@ pageSidebar.onInsertImages(async (after) => {
 });
 
 pageSidebar.onInsertPdf(async (after) => {
-  const path = await openPdfDialog();
-  if (path) await insertPdfAt(after, path);
+  const paths = await openPagesDialog();
+  await insertFiles(after, paths);
 });
 
-/** Inserts every page of the PDF at `path` after page `after`. */
+async function insertFiles(after: number, paths: string[]): Promise<void> {
+  const slots: PageSlot[] = [];
+  for (const path of paths) {
+    if (isImagePath(path)) {
+      const pic = await readPicture(path);
+      if (pic) slots.push({ kind: "image", data: pic.data, rotation: 0 });
+    } else if (path.toLowerCase().endsWith(".pdf")) {
+      let count: number;
+      try {
+        count = await getPageCount(path);
+      } catch (err) {
+        showToast(msg("msgPagesFailed", { err: errText(err) }), true);
+        return;
+      }
+      for (let i = 1; i <= count; i++) slots.push({ kind: "imported", path, page: i, rotation: 0 });
+    }
+  }
+  if (slots.length > 0) await insertSlots(after, slots);
+}
+
 async function insertPdfAt(after: number, path: string): Promise<void> {
   let count: number;
   try {
@@ -1675,20 +1623,39 @@ pageSidebar.onExport(async (pages) => {
   }
 });
 
-// Pages dragged out of the window open as a new document in a new window.
-pageSidebar.onDragOut(async (pages, x, y) => {
-  if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
+function pagesDocName(pages: number[]): string {
   const t = getTranslations(settingsModal.getSettings().language);
   const pattern = pages.length === 1 ? t.nwPageOne ?? "{name} (page {pages})" : t.nwPageMany ?? "{name} (pages {pages})";
-  const name = `${fmt(pattern, { name: docStem(), pages: formatPageRange(pages) })}.pdf`;
+  return `${fmt(pattern, { name: docStem(), pages: formatPageRange(pages) })}.pdf`;
+}
+
+pageSidebar.onDragOut(async (pages, x, y) => {
+  if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
   pageSidebar.setBusy(true);
   try {
-    await openPagesInNewWindow(await session.materialize(), pages, name, x, y);
+    await openPagesInNewWindow(await session.materialize(), pages, pagesDocName(pages), x, y);
   } catch (err) {
     showToast(msg("msgNewWindowFailed", { err: errText(err) }), true);
   } finally {
     pageSidebar.setBusy(false);
   }
+});
+
+pageSidebar.onTabZone((over) => setTitleBarDropTarget(over));
+
+pageSidebar.onDragToTab(async (pages) => {
+  if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
+  let file: string;
+  pageSidebar.setBusy(true);
+  try {
+    file = await extractPagesToTemp(await session.materialize(), pages, pagesDocName(pages));
+  } catch (err) {
+    showToast(msg("msgOpenFailed", { err: errText(err) }), true);
+    return;
+  } finally {
+    pageSidebar.setBusy(false);
+  }
+  await openTransferred({ filePath: file, shouldPrint: false, unsaved: true });
 });
 
 splitModal.onConfirm(async (req) => {
@@ -1714,17 +1681,12 @@ printModal.onConfirm(async (settings) => {
   if (!viewer.isLoaded() || !source) return;
   try {
     if (isMicrosoftPrintToPdf(settings.printerName)) {
-      // Write the selected pages as a real (vector) PDF rather than a
-      // rasterised one. That is a copy, refused on a protected file.
       if (refuseIfProtected()) return;
       const out = await savePdfDialog(source);
       if (!out) return;
       await extractPdfPages(await session.materialize(), out, settings.pageRange);
       showToast(msg("msgPdfSaved"));
     } else {
-      // Rasterise and print in-process: handing the file to the shell's
-      // "printto" verb fails when the default PDF app (e.g. Edge, the
-      // Windows 10 default) registers no print verbs.
       const pages = await renderForPrint(settings.pageRange);
       await printPages(pages, settings.printerName, settings.copies, settings.orientation, settings.fitMode);
       showToast(msg("msgSentToPrinter"));
@@ -1734,18 +1696,14 @@ printModal.onConfirm(async (settings) => {
   }
 });
 
-// ── Welcome screen ────────────────────────────────────────────────────────────
-
 mountWelcomeDots(document.getElementById("welcome-screen")!);
+mountWelcomeFit(document.getElementById("welcome-screen")!);
 
-// Default reader checkbox + language picker at the bottom of the welcome screen.
-const welcomePrefs = new WelcomePrefs(document.getElementById("welcome-screen")!, {
+const welcomePrefs = new WelcomePrefs(document.getElementById("status-bar")!, {
   language: () => settingsModal.getSettings().language,
   setLanguage: (code) => settingsModal.setLanguage(code),
   t: () => getTranslations(settingsModal.getSettings().language),
   isDefault: () => isDefaultPdfReader(),
-  // Windows lets only the user pick the default app: register EzReader so it
-  // is offered, then open Default apps. On Linux registering sets it.
   setDefault: async (on) => {
     if (on) {
       await registerPdfHandler();
@@ -1757,26 +1715,40 @@ const welcomePrefs = new WelcomePrefs(document.getElementById("welcome-screen")!
   },
 });
 void welcomePrefs.refresh();
-// Up to date? Checked once per launch, next to the language picker.
-const updateBadge = new UpdateBadge(welcomePrefs.root, {
+void showQuickLookCard(quickLookState);
+const updateToast = new UpdateToast();
+const updateBadge: UpdateBadge = new UpdateBadge(welcomePrefs.root, {
   t: () => getTranslations(settingsModal.getSettings().language),
   check: () => checkForUpdate(),
   install: () => installUpdate(),
+  prepare: () => prepareUpdate(),
   notify: (text, isError) => showToast(text, isError),
+  onReady: (status) => {
+    const t = getTranslations(settingsModal.getSettings().language);
+    updateToast.show(
+      {
+        message: (t.updateReadyToast ?? "EzReader {v} is ready to install.").replace("{v}", status.latest),
+        restart: t.updateRestart ?? "Restart",
+        later: t.updateLater ?? "Later",
+      },
+      () => void updateBadge.restartNow(),
+    );
+  },
 });
 void updateBadge.refresh();
 settingsModal.onChange(() => {
   welcomePrefs.render();
   updateBadge.render();
 });
-// Back from Windows' Default apps page: show what the user chose.
 window.addEventListener("focus", () => void welcomePrefs.refresh());
 
 document.getElementById("welcome-open-btn")?.addEventListener("click", async () => {
   await openFile();
 });
 
-// ── Toolbar events ────────────────────────────────────────────────────────────
+toolbar.setRotateSource(() => viewer.isLoaded()
+  ? { current: viewer.currentPage, selection: pageSidebar.selection, total: viewer.pageCount }
+  : null);
 
 toolbar.on(async (e) => {
   if (adjustView.isOpen) {
@@ -1800,11 +1772,19 @@ toolbar.on(async (e) => {
       await openCompress();
       break;
 
+    case "watermark":
+      await openWatermark();
+      break;
+
+    case "identify-copy":
+      await openIdentify();
+      break;
+
     case "rotate":
       if (viewer.isLoaded()) {
-        await viewer.rotate();
-        pageSidebar.setRotation(viewer.rotation, viewer.pageDimensions);
-        setDirty(true);
+        const selected = pageSidebar.selection;
+        const pages = e.pages ?? (selected.length > 0 ? selected : [viewer.currentPage]);
+        await editPages(planRotate(viewer.pageCount, pages, e.quarterTurns));
       }
       break;
 
@@ -1826,11 +1806,7 @@ toolbar.on(async (e) => {
 
     case "zoom-in":
     case "zoom-out":
-      if (viewer.isLoaded()) {
-        fitMode = "none"; toolbar.updateFitMode(fitMode);
-        await viewer.setScale(snapZoom(viewer.scale, e.type === "zoom-in" ? 1 : -1), viewerCenter());
-        toolbar.updateZoom(viewer.scale);
-      }
+      await zoom.step(e.type === "zoom-in" ? 1 : -1);
       break;
 
     case "zoom-reset":
@@ -1838,36 +1814,16 @@ toolbar.on(async (e) => {
       break;
 
     case "zoom-set":
-      if (viewer.isLoaded()) {
-        fitMode = "none"; toolbar.updateFitMode(fitMode);
-        await viewer.setScale(e.scale, viewerCenter());
-        toolbar.updateZoom(viewer.scale);
-      }
+      await zoom.set(e.scale);
       break;
 
     case "fit-width":
-      if (viewer.isLoaded()) {
-        fitMode = fitMode === "fit-width" ? "none" : "fit-width";
-        toolbar.updateFitMode(fitMode);
-        if (fitMode === "fit-width") await applyFitMode();
-      }
-      break;
-
     case "fit-height":
-      if (viewer.isLoaded()) {
-        fitMode = fitMode === "fit-height" ? "none" : "fit-height";
-        toolbar.updateFitMode(fitMode);
-        if (fitMode === "fit-height") await applyFitMode();
-      }
+      await zoom.toggleFit(e.type);
       break;
 
     case "zoom-real":
-      if (viewer.isLoaded()) {
-        fitMode = "none"; toolbar.updateFitMode(fitMode);
-        const ppi = settingsModal.getSettings().pxPerInch;
-        await viewer.setScale((Number.isFinite(ppi) && ppi > 0 ? ppi : 96) / 72);
-        toolbar.updateZoom(viewer.scale);
-      }
+      await zoom.actualSize();
       break;
 
     case "columns":
@@ -1887,11 +1843,7 @@ toolbar.on(async (e) => {
       break;
 
     case "export":
-      openExport("pdf");
-      break;
-
-    case "images-to-pdf":
-      openExport("images");
+      openExport();
       break;
 
     case "ocr":
@@ -1900,6 +1852,10 @@ toolbar.on(async (e) => {
 
     case "password":
       await editPassword();
+      break;
+
+    case "theme":
+      settingsModal.setTheme(e.dark ? "dark" : "light");
       break;
 
     case "rename":
@@ -1936,49 +1892,20 @@ toolbar.on(async (e) => {
       tools.setTool(e.tool);
       document.getElementById("viewer-scroll")!.classList.toggle("etext-mode", e.tool === "etext");
       updateHandMode();
-      for (const pv of viewer.pageViews) pv.overlay.setTool(e.tool);
-      editingTextAnn      = null;
-      editingShapeAnn     = null;
-      editingHighlightAnn = null;
-      if (e.tool !== "signature") cancelSignaturePlacement();
+      for (const pv of viewer.pageViews) pv.builtOverlay?.setTool(e.tool);
+      editor.release();
+      if (e.tool !== "signature") signaturePlacement.cancel();
       break;
 
     case "style-change":
       tools.setStyle(e.style);
-      for (const pv of viewer.pageViews) pv.overlay.refreshStyle();
-      if (editingTextAnn) {
-        const pv = viewer.pageViews.find(p => p.pageNum === editingTextAnn!.page);
-        pv?.overlay.applyTextAnnotationStyle(editingTextAnn, e.style);
-        setDirty(true);
-      } else if (editingShapeAnn) {
-        const pv = viewer.pageViews.find(p => p.pageNum === editingShapeAnn!.page);
-        pv?.overlay.applyShapeAnnotationStyle(editingShapeAnn, e.style.shapeColor, e.style.strokeWidth, e.style.fillColor, e.style.opacity);
-        setDirty(true);
-      } else if (editingHighlightAnn) {
-        const pv = viewer.pageViews.find(p => p.pageNum === editingHighlightAnn!.page);
-        pv?.overlay.applyHighlightAnnotationStyle(editingHighlightAnn, e.style.highlightColor, e.style.highlightOpacity);
-        setDirty(true);
-      } else if (editingSignatureAnn && annotations.has(editingSignatureAnn)) {
-        const ann = editingSignatureAnn;
-        const c = e.style.signatureColor;
-        if (!ann.color || ann.color.r !== c.r || ann.color.g !== c.g || ann.color.b !== c.b) {
-          annotations.beginEdit();
-          ann.color = { ...c };
-          viewer.pageViews.find(p => p.pageNum === ann.page)?.overlay.redrawCommitted();
-          annotations.edited();
-        }
-      }
+      for (const pv of viewer.pageViews) pv.builtOverlay?.refreshStyle();
+      editor.restyle(e.style);
       break;
 
-    case "layer-change": {
-      const ann = editingTextAnn ?? editingShapeAnn;
-      if (ann) {
-        // The overlay reorders and reports back through onAnnotationReordered.
-        const pv = viewer.pageViews.find(p => p.pageNum === ann.page);
-        pv?.overlay.reorderAnnotation(ann, e.dir);
-      }
+    case "layer-change":
+      editor.reorder(e.dir);
       break;
-    }
 
     case "signature":
       sigModal.open();
@@ -1990,6 +1917,16 @@ toolbar.on(async (e) => {
 
     case "image-browse":
       await browsePicture();
+      break;
+
+    case "stamp-create":
+      if (stampStore.full) showToast(msg("msgStampsFull", { n: StampStore.MAX }), true);
+      else await stampMaker.start();
+      break;
+
+    case "stamp-delete":
+      stampStore.delete(e.id);
+      refreshStamps();
       break;
 
     case "insert-image":
@@ -2008,7 +1945,7 @@ toolbar.on(async (e) => {
       const sig = sigStore.getAll().find((x) => x.id === e.id);
       if (sig) {
         sigStore.touch(sig.id);
-        startSignaturePlacement(sig.imageDataUrl.split(",")[1] ?? sig.imageDataUrl, sig.vector);
+        signaturePlacement.start(sig.imageDataUrl.split(",")[1] ?? sig.imageDataUrl, sig.vector);
         refreshSignatures();
         toolbar.setActiveSignature(sig.id);
       }
@@ -2051,30 +1988,24 @@ toolbar.on(async (e) => {
     case "redo":
       await undoRedo(true);
       break;
+
+    case "duplicate":
+      duplicateAnnotation();
+      break;
   }
 });
 
-// ── Full screen ───────────────────────────────────────────────────────────────
-
 let fullscreen = false;
 
-/** Full screen on / off: the title bar hides, the toolbar stays. */
-/** The window was maximized when full screen began: it is maximized again after. */
 let maximizedBeforeFullscreen = false;
-/**
- * Bounds to put back when full screen was done by hand (the window stretched
- * over its monitor because the system's own full screen did not cover it).
- */
 let boundsBeforeFullscreen: { x: number; y: number; width: number; height: number } | null = null;
 
-/** True when the window covers the whole monitor it is on. */
 async function coversMonitor(): Promise<boolean> {
   const monitor = await currentMonitor();
   if (!monitor) return true;
   const pos = await appWindow.outerPosition();
   const size = await appWindow.outerSize();
   const m = monitor.position, ms = monitor.size;
-  // Wayland always reports window outerPosition as (0, 0), even on secondary monitors.
   if (pos.x === 0 && pos.y === 0 && size.width >= ms.width && size.height >= ms.height) {
     return true;
   }
@@ -2088,23 +2019,15 @@ const nextFrames = () => new Promise<void>((resolve) => setTimeout(resolve, 150)
 async function toggleFullscreen(on = !fullscreen): Promise<void> {
   try {
     if (on) {
-      // Windows keeps a maximized frameless window at its maximized size
-      // (taskbar still showing) when asked to go full screen: restore it
-      // first, and maximize it again on the way out.
       maximizedBeforeFullscreen = await appWindow.isMaximized();
       if (maximizedBeforeFullscreen) await appWindow.unmaximize();
       const pos = await appWindow.outerPosition();
       const size = await appWindow.outerSize();
       const before = { x: pos.x, y: pos.y, width: size.width, height: size.height };
-      // The invisible resize strip on the top edge would sit over the menu
-      // row (see resize_border.rs).
       await setResizeBorder(false).catch(() => {});
       await appWindow.setFullscreen(true);
       await nextFrames();
       if (!(await appWindow.isFullscreen()) || !(await coversMonitor())) {
-        // The system did not make it full screen (seen on Windows 10 with a
-        // frameless window): stretch the window over its monitor instead.
-        // A borderless window covering the screen hides the taskbar.
         const monitor = await currentMonitor();
         if (monitor) {
           boundsBeforeFullscreen = before;
@@ -2128,22 +2051,14 @@ async function toggleFullscreen(on = !fullscreen): Promise<void> {
       await setResizeBorder(true).catch(() => {});
     }
   } catch (err) {
-    // Browser preview: no window to resize.
     console.warn("full screen:", err);
   }
   fullscreen = on;
   document.body.classList.toggle("fullscreen", on);
 }
 
-// ── Presentation ──────────────────────────────────────────────────────────────
-
 let presentation: Presentation | null = null;
 
-/**
- * One page at a time over a black, full-screen view, from the current page.
- * On exit the viewer shows the last page presented and the window goes back
- * to how it was.
- */
 async function startPresentation(): Promise<void> {
   if (presentation || !viewer.isLoaded()) return;
   const t = getTranslations(settingsModal.getSettings().language);
@@ -2161,15 +2076,31 @@ async function startPresentation(): Promise<void> {
     next: t.ttPageNext,
     exit: t.ttPresentExit ?? "Stop presenting (Esc)",
   });
-  presentation.open();
-  if (!wasFullscreen) await toggleFullscreen(true);
+  const p = presentation;
+  if (wasFullscreen) { p.open(); return; }
+  p.open({ hold: true });
+  try {
+    const monitor = await currentMonitor();
+    if (monitor) {
+      const s = monitor.scaleFactor || window.devicePixelRatio || 1;
+      p.prefetch(monitor.size.width / s, monitor.size.height / s);
+    }
+  } catch {}
+  try {
+    await toggleFullscreen(true);
+  } finally {
+    await p.reveal();
+  }
 }
 
-// ── Keyboard shortcuts ────────────────────────────────────────────────────────
-
 document.addEventListener("keydown", async (e) => {
-  // macOS: the menu at the top of the screen answers these.
   if (menuOwnsKey(e)) return;
+  const typingHere = (document.activeElement as HTMLElement | null)?.matches?.("input, textarea, select, [contenteditable]") ?? false;
+  if (epubReader.isOpen && !typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && epubReader.handleKey(e)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   const tag = (document.activeElement as HTMLElement)?.tagName ?? "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
       (document.activeElement as HTMLElement)?.isContentEditable) return;
@@ -2177,94 +2108,27 @@ document.addEventListener("keydown", async (e) => {
   const ctrl  = e.ctrlKey || e.metaKey;
   const shift = e.shiftKey;
 
-  if (e.key === "F11") {
+  const command = toolbar.commandForKey(e);
+  if (command && command.type !== "zoom-in" && command.type !== "zoom-out") {
     e.preventDefault();
-    await toggleFullscreen();
+    toolbar.dispatch(command);
     return;
   }
-  if (e.key === "F5") {
-    // Also keeps WebView2 from reloading the app.
+  if (ctrl && !shift && !e.altKey && e.key.toLowerCase() === "c" && copyAnnotation()) {
     e.preventDefault();
-    if (!shift && !ctrl && toolbar.allowed()) await startPresentation();
-    return;
-  }
-
-  if (ctrl && !shift && e.key === "z") {
-    e.preventDefault();
-    void undoRedo(false);
-    return;
-  }
-  if (ctrl && (e.key === "y" || (shift && e.key === "Z"))) {
-    e.preventDefault();
-    void undoRedo(true);
-    return;
-  }
-  if (ctrl && !shift && e.key === "o") {
-    e.preventDefault();
-    if (!toolbar.allowed()) return;
-    await openFile();
     return;
   }
   if (ctrl && !shift && e.key.toLowerCase() === "w") {
     e.preventDefault();
-    const tab = docTabs.active;
-    if (tab && toolbar.allowed()) await closeTab(tab.id);
+    const tab = docs.active;
+    if (tab && toolbar.allowed()) await docs.close(tab.id);
     return;
   }
   if (ctrl && (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp")) {
     e.preventDefault();
     const back = e.key === "PageUp" || (e.key === "Tab" && shift);
-    const next = docTabs.neighbour(back ? -1 : 1);
-    if (next) await switchTab(next.id);
-    return;
-  }
-  if (ctrl && shift && e.key === "S") {
-    e.preventDefault();
-    if (!toolbar.allowed()) return;
-    await saveFile(true);
-    return;
-  }
-  if (ctrl && !shift && e.key === "s") {
-    e.preventDefault();
-    if (!toolbar.allowed()) return;
-    await saveFile(false);
-    return;
-  }
-  if (ctrl && !shift && e.key === "p") {
-    e.preventDefault();
-    if (!toolbar.allowed()) return;
-    if (viewer.isLoaded()) printModal.open(viewer.pageCount, viewer.currentPage, { w: viewer.pageWidthPt, h: viewer.pageHeightPt });
-    return;
-  }
-  if (ctrl && !shift && e.key === ",") {
-    e.preventDefault();
-    if (toolbar.allowed()) settingsModal.open();
-    return;
-  }
-  if (ctrl && !shift && e.key.toLowerCase() === "f") {
-    e.preventDefault();
-    if (viewer.isLoaded()) toolbar.search.open();
-    return;
-  }
-  if (ctrl && shift && e.key === "E") {
-    e.preventDefault();
-    if (!toolbar.allowed()) return;
-    await openCompress();
-    return;
-  }
-  if (ctrl && (e.key === "+" || e.key === "=")) {
-    e.preventDefault();
-    if (viewer.isLoaded()) { fitMode = "none"; toolbar.updateFitMode(fitMode); await viewer.setScale(snapZoom(viewer.scale, 1));  toolbar.updateZoom(viewer.scale); }
-    return;
-  }
-  if (ctrl && e.key === "-") {
-    e.preventDefault();
-    if (viewer.isLoaded()) { fitMode = "none"; toolbar.updateFitMode(fitMode); await viewer.setScale(snapZoom(viewer.scale, -1)); toolbar.updateZoom(viewer.scale); }
-    return;
-  }
-  if (ctrl && e.key === "0") {
-    e.preventDefault();
-    await applyDefaultZoom();
+    const next = docs.neighbour(back ? -1 : 1);
+    if (next) await docs.switchTo(next.id);
     return;
   }
   if (!ctrl && (e.key === "ArrowRight" || e.key === "PageDown")) {
@@ -2277,58 +2141,6 @@ document.addEventListener("keydown", async (e) => {
   }
 });
 
-// ── Signature events ──────────────────────────────────────────────────────────
-
-// Floating signature preview that follows the cursor during placement
-const sigPreview = document.createElement("img");
-sigPreview.className = "sig-preview";
-document.body.appendChild(sigPreview);
-
-function showSigPreview(b64: string): void {
-  sigPreview.src = `data:image/png;base64,${b64}`;
-  sigPreview.style.display = "block";
-}
-
-function hideSigPreview(): void {
-  sigPreview.style.display = "none";
-  sigPreview.src = "";
-}
-
-document.addEventListener("mousemove", (e: MouseEvent) => {
-  if (!pendingSignature) return;
-  sigPreview.style.left = `${e.clientX}px`;
-  sigPreview.style.top  = `${e.clientY}px`;
-});
-
-/** Height / width of the signature being placed (0 until its picture loads). */
-let pendingSignatureRatio = 0;
-
-function startSignaturePlacement(imageData: string, vector?: InkVector): void {
-  pendingSignature = imageData;
-  pendingSignatureVector = vector;
-  pendingSignatureRatio = vector && vector.w > 0 ? vector.h / vector.w : 0;
-  const probe = new Image();
-  probe.onload = () => {
-    if (pendingSignature === imageData && probe.naturalWidth > 0) pendingSignatureRatio = probe.naturalHeight / probe.naturalWidth;
-  };
-  probe.src = `data:image/png;base64,${imageData}`;
-  showSigPreview(imageData);
-  document.getElementById("viewer-scroll")!.style.cursor = "none";
-  updateHandMode();
-  showToast(msg("msgPlaceSignature"));
-}
-
-function cancelSignaturePlacement(): void {
-  if (!pendingSignature) return;
-  pendingSignature = null;
-  pendingSignatureVector = undefined;
-  toolbar.setActiveSignature(null);
-  hideSigPreview();
-  document.getElementById("viewer-scroll")!.style.cursor = "";
-  updateHandMode();
-}
-
-/** Saved signatures, shown in the Sign options. */
 function refreshSignatures(): void {
   toolbar.setSignatures(sigStore.getAll().map((s) => ({ id: s.id, dataUrl: s.imageDataUrl })));
 }
@@ -2336,84 +2148,135 @@ refreshSignatures();
 
 sigModal.onSignatureReady((imageData, vector) => {
   refreshSignatures();
-  startSignaturePlacement(imageData, vector);
+  signaturePlacement.start(imageData, vector);
 });
 
-// Click on a page wrapper to place signature
-document.getElementById("viewer-scroll")!.addEventListener("click", (e: MouseEvent) => {
-  if (!pendingSignature) return;
-  const wrapper = (e.target as HTMLElement).closest(".page-wrapper") as HTMLElement | null;
-  if (!wrapper) return;
+const ctxMenu = new ContextMenu();
 
-  const pageNum = parseInt(wrapper.dataset.page ?? "0");
-  const pv = viewer.pageViews.find(p => p.pageNum === pageNum);
-  if (!pv) return;
+function editableTarget(el: Element | null): boolean {
+  return !!el?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']");
+}
 
-  const rect = wrapper.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
+function onSelectedText(x: number, y: number): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.toString().trim().length === 0) return false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    for (const r of Array.from(sel.getRangeAt(i).getClientRects())) {
+      if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2) return true;
+    }
+  }
+  return false;
+}
 
-  // 150 pt wide in the picture's own proportions (at most 75 pt high).
-  const ratio = pendingSignatureRatio > 0 ? pendingSignatureRatio : 0.4;
-  const h = Math.min(75, 150 * ratio);
-  const w = h / ratio;
-  pv.overlay.placeSignature(x, y, pendingSignature, w, h, pendingSignatureVector);
-  cancelSignaturePlacement();
-  // Ready to move and resize right away.
-  if (toolState.tool !== "select") toolbar.clearActiveTool();
-});
+function tabMenu(id: number): ContextItem[] {
+  const t = getTranslations(settingsModal.getSettings().language);
+  const active = docs.active?.id === id;
+  const others = docs.list.filter((tab) => tab.id !== id).map((tab) => tab.id);
+  return [
+    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: !active || !session.isOpen || !sideTabs.canRename,
+      run: () => sideTabs.startRename(id) },
+    "sep",
+    { label: t.ctxCloseTab ?? "Close", shortcut: active ? "Ctrl+W" : undefined, run: () => void docs.close(id) },
+    { label: t.ctxCloseOthers ?? "Close the others", disabled: others.length === 0,
+      run: () => void (async () => { for (const o of others) await docs.close(o); })() },
+  ];
+}
 
-// ── Context menu ──────────────────────────────────────────────────────────────
+function thumbMenu(page: number): ContextItem[] {
+  const t = getTranslations(settingsModal.getSettings().language);
+  const pages = pageSidebar.contextPages(page);
+  const many = pages.length > 1;
+  return [
+    { label: t.sbRotateLeft ?? "Rotate left", run: () => pageSidebar.requestRotate(pages, -1) },
+    { label: t.ctxRotateRight ?? "Rotate right", run: () => pageSidebar.requestRotate(pages, 1) },
+    "sep",
+    { label: t.menuInsertBlank ?? "Insert blank page", run: () => pageSidebar.requestInsertBlankAfter(pages[pages.length - 1]!) },
+    { label: t.ctxExtractPages ?? "Save as a new PDF…", run: () => pageSidebar.requestExport(pages) },
+    "sep",
+    { label: many ? fmt(t.sbDeleteCount ?? "Delete ({n})", { n: pages.length }) : (t.sbDelete ?? "Delete"), shortcut: "Del",
+      danger: true, disabled: pages.length >= pageSidebar.pageCount, run: () => pageSidebar.requestDelete(pages) },
+  ];
+}
 
-const ctxMenu    = document.getElementById("ctx-menu")!;
-const ctxCopyBtn = document.getElementById("ctx-copy") as HTMLButtonElement;
+function pageMenu(withCopy: boolean): ContextItem[] {
+  const t = getTranslations(settingsModal.getSettings().language);
+  const hand = toolbar.pointerMode === "hand";
+  return [
+    ...(withCopy ? [{ label: t.ctxCopy ?? "Copy", shortcut: "Ctrl+C", run: () => void copySelectedText() }, "sep" as const] : []),
+    { label: hand ? (t.ctxSelectText ?? "Select text") : (t.ctxHandTool ?? "Hand tool"),
+      run: () => toolbar.setPointerMode(hand ? "select" : "hand") },
+    "sep",
+    { label: t.menuZoomIn ?? "Zoom in", shortcut: "Ctrl++", run: () => toolbar.dispatch({ type: "zoom-in" }) },
+    { label: t.menuZoomOut ?? "Zoom out", shortcut: "Ctrl+-", run: () => toolbar.dispatch({ type: "zoom-out" }) },
+    { label: t.menuFitWidth ?? "Fit to width", run: () => toolbar.dispatch({ type: "fit-width" }) },
+    "sep",
+    { label: t.menuPrintDialog ?? "Print…", shortcut: "Ctrl+P", run: () => toolbar.dispatch({ type: "print" }) },
+  ];
+}
+
+function zoomMenu(): ContextItem[] {
+  const t = getTranslations(settingsModal.getSettings().language);
+  const level = (pct: number): ContextItem => ({
+    label: `${pct} %`, run: () => toolbar.dispatch({ type: "zoom-set", scale: pct / 100 * CSS_UNITS }),
+  });
+  return [
+    { label: t.menuFitWidth ?? "Fit to width", run: () => toolbar.dispatch({ type: "fit-width" }) },
+    { label: t.menuFitHeight ?? "Fit to height", run: () => toolbar.dispatch({ type: "fit-height" }) },
+    { label: t.ttRealSize ?? "Actual size (1:1)", run: () => toolbar.dispatch({ type: "zoom-real" }) },
+    "sep",
+    ...[50, 75, 100, 125, 150, 200, 300].map(level),
+  ];
+}
+
+async function copySelectedText(): Promise<void> {
+  const text = window.getSelection()?.toString() ?? "";
+  if (text) await navigator.clipboard.writeText(text).catch(() => {});
+}
 
 document.addEventListener("contextmenu", (e: MouseEvent) => {
+  const target = e.target as Element | null;
+  if (editableTarget(target)) { ctxMenu.hide(); return; }
   e.preventDefault();
-  const sel = window.getSelection()?.toString() ?? "";
-  ctxCopyBtn.disabled = sel.length === 0;
-  ctxMenu.style.left = `${e.clientX}px`;
-  ctxMenu.style.top  = `${e.clientY}px`;
-  ctxMenu.classList.remove("hidden");
+  let items: ContextItem[] = [];
+  const tab = target?.closest<HTMLElement>(".side-tab[data-tab]");
+  const thumb = target?.closest<HTMLElement>(".page-sidebar-thumb");
+  if (target?.closest(".zoom-label, .zoom-stack") && viewer.isLoaded()) {
+    items = zoomMenu();
+  } else if (tab) {
+    items = tabMenu(Number(tab.dataset["tab"]));
+  } else if (thumb && viewer.isLoaded() && !pageEditor.busy) {
+    items = thumbMenu(Number(thumb.dataset["page"]));
+  } else if (target?.closest("#viewer-scroll .page-wrapper") && viewer.isLoaded()) {
+    items = pageMenu(onSelectedText(e.clientX, e.clientY));
+  }
+  ctxMenu.show(e.clientX, e.clientY, items);
 });
-
-ctxCopyBtn.addEventListener("click", async () => {
-  const text = window.getSelection()?.toString() ?? "";
-  if (text) await navigator.clipboard.writeText(text);
-  ctxMenu.classList.add("hidden");
-});
-
-document.addEventListener("mousedown", (e: MouseEvent) => {
-  if (!ctxMenu.contains(e.target as Node)) ctxMenu.classList.add("hidden");
-});
-
-// ── Escape / zoom keyboard shortcuts (window-level) ──────────────────────────
 
 window.addEventListener("keydown", async (e: KeyboardEvent) => {
   if (menuOwnsKey(e)) return;
-  if (e.ctrlKey && (e.key === "+" || e.key === "=" || e.key === "-")) {
+  const command = toolbar.commandForKey(e);
+  if (command?.type === "zoom-in" || command?.type === "zoom-out") {
     if (!viewer.isLoaded()) return;
     e.preventDefault();
-    fitMode = "none"; toolbar.updateFitMode(fitMode);
-    await viewer.setScale(snapZoom(viewer.scale, e.key === "-" ? -1 : 1), viewerCenter());
-    toolbar.updateZoom(viewer.scale);
+    toolbar.dispatch(command);
     return;
   }
   const active = document.activeElement as HTMLElement | null;
   const typing = !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable);
   if (typing) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ".") {
+    if (studio.toggle()) e.preventDefault();
+    return;
+  }
   if (e.key === "Enter" && toolbar.isPending) {
-    // Enter validates the pending changes (✓).
     e.preventDefault();
     annotations.apply();
     return;
   }
   if (e.key !== "Escape") return;
-  if (pendingSignature) {
-    cancelSignaturePlacement();
+  if (signaturePlacement.cancel()) {
     showToast(msg("msgSignatureCancelled"));
   } else if (toolbar.isPending) {
-    // Escape discards them (✕).
     discardDraft();
   } else if (toolState.tool !== "select") {
     toolbar.clearActiveTool();
@@ -2422,39 +2285,37 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   }
 });
 
-// ── Edit text: click existing words to replace them ──────────────────────────
-
-/** PDF font family that looks like the one pdf.js reports for the text. */
-function familyOf(css: string | undefined): FontFamilyValue {
-  if (!css) return "helvetica";
-  if (/mono|courier/i.test(css)) return "courier";
-  if (/serif/i.test(css) && !/sans/i.test(css)) return "times";
-  return "helvetica";
-}
-
-/** The page's colour around `r` (screen px), read from the rendered page. */
-function backgroundAround(wrapper: HTMLElement, r: DOMRect): RgbColor {
+function inkAround(wrapper: HTMLElement, r: DOMRect, background: RgbColor): RgbColor {
   const canvas = wrapper.querySelector<HTMLCanvasElement>(".page-canvas");
   const ctx = canvas?.getContext("2d", { willReadFrequently: true });
-  if (!canvas || !ctx) return { r: 255, g: 255, b: 255 };
+  if (!canvas || !ctx || r.width < 1 || r.height < 1) return { r: 0, g: 0, b: 0 };
   const box = canvas.getBoundingClientRect();
   const kx = canvas.width / box.width, ky = canvas.height / box.height;
-  const counts = new Map<string, number>();
-  const points = [
-    [r.left - 3, r.top - 2], [r.right + 3, r.top - 2], [r.left - 3, r.bottom + 2], [r.right + 3, r.bottom + 2],
-    [r.left + r.width / 2, r.top - 2], [r.left + r.width / 2, r.bottom + 2],
-  ];
-  let best: RgbColor = { r: 255, g: 255, b: 255 }, bestN = 0;
-  for (const [x, y] of points) {
-    const px = Math.round((x - box.left) * kx), py = Math.round((y - box.top) * ky);
-    if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) continue;
-    const [cr, cg, cb] = ctx.getImageData(px, py, 1, 1).data;
-    const key = `${cr},${cg},${cb}`;
-    const n = (counts.get(key) ?? 0) + 1;
-    counts.set(key, n);
-    if (n > bestN) { bestN = n; best = { r: cr, g: cg, b: cb }; }
+  const x = Math.max(0, Math.floor((r.left - box.left) * kx)), y = Math.max(0, Math.floor((r.top - box.top) * ky));
+  const w = Math.min(canvas.width - x, Math.ceil(r.width * kx)), h = Math.min(canvas.height - y, Math.ceil(r.height * ky));
+  if (w < 1 || h < 1) return { r: 0, g: 0, b: 0 };
+  try {
+    return textColorFrom(ctx.getImageData(x, y, w, h).data, background);
+  } catch {
+    return { r: 0, g: 0, b: 0 };
   }
-  return best;
+}
+
+function backgroundAround(wrapper: HTMLElement, r: DOMRect): RgbColor {
+  const white = { r: 255, g: 255, b: 255 };
+  const canvas = wrapper.querySelector<HTMLCanvasElement>(".page-canvas");
+  const ctx = canvas?.getContext("2d", { willReadFrequently: true });
+  if (!canvas || !ctx || r.width < 1 || r.height < 1) return white;
+  const box = canvas.getBoundingClientRect();
+  const kx = canvas.width / box.width, ky = canvas.height / box.height;
+  const x = Math.max(0, Math.floor((r.left - box.left) * kx)), y = Math.max(0, Math.floor((r.top - box.top) * ky));
+  const w = Math.min(canvas.width - x, Math.ceil(r.width * kx)), h = Math.min(canvas.height - y, Math.ceil(r.height * ky));
+  if (w < 1 || h < 1) return white;
+  try {
+    return backgroundColorFrom(ctx.getImageData(x, y, w, h).data);
+  } catch {
+    return white;
+  }
 }
 
 document.getElementById("viewer-scroll")!.addEventListener("click", (e: MouseEvent) => {
@@ -2462,33 +2323,33 @@ document.getElementById("viewer-scroll")!.addEventListener("click", (e: MouseEve
   const wrapper = (e.target as HTMLElement).closest<HTMLElement>(".page-wrapper");
   const pv = wrapper && viewer.pageViews.find((p) => p.pageNum === Number(wrapper.dataset.page));
   if (!wrapper || !pv) return;
-  // Text replaced earlier is edited again, not the original under it.
   if (pv.overlay.editTextAt(e.clientX, e.clientY)) { e.preventDefault(); return; }
   const span = (e.target as HTMLElement).closest<HTMLElement>(".page-text-layer span");
   if (!span || !span.dataset.pdf) return;
   e.preventDefault();
   window.getSelection()?.removeAllRanges();
   const [x, y, fontSize, width] = span.dataset.pdf.split(",").map(Number);
+  const box = span.getBoundingClientRect();
+  const background = backgroundAround(wrapper, box);
+  const facts = span.dataset.font ? pv.fontFacts(span.dataset.font) : null;
+  const font = matchPdfFont({ ...facts, generic: span.dataset.family }, installedFonts);
   const item: PageTextItem = {
     text: span.dataset.text ?? span.textContent ?? "",
     x, y, width, fontSize,
-    family: familyOf(span.dataset.family),
-    background: backgroundAround(wrapper, span.getBoundingClientRect()),
+    family: font.fontFamily,
+    background,
   };
-  // The new text starts out like the old one; the options can change it.
   const style = {
-    color: { r: 0, g: 0, b: 0 }, fontSize: Math.max(4, Math.round(fontSize)),
-    bold: false, italic: false, underline: false, fontFamily: item.family, backgroundColor: null,
+    color: inkAround(wrapper, box, background), fontSize: Math.max(4, Math.round(fontSize * 2) / 2),
+    bold: font.bold, italic: font.italic, underline: false,
+    fontFamily: font.fontFamily, fontName: font.fontName, backgroundColor: null,
   };
   tools.setStyle({ ...style, textBackground: null });
-  for (const p of viewer.pageViews) p.overlay.refreshStyle();
+  for (const p of viewer.pageViews) p.builtOverlay?.refreshStyle();
   toolbar.showTextStyles(style);
   pv.overlay.replaceText(item);
 });
 
-// ── Pictures: placed on a page, or added as a page ───────────────────────────
-
-/** Reads the picture at `path`; shows an error and returns null if it can't. */
 async function readPicture(path: string): Promise<Picture | null> {
   try {
     return await loadPictureFile(path);
@@ -2498,19 +2359,15 @@ async function readPicture(path: string): Promise<Picture | null> {
   }
 }
 
-/** Places the picture (a file or one already read) centred on (x, y), canvas px of `pv`'s page. */
 async function placePicture(source: string | Picture, pv: PdfPageView, x: number, y: number): Promise<void> {
   const pic = typeof source === "string" ? await readPicture(source) : source;
   if (!pic) return;
-  // Natural size at 96 dpi, at most 60 % of the page.
   const page = pv.overlay.pageSizePt;
   const size = fitWithin(pic.width * 0.75, pic.height * 0.75, page.width * 0.6, page.height * 0.6);
   pv.overlay.placeImage(x, y, pic.data, size.width, size.height);
-  // Ready to move and resize right away.
   if (toolState.tool !== "select") toolbar.clearActiveTool();
 }
 
-/** Places a picture on the page shown, centred on the part in view. */
 async function placeInView(source: string | Picture): Promise<void> {
   const pv = viewer.pageViews.find((p) => p.pageNum === viewer.currentPage);
   if (!pv) return;
@@ -2520,17 +2377,11 @@ async function placeInView(source: string | Picture): Promise<void> {
   await placePicture(source, pv, r.width / 2, (top + bottom) / 2 - r.top);
 }
 
-/** Asks for a picture and places it on the page shown. */
 async function browsePicture(): Promise<void> {
   const path = await openImageDialog();
   if (path) await placeInView(path);
 }
 
-/**
- * Edit › Insert a picture and Ctrl+V of a copied picture: both switch to
- * Annotate (so it can be moved and resized right away) and place it on the
- * page shown.
- */
 async function insertPicture(source?: Picture): Promise<void> {
   if (!viewer.isLoaded() || refuseIfProtected()) return;
   toolbar.setMode("annotate");
@@ -2539,7 +2390,6 @@ async function insertPicture(source?: Picture): Promise<void> {
   else await browsePicture();
 }
 
-/** A copied picture as PNG (base64), whatever format the clipboard holds. */
 async function clipboardPicture(file: File): Promise<Picture | null> {
   try {
     const bmp = await createImageBitmap(file);
@@ -2561,14 +2411,19 @@ document.addEventListener("paste", async (e) => {
   if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
   const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.kind === "file" && i.type.startsWith("image/"));
   const file = item?.getAsFile();
-  if (!file || !viewer.isLoaded()) return;
+  if (!viewer.isLoaded()) return;
+  if (!file) {
+    if (!clipboard.holds(e.clipboardData?.getData("text/plain") ?? "")) return;
+    e.preventDefault();
+    pasteAnnotation();
+    return;
+  }
   e.preventDefault();
   if (!toolbar.allowed()) return;
   const pic = await clipboardPicture(file);
   if (pic) await insertPicture(pic);
 });
 
-/** Adds each picture as a new page, after page `after`. */
 async function insertPictures(after: number, paths: string[]): Promise<void> {
   const slots: PageSlot[] = [];
   for (const path of paths) {
@@ -2578,11 +2433,8 @@ async function insertPictures(after: number, paths: string[]): Promise<void> {
   if (slots.length > 0) await insertSlots(after, slots);
 }
 
-// ── Highlighter: applies to the text selected while it is on ─────────────────
-
 document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
   if (toolState.tool !== "highlight" && toolState.tool !== "redact-text") return;
-  // Let the browser finish the selection first.
   setTimeout(() => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
@@ -2598,15 +2450,13 @@ document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
       seen.add(key);
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       const pv = viewer.pageViews.find((p) => {
-        const b = p.overlay.screenRect;
-        return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom;
+        const b = p.builtOverlay?.screenRect;
+        return !!b && cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom;
       });
       if (!pv) continue;
       const b = pv.overlay.screenRect;
       const list = byPage.get(pv) ?? [];
       const next = { left: r.left - b.left, top: r.top - b.top, right: r.right - b.left, bottom: r.bottom - b.top };
-      // A span inside the selection reports its box and its text's box: merge
-      // what sits on the same line so overlaps don't darken twice.
       const same = list.find((o) => {
         const v = Math.min(o.bottom, next.bottom) - Math.max(o.top, next.top);
         return v > 0.5 * Math.min(o.bottom - o.top, next.bottom - next.top) && next.left <= o.right + 1 && next.right >= o.left - 1;
@@ -2624,55 +2474,57 @@ document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
   }, 0);
 });
 
-// ── Ctrl+wheel zoom ───────────────────────────────────────────────────────────
+const viewerScrollEl = document.getElementById("viewer-scroll")!;
+const wheelScroller = isLinux ? new SmoothWheelScroller(viewerScrollEl) : null;
 
-document.getElementById("viewer-scroll")!.addEventListener("wheel", async (e: WheelEvent) => {
-  if (!e.ctrlKey && viewer.scrollMode === "horizontal" && !e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-    // A plain mouse wheel moves along the row of pages.
-    e.preventDefault();
-    const el = e.currentTarget as HTMLElement;
-    const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1;
-    el.scrollLeft += e.deltaY * lines;
+viewerScrollEl.addEventListener("wheel", async (e: WheelEvent) => {
+  if (!e.ctrlKey) {
+    if (e.defaultPrevented) return;
+    if (wheelScroller && viewer.isLoaded()) {
+      const { dx, dy, discrete } = normalizeWheelDelta({
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        deltaMode: e.deltaMode,
+        shiftKey: e.shiftKey,
+        horizontalMode: viewer.scrollMode === "horizontal",
+        clientWidth: viewerScrollEl.clientWidth,
+        clientHeight: viewerScrollEl.clientHeight,
+      });
+      if (dx === 0 && dy === 0) return;
+      if (discrete || wheelScroller.isAnimating) {
+        e.preventDefault();
+        wheelScroller.scrollBy(dx, dy);
+        return;
+      }
+    }
+    if (viewer.scrollMode === "horizontal" && !e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      const lines = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? viewerScrollEl.clientWidth : 1;
+      viewerScrollEl.scrollLeft += e.deltaY * lines;
+    }
     return;
   }
   if (!e.ctrlKey || !viewer.isLoaded()) return;
+  wheelScroller?.cancel();
   e.preventDefault();
-  // Smooth zoom around the mouse: while the wheel turns, the pages already
-  // drawn are only stretched; they are redrawn sharp once it stops.
   const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-  const factor = Math.min(1.25, Math.max(0.8, Math.exp(-px * 0.0015)));
-  const anchor = { x: e.clientX, y: e.clientY };
-  const target = viewer.clampScale(viewer.shownScale * factor);
-  if (fitMode !== "none") { fitMode = "none"; toolbar.updateFitMode(fitMode); }
-  viewer.previewScale(target, anchor);
-  toolbar.updateZoom(target);
-  if (wheelZoomTimer) clearTimeout(wheelZoomTimer);
-  wheelZoomTimer = setTimeout(async () => {
-    wheelZoomTimer = null;
-    await viewer.setScale(viewer.shownScale, anchor);
-    toolbar.updateZoom(viewer.scale);
-  }, 200);
+  zoom.wheelBy(px, { x: e.clientX, y: e.clientY });
 }, { passive: false });
 
-/** Redraws the pages once the Ctrl+wheel zoom stops. */
-let wheelZoomTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** The middle of the page area: buttons and keys zoom around it. */
 function viewerCenter(): { x: number; y: number } {
   const r = document.getElementById("viewer-scroll")!.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
-// ── Drag-drop ─────────────────────────────────────────────────────────────────
-
-/**
- * Files dropped on the window. In the side panel, PDFs and pictures are
- * inserted where they land; a picture dropped on a page is placed there;
- * otherwise a PDF is opened.
- */
 async function handleDrop(paths: string[], at: { x: number; y: number } | null, gap: number | null): Promise<void> {
   const pdfs = paths.filter((p) => p.toLowerCase().endsWith(".pdf"));
   const images = paths.filter(isImagePath);
+  const books = paths.filter((p) => openKind(p) === "epub");
+  if (books.length > 0) {
+    for (const book of books) await openEpub(book);
+    for (const pdf of pdfs) await openPath(pdf);
+    return;
+  }
   if (pdfs.length === 0 && images.length === 0) {
     if (paths.length > 0) showToast(msg("msgOnlyPdf"), true);
     return;
@@ -2695,7 +2547,6 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   if (pdfs.length > 0) {
     for (const pdf of pdfs) await openPath(pdf);
   } else if (!viewer.isLoaded()) {
-    // On the launcher: the pictures become a new document.
     await openPictures(images);
   } else {
     showToast(msg("msgDropImageOnPage"));
@@ -2706,22 +2557,26 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   try {
     await appWindow.onDragDropEvent(async (event) => {
       const p = event.payload;
-      // Physical pixels → CSS pixels of the page.
       const at = "position" in p ? { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio } : null;
+      const onTabs = !!at && sideTabs.contains(at.x, at.y);
       if (p.type === "over" || p.type === "enter") {
         document.body.classList.add("drag-over");
-        if (at && viewer.isLoaded()) pageSidebar.externalDropAt(at.x, at.y);
+        sideTabs.setDropTarget(onTabs);
+        if (onTabs) pageSidebar.hideExternalDrop();
+        else if (at && viewer.isLoaded()) pageSidebar.externalDropAt(at.x, at.y);
       } else if (p.type === "leave") {
         document.body.classList.remove("drag-over");
+        sideTabs.setDropTarget(false);
         pageSidebar.hideExternalDrop();
       } else if (p.type === "drop") {
         document.body.classList.remove("drag-over");
+        sideTabs.setDropTarget(false);
+        if (onTabs) { pageSidebar.hideExternalDrop(); await openInTabs(p.paths); return; }
         const gap = at && viewer.isLoaded() ? pageSidebar.externalDropAt(at.x, at.y) : null;
         pageSidebar.hideExternalDrop();
         await handleDrop(p.paths, at, gap);
       }
     });
   } catch {
-    // Fallback for dev server / browser preview
   }
 })();

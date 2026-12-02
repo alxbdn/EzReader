@@ -10,23 +10,8 @@ fn filepath_to_string(p: FilePath) -> String {
     }
 }
 
-/// Opens a native file-picker dialog filtered to PDF files.
-/// Returns the selected absolute path, or null if cancelled.
 #[tauri::command(async)]
-pub fn open_pdf_dialog(app: AppHandle) -> CmdResult<Option<String>> {
-    let result = app.dialog().file().add_filter("PDF Files", &["pdf"]).blocking_pick_file();
-
-    let picked = result.map(filepath_to_string);
-    if let Some(path) = &picked {
-        crate::allow_viewing(&app, path);
-    }
-    Ok(picked)
-}
-
-/// Opens a native file-picker for a document to open: a PDF, or a picture
-/// that becomes a new one-page PDF. Returns the selected path, or null.
-#[tauri::command(async)]
-pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
+pub fn open_pages_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
     let mut all = vec!["pdf"];
     all.extend(IMAGE_EXTENSIONS);
     let result = app
@@ -34,6 +19,30 @@ pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
         .file()
         .add_filter("PDF and pictures", &all)
         .add_filter("PDF Files", &["pdf"])
+        .add_filter("Images", &IMAGE_EXTENSIONS)
+        .blocking_pick_files();
+    let picked: Vec<String> = result.unwrap_or_default().into_iter().map(filepath_to_string).collect();
+    for path in &picked {
+        if path.to_ascii_lowercase().ends_with(".pdf") {
+            crate::allow_viewing(&app, path);
+        } else {
+            crate::grants::allow_file(path);
+        }
+    }
+    Ok(picked)
+}
+
+#[tauri::command(async)]
+pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
+    let mut all = vec!["pdf"];
+    all.extend(BOOK_EXTENSIONS);
+    all.extend(IMAGE_EXTENSIONS);
+    let result = app
+        .dialog()
+        .file()
+        .add_filter("PDF, books and pictures", &all)
+        .add_filter("PDF Files", &["pdf"])
+        .add_filter("Books and comics", &BOOK_EXTENSIONS)
         .add_filter("Images", &IMAGE_EXTENSIONS)
         .blocking_pick_file();
 
@@ -44,11 +53,30 @@ pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
     Ok(picked)
 }
 
-/// Picture types that can be placed on a page or added as a page.
+#[tauri::command(async)]
+pub fn open_documents_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
+    let mut all = vec!["pdf"];
+    all.extend(BOOK_EXTENSIONS);
+    all.extend(IMAGE_EXTENSIONS);
+    let result = app
+        .dialog()
+        .file()
+        .add_filter("PDF, books and pictures", &all)
+        .add_filter("PDF Files", &["pdf"])
+        .add_filter("Books and comics", &BOOK_EXTENSIONS)
+        .add_filter("Images", &IMAGE_EXTENSIONS)
+        .blocking_pick_files();
+    let picked: Vec<String> = result.unwrap_or_default().into_iter().map(filepath_to_string).collect();
+    for path in &picked {
+        crate::allow_viewing(&app, path);
+    }
+    Ok(picked)
+}
+
+pub const BOOK_EXTENSIONS: [&str; 5] = ["epub", "cbz", "txt", "html", "htm"];
+
 pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
-/// Opens a native file-picker dialog filtered to pictures.
-/// Returns the selected absolute path, or null if cancelled.
 #[tauri::command(async)]
 pub fn open_image_dialog(app: AppHandle) -> CmdResult<Option<String>> {
     let result = app.dialog().file().add_filter("Images", &IMAGE_EXTENSIONS).blocking_pick_file();
@@ -59,8 +87,18 @@ pub fn open_image_dialog(app: AppHandle) -> CmdResult<Option<String>> {
     Ok(picked)
 }
 
-/// Opens a native file-picker dialog for several pictures at once.
-/// Returns the selected paths (empty if cancelled).
+pub const STAMP_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "svg"];
+
+#[tauri::command(async)]
+pub fn open_stamp_dialog(app: AppHandle) -> CmdResult<Option<String>> {
+    let result = app.dialog().file().add_filter("Images", &STAMP_EXTENSIONS).blocking_pick_file();
+    let picked = result.map(filepath_to_string);
+    if let Some(path) = &picked {
+        crate::grants::allow_file(path);
+    }
+    Ok(picked)
+}
+
 #[tauri::command(async)]
 pub fn open_images_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
     let result = app.dialog().file().add_filter("Images", &IMAGE_EXTENSIONS).blocking_pick_files();
@@ -71,9 +109,6 @@ pub fn open_images_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
     Ok(picked)
 }
 
-/// Opens a native Save As dialog.
-/// Pre-fills the filename from `current_path` basename.
-/// Returns the chosen absolute path, or null if cancelled.
 #[tauri::command(async)]
 pub fn save_pdf_dialog(app: AppHandle, current_path: String) -> CmdResult<Option<String>> {
     let default_name =
@@ -89,7 +124,6 @@ pub fn save_pdf_dialog(app: AppHandle, current_path: String) -> CmdResult<Option
     Ok(picked)
 }
 
-/// Opens a native folder-picker dialog. Returns the chosen path or null.
 #[tauri::command(async)]
 pub fn pick_directory_dialog(app: AppHandle) -> CmdResult<Option<String>> {
     let result = app.dialog().file().blocking_pick_folder();

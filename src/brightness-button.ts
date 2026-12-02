@@ -1,13 +1,11 @@
-import { ICON_SUN } from "./icons";
+import { brightnessIcon } from "./icons";
 
-/** Lowest page brightness offered, in percent. */
+export function brightnessLevel(v: number): 1 | 2 | 3 {
+  return v >= 85 ? 3 : v >= 60 ? 2 : 1;
+}
+
 export const MIN_BRIGHTNESS = 40;
 
-/**
- * The toolbar's page brightness button: a click opens a slider under it.
- * Moving the slider reports each value (`onInput`); letting go reports the
- * one to keep (`onCommit`). The button is highlighted while pages are dimmed.
- */
 export class BrightnessButton {
   readonly el: HTMLElement;
   readonly button: HTMLButtonElement;
@@ -23,7 +21,7 @@ export class BrightnessButton {
 
     this.button = document.createElement("button");
     this.button.className = "icon-btn";
-    this.button.innerHTML = ICON_SUN;
+    this.button.innerHTML = brightnessIcon(3);
     this.button.title = "Page brightness";
     this.button.setAttribute("aria-haspopup", "true");
     this.button.setAttribute("aria-expanded", "false");
@@ -41,13 +39,12 @@ export class BrightnessButton {
     this.pop.append(this.range, this.label);
     this.el.append(this.button, this.pop);
 
-    this.button.addEventListener("click", () => this.toggle());
+    this.button.addEventListener("click", (e) => this.toggle(e.detail === 0));
     this.range.addEventListener("input", () => {
       this.show(Number(this.range.value));
       this.inputHandlers.forEach((h) => h(this.value));
     });
     this.range.addEventListener("change", () => this.commitHandlers.forEach((h) => h(this.value)));
-    // Double-click the percentage: back to full brightness.
     this.label.addEventListener("dblclick", () => {
       this.value = 100;
       this.inputHandlers.forEach((h) => h(100));
@@ -77,7 +74,6 @@ export class BrightnessButton {
     return this.pop.classList.contains("open");
   }
 
-  /** Sets the tooltip (translated). */
   setTitle(title: string): void {
     this.button.title = title;
     this.range.setAttribute("aria-label", title);
@@ -86,14 +82,14 @@ export class BrightnessButton {
   onInput(h: (v: number) => void): void { this.inputHandlers.push(h); }
   onCommit(h: (v: number) => void): void { this.commitHandlers.push(h); }
 
-  toggle(): void {
-    if (this.isOpen) this.close(); else this.open();
+  toggle(focusSlider = true): void {
+    if (this.isOpen) this.close(); else this.open(focusSlider);
   }
 
-  open(): void {
+  open(focusSlider = true): void {
     this.pop.classList.add("open");
     this.button.setAttribute("aria-expanded", "true");
-    this.range.focus();
+    if (focusSlider) this.range.focus();
   }
 
   close(): void {
@@ -103,6 +99,10 @@ export class BrightnessButton {
 
   private show(v: number): void {
     this.label.textContent = `${v} %`;
-    this.button.classList.toggle("active", v < 100);
+    const level = brightnessLevel(v);
+    if (this.button.dataset["level"] !== String(level)) {
+      this.button.dataset["level"] = String(level);
+      this.button.innerHTML = brightnessIcon(level);
+    }
   }
 }

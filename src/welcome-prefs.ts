@@ -1,30 +1,71 @@
-/**
- * The two quiet controls at the bottom of the welcome screen:
- *   left  — "Default PDF reader" checkbox
- *   right — language picker (flag + name, opens a menu upward)
- *
- * Everything that talks to the system is injected, so the DOM part runs in
- * tests without Tauri.
- */
 import { ICON_CHECK, ICON_CHEVRON_DOWN } from "./icons";
 import { flagMarkup } from "./flags";
 import { LANGUAGES } from "./languages";
 import type { Translations } from "./i18n";
 
 export interface WelcomePrefsDeps {
-  /** Current language code. */
   language(): string;
-  /** Applies and saves a new language. */
   setLanguage(code: string): void;
-  /** Current translations. */
   t(): Translations;
-  /** True when EzReader opens PDFs by default. Rejects outside the app. */
   isDefault(): Promise<boolean>;
-  /** Makes EzReader the default (`true`) or stops being it (`false`). */
   setDefault(on: boolean): Promise<void>;
 }
 
-/** Languages in menu order: English and French first, then the rest. */
+class PrefToggle {
+  readonly el: HTMLButtonElement;
+  private on = false;
+  private busy = false;
+
+  constructor(
+    private readonly read: () => Promise<boolean | null>,
+    private readonly write: (on: boolean) => Promise<void>,
+  ) {
+    this.el = document.createElement("button");
+    this.el.type = "button";
+    this.el.className = "welcome-default";
+    this.el.setAttribute("role", "checkbox");
+    this.el.setAttribute("aria-checked", "false");
+    this.el.hidden = true;
+    this.el.innerHTML = `<span class="welcome-default-box" aria-hidden="true">${ICON_CHECK}</span><span class="welcome-default-label"></span>`;
+    this.el.addEventListener("click", () => void this.toggle());
+  }
+
+  label(text: string, hint: string): void {
+    this.el.querySelector(".welcome-default-label")!.textContent = text;
+    this.el.title = hint;
+  }
+
+  async refresh(): Promise<void> {
+    try {
+      const on = await this.read();
+      if (on === null) {
+        this.el.hidden = true;
+        return;
+      }
+      this.on = on;
+      this.el.classList.toggle("on", on);
+      this.el.setAttribute("aria-checked", String(on));
+      this.el.hidden = false;
+    } catch {
+      this.el.hidden = true;
+    }
+  }
+
+  private async toggle(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.el.disabled = true;
+    try {
+      await this.write(!this.on);
+    } catch {
+    } finally {
+      this.busy = false;
+      this.el.disabled = false;
+      await this.refresh();
+    }
+  }
+}
+
 export function menuLanguages(): { code: string; native: string }[] {
   const first = ["en", "fr"];
   const head = first.map((c) => LANGUAGES.find((l) => l.code === c)!).filter(Boolean);
@@ -34,24 +75,15 @@ export function menuLanguages(): { code: string; native: string }[] {
 
 export class WelcomePrefs {
   readonly root: HTMLElement;
-  private readonly check: HTMLButtonElement;
+  private readonly check: PrefToggle;
   private readonly langBtn: HTMLButtonElement;
   private readonly menu: HTMLElement;
-  private isDefault = false;
-  private busy = false;
 
   constructor(host: HTMLElement, private readonly deps: WelcomePrefsDeps) {
     this.root = document.createElement("div");
     this.root.className = "welcome-footer";
 
-    this.check = document.createElement("button");
-    this.check.type = "button";
-    this.check.className = "welcome-default";
-    this.check.setAttribute("role", "checkbox");
-    this.check.setAttribute("aria-checked", "false");
-    this.check.hidden = true; // shown once we know the state (not in a browser preview)
-    this.check.innerHTML = `<span class="welcome-default-box" aria-hidden="true">${ICON_CHECK}</span><span class="welcome-default-label"></span>`;
-    this.check.addEventListener("click", () => void this.toggleDefault());
+    this.check = new PrefToggle(() => deps.isDefault(), (on) => deps.setDefault(on));
 
     const wrap = document.createElement("div");
     wrap.className = "lang-picker";
@@ -69,7 +101,10 @@ export class WelcomePrefs {
     this.menu.addEventListener("keydown", (e) => this.onMenuKey(e));
 
     wrap.append(this.langBtn, this.menu);
-    this.root.append(this.check, wrap);
+    const toggles = document.createElement("div");
+    toggles.className = "welcome-toggles";
+    toggles.append(this.check.el);
+    this.root.append(toggles, wrap);
     host.appendChild(this.root);
 
     document.addEventListener("pointerdown", (e) => {
@@ -79,15 +114,12 @@ export class WelcomePrefs {
     this.render();
   }
 
-  /** Redraws the labels (after a language change). */
   render(): void {
     const t = this.deps.t();
     const lang = this.deps.language();
     const current = LANGUAGES.find((l) => l.code === lang) ?? LANGUAGES[0]!;
 
-    const label = this.check.querySelector(".welcome-default-label")!;
-    label.textContent = t.welcomeDefaultReader ?? "Default PDF reader";
-    this.check.title = t.welcomeDefaultReaderHint ?? "Open PDF files with EzReader";
+    this.check.label(t.welcomeDefaultReader ?? "Default PDF reader", t.welcomeDefaultReaderHint ?? "Open PDF files with EzReader");
 
     this.langBtn.innerHTML =
       `${flagMarkup(current.code)}<span class="lang-btn-name">${escapeHtml(current.native)}</span>` +
@@ -117,35 +149,8 @@ export class WelcomePrefs {
     });
   }
 
-  /** Reads whether EzReader is the default reader and shows it. */
   async refresh(): Promise<void> {
-    try {
-      this.setChecked(await this.deps.isDefault());
-      this.check.hidden = false;
-    } catch {
-      this.check.hidden = true; // not running in the app
-    }
-  }
-
-  private setChecked(on: boolean): void {
-    this.isDefault = on;
-    this.check.classList.toggle("on", on);
-    this.check.setAttribute("aria-checked", String(on));
-  }
-
-  private async toggleDefault(): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    this.check.disabled = true;
-    try {
-      await this.deps.setDefault(!this.isDefault);
-    } catch {
-      // The state below says what actually happened.
-    } finally {
-      this.busy = false;
-      this.check.disabled = false;
-      await this.refresh();
-    }
+    await this.check.refresh();
   }
 
   private toggleMenu(): void {

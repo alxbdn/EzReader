@@ -1,9 +1,5 @@
 name: Bump & Release
 
-# Picks the next version, tags main with it and starts the Release workflow on
-# that tag, which scans, builds, tests and publishes everything. A tag pushed
-# with GITHUB_TOKEN starts no workflow by itself, hence the explicit dispatch.
-
 on:
   workflow_dispatch:
     inputs:
@@ -16,8 +12,12 @@ on:
           - patch
           - minor
           - major
+      allow_missing_notes:
+        description: Release without docs/release-notes/<tag>.md
+        required: false
+        default: false
+        type: boolean
 
-# Read-only by default: each job asks for the write access it needs.
 permissions:
   contents: read
 
@@ -54,6 +54,17 @@ jobs:
           NEXT="${MAJOR}.${MINOR}.${PATCH}"
           echo "tag=v${NEXT}" >> $GITHUB_OUTPUT
           echo "Next: v${NEXT}"
+
+      - name: Check the release notes
+        if: ${{ !inputs.allow_missing_notes }}
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [[ ! -s "docs/release-notes/${TAG}.md" ]]; then
+            echo "::error file=docs/release-notes/${TAG}.md::Missing release notes. Add docs/release-notes/${TAG}.md to main before releasing ${TAG}, or run again with allow_missing_notes."
+            exit 1
+          fi
 
       - name: Push tag and start the release
         shell: bash

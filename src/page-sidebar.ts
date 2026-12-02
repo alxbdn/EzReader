@@ -1,10 +1,10 @@
+import { ICON_TURN_LEFT } from "./icons";
+import { slideIn } from "./motion";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
 import { fmt } from "./i18n";
 
-/** Width of a thumbnail in CSS pixels. */
 const THUMB_WIDTH_CSS = 132;
-/** How far outside the visible area thumbnails are rendered ahead of time. */
 const PRERENDER_MARGIN = "600px 0px";
 const VISIBLE_STORAGE_KEY = "pdf-rider:page-sidebar-visible";
 const DRAG_THRESHOLD_PX = 5;
@@ -13,16 +13,17 @@ const AUTOSCROLL_STEP_PX = 14;
 
 const svg = (body: string, size = 12, stroke = 2.5): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-/** Rotate a quarter turn anticlockwise: open arc, with the arrowhead set apart from its tail. */
-const ICON_ROTATE_LEFT = `<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 4.4A8 8 0 1 1 4.4 15.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M2.2 3.6v6.6h6.6z" fill="currentColor"/></svg>`;
 const ICON_TRASH   = svg(`<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>`, 13, 2);
 const ICON_OUTLINE = svg(`<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>`, 13, 2);
 const ICON_PLUS_LG = svg(`<path d="M12 5v14"/><path d="M5 12h14"/>`, 22, 2);
 const ICON_UP     = svg(`<path d="m18 15-6-6-6 6"/>`, 13, 2.5);
 const ICON_DOWN   = svg(`<path d="m6 9 6 6 6-6"/>`, 13, 2.5);
-/** Holding a page arrow repeats after this delay, then every HOLD_REPEAT_MS. */
 const HOLD_DELAY_MS = 500;
 const HOLD_REPEAT_MS = 45;
+
+const THUMB_WIDTH = 120;
+const THUMB_META_HEIGHT = 6 + 24;
+const CARD_BLEED = 6;
 
 interface Thumb {
   page: number;
@@ -37,32 +38,24 @@ interface DragState {
   startX: number;
   startY: number;
   page: number;
-  /** Pages being moved, set once the pointer moved far enough to count as a drag. */
   moving: number[] | null;
   insertAt: number;
   lastY: number;
-  /** The pointer left the window: releasing opens the pages in a new window. */
-  outside: boolean;
+  zone: DragZone;
   ghost: HTMLElement | null;
   scrollRaf: number;
 }
 
+type DragZone = "list" | "tab" | "window";
+
 type PagesHandler = (pages: number[]) => void;
 
-/** True when the pointer is past the edge of the window. */
 function isOutsideWindow(e: PointerEvent): boolean {
   return e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
 }
 
-/**
- * Page panel beside the viewer: a page counter to jump anywhere, a scrollable
- * column of thumbnails to select (check box), reorder (drag and drop), rotate
- * and delete, and an "add a PDF" card at the end.
- *
- * A click on a thumbnail selects or deselects it; its number underneath shows
- * it in the viewer. The panel only reports what the user asked for; the
- * caller rewrites the document and calls `load()` again with the result.
- */
+const TAB_ZONE_MARGIN_PX = 24;
+
 export class PageSidebar {
   private root: HTMLElement;
   private list: HTMLElement;
@@ -72,13 +65,13 @@ export class PageSidebar {
   private anchor: number | null = null;
   private current = 0;
   private doc: PDFDocumentProxy | null = null;
-  private rotation = 0;
   private observer: IntersectionObserver;
   private _visible: boolean;
   private busy = false;
   private viewerBusy = false;
   private pendingThumbs = new Set<Thumb>();
   private renderingThumb = false;
+  private renderGeneration = 0;
   private revealRaf = 0;
   private drag: DragState | null = null;
   private suppressClick = false;
@@ -92,6 +85,8 @@ export class PageSidebar {
   private rotateHandlers: ((pages: number[], quarterTurns: number) => void)[] = [];
   private moveHandlers: ((pages: number[], insertAt: number) => void)[] = [];
   private dragOutHandlers: ((pages: number[], screenX: number, screenY: number) => void)[] = [];
+  private dragToTabHandlers: PagesHandler[] = [];
+  private tabZoneHandlers: ((over: boolean) => void)[] = [];
   private insertBlankHandlers: ((after: number) => void)[] = [];
   private insertImagesHandlers: ((after: number) => void)[] = [];
   private insertPdfHandlers: ((after: number) => void)[] = [];
@@ -107,8 +102,8 @@ export class PageSidebar {
   private outlineList!: HTMLElement;
   private hintEl!: HTMLElement;
   private outlineMode = false;
+  private outlineExpanded = false;
   private outlineLoadedFor: PDFDocumentProxy | null = null;
-  /** Page the arrows are heading to while held down (the viewer catches up). */
   private navTarget = 0;
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private holdInterval: ReturnType<typeof setInterval> | null = null;
@@ -119,7 +114,6 @@ export class PageSidebar {
     this.root = root;
     this.root.classList.add("page-sidebar");
 
-    // Header: title and page counter, then "Select all" and "Delete".
     const header = document.createElement("div");
     header.className = "page-sidebar-header";
     const titleRow = document.createElement("div");
@@ -156,22 +150,21 @@ export class PageSidebar {
     pills.append(this.selectAllBtn, this.deleteBtn, this.outlineBtn);
     header.append(titleRow, pills);
 
-    // Thumbnails
     this.list = document.createElement("div");
     this.list.className = "page-sidebar-list";
     this.list.tabIndex = 0;
     this.list.addEventListener("keydown", (e) => this.handleKeydown(e));
+    this.listenToCards();
     this.dropIndicator = document.createElement("div");
     this.dropIndicator.className = "page-sidebar-drop hidden";
 
-    // "+" at the end of the list: append another PDF (to merge it in)
     this.addCard = document.createElement("button");
     this.addCard.className = "page-sidebar-add";
     this.addCard.innerHTML = ICON_PLUS_LG;
     const addLabel = document.createElement("span");
-    this.text(addLabel, "sbAppendPdf", "Add a PDF");
+    this.text(addLabel, "sbAppendPdf", "Add a file");
     this.addCard.append(addLabel);
-    this.title(this.addCard, "sbAppendPdfHint", "Add the pages of another PDF at the end");
+    this.title(this.addCard, "sbAppendPdfHint", "Add the pages of a PDF or pictures at the end");
     this.addCard.addEventListener("click", () => {
       if (this.canAct()) for (const cb of this.insertPdfHandlers) cb(this.thumbs.length);
     });
@@ -181,7 +174,6 @@ export class PageSidebar {
     this.text(hint, "sbHint", "Drag pages to reorder them.");
     this.hintEl = hint;
 
-    // Document structure / outline tree
     this.outlineList = document.createElement("div");
     this.outlineList.className = "page-sidebar-outline";
     this.outlineList.hidden = true;
@@ -200,32 +192,21 @@ export class PageSidebar {
     this.updateHeader();
   }
 
-  // ── Events ──────────────────────────────────────────────────────────────────
-
-  /** Show `page` in the viewer; `instant` while an arrow is held down. */
   onGoTo(cb: (page: number, instant: boolean) => void): void { this.goToHandlers.push(cb); }
-  /** Navigate to a PDF destination from the structure tree. */
   onDestination(cb: (dest: unknown) => void): void { this.destHandlers.push(cb); }
-  /** Pages (1-based, ascending) to delete. */
   onDelete(cb: PagesHandler): void { this.deleteHandlers.push(cb); }
-  /** Pages (1-based, ascending) to save as a new PDF. */
   onExport(cb: PagesHandler): void { this.exportHandlers.push(cb); }
-  /** Pages (1-based, ascending) to turn by quarter turns (positive = clockwise). */
   onRotate(cb: (pages: number[], quarterTurns: number) => void): void { this.rotateHandlers.push(cb); }
-  /** Pages (1-based, ascending) to move to the gap `insertAt` (0 = before page 1). */
   onMove(cb: (pages: number[], insertAt: number) => void): void { this.moveHandlers.push(cb); }
-  /** Pages dragged out of the window and released at the screen point. */
   onDragOut(cb: (pages: number[], screenX: number, screenY: number) => void): void { this.dragOutHandlers.push(cb); }
-  /** A blank page is wanted after page `after` (0 = at the start). */
+  onDragToTab(cb: PagesHandler): void { this.dragToTabHandlers.push(cb); }
+  onTabZone(cb: (over: boolean) => void): void { this.tabZoneHandlers.push(cb); }
   onInsertBlank(cb: (after: number) => void): void { this.insertBlankHandlers.push(cb); }
-  /** Another PDF's pages are wanted after page `after` (0 = at the start). */
   onInsertPdf(cb: (after: number) => void): void { this.insertPdfHandlers.push(cb); }
-  /** Pictures are wanted as new pages after page `after` (0 = at the start). */
   onInsertImages(cb: (after: number) => void): void { this.insertImagesHandlers.push(cb); }
   onVisibilityChange(cb: (visible: boolean) => void): void { this.visibilityHandlers.push(cb); }
   onSelectionChange(cb: (pages: number[]) => void): void { this.selectionHandlers.push(cb); }
 
-  /** Menu commands acting on the selection, or after the page shown. */
   requestInsertBlank(): void { if (this.canAct()) for (const cb of this.insertBlankHandlers) cb(this.insertionPoint()); }
   requestInsertPdf(): void { if (this.canAct()) for (const cb of this.insertPdfHandlers) cb(this.insertionPoint()); }
   requestInsertImages(): void { if (this.canAct()) for (const cb of this.insertImagesHandlers) cb(this.insertionPoint()); }
@@ -235,10 +216,37 @@ export class PageSidebar {
     if (pages.length > 0) for (const cb of this.exportHandlers) cb(pages);
   }
 
-  /** Selected pages, ascending. */
   get selection(): number[] { return this.sortedSelection(); }
 
-  /** Marks the thumbnails of pages with search matches (count per page). */
+  contextPages(page: number): number[] {
+    if (!this.selected.has(page)) {
+      this.selected.clear();
+      this.selected.add(page);
+      this.anchor = page;
+      this.updateSelectionClasses();
+    }
+    return this.sortedSelection();
+  }
+
+  requestRotate(pages: number[], quarterTurns: number): void {
+    if (this.canAct() && pages.length > 0) for (const cb of this.rotateHandlers) cb(pages, quarterTurns);
+  }
+
+  requestDelete(pages: number[]): void {
+    if (this.canAct() && pages.length > 0) for (const cb of this.deleteHandlers) cb(pages);
+  }
+
+  requestExport(pages: number[]): void {
+    if (this.canAct() && pages.length > 0) for (const cb of this.exportHandlers) cb(pages);
+  }
+
+  requestInsertBlankAfter(page: number): void {
+    if (this.canAct()) for (const cb of this.insertBlankHandlers) cb(page);
+  }
+
+  get pageCount(): number { return this.thumbs.length; }
+
+
   setHits(counts: Map<number, number>): void {
     for (const t of this.thumbs) {
       const n = counts.get(t.page) ?? 0;
@@ -248,15 +256,15 @@ export class PageSidebar {
     }
   }
 
-  // ── Public API ──────────────────────────────────────────────────────────────
-
   get visible(): boolean { return this._visible; }
 
   toggle(): void { this.setVisible(!this._visible); }
 
   setVisible(visible: boolean): void {
+    const opening = visible && !this._visible;
     this._visible = visible;
     this.root.classList.toggle("collapsed", !visible);
+    if (opening) slideIn(this.root);
     this.writeVisible(visible);
     if (visible) {
       this.scrollToCurrent();
@@ -265,20 +273,17 @@ export class PageSidebar {
     for (const cb of this.visibilityHandlers) cb(visible);
   }
 
-  /** Pauses thumbnail rendering while the main viewer is drawing visible pages. */
   setViewerBusy(busy: boolean): void {
     if (this.viewerBusy === busy) return;
     this.viewerBusy = busy;
     if (!busy) this.pumpThumbs();
   }
 
-  /** Shows the panel and moves keyboard focus into it. */
   focus(): void {
     if (!this._visible) this.setVisible(true);
     this.list.focus({ preventScroll: true });
   }
 
-  /** Disables the actions while the document is being rewritten. */
   setBusy(busy: boolean): void {
     this.busy = busy;
     this.root.classList.toggle("busy", busy);
@@ -286,18 +291,14 @@ export class PageSidebar {
     this.updateHeader();
   }
 
-  /**
-   * Shows the thumbnails of `doc`. `dims` are the page sizes at scale 1 (used
-   * to size the placeholders before a thumbnail is drawn).
-   */
-  load(doc: PDFDocumentProxy, dims: { width: number; height: number }[], rotation: number): void {
+  load(doc: PDFDocumentProxy, dims: { width: number; height: number }[]): void {
     const scrollTop = this.doc ? this.list.scrollTop : 0;
     this.clear();
     this.doc = doc;
-    this.rotation = rotation;
     const frag = document.createDocumentFragment();
+    const template = this.buildCardTemplate();
     for (let i = 0; i < dims.length; i++) {
-      const thumb = this.createThumb(i + 1, dims[i]);
+      const thumb = this.createThumb(i + 1, dims[i], template);
       this.thumbs.push(thumb);
       frag.appendChild(thumb.card);
     }
@@ -305,13 +306,11 @@ export class PageSidebar {
     frag.appendChild(this.dropIndicator);
     this.list.appendChild(frag);
     for (const t of this.thumbs) this.observer.observe(t.card);
-    // A reload of the same document (after an edit) keeps the panel where it was.
-    this.list.scrollTop = scrollTop;
+    if (scrollTop > 0) this.list.scrollTop = scrollTop;
     if (this.outlineMode) void this.ensureOutline();
     this.updateHeader();
   }
 
-  /** Forgets the document (on close / before reload). */
   clear(): void {
     this.cancelDrag();
     this.stopHold();
@@ -319,6 +318,8 @@ export class PageSidebar {
     this.pendingThumbs.clear();
     this.observer.disconnect();
     for (const t of this.thumbs) t.task?.cancel();
+    this.renderGeneration++;
+    this.renderingThumb = false;
     this.thumbs = [];
     this.list.replaceChildren();
     this.outlineList.replaceChildren();
@@ -333,30 +334,12 @@ export class PageSidebar {
     for (const cb of this.selectionHandlers) cb([]);
   }
 
-  /** Selects exactly `pages` (after an edit, to keep the moved/rotated pages selected). */
   setSelection(pages: number[]): void {
     this.selected = new Set(pages.filter((p) => p >= 1 && p <= this.thumbs.length));
     this.anchor = pages[0] ?? null;
     this.updateSelectionClasses();
   }
 
-  /** Redraws every thumbnail with a new view rotation. */
-  setRotation(rotation: number, dims: { width: number; height: number }[]): void {
-    if (rotation === this.rotation) return;
-    this.rotation = rotation;
-    this.pendingThumbs.clear();
-    for (const t of this.thumbs) {
-      t.task?.cancel();
-      t.task = null;
-      t.rendered = false;
-      this.sizePlaceholder(t, dims[t.page - 1]);
-      this.observer.unobserve(t.card);
-      this.observer.observe(t.card);
-    }
-  }
-
-  /** Highlights the page shown in the viewer and keeps it in view. */
-  /** Marks the page shown in the viewer; `reveal` scrolls the panel to it. */
   setCurrentPage(page: number, reveal = true): void {
     if (page === this.current) return;
     this.thumbs[this.current - 1]?.card.classList.remove("current");
@@ -384,9 +367,6 @@ export class PageSidebar {
     this.updateHeader();
   }
 
-  // ── Page counter ────────────────────────────────────────────────────────────
-
-  /** "⌃ | 12 / 48 | ⌄": type a page number, or hold an arrow to run through pages. */
   private buildPageNav(): HTMLElement {
     const pill = document.createElement("div");
     pill.className = "page-nav-pill";
@@ -484,7 +464,6 @@ export class PageSidebar {
     this.sizePageInput();
   }
 
-  /** Grows the field with the number of digits, so "1 / 6" and "142 / 2941" both sit tight. */
   private sizePageInput(): void {
     const digits = Math.max(String(this.thumbs.length || 1).length, this.pageInput.value.length, 1);
     this.pageInput.style.width = `${digits + 1}ch`;
@@ -496,6 +475,7 @@ export class PageSidebar {
     const all = this.allSelected();
     this.selectAllBtn.classList.toggle("on", all);
     this.selectAllLabel.textContent = all ? this.t("sbDeselectAll", "Deselect all") : this.t("sbSelectAll", "Select all");
+    this.selectAllBtn.title = this.selectAllLabel.textContent;
     this.selectAllBtn.disabled = this.busy || this.thumbs.length === 0;
     const n = this.selected.size;
     this.deleteBtn.title = n > 0
@@ -518,6 +498,13 @@ export class PageSidebar {
       this.scrollToCurrent();
       this.pumpThumbs();
     }
+  }
+
+  setOutlineExpanded(on: boolean): void {
+    if (on === this.outlineExpanded) return;
+    this.outlineExpanded = on;
+    this.outlineLoadedFor = null;
+    if (this.outlineMode) void this.ensureOutline();
   }
 
   private async ensureOutline(): Promise<void> {
@@ -563,7 +550,7 @@ export class PageSidebar {
         toggle.type = "button";
         toggle.className = hasChildren ? "sb-outline-toggle" : "sb-outline-spacer";
         if (hasChildren) {
-          toggle.textContent = "▾";
+          toggle.textContent = this.outlineExpanded ? "▾" : "▸";
         } else {
           toggle.disabled = true;
         }
@@ -586,7 +573,7 @@ export class PageSidebar {
 
         if (hasChildren) {
           const childrenEl = document.createElement("div");
-          childrenEl.className = "sb-outline-children";
+          childrenEl.className = this.outlineExpanded ? "sb-outline-children" : "sb-outline-children collapsed";
           renderNodes(node.items!, childrenEl, depth + 1);
           wrap.appendChild(childrenEl);
           toggle.addEventListener("click", (e) => {
@@ -613,7 +600,6 @@ export class PageSidebar {
     return empty;
   }
 
-  /** Fallback heading extractor when a PDF has no formal `/Outlines` bookmark tree. */
   private async scanHeadingOutline(doc: PDFDocumentProxy): Promise<{ title: string; page: number }[]> {
     const maxPages = Math.min(doc.numPages, 80);
     const lines: { text: string; size: number; page: number }[] = [];
@@ -648,7 +634,6 @@ export class PageSidebar {
         }
         flush();
       } catch {
-        // ignore page errors
       }
     }
     if (sizes.length < 4) return [];
@@ -674,15 +659,13 @@ export class PageSidebar {
     return this.thumbs.length > 0 && this.selected.size === this.thumbs.length;
   }
 
-  // ── Thumbnails ──────────────────────────────────────────────────────────────
-
-  private createThumb(page: number, dim: { width: number; height: number } | undefined): Thumb {
+  private buildCardTemplate(): HTMLElement {
     const card = document.createElement("div");
     card.className = "page-sidebar-thumb";
-    card.dataset.page = String(page);
 
     const frame = document.createElement("div");
     frame.className = "page-sidebar-frame";
+    frame.title = this.t("sbToggleHint", "Click to show · check box or Ctrl+click to select");
     const canvas = document.createElement("canvas");
     frame.appendChild(canvas);
     const check = document.createElement("span");
@@ -691,30 +674,61 @@ export class PageSidebar {
     const hits = document.createElement("span");
     hits.className = "page-sidebar-hits";
     frame.append(check, hits);
-    frame.addEventListener("click", (e) => this.handleClick(page, e));
-    frame.addEventListener("pointerdown", (e) => this.handlePointerDown(page, e));
 
     const meta = document.createElement("div");
     meta.className = "page-sidebar-meta";
     const num = document.createElement("button");
     num.className = "page-sidebar-label";
-    num.addEventListener("click", () => { for (const cb of this.goToHandlers) cb(page, false); });
+    num.title = this.t("sbShowPage", "Show this page");
     const rotate = document.createElement("button");
     rotate.className = "page-sidebar-rotate";
-    rotate.innerHTML = ICON_ROTATE_LEFT;
-    rotate.addEventListener("click", () => {
-      if (!this.canAct()) return;
-      const pages = this.selected.has(page) ? this.sortedSelection() : [page];
-      for (const cb of this.rotateHandlers) cb(pages, -1);
-    });
+    rotate.innerHTML = ICON_TURN_LEFT;
+    rotate.title = this.t("sbRotateLeft", "Rotate left");
     meta.append(num, rotate);
 
     card.append(frame, meta);
+    return card;
+  }
+
+  private createThumb(page: number, dim: { width: number; height: number } | undefined, template: HTMLElement): Thumb {
+    const card = template.cloneNode(true) as HTMLElement;
+    card.dataset.page = String(page);
+    const frame = card.firstElementChild as HTMLElement;
+    const canvas = frame.firstElementChild as HTMLCanvasElement;
+    (card.lastElementChild!.firstElementChild as HTMLElement).textContent = String(page);
 
     const thumb: Thumb = { page, card, canvas, rendered: false, task: null };
     this.sizePlaceholder(thumb, dim);
-    this.labelThumb(thumb);
     return thumb;
+  }
+
+  private listenToCards(): void {
+    const target = (e: Event): { page: number; part: Element; kind: "frame" | "label" | "rotate" } | null => {
+      const el = e.target as Element | null;
+      const card = el?.closest<HTMLElement>(".page-sidebar-thumb");
+      if (!el || !card || card.parentElement !== this.list) return null;
+      const page = Number(card.dataset.page);
+      for (const kind of ["frame", "label", "rotate"] as const) {
+        const part = el.closest(`.page-sidebar-${kind}`);
+        if (part && card.contains(part)) return { page, part, kind };
+      }
+      return null;
+    };
+    this.list.addEventListener("click", (e) => {
+      const hit = target(e);
+      if (!hit) return;
+      if (hit.kind === "frame") this.handleClick(hit.page, e, hit.part);
+      else if (hit.kind === "label") for (const cb of this.goToHandlers) cb(hit.page, false);
+      else {
+        if (!this.canAct()) return;
+        const pages = this.selected.has(hit.page) ? this.sortedSelection() : [hit.page];
+        for (const cb of this.rotateHandlers) cb(pages, -1);
+      }
+    });
+    this.list.addEventListener("pointerdown", (e) => {
+      const hit = target(e);
+      if (hit?.kind === "frame") this.handlePointerDown(hit.page, e, hit.part);
+    });
   }
 
   private labelThumb(thumb: Thumb): void {
@@ -733,8 +747,9 @@ export class PageSidebar {
   private sizePlaceholder(thumb: Thumb, dim: { width: number; height: number } | undefined): void {
     const w = dim?.width ?? 595;
     const h = dim?.height ?? 842;
-    const swap = this.rotation % 180 !== 0;
-    thumb.canvas.style.aspectRatio = swap ? `${h} / ${w}` : `${w} / ${h}`;
+    thumb.canvas.style.aspectRatio = `${w} / ${h}`;
+    const frameHeight = THUMB_WIDTH * (h / w);
+    thumb.card.style.containIntrinsicSize = `${THUMB_WIDTH}px ${frameHeight + THUMB_META_HEIGHT}px`;
   }
 
   private onIntersect(entries: IntersectionObserverEntry[]): void {
@@ -773,12 +788,6 @@ export class PageSidebar {
     void this.render(best);
   }
 
-  /**
-   * A thumbnail far out of view gives its pixels back (its place in the list
-   * is kept by the aspect ratio) and is drawn again when it comes near.
-   * Otherwise every page the panel ever showed stays in memory: 1500 pages
-   * held about 900 MB.
-   */
   private release(thumb: Thumb): void {
     this.pendingThumbs.delete(thumb);
     thumb.task?.cancel();
@@ -791,11 +800,12 @@ export class PageSidebar {
   private async render(thumb: Thumb): Promise<void> {
     const doc = this.doc;
     if (!doc) return;
+    const generation = this.renderGeneration;
     this.renderingThumb = true;
     try {
       const page = await doc.getPage(thumb.page);
       if (doc !== this.doc) return;
-      const rotation = (page.rotate + this.rotation) % 360;
+      const rotation = page.rotate;
       const base = page.getViewport({ scale: 1, rotation });
       const dpr = window.devicePixelRatio || 1;
       const viewport = page.getViewport({ scale: (THUMB_WIDTH_CSS * dpr) / base.width, rotation });
@@ -809,41 +819,30 @@ export class PageSidebar {
       await task.promise;
       thumb.task = null;
       if (doc !== this.doc) return;
-      // Swap in the finished canvas so a half-drawn one is never shown.
       canvas.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
       thumb.canvas.replaceWith(canvas);
       thumb.canvas = canvas;
       thumb.rendered = true;
-      // Only free the page's operator list if it is not near the main viewer's
-      // current page; otherwise cleaning it up here forces the main viewer to
-      // re-parse the page when zooming or rendering.
       if (Math.abs(thumb.page - (this.current || 1)) > 5) {
         page.cleanup();
       }
     } catch {
-      // Cancelled, or the document was replaced meanwhile.
       thumb.task = null;
     } finally {
-      this.renderingThumb = false;
-      this.pumpThumbs();
+      if (generation === this.renderGeneration) {
+        this.renderingThumb = false;
+        this.pumpThumbs();
+      }
     }
   }
 
-  // ── Selection ───────────────────────────────────────────────────────────────
-
-  /**
-   * A click shows the page. The check box, Ctrl+click and Shift+click select
-   * (Shift extends from the last one checked).
-   */
-  private handleClick(page: number, e: MouseEvent): void {
+  private handleClick(page: number, e: MouseEvent, frame: Element): void {
     if (this.suppressClick) {
       this.suppressClick = false;
       return;
     }
-    // By position: the frame captures the pointer (for dragging), so the
-    // click's target is the frame even on the check box.
-    const box = (e.currentTarget as HTMLElement | null)?.querySelector(".page-sidebar-check")?.getBoundingClientRect();
-    const pad = 6; // the check box's enlarged hit area
+    const box = frame.querySelector(".page-sidebar-check")?.getBoundingClientRect();
+    const pad = 6;
     const onCheck = !!box && e.clientX >= box.left - pad && e.clientX <= box.right + pad
       && e.clientY >= box.top - pad && e.clientY <= box.bottom + pad;
     if (!onCheck && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -877,7 +876,6 @@ export class PageSidebar {
       e.stopPropagation();
       this.emitSelection(this.deleteHandlers);
     } else if (ctrl && (e.key === "ArrowUp" || e.key === "ArrowDown") && this.selected.size > 0) {
-      // Keyboard reordering: move the selection one place up or down.
       e.preventDefault();
       e.stopPropagation();
       if (!this.canAct()) return;
@@ -908,7 +906,6 @@ export class PageSidebar {
     return [...this.selected].sort((a, b) => a - b);
   }
 
-  /** Where inserted pages go: after the selection, else after the page shown. */
   private insertionPoint(): number {
     if (this.selected.size > 0) return Math.max(...this.selected);
     return this.current || this.thumbs.length;
@@ -936,9 +933,7 @@ export class PageSidebar {
     for (const cb of handlers) cb(pages);
   }
 
-  // ── Drag and drop reordering ────────────────────────────────────────────────
-
-  private handlePointerDown(page: number, e: PointerEvent): void {
+  private handlePointerDown(page: number, e: PointerEvent, frame: Element): void {
     if (e.button !== 0 || !this.canAct() || e.shiftKey || e.ctrlKey || e.metaKey) return;
     this.cancelDrag();
     this.drag = {
@@ -949,12 +944,11 @@ export class PageSidebar {
       moving: null,
       insertAt: -1,
       lastY: e.clientY,
-      outside: false,
+      zone: "list",
       ghost: null,
       scrollRaf: 0,
     };
-    // Keeps the events coming when the pointer leaves the window.
-    try { (e.currentTarget as Element | null)?.setPointerCapture(e.pointerId); } catch { /* not supported */ }
+    try { frame.setPointerCapture(e.pointerId); } catch {}
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("pointercancel", this.onPointerUp);
@@ -975,18 +969,20 @@ export class PageSidebar {
       this.startAutoscroll();
     }
     e.preventDefault();
-    const outside = isOutsideWindow(e) && this.dragOutHandlers.length > 0;
-    if (d.ghost && (outside !== d.outside || !d.ghost.textContent)) {
-      d.ghost.classList.toggle("out", outside);
-      d.ghost.textContent = outside
+    const zone = this.zoneOf(e);
+    if (d.ghost && (zone !== d.zone || !d.ghost.textContent)) {
+      d.ghost.classList.toggle("out", zone !== "list");
+      d.ghost.textContent = zone === "window"
         ? this.t("sbDragOut", "Release to open in a new window")
-        : d.moving.length === 1
-          ? fmt(this.t("sbMovingOne", "Page {p}"), { p: d.moving[0] })
-          : fmt(this.t("sbMovingMany", "{n} pages"), { n: d.moving.length });
+        : zone === "tab"
+          ? this.t("sbDragTab", "Release to open in a new tab")
+          : d.moving.length === 1
+            ? fmt(this.t("sbMovingOne", "Page {p}"), { p: d.moving[0] })
+            : fmt(this.t("sbMovingMany", "{n} pages"), { n: d.moving.length });
     }
-    d.outside = outside;
+    if ((zone === "tab") !== (d.zone === "tab")) for (const cb of this.tabZoneHandlers) cb(zone === "tab");
+    d.zone = zone;
     if (d.ghost) {
-      // Outside the window the ghost waits at the edge the pointer crossed.
       const w = d.ghost.offsetWidth;
       const h = d.ghost.offsetHeight;
       const x = Math.min(Math.max(e.clientX + 12, 4), window.innerWidth - w - 4);
@@ -1004,31 +1000,41 @@ export class PageSidebar {
     const insertAt = d.insertAt;
     this.cancelDrag();
     if (!moving || e.type === "pointercancel") return;
-    // The click that ends a drag must not also navigate.
     this.suppressClick = true;
     setTimeout(() => { this.suppressClick = false; }, 0);
-    if (isOutsideWindow(e) && this.dragOutHandlers.length > 0) {
+    const zone = this.zoneOf(e);
+    if (zone === "window") {
       for (const cb of this.dragOutHandlers) cb(moving, e.screenX, e.screenY);
+      return;
+    }
+    if (zone === "tab") {
+      for (const cb of this.dragToTabHandlers) cb(moving);
       return;
     }
     if (insertAt < 0 || this.isNoOpMove(moving, insertAt)) return;
     for (const cb of this.moveHandlers) cb(moving, insertAt);
   }
 
-  /** True when dropping `pages` at `insertAt` leaves the order unchanged. */
+  private zoneOf(e: PointerEvent): DragZone {
+    if (isOutsideWindow(e)) return this.dragOutHandlers.length > 0 ? "window" : "list";
+    if (this.dragToTabHandlers.length === 0) return "list";
+    const r = this.root.getBoundingClientRect();
+    const near = e.clientX >= r.left - TAB_ZONE_MARGIN_PX && e.clientX <= r.right + TAB_ZONE_MARGIN_PX
+      && e.clientY >= r.top && e.clientY <= r.bottom;
+    return near ? "list" : "tab";
+  }
+
   private isNoOpMove(pages: number[], insertAt: number): boolean {
     const first = pages[0];
     const last = pages[pages.length - 1];
     const contiguous = last - first + 1 === pages.length;
-    // Gaps first-1 .. last (0-based gap indices) all sit inside or next to the block.
     return contiguous && insertAt >= first - 1 && insertAt <= last;
   }
 
-  /** Gap index under the pointer, and the line showing it. */
   private updateDropTarget(): void {
     const d = this.drag;
     if (!d) return;
-    if (d.outside) {
+    if (d.zone !== "list") {
       d.insertAt = -1;
       this.dropIndicator.classList.add("hidden");
       return;
@@ -1036,11 +1042,6 @@ export class PageSidebar {
     d.insertAt = this.showGapAt(d.lastY);
   }
 
-  /**
-   * Files dragged in from outside: the gap (number of pages before it) under
-   * the screen point, shown with the drop line, or null when the point is
-   * not over the panel (the line is hidden then).
-   */
   externalDropAt(x: number, y: number): number | null {
     const r = this.root.getBoundingClientRect();
     if (this.root.hidden || this.thumbs.length === 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) {
@@ -1066,12 +1067,12 @@ export class PageSidebar {
   }
 
   private placeDropLine(at: number): void {
-    const gap = 7; // half of the list's row gap
+    const gap = 7;
     const ref = this.thumbs[at] ?? this.thumbs[at - 1];
     if (!ref) return;
     const top = at < this.thumbs.length
-      ? ref.card.offsetTop - gap
-      : ref.card.offsetTop + ref.card.offsetHeight + gap;
+      ? ref.card.offsetTop + CARD_BLEED - gap
+      : ref.card.offsetTop + ref.card.offsetHeight - CARD_BLEED + gap;
     this.dropIndicator.style.top = `${top - 1}px`;
     this.dropIndicator.classList.remove("hidden");
   }
@@ -1098,6 +1099,7 @@ export class PageSidebar {
     if (!d) return;
     cancelAnimationFrame(d.scrollRaf);
     d.ghost?.remove();
+    if (d.zone === "tab") for (const cb of this.tabZoneHandlers) cb(false);
     for (const t of this.thumbs) t.card.classList.remove("dragging");
     this.dropIndicator.classList.add("hidden");
     this.root.classList.remove("dragging");
@@ -1106,8 +1108,6 @@ export class PageSidebar {
     window.removeEventListener("pointercancel", this.onPointerUp);
     this.drag = null;
   }
-
-  // ── Helpers ─────────────────────────────────────────────────────────────────
 
   private scrollToCurrent(): void {
     const t = this.thumbs[this.current - 1];
@@ -1149,7 +1149,6 @@ export class PageSidebar {
     try {
       localStorage.setItem(VISIBLE_STORAGE_KEY, visible ? "1" : "0");
     } catch {
-      /* storage unavailable */
     }
   }
 }

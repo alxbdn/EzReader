@@ -1,10 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { keepCentred, pageFitScale, planWindowFit } from "../window-fit";
+import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "../window-fit";
 
 const A4 = { width: 595, height: 842 };
 const A4_LANDSCAPE = { width: 842, height: 595 };
 const SCREEN = { width: 1920, height: 1040 };
-// Launcher-sized window: 232 px side panel + 14 px scroll bar, 88 px of bars above.
 const base = {
   window: { width: 1100, height: 840 },
   viewer: { width: 868, height: 752 },
@@ -25,7 +24,6 @@ describe("planWindowFit", () => {
   it("makes a portrait window for a portrait page, as tall as the screen allows", () => {
     const fit = planWindowFit({ ...base, page: A4, preferredScale: null });
     expect(fit.window.height).toBeLessThanOrEqual(Math.floor(SCREEN.height * 0.9) + 1);
-    // Page area = page × scale + padding (rounded up): exactly one page.
     expect(Math.abs(fit.window.height - 88 - 40 - A4.height * fit.scale)).toBeLessThanOrEqual(1);
     expect(Math.abs(fit.window.width - 232 - 14 - 40 - A4.width * fit.scale)).toBeLessThanOrEqual(1);
   });
@@ -66,5 +64,22 @@ describe("keepCentred", () => {
   it("stays inside the work area", () => {
     expect(keepCentred({ x: 1500, y: 600 }, { width: 400, height: 400 }, { width: 800, height: 900 }, area))
       .toEqual({ x: 1120, y: 140 });
+  });
+});
+
+describe("a4WelcomeWindow", () => {
+  it("takes 90 % of the screen height and makes the opening screen A4 portrait", () => {
+    const w = a4WelcomeWindow({ width: 853, height: 991 }, { width: 561, height: 843 }, { width: 2560, height: 1400 });
+    expect(w.height).toBe(1260);
+    expect(w.width).toBe(853 + Math.round((843 + 1260 - 991) / Math.SQRT2 - 561));
+  });
+
+  it("never goes under the minimum size", () => {
+    expect(a4WelcomeWindow({ width: 800, height: 500 }, { width: 568, height: 380 }, { width: 2560, height: 400 }))
+      .toEqual({ width: 720, height: 480 });
+  });
+
+  it("never goes wider than the screen", () => {
+    expect(a4WelcomeWindow({ width: 900, height: 2000 }, { width: 668, height: 1880 }, { width: 1000, height: 2400 }).width).toBe(950);
   });
 });

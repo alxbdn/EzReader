@@ -21,11 +21,11 @@ Everything runs on your computer: no account, no subscription, no AI, no telemet
 [![OpenSSF Best Practices](https://img.shields.io/cii/level/16825?style=flat-square&label=openssf%20best%20practices)](https://www.bestpractices.dev/projects/16825)
 [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/alxbdn/EzReader?style=flat-square&label=openssf%20scorecard)](https://scorecard.dev/viewer/?uri=github.com/alxbdn/EzReader)
 
-[Install](#installation) · [Features](#features) · [Security](#security-and-privacy) · [Build](#build-from-source) · [Contributing](CONTRIBUTING.md)
+[Install](#installation) · [Features](#features) · [Security](#security-and-privacy) · [Build](#build-from-source) · [Contributing](.github/CONTRIBUTING.md)
 
 <br>
 
-<img src=".github/readme/launcher.jpg" alt="EzReader home screen: one shortcut per task (annotate, sign, redact, manage pages, convert, compress, protect, resize scans, merge)" width="860">
+<img src=".github/readme/launcher.jpg" alt="EzReader: one tool for all your daily tasks. The home screen with Annotate &amp; sign, Arrange pages, Protect &amp; redact, Convert &amp; compress, and Quick look" width="860">
 
 </div>
 
@@ -58,6 +58,12 @@ macOS 11+, Intel and Apple Silicon, with [Homebrew](https://brew.sh):
 brew install --cask alxbdn/ezreader/ezreader
 ```
 
+No Homebrew yet? Install it first, then run the line above:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
 ### Linux
 
 x64. On Debian, Ubuntu and derivatives, this downloads the latest package and installs it:
@@ -65,6 +71,13 @@ x64. On Debian, Ubuntu and derivatives, this downloads the latest package and in
 ```bash
 curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*_amd64\.deb' | xargs curl -LO
 sudo apt install ./ezreader_*_amd64.deb
+```
+
+On any distribution with Flatpak, this installs the sandboxed version. To update it, install the newer file the same way:
+
+```bash
+curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*-linux-x64\.flatpak' | xargs curl -LO
+flatpak install --user ./ezreader-*-linux-x64.flatpak
 ```
 
 On any other distribution, the portable app needs nothing installed:
@@ -84,11 +97,15 @@ Prefer to download? **[Get the latest release](https://github.com/alxbdn/EzReade
 |--------|------|------------|
 | **Windows** | `ezreader-<version>-win-x64-setup.exe` | Installer |
 | | `ezreader-portable-<version>-win-x64.exe` | Portable app: a single file you can run from anywhere |
-| **macOS** | `ezreader-<version>-macos-universal.dmg` | Disk image |
 | **Linux** | `ezreader_<version>_amd64.deb` | Package for Debian, Ubuntu and derivatives |
 | | `ezreader-portable-<version>-linux-x64` | Portable app: make it executable (`chmod +x`) and run it |
+| **macOS** | `ezreader-<version>-macos-universal.dmg` | Disk image, universal (Intel and Apple Silicon) |
 
-The macOS app is not notarized by Apple: installed with Homebrew it opens straight away; from the disk image, right-click EzReader in Applications and choose **Open** the first time.
+The macOS app is not notarized by Apple: installed with Homebrew it opens straight away; from the disk image, macOS blocks it the first time. On macOS 15 (Sequoia) and later, open EzReader once, then go to **System Settings > Privacy & Security** and click **Open Anyway**; on earlier versions, right-click EzReader in Applications and choose **Open**. Or, in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/EzReader.app
+```
 
 Each release also carries **[`ezreader-reports.zip`](https://github.com/alxbdn/EzReader/releases/latest/download/ezreader-reports.zip)**, which holds its security report, its performance report and the **software bills of materials** (CycloneDX) of its dependencies, and its signed **build provenance** ([SLSA](https://slsa.dev), `.intoto.jsonl`). To check that a download was built by this repository's release workflow, with the [GitHub CLI](https://cli.github.com):
 
@@ -96,20 +113,18 @@ Each release also carries **[`ezreader-reports.zip`](https://github.com/alxbdn/E
 gh attestation verify <downloaded file> --repo alxbdn/EzReader
 ```
 
-### Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Only the Windows files built by this repository's release workflow are signed; who approves each signing, and how, is set out in the [code signing policy](CODE_SIGNING.md).
-
 ---
 
 ## Features
 
-EzReader opens on a home screen with a shortcut to each task: annotate, sign, redact, manage pages, convert, compress, protect, straighten scans and merge. Once a file is open, it has three modes, picked from the toolbar: **Read**, **Annotate** and **Edit**. The pages side panel and the File, Edit, View and Pages menus are available in all of them.
+EzReader opens on a home screen that sums up what it does: annotate and sign, arrange pages, protect and redact, convert and compress, and preview PDFs with Quick look. Once a file is open, it has three modes, picked from the toolbar: **Read**, **Annotate** and **Edit**. The side panel (open files and page thumbnails) and the File, Edit, View and Tools menus are available in all of them.
+
+A right click offers what fits where you click: on a file in the side panel (rename, close, close the others), on page thumbnails (rotate, insert a blank page, save as a new PDF, delete), on a page (copy the selected text, hand or select tool, zoom, print) or on the zoom level (fits, actual size, common levels).
 
 ### Read
 
 - Sharp rendering at any zoom, powered by PDF.js
-- Zoom in and out (Ctrl+wheel zooms around the mouse), fit to width or height, actual size (1:1, calibrated to your screen), or type any percentage
+- Zoom with the small up and down arrows beside the zoom level, or Ctrl+wheel around the mouse. Click the level to type any percentage; right-click it for fit to width or height, actual size and common levels. Actual size (1:1, calibrated to your screen) also has its own button while the window is wide enough
 - **Page brightness**: dim glaring white pages from the toolbar, 1 % at a time down to 40 %. Only the screen changes, never the file
 - Full screen (F11)
 - One, two or three pages per row, with vertical or horizontal scrolling
@@ -117,8 +132,9 @@ EzReader opens on a home screen with a shortcut to each task: annotate, sign, re
 - Search the whole document (Ctrl+F) and jump between matches
 - Fill in interactive forms: text fields, checkboxes and radio buttons
 - Document info: page size, PDF version, author, producer, dates and keywords
-- Rename the open file by clicking its name in the toolbar
+- Open several PDFs at once: they are listed at the top of the side panel. Double-click the current one (or press F2) to rename it
 - Open files by dropping them onto the window
+- **Books and comics**: read DRM-free `.epub` books, `.cbz` comics (one page at a time, a click turns the page), `.txt` and `.html` files chapter by chapter, with their table of contents, adjustable text size and the light or dark theme. Your place in each book is remembered. Save a book as PDF (Windows and Linux): A5 pages, with its table of contents as bookmarks
 
 ### Annotate
 
@@ -137,7 +153,7 @@ EzReader opens on a home screen with a shortcut to each task: annotate, sign, re
 - **Edit text**: click existing text in the PDF to replace it
 - **Images**: browse for a picture or drop one on a page to place it
 - **Redact** selected text or an area. Redactions are permanent once saved: the content under the black boxes is removed, not just hidden
-- **Stamps**: check marks and crosses
+- **Stamps**: hand-drawn check marks and crosses, in the color of your choice
 - **Crop** pages, with handles and automatic content margins
 - **Straighten** scanned pages by placing each corner with a magnifying loupe. A preview shows the straightened page as you go
 - Flip pages vertically or horizontally
@@ -158,7 +174,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 ### Export, compress and protect
 
 - **Export** pages as PNG or JPEG images (96, 150 or 300 dpi), or as a flattened PDF copy, with or without annotations
-- **Convert** the text of a PDF to Word (.docx), Excel (.xlsx, one sheet per page), RTF, a web page (HTML), plain text or XML. Paragraphs, titles and tables are kept; pictures and the exact layout are not
+- **Convert** the text of a PDF to Word (.docx), Excel (.xlsx, every page on one sheet), RTF, a web page (HTML), plain text or XML. Paragraphs, titles and tables are kept; pictures and the exact layout are not
 - **Select text in scans and pictures**: pages without text are read in the background by the OCR engine built into the system, and their words become selectable and copyable like any text. Only the pages on screen are read, once each, on your computer.
 - **Recognize text (OCR)** in scanned pages and pictures with the OCR engine built into Windows: the page on the left with the words found outlined, the text on the right, ready to copy. It reads the languages installed in Windows and adds nothing to the app's size. On macOS it uses the engine built into macOS (Vision) the same way. On Linux, the PaddleOCR models (RapidOCR) are built into the app: languages written in the Latin alphabet, nothing to install
 - **Images to PDF**: turn a set of pictures into a PDF, one picture per page
@@ -173,13 +189,15 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - Page brightness, remembered between sessions
 - 20 interface languages, switched instantly: English, Français, 中文, हिन्दी, Español, العربية, বাংলা, Русский, Português, اردو, Bahasa Indonesia, Deutsch, 日本語, Kiswahili, मराठी, తెలుగు, Türkçe, தமிழ், Tiếng Việt, 한국어
 - On Windows, set EzReader as the default PDF viewer from Settings, no administrator rights needed
+- On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
+- Quick look, like on macOS: turn it on in Settings, then select a PDF in File Explorer and press Space to preview it (Windows setup and Store versions)
 - Print from the command line: `ezreader-portable.exe --print file.pdf`
 
 ---
 
 ## Security and privacy
 
-EzReader never sends your documents or your usage anywhere. Full details in the [privacy policy](PRIVACY.md).
+EzReader never sends your documents or your usage anywhere. Full details in the [privacy policy](.github/PRIVACY.md).
 
 - No account, no AI, no telemetry
 - One request on its own: the latest version number, from GitHub, at startup
@@ -197,7 +215,7 @@ Every push, every pull request and every week, GitHub Actions checks the code:
 | Load test | A 1,500-page PDF opened, scrolled and zoomed while memory and CPU are measured |
 | Supply chain | Dependabot updates, third-party actions pinned to a commit, [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/alxbdn/EzReader) |
 
-The results of each release are attached to it as PDF reports, in [`ezreader-reports.zip`](https://github.com/alxbdn/EzReader/releases/latest/download/ezreader-reports.zip) with the SBOMs. To report a vulnerability privately, see [SECURITY.md](SECURITY.md). Why the design holds: the [security assurance case](docs/security/assurance-case.md). Self-assessment against the OWASP Desktop App Security Top 10: [docs/security](docs/security/owasp-desktop-top10.md). How EzReader stands against the EU Cyber Resilience Act: [docs/cra](docs/cra/README.md).
+The results of each release are attached to it as PDF reports, in [`ezreader-reports.zip`](https://github.com/alxbdn/EzReader/releases/latest/download/ezreader-reports.zip) with the SBOMs. To report a vulnerability privately, see [SECURITY.md](.github/SECURITY.md). Why the design holds: the [security assurance case](docs/security/assurance-case.md). Self-assessment against the OWASP Desktop App Security Top 10: [docs/security](docs/security/owasp-desktop-top10.md).
 
 ---
 
@@ -211,7 +229,7 @@ npm run tauri dev      # run in development
 npm run tauri build    # build the release app
 ```
 
-The frontend lives in `src/` and the Rust backend in `src-tauri/`. Before opening a pull request, run the checks that CI runs:
+The frontend lives in `src/`, the Rust backend in `src-tauri/`, and the Windows Explorer add-in (PDF thumbnails, preview pane and quick look) in `src-tauri/shell-ext/`. Before opening a pull request, run the checks that CI runs:
 
 ```bash
 npm run build
@@ -219,9 +237,15 @@ npm test
 cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Bug reports and ideas are welcome in the [issues](https://github.com/alxbdn/EzReader/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) to send a change, [docs/architecture.md](docs/architecture.md) for how the code is organized, [ROADMAP.md](ROADMAP.md) for what comes next, [GOVERNANCE.md](GOVERNANCE.md) for who decides what, and the [code of conduct](CODE_OF_CONDUCT.md).
+Bug reports and ideas are welcome in the [issues](https://github.com/alxbdn/EzReader/issues). See [CONTRIBUTING.md](.github/CONTRIBUTING.md) to send a change, [architecture.md](architecture.md) for how the code is organized, [ROADMAP.md](.github/ROADMAP.md) for what comes next, [GOVERNANCE.md](.github/GOVERNANCE.md) for who decides what, and the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ---
+
+## Support
+
+EzReader is free and stays free. If it saves you time, you can [buy me a coffee](https://www.buymeacoffee.com/alxbdn): it helps pay for things like Apple signing for a notarized macOS version.
+
+<a href="https://www.buymeacoffee.com/alxbdn"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=alxbdn&button_colour=FF5F5F&font_colour=ffffff&font_family=Bree&outline_colour=000000&coffee_colour=FFDD00" alt="Buy me a coffee" height="48"></a>
 
 ## Credits and license
 

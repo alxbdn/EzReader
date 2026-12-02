@@ -1,49 +1,52 @@
-# Node / frontend
 node_modules/
 dist/
 public/
 *.log
 
-# Rust / Tauri
 src-tauri/target/
 src-tauri/gen/
 *.rs.bk
 *.rlib
 
-# Environment
 .env
 .env.*
 !.env.example
 
-# Editor
 .vscode/
 .idea/
 *.suo
 *.user
 
-# OS
 .DS_Store
 Thumbs.db
 *.tmp
 *.swp
 
-# Tauri build artifacts
 src-tauri/WixTools/
 target/
 pdfium.dll
 
-# Store promo material, kept locally only
 marketing/
 
-# MSIX for the Microsoft Store (build-msix.ps1, scripts/get-store-msix.ps1):
-# uploaded to the Store only, never published on GitHub
+builds/
+
+archive/
+
+*.whl
+
 store/
 
-# Test outputs
-e2e/results/
-visual/results/
-visual/report/
+tests/e2e/results/
+tests/visual/results/
+tests/ui/results/
+tests/ui/raw/
+coverage-ts/
+tests/visual/report/
 
-# Load test (perf/)
 perf-big.pdf
 perf-results.json
+perf-tabs-results.json
+
+EzReader.wiki/
+
+docs/flatpak.md

@@ -1,3 +1,4 @@
+import { slideIn } from "./motion";
 import type { Annotation } from "./models";
 import type { Translations } from "./i18n";
 import {
@@ -22,8 +23,12 @@ import {
 type Key = keyof Translations;
 
 const COLLAPSED_KEY = "ezreader-studio-collapsed";
+const LAID_OUT_ROW_PITCH = 33;
+const ROWS_AROUND = 20;
+const ROWS_WITHOUT_LAYOUT = 60;
 
-/** What a row of the list says about an annotation: icon, name, and quoted words if any. */
+type ListItem = { ann: Annotation; layer: number; count: number };
+
 export function describeAnnotation(ann: Annotation): { icon: string; key: Key; fb: string; quote?: string } {
   switch (ann.kind) {
     case "text":
@@ -49,21 +54,33 @@ export function describeAnnotation(ann: Annotation): { icon: string; key: Key; f
 }
 
 export interface StudioPanelHooks {
-  /** Every annotation of the document. */
   list(): Annotation[];
-  /** The selected annotation, if any. */
   selected(): Annotation | null;
-  /** A row was clicked: show and select its annotation. */
   pick(ann: Annotation): void;
-  /** The trash of a row was clicked. */
   remove(ann: Annotation): void;
+  reorder(ann: Annotation, index: number): void;
 }
 
-/**
- * The right-hand panel of the Annotate and Edit modes: the options of the
- * chosen tool or of the selected annotation, then every annotation of the
- * document, page by page. A row selects its annotation; its trash removes it.
- */
+export function panelOrder(anns: Annotation[]): { ann: Annotation; layer: number; count: number }[] {
+  const byPage = new Map<number, Annotation[]>();
+  for (const a of anns) {
+    let l = byPage.get(a.page);
+    if (!l) byPage.set(a.page, (l = []));
+    l.push(a);
+  }
+  return [...byPage.keys()].sort((a, b) => a - b).flatMap((p) => {
+    const l = byPage.get(p)!;
+    return l.map((ann, layer) => ({ ann, layer, count: l.length })).reverse();
+  });
+}
+
+export function followTool(before: string | null, now: string | null, reading: boolean): boolean | null {
+  if (reading) return true;
+  if (now === before) return null;
+  if (now !== null) return false;
+  return before !== null ? true : null;
+}
+
 export class StudioPanel {
   readonly el: HTMLElement;
   private titleEl: HTMLElement;
@@ -83,6 +100,15 @@ export class StudioPanel {
   private title: string | null = null;
   private renderQueued = false;
   private rows = new Map<Annotation, HTMLElement>();
+  private items: ListItem[] = [];
+  private windowQueued = false;
+  private anchor = 0;
+  private rowPitch = LAID_OUT_ROW_PITCH;
+  private pitchMeasured = false;
+  private spaceAbove = document.createElement("div");
+  private spaceBelow = document.createElement("div");
+  private drag: { ann: Annotation; row: HTMLElement; startY: number; moved: boolean; target: number; id: number } | null = null;
+  private suppressClick = false;
 
   constructor(options: HTMLElement, private hooks: StudioPanelHooks) {
     this.el = document.createElement("aside");
@@ -97,7 +123,6 @@ export class StudioPanel {
     this.collapseBtn.addEventListener("click", () => this.setCollapsed(true));
     head.append(this.titleEl, this.collapseBtn);
 
-    // Shown alone while the panel is folded away.
     this.expandBtn = this.iconBtn("studio-expand");
     this.expandBtn.addEventListener("click", () => this.setCollapsed(false));
 
@@ -125,14 +150,15 @@ export class StudioPanel {
     const listWrap = document.createElement("div");
     listWrap.className = "studio-list-wrap";
     listWrap.append(listHead, this.listEl, this.noneEl);
+    this.listEl.addEventListener("scroll", () => this.queueWindow(), { passive: true });
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.queueWindow()).observe(this.listEl);
 
     this.el.append(head, body, listWrap, this.expandBtn);
 
-    try { this.collapsed = localStorage.getItem(COLLAPSED_KEY) === "1"; } catch { /* not kept */ }
+    try { this.collapsed = localStorage.getItem(COLLAPSED_KEY) === "1"; } catch {}
     this.sync();
   }
 
-  /** On show in Annotate and Edit (with a document open). */
   setShown(shown: boolean): void {
     if (this.shown === shown) return;
     this.shown = shown;
@@ -140,7 +166,6 @@ export class StudioPanel {
     if (shown) this.refresh();
   }
 
-  /** The options on show (their title), or none. */
   setOptions(title: string | null): void {
     this.hasOptions = title !== null;
     this.title = title;
@@ -161,7 +186,6 @@ export class StudioPanel {
     this.render();
   }
 
-  /** The annotations changed: the list is redrawn (once per frame). */
   refresh(): void {
     if (!this.shown || this.renderQueued) return;
     this.renderQueued = true;
@@ -171,8 +195,15 @@ export class StudioPanel {
     });
   }
 
-  /** Marks the row of the selected annotation. */
   setSelected(ann: Annotation | null): void {
+    if (ann && !this.rows.has(ann)) {
+      const index = this.items.findIndex((i) => i.ann === ann);
+      if (index !== -1) {
+        this.anchor = index;
+        this.listEl.scrollTop = Math.max(0, index * this.rowPitch - this.listEl.clientHeight / 2);
+        this.renderWindow();
+      }
+    }
     for (const [a, row] of this.rows) {
       const on = a === ann;
       row.classList.toggle("on", on);
@@ -181,10 +212,24 @@ export class StudioPanel {
     }
   }
 
-  private setCollapsed(c: boolean): void {
+  onCollapse: ((collapsed: boolean) => void) | null = null;
+
+  get isCollapsed(): boolean { return this.collapsed; }
+
+  toggle(): boolean {
+    if (!this.shown) return false;
+    this.setCollapsed(!this.collapsed);
+    return true;
+  }
+
+  setCollapsed(c: boolean): void {
+    if (this.collapsed === c) return;
+    const opening = this.collapsed && !c;
     this.collapsed = c;
-    try { localStorage.setItem(COLLAPSED_KEY, c ? "1" : "0"); } catch { /* not kept */ }
+    if (opening) slideIn(this.el);
+    try { localStorage.setItem(COLLAPSED_KEY, c ? "1" : "0"); } catch {}
     this.sync();
+    this.onCollapse?.(c);
   }
 
   private sync(): void {
@@ -196,48 +241,189 @@ export class StudioPanel {
   }
 
   private render(): void {
-    if (!this.shown) return;
-    const anns = [...this.hooks.list()].sort((a, b) => a.page - b.page);
-    const selected = this.hooks.selected();
-    this.countEl.textContent = anns.length ? String(anns.length) : "";
-    this.noneEl.hidden = anns.length > 0;
+    if (!this.shown || this.drag) return;
+    this.items = panelOrder(this.hooks.list());
+    this.countEl.textContent = this.items.length ? String(this.items.length) : "";
+    this.noneEl.hidden = this.items.length > 0;
     this.rows.clear();
-    const pageAbbr = this.tr("studioPageAbbr", "p. {n}");
-    const rows = anns.map((ann) => {
-      const d = describeAnnotation(ann);
-      const name = this.tr(d.key, d.fb);
-      const quote = d.quote?.replace(/\s+/g, " ").trim();
-      const row = document.createElement("div");
-      row.className = "studio-ann";
-      row.setAttribute("role", "listitem");
-      row.tabIndex = 0;
-      row.classList.toggle("on", ann === selected);
-      const label = document.createElement("span");
-      label.className = "studio-ann-label";
-      label.textContent = quote ? `${name} « ${quote} »` : name;
-      label.title = label.textContent;
-      const page = document.createElement("span");
-      page.className = "studio-ann-page";
-      page.textContent = pageAbbr.replace("{n}", String(ann.page));
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "studio-ann-del";
-      del.innerHTML = ICON_TRASH;
-      del.title = this.tr("ttDeleteAnnotation", "Delete this annotation");
-      del.setAttribute("aria-label", del.title);
-      del.addEventListener("click", (e) => { e.stopPropagation(); this.hooks.remove(ann); });
-      row.insertAdjacentHTML("afterbegin", d.icon);
-      row.append(label, page, del);
-      row.addEventListener("click", () => this.hooks.pick(ann));
-      row.addEventListener("keydown", (e) => {
-        if (e.target !== row) return;
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this.hooks.pick(ann); }
-        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); e.stopPropagation(); this.hooks.remove(ann); }
-      });
-      this.rows.set(ann, row);
-      return row;
+    this.pitchMeasured = false;
+    this.renderWindow();
+  }
+
+  private queueWindow(): void {
+    if (this.windowQueued) return;
+    this.windowQueued = true;
+    requestAnimationFrame(() => {
+      this.windowQueued = false;
+      this.renderWindow();
     });
-    this.listEl.replaceChildren(...rows);
+  }
+
+  private renderWindow(): void {
+    if (!this.shown || this.drag) return;
+    const total = this.items.length;
+    const height = this.listEl.clientHeight;
+    const first = height > 0
+      ? Math.max(0, Math.floor(this.listEl.scrollTop / this.rowPitch) - ROWS_AROUND)
+      : Math.max(0, Math.min(this.anchor - ROWS_WITHOUT_LAYOUT / 2, total - ROWS_WITHOUT_LAYOUT));
+    const last = height > 0
+      ? Math.min(total, Math.ceil((this.listEl.scrollTop + height) / this.rowPitch) + ROWS_AROUND)
+      : Math.min(total, first + ROWS_WITHOUT_LAYOUT);
+    const selected = this.hooks.selected();
+    const kept = new Map<Annotation, HTMLElement>();
+    const rows = this.items.slice(first, last).map((item) => this.rows.get(item.ann) ?? this.buildRow(item));
+    rows.forEach((row, i) => {
+      const item = this.items[first + i];
+      const on = item.ann === selected;
+      row.classList.toggle("on", on);
+      row.setAttribute("aria-current", String(on));
+      kept.set(item.ann, row);
+    });
+    this.rows = kept;
+    this.sizeSpacers(first, total - last);
+    const wanted = [...(first > 0 ? [this.spaceAbove] : []), ...rows, ...(last < total ? [this.spaceBelow] : [])];
+    this.placeChildren(wanted);
+    if (!this.pitchMeasured && this.measurePitch(rows)) this.sizeSpacers(first, total - last);
+  }
+
+  private sizeSpacers(rowsAbove: number, rowsBelow: number): void {
+    this.spaceAbove.style.height = `${Math.max(0, rowsAbove * this.rowPitch - 1)}px`;
+    this.spaceBelow.style.height = `${Math.max(0, rowsBelow * this.rowPitch - 1)}px`;
+  }
+
+  private measurePitch(rows: HTMLElement[]): boolean {
+    if (rows.length < 2) return false;
+    const pitch = rows[1].offsetTop - rows[0].offsetTop;
+    if (pitch <= 0) return false;
+    this.pitchMeasured = true;
+    if (pitch === this.rowPitch) return false;
+    this.rowPitch = pitch;
+    return true;
+  }
+
+  private placeChildren(wanted: HTMLElement[]): void {
+    const keep = new Set<Node>(wanted);
+    for (const child of [...this.listEl.children]) if (!keep.has(child)) child.remove();
+    let cursor = this.listEl.firstChild;
+    for (const node of wanted) {
+      if (cursor === node) cursor = cursor.nextSibling;
+      else this.listEl.insertBefore(node, cursor);
+    }
+  }
+
+  private buildRow({ ann, layer, count }: ListItem): HTMLElement {
+    const pageAbbr = this.tr("studioPageAbbr", "p. {n}");
+    const moveHint = this.tr("ttReorderAnnotation", "Drag to bring forward or send backward");
+    const d = describeAnnotation(ann);
+    const name = this.tr(d.key, d.fb);
+    const quote = d.quote?.replace(/\s+/g, " ").trim();
+    const row = document.createElement("div");
+    row.className = "studio-ann";
+    row.setAttribute("role", "listitem");
+    row.tabIndex = 0;
+    row.dataset["page"] = String(ann.page);
+    row.dataset["layer"] = String(layer);
+    const label = document.createElement("span");
+    label.className = "studio-ann-label";
+    label.textContent = quote ? `${name} « ${quote} »` : name;
+    label.title = count > 1 ? `${label.textContent}\n${moveHint}` : label.textContent;
+    const page = document.createElement("span");
+    page.className = "studio-ann-page";
+    page.textContent = pageAbbr.replace("{n}", String(ann.page));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "studio-ann-del";
+    del.innerHTML = ICON_TRASH;
+    del.title = this.tr("ttDeleteAnnotation", "Delete this annotation");
+    del.setAttribute("aria-label", del.title);
+    del.addEventListener("click", (e) => { e.stopPropagation(); this.hooks.remove(ann); });
+    row.insertAdjacentHTML("afterbegin", d.icon);
+    row.append(label, page, del);
+    row.addEventListener("click", () => {
+      if (this.suppressClick) { this.suppressClick = false; return; }
+      this.hooks.pick(ann);
+    });
+    row.addEventListener("keydown", (e) => {
+      if (e.target !== row) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); this.hooks.pick(ann); }
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); e.stopPropagation(); this.hooks.remove(ann); }
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.hooks.reorder(ann, layer + (e.key === "ArrowUp" ? 1 : -1));
+        this.focusAfterRender(ann);
+      }
+    });
+    if (count > 1) this.makeDraggable(row, ann);
+    return row;
+  }
+
+  private focusAfterRender(ann: Annotation): void {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!this.rows.has(ann)) this.setSelected(ann);
+      this.rows.get(ann)?.focus();
+    }));
+  }
+
+  private makeDraggable(row: HTMLElement, ann: Annotation): void {
+    row.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || (e.target as HTMLElement).closest(".studio-ann-del")) return;
+      this.drag = { ann, row, startY: e.clientY, moved: false, target: Number(row.dataset["layer"]), id: e.pointerId };
+    });
+    row.addEventListener("pointermove", (e) => {
+      const d = this.drag;
+      if (!d || d.row !== row || e.pointerId !== d.id) return;
+      if (!d.moved) {
+        if (Math.abs(e.clientY - d.startY) < 4) return;
+        d.moved = true;
+        row.setPointerCapture(e.pointerId);
+        row.classList.add("dragging");
+        this.listEl.classList.add("reordering");
+      }
+      row.style.transform = `translateY(${e.clientY - d.startY}px)`;
+      this.markDropTarget(e.clientY);
+    });
+    const end = (e: PointerEvent, commit: boolean) => {
+      const d = this.drag;
+      if (!d || d.row !== row || e.pointerId !== d.id) return;
+      this.drag = null;
+      if (!d.moved) return;
+      this.suppressClick = true;
+      setTimeout(() => { this.suppressClick = false; }, 0);
+      row.classList.remove("dragging");
+      row.style.transform = "";
+      this.listEl.classList.remove("reordering");
+      this.listEl.querySelectorAll(".drop-above, .drop-below").forEach((r) => r.classList.remove("drop-above", "drop-below"));
+      if (commit && d.target !== Number(row.dataset["layer"])) {
+        this.hooks.reorder(ann, d.target);
+        this.focusAfterRender(ann);
+      }
+      this.render();
+    };
+    row.addEventListener("pointerup", (e) => end(e, true));
+    row.addEventListener("pointercancel", (e) => end(e, false));
+    row.addEventListener("lostpointercapture", (e) => end(e, true));
+  }
+
+  private markDropTarget(y: number): void {
+    const d = this.drag!;
+    const page = d.row.dataset["page"];
+    const peers = [...this.listEl.querySelectorAll<HTMLElement>(`.studio-ann[data-page="${page}"]`)];
+    peers.forEach((r) => r.classList.remove("drop-above", "drop-below"));
+    const from = Number(d.row.dataset["layer"]);
+    let target = from;
+    let best = Infinity;
+    for (const r of peers) {
+      if (r === d.row) continue;
+      const box = r.getBoundingClientRect();
+      const mid = box.top + box.height / 2;
+      const dist = Math.abs(y - mid);
+      if (dist < best && Math.abs(y - mid) < box.height) { best = dist; target = Number(r.dataset["layer"]); }
+    }
+    d.target = target;
+    if (target === from) return;
+    const over = peers.find((r) => Number(r.dataset["layer"]) === target);
+    over?.classList.add(target > from ? "drop-above" : "drop-below");
   }
 
   private iconBtn(cls: string): HTMLButtonElement {
