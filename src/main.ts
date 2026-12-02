@@ -201,22 +201,48 @@ const sideTabs = new SideTabs({
 const split = new SplitView(document.getElementById("viewer-scroll")!, {
   source: (id) => {
     const parked = docs.list.find((t) => t.id === id)?.parked;
-    return parked ? { path: parked.shownPath, password: parked.session.lock, page: parked.page } : null;
+    if (!parked) return null;
+    const preview = companionPreviews.get(id);
+    return preview
+      ? { path: preview, password: null, page: parked.page }
+      : { path: parked.shownPath, password: parked.session.lock, page: parked.page };
   },
   title: tabTitle,
-  activate: (id) => void docs.switchTo(id),
+  activate: (id) => void swapPanes(id),
   rename: (stem) => toolbar.dispatch({ type: "rename", stem }),
   canRename: () => session.isOpen && sideTabs.canRename,
 }, (el) => new PdfViewer(el));
 
 let shownTabId: number | null = null;
+const companionPreviews = new Map<number, string>();
+
+async function previewActiveForCompanion(): Promise<void> {
+  const id = docs.active?.id;
+  if (id === undefined || !session.isOpen) return;
+  annotations.apply();
+  if (session.isProtected || !session.hasPendingEdits()) { companionPreviews.delete(id); return; }
+  try {
+    companionPreviews.set(id, await session.materialize());
+  } catch {
+    companionPreviews.delete(id);
+  }
+}
+
+async function swapPanes(id: number): Promise<void> {
+  await docs.settled();
+  if (!toolbar.allowed() || pageEditor.busy) return;
+  await previewActiveForCompanion();
+  await docs.switchTo(id);
+}
 let previousTabId: number | null = null;
 
 function syncSplit(tabs: readonly DocTab<ParkedDoc>[], activeId: number | null): void {
   if (activeId !== shownTabId) {
     if (shownTabId !== null) previousTabId = shownTabId;
     shownTabId = activeId;
+    if (activeId !== null) companionPreviews.delete(activeId);
   }
+  for (const id of companionPreviews.keys()) if (!tabs.some((t) => t.id === id)) companionPreviews.delete(id);
   split.sync(activeId, tabs.map((t) => t.id));
   sideTabs.setPair(split.pair.members);
 }
@@ -234,6 +260,10 @@ function splitPartnerFor(id: number): number | null {
 async function openSideBySide(id: number, beside: number): Promise<void> {
   if (id === beside) return;
   await docs.settled();
+  if (docs.active?.id === id || docs.list.find((t) => t.id === id)?.dirty) {
+    if (docs.active?.id !== id) await docs.switchTo(id);
+    if (docs.active?.id === id) await previewActiveForCompanion();
+  }
   if (docs.active?.id !== beside) await docs.switchTo(beside);
   if (docs.active?.id !== beside) return;
   split.open(beside, id);
