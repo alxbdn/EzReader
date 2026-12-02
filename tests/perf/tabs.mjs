@@ -11,6 +11,7 @@ const workDir = resolve(opt("--dir", join(tmpdir(), "ezreader-perf-tabs")));
 const profile = readJson("tabs-profiles.json")[profileName];
 if (!profile) throw new Error(`Unknown profile ${profileName}`);
 const rounds = Number(opt("--rounds", profile.rounds));
+const splitRounds = Number(opt("--split-rounds", profile.splitRounds ?? 1));
 const thresholds = readJson("tabs-thresholds.json");
 const dist = builtApp();
 
@@ -60,6 +61,7 @@ const tauriStub = ({ origin, specs }) => {
     return out;
   };
   window.__perfSaved = {};
+  window.__perfAlias = {};
   window.__perfUnknown = new Set();
   window.__perfOcr = 0;
   window.__perfEmit = (event, payload) => {
@@ -86,13 +88,17 @@ const tauriStub = ({ origin, specs }) => {
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
     plugins: { path: { sep: "/", delimiter: ":" } },
-    convertFileSrc: (p) => `${origin}/file/${encodeURIComponent(p)}`,
+    convertFileSrc: (p) => `${origin}/file/${encodeURIComponent(window.__perfAlias[p] ?? p)}`,
     transformCallback: (cb) => { const id = next++; callbacks.set(id, cb); return id; },
     unregisterCallback: (id) => callbacks.delete(id),
     invoke: async (cmd, a = {}) => {
       if (cmd === "ocr_image") { window.__perfOcr++; await new Promise((r) => setTimeout(r, 250)); return ocrResult; }
       if (cmd === "open_for_display") return { annotations: specs[a.filePath] ? make(specs[a.filePath]) : [], workingCopy: false };
-      if (cmd === "save_annotated_pdf") { window.__perfSaved[a.inputPath] = a.annotations.length; return null; }
+      if (cmd === "save_annotated_pdf") {
+        window.__perfSaved[a.inputPath] = a.annotations.length;
+        if (a.outputPath) window.__perfAlias[a.outputPath] = window.__perfAlias[a.inputPath] ?? a.inputPath;
+        return null;
+      }
       if (cmd === "plugin:path|basename") return String(a.path ?? "").split("/").pop();
       if (cmd === "plugin:event|listen") {
         if (!listeners.has(a.event)) listeners.set(a.event, []);
@@ -114,14 +120,14 @@ const { page, errors, samples, sample, gc, settle, pageReady, goTo, pdfWorkerHea
 
 const shown = () => page.evaluate(() => ({
   tab: document.querySelector(".side-tab.active .side-tab-name")?.textContent ?? "",
-  pages: document.querySelectorAll(".page-wrapper").length,
+  pages: document.querySelectorAll("#viewer-scroll .page-wrapper").length,
   tabs: document.querySelectorAll(".side-tab[data-tab]").length,
   dirty: [...document.querySelectorAll(".side-tab.dirty .side-tab-name")].map((e) => e.textContent),
 }));
 
 const visiblePage = () => page.evaluate(() => {
   const root = document.getElementById("viewer-scroll").getBoundingClientRect();
-  for (const w of document.querySelectorAll(".page-wrapper")) {
+  for (const w of document.querySelectorAll("#viewer-scroll .page-wrapper")) {
     const r = w.getBoundingClientRect();
     if (r.bottom > root.top + 40 && r.top < root.bottom) return Number(w.dataset.page);
   }
@@ -129,8 +135,8 @@ const visiblePage = () => page.evaluate(() => {
 });
 const waitForDoc = (doc, timeout = 60000) => page.waitForFunction(([name, pages]) => {
   const tab = document.querySelector(".side-tab.active .side-tab-name")?.textContent;
-  if (tab !== name || document.querySelectorAll(".page-wrapper").length !== pages) return false;
-  return [...document.querySelectorAll(".page-wrapper .page-canvas")].some((c) => c.width > 0);
+  if (tab !== name || document.querySelectorAll("#viewer-scroll .page-wrapper").length !== pages) return false;
+  return [...document.querySelectorAll("#viewer-scroll .page-wrapper .page-canvas")].some((c) => c.width > 0);
 }, [doc.name, doc.pages], { timeout, polling: 16 });
 const shownReady = async (doc, timeout = 30000) => {
   const t0 = performance.now();
@@ -159,8 +165,11 @@ const opened = await sample("all opened");
 console.log(`  ${docs.length} tabs open in ${openAllMs.toFixed(0)} ms`);
 
 const scroller = page.locator("#viewer-scroll");
-const box = await scroller.boundingBox();
-const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+const mainCentre = async () => {
+  const b = await scroller.boundingBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+};
+let centre = await mainCentre();
 await page.mouse.move(centre.x, centre.y);
 
 const rnd = seededRandom();
@@ -170,6 +179,7 @@ const jumpMs = [];
 const added = new Map(docs.map((d) => [d.path, 0]));
 
 async function drawRect() {
+  centre = await mainCentre();
   const annotate = page.locator('.mode-btn[data-mode="annotate"]');
   if ((await page.evaluate(() => document.body.dataset.mode)) !== "annotate") await annotate.first().click();
   const shapes = page.locator('.tool-btn[data-group="shapes"]');
@@ -221,14 +231,72 @@ for (let r = 1; r <= ranRounds; r++) {
   const m = await sample(`after round ${r}`);
   if (r === 1) afterFirst = m;
 }
+
+const splitOpenMs = [];
+const splitSwapMs = [];
+const companionReady = (name, timeout = 30000) => page.waitForFunction((want) => {
+  const pane = document.querySelector(".companion-scroll");
+  if (!pane || pane.hidden) return false;
+  if (document.querySelector(".pane-pill-companion .pane-pill-name")?.textContent !== want) return false;
+  return [...pane.querySelectorAll(".page-canvas")].some((c) => c.width > 0);
+}, name, { timeout, polling: 16 });
+const splitState = () => page.evaluate(() => ({
+  active: document.querySelector(".side-tab.active .side-tab-name")?.textContent ?? "",
+  companionHidden: document.querySelector(".companion-scroll")?.hidden ?? null,
+  companion: document.querySelector(".pane-pill-companion .pane-pill-name")?.textContent ?? "",
+  companionPages: document.querySelectorAll(".companion-scroll .page-wrapper").length,
+  companionDrawn: [...document.querySelectorAll(".companion-scroll .page-canvas")].filter((c) => c.width > 0).length,
+}));
+const splitClosed = () => page.waitForFunction(() => document.querySelector(".companion-scroll")?.hidden !== false, null, { timeout: 10000 })
+  .then(() => true, () => false);
+
+async function sideBySide(doc, partner, r) {
+  let t0 = performance.now();
+  await page.keyboard.press("Control+Shift+Backslash");
+  const opened = await companionReady(partner.name).then(() => true, () => false);
+  splitOpenMs.push(performance.now() - t0);
+  console.log(`  ${doc.name} | ${partner.name}: side by side in ${splitOpenMs[splitOpenMs.length - 1].toFixed(0)} ms`);
+  if (!opened) { mismatches.push(`side by side round ${r}: ${partner.name} did not show next to ${doc.name} (${JSON.stringify(await splitState())})`); return; }
+  if (await drawRect()) added.set(doc.path, added.get(doc.path) + 1);
+  await settle();
+  const pane = await page.locator(".companion-scroll").boundingBox();
+  t0 = performance.now();
+  await page.mouse.click(pane.x + pane.width / 2, pane.y + pane.height / 2);
+  const swapped = await waitForDoc(partner, 30000).then(() => companionReady(doc.name)).then(() => true, () => false);
+  splitSwapMs.push(performance.now() - t0);
+  if (!swapped) mismatches.push(`side by side round ${r}: a click on ${partner.name} did not swap it with ${doc.name} (${JSON.stringify(await splitState())})`);
+  else if (await drawRect()) added.set(partner.path, added.get(partner.path) + 1);
+  await settle();
+  await page.keyboard.press("Control+Shift+Backslash");
+  if (!(await splitClosed())) mismatches.push(`side by side round ${r}: the shortcut did not close the view`);
+  await settle();
+}
+
+const showTab = async (doc) => {
+  await page.locator(".side-tab[data-tab]", { hasText: doc.name }).first().click();
+  await waitForDoc(doc, 30000).catch(() => {});
+  await settle();
+};
+
+const ranSplitRounds = openFailed || docs.length < 2 ? 0 : splitRounds;
+for (let r = 1; r <= ranSplitRounds; r++) {
+  for (const [at, doc] of docs.entries()) {
+    const partner = docs[(at + docs.length - 1) % docs.length];
+    await showTab(partner);
+    await showTab(doc);
+    await sideBySide(doc, partner, r);
+  }
+  await gc();
+  await sample(`after side by side round ${r}`);
+}
 const busyEnd = treeUsage();
 
 const before = await shown();
 const lostDirty = docs.filter((d) => added.get(d.path) > 0 && !before.dirty.includes(d.name)).map((d) => d.name);
 
+await page.evaluate(() => { window.__perfSaved = {}; });
 for (const doc of openFailed ? [] : order(docs.length - 1)) {
-  await page.keyboard.press("Control+Tab");
-  await waitForDoc(doc, 30000).catch(() => {});
+  await showTab(doc);
   await page.keyboard.press("Control+s");
   await page.waitForFunction((p) => p in window.__perfSaved, doc.path, { timeout: 30000 }).catch(() => {});
 }
@@ -264,6 +332,9 @@ const results = {
   switch_p95_ms: percentile(switchMs, 95),
   switch_median_ms: percentile(switchMs, 50),
   jump_p95_ms: percentile(jumpMs, 95),
+  split_rounds: ranSplitRounds,
+  split_open_p95_ms: splitOpenMs.length ? percentile(splitOpenMs, 95) : 0,
+  split_swap_p95_ms: splitSwapMs.length ? percentile(splitSwapMs, 95) : 0,
   memory_empty_mb: empty.mb,
   memory_opened_mb: opened.mb,
   memory_peak_mb: Math.max(...samples.map((s) => s.mb)),
@@ -296,7 +367,7 @@ if (lostDirty.length) console.log(`\nTabs no longer marked as changed: ${lostDir
 if (errors.length) console.log("\nPage errors:\n  " + errors.join("\n  "));
 if (unknown.length) console.log(`\nCommands answered with null: ${unknown.join(", ")}`);
 
-writeFileSync(outPath, JSON.stringify({ profile: profileName, results, thresholds, documents: perDoc, samples, switchMs, jumpMs, mismatches, errors, date: new Date().toISOString() }, null, 2));
+writeFileSync(outPath, JSON.stringify({ profile: profileName, results, thresholds, documents: perDoc, samples, switchMs, jumpMs, splitOpenMs, splitSwapMs, mismatches, errors, date: new Date().toISOString() }, null, 2));
 let documentsMd = `\n| Document | Pages | Annotations saved |\n|---|---:|---:|\n`;
 for (const d of perDoc) documentsMd += `| ${d.name} | ${d.pages} | ${d.annotations_saved} / ${d.annotations_expected} |\n`;
 summarize(`Tabs test (${profileName}): ${docs.length} tabs, ${totalPages} pages, ${totalAnnotations} annotations`, rows, documentsMd);
