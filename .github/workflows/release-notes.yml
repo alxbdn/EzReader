@@ -1,0 +1,48 @@
+name: Apply release notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: Space-separated tags whose GitHub release gets docs/release-notes/<tag>.md
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: docs/release-notes
+
+      - name: Put the notes on each release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          intro="EzReader is a fast, private PDF reader and editor for Windows, macOS and Linux: read, annotate, sign, fill forms, edit and reorganize pages, and recognize text, all on your computer."
+          for tag in $TAGS; do
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag: $tag"; exit 1; }
+            notes="docs/release-notes/${tag}.md"
+            [[ -s "$notes" ]] || { echo "::error::Missing $notes"; exit 1; }
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > current.md
+            awk 'f || /^## What.s Changed/ {f=1; print}' current.md > changes.md
+            {
+              echo "$intro"
+              echo
+              cat "$notes"
+              echo
+              cat changes.md
+            } > body.md
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file body.md
+            echo "Updated $tag" >> "$GITHUB_STEP_SUMMARY"
+          done
