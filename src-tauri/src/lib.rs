@@ -26,18 +26,14 @@ use std::sync::Mutex;
 use tauri::{DragDropEvent, Manager, WindowEvent};
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct StartupArgs {
     pub file_path: Option<String>,
     pub should_print: bool,
     pub unsaved: bool,
-    #[serde(default)]
     pub save_path: Option<String>,
-    #[serde(default)]
     pub dirty: bool,
-    #[serde(default)]
     pub password: Option<String>,
-    #[serde(default)]
     pub page: u32,
 }
 
@@ -313,6 +309,28 @@ mod fit_tests {
     #[test]
     fn a_narrow_screen_caps_the_width() {
         assert_eq!(a4_window((800, 1400), (232, 118), 720).0, 760);
+    }
+}
+
+#[cfg(test)]
+mod startup_args_tests {
+    use super::StartupArgs;
+
+    #[test]
+    fn a_clean_tab_moves_without_the_unsaved_flag() {
+        let tab: StartupArgs =
+            serde_json::from_str(r#"{"shouldPrint":false,"page":3,"filePath":"C:\\a.pdf"}"#).unwrap();
+        assert_eq!(tab.file_path.as_deref(), Some("C:\\a.pdf"));
+        assert!(!tab.unsaved);
+        assert!(!tab.dirty);
+        assert_eq!(tab.page, 3);
+    }
+
+    #[test]
+    fn a_protected_tab_moves_with_its_password() {
+        let tab: StartupArgs = serde_json::from_str(r#"{"filePath":"/a.pdf","password":"pw"}"#).unwrap();
+        assert_eq!(tab.password.as_deref(), Some("pw"));
+        assert!(!tab.should_print);
     }
 }
 
