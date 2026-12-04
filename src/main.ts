@@ -34,6 +34,7 @@ import { SignatureStore } from "./signature-store";
 import { SignaturePlacement } from "./signature-placement";
 import { SettingsModal, applyPageBrightness } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
+import { askWhatToClose, hasSeveralTabs } from "./close-choice";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch, type SearchMatch } from "./doc-search";
 import { planDelete, planInsert, planMove, planRotate, type PagePlan } from "./page-layout";
@@ -956,6 +957,7 @@ settingsModal.onChange(s => {
     });
   } catch {
   }
+  void registerCloseGuard();
   const app = document.getElementById("app")!;
   const reveal = () => app.classList.remove("booting");
   try {
@@ -1013,8 +1015,7 @@ function setDirty(val: boolean): void {
   session.markDirty(val);
   toolbar.setDocTitle(session.displayName, val);
   docs.sync();
-  if (docs.anyDirty) { void registerCloseGuard(); }
-  else                  { unregisterCloseGuard(); }
+  void registerCloseGuard();
 }
 
 function dropStaleSelection(): void {
@@ -1047,16 +1048,24 @@ async function registerCloseGuard(): Promise<void> {
   guardRegistering = true;
   try {
     unlistenClose = await appWindow.onCloseRequested(async (event) => {
-      if (!docs.anyDirty) { return; }
       if (savingBeforeLeaving) { event.preventDefault(); return; }
-      if (closeGuardBusy) {
-        setDirty(false);
-        await appWindow.destroy();
-        return;
-      }
+      if (closeGuardBusy) { event.preventDefault(); return; }
       event.preventDefault();
       closeGuardBusy = true;
       try {
+        if (hasSeveralTabs(docs.count)) {
+          const answer = await askWhatToClose(settingsModal.getSettings().language);
+          if (answer === "cancel") return;
+          if (answer === "tab") {
+            const id = docs.active?.id;
+            if (id !== undefined) await docs.close(id);
+            return;
+          }
+        }
+        if (!docs.anyDirty) {
+          await appWindow.destroy();
+          return;
+        }
         const ok = await docs.settleAll();
         if (ok) {
           setDirty(false);
