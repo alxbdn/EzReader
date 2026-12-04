@@ -955,6 +955,9 @@ settingsModal.onChange(s => {
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
       for (const p of payload) await openExternally(p);
     });
+    await appWindow.listen("already-running", () => {
+      showToast(msg("msgAlreadyRunning"));
+    });
   } catch {
   }
   void registerCloseGuard();
