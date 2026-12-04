@@ -953,7 +953,10 @@ settingsModal.onChange(s => {
 (async () => {
   try {
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
-      for (const p of payload) await openPath(p);
+      for (const p of payload) await openExternally(p);
+    });
+    await appWindow.listen("already-running", () => {
+      showToast(msg("msgAlreadyRunning"));
     });
   } catch {
   }
@@ -972,6 +975,7 @@ settingsModal.onChange(s => {
       const slow = setTimeout(reveal, 1500);
       try {
         await openStartupFile(startup);
+        for (const p of startup.extraFiles ?? []) await openExternally(p);
       } finally {
         clearTimeout(slow);
         if (!session.isOpen && !epubReader.isOpen) setWelcomeVisible(true);
@@ -1290,6 +1294,14 @@ async function openPath(path: string): Promise<void> {
   const open = docs.showing(path);
   if (open) { await docs.switchTo(open.id); return; }
   await docs.inNewTab(() => loadPdf(path), fileNameOf(path));
+}
+
+async function openExternally(path: string): Promise<void> {
+  if (settingsModal.getSettings().openingMode === "windows") {
+    try { await openInNewWindow(path); } catch (err) { showToast(msg("msgNewWindowFailed", { err: errText(err) }), true); }
+    return;
+  }
+  await openPath(path);
 }
 
 async function openPictures(paths: string[]): Promise<void> {

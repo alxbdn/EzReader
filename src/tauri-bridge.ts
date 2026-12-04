@@ -88,6 +88,7 @@ export async function openForDisplay(filePath: string, workingPath: string): Pro
 
 export interface StartupArgs {
   filePath: string | null;
+  extraFiles?: string[];
   shouldPrint: boolean;
   unsaved?: boolean;
   savePath?: string | null;
