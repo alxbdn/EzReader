@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          cp "src-tauri/target/release/ezreader-portable.exe" \
+          cp "src-tauri/target/release/ezreader.exe" \
              "ezreader-portable-${VERSION}-win-x64.exe"
           cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" \
              "ezreader-${VERSION}-win-x64-setup.exe"

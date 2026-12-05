@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $AppName = "ezreader"
-$ExeName = "ezreader-portable"
+$ExeName = "ezreader"
 $PackagedExeName = "EzReader"
 $OutputDir = ".\store"
 $PackageDir = ".\target\msix-package"

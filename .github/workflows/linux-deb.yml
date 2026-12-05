@@ -142,7 +142,7 @@ jobs:
           mkdir -p dist-artifacts
           cp "src-tauri/target/release/bundle/deb/EzReader_${VERSION}_amd64.deb" \
              "dist-artifacts/ezreader_${VERSION}_amd64.deb"
-          cp "src-tauri/target/release/ezreader-portable" \
+          cp "src-tauri/target/release/ezreader" \
              "dist-artifacts/ezreader-portable-${VERSION}-linux-x64"
           ls -lh dist-artifacts/
 
@@ -253,7 +253,7 @@ jobs:
             flatpak-build/io.github.alxbdn.EzReader.yml
 
       - name: Check the app starts its binary
-        run: flatpak build flatpak-app sh -c 'ldd /app/bin/ezreader-portable | (! grep "not found") && test -x /app/bin/lp && test -x /app/bin/lpstat'
+        run: flatpak build flatpak-app sh -c 'ldd /app/bin/ezreader | (! grep "not found") && test -x /app/bin/lp && test -x /app/bin/lpstat'
 
       - name: Bundle the Flatpak
         shell: bash
