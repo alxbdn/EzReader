@@ -34,6 +34,7 @@ test.describe("EPUB reader", () => {
     await expect(position(page)).toHaveText("3 / 3");
     await page.keyboard.press("ArrowLeft");
     await expect(position(page)).toHaveText("2 / 3");
+    await expect(frame(page).locator("h1")).toHaveText("Chapter 2");
 
     await page.locator("body").press("End");
     await expect.poll(() => scrollY(page)).toBeGreaterThan(500);
@@ -50,10 +51,12 @@ test.describe("EPUB reader", () => {
     await frame(page).locator(".ez-end button").click();
     await expect(position(page)).toHaveText("3 / 3");
     await expect(frame(page).locator(".ez-end button")).toHaveCount(0);
+    await expect(frame(page).locator("h1")).toHaveText("Chapter 3");
 
     await frame(page).locator("body").press("Home");
     await frame(page).locator("body").press("PageUp");
     await expect(position(page)).toHaveText("2 / 3");
+    await expect(frame(page).locator("h1")).toHaveText("Chapter 2");
     await expect.poll(() => scrollY(page)).toBeGreaterThan(500);
     await frame(page).locator("body").press("PageDown");
     await expect(position(page)).toHaveText("3 / 3");
@@ -135,6 +138,7 @@ test.describe("EPUB reader", () => {
 
     await page.keyboard.press("ArrowRight");
     await expect(position(page)).toHaveText("3 / 3");
+    await expect(frame(page).locator("h1")).toHaveText("Chapter 3");
     await reader(page).locator(".epub-frame").evaluate((f) => (f as HTMLIFrameElement).contentWindow!.scrollTo(0, 400));
     await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), `ezreader.epub.pos:${BOOK}`)).toMatch(/^2:0\.[1-9]/);
   });
