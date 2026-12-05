@@ -113,7 +113,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 fn pick_asset(assets: &[Asset], channel: Channel, windows: bool) -> Option<&Asset> {
     let wanted = |n: &str| match channel {
         Channel::Installer => n.ends_with("-win-x64-setup.exe"),
-        Channel::Portable if windows => n.starts_with("ezreader-portable-") && n.ends_with("-win-x64.exe"),
+        Channel::Portable if windows => false,
         Channel::Portable => n.starts_with("ezreader-portable-") && n.ends_with("-linux-x64"),
         Channel::Deb => n.ends_with("_amd64.deb"),
         Channel::Dmg => n.ends_with("-macos-universal.dmg"),
@@ -773,7 +773,7 @@ mod tests {
         ];
         let name = |c, w| pick_asset(&assets, c, w).map(|a| a.name.as_str());
         assert_eq!(name(Channel::Installer, true), Some("ezreader-1.1.0-win-x64-setup.exe"));
-        assert_eq!(name(Channel::Portable, true), Some("ezreader-portable-1.1.0-win-x64.exe"));
+        assert_eq!(name(Channel::Portable, true), None);
         assert_eq!(name(Channel::Portable, false), Some("ezreader-portable-1.1.0-linux-x64"));
         assert_eq!(name(Channel::Deb, false), Some("ezreader_1.1.0_amd64.deb"));
         assert_eq!(name(Channel::Dmg, false), Some("ezreader-1.1.0-macos-universal.dmg"));

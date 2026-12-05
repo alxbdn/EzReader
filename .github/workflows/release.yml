@@ -89,8 +89,6 @@ jobs:
         shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          cp "src-tauri/target/release/ezreader-portable.exe" \
-             "ezreader-portable-${VERSION}-win-x64.exe"
           cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" \
              "ezreader-${VERSION}-win-x64-setup.exe"
           cp "store/EzReader_${VERSION}.0_x64.msix" \
@@ -101,7 +99,6 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            ezreader-portable-${{ steps.version.outputs.version }}-win-x64.exe
             ezreader-${{ steps.version.outputs.version }}-win-x64-setup.exe
             ezreader-${{ steps.version.outputs.version }}-win-x64.msix
 
@@ -142,7 +139,6 @@ jobs:
         with:
           name: release-packages
           path: |
-            ezreader-portable-${{ steps.version.outputs.version }}-win-x64.exe
             ezreader-${{ steps.version.outputs.version }}-win-x64-setup.exe
             ezreader-${{ steps.version.outputs.version }}-win-x64.msix
           if-no-files-found: error
@@ -217,7 +213,6 @@ jobs:
           body_path: release-body.md
           fail_on_unmatched_files: true
           files: |
-            ezreader-portable-${{ needs.build.outputs.version }}-win-x64.exe
             ezreader-${{ needs.build.outputs.version }}-win-x64-setup.exe
             ezreader-${{ needs.build.outputs.version }}-win-x64.msix
             ezreader-${{ needs.build.outputs.version }}-windows.intoto.jsonl
