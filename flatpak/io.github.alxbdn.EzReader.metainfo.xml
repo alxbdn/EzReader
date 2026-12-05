@@ -42,7 +42,7 @@
     <keyword>form</keyword>
   </keywords>
   <provides>
-    <binary>ezreader-portable</binary>
+    <binary>ezreader</binary>
     <mediatype>application/pdf</mediatype>
     <mediatype>application/epub+zip</mediatype>
     <mediatype>application/vnd.comicbook+zip</mediatype>
