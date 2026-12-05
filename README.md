@@ -190,7 +190,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - On Windows, set EzReader as the default PDF viewer from Settings, no administrator rights needed
 - On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
 - Quick look, like on macOS: turn it on in Settings, then select a PDF in File Explorer and press Space to preview it (Windows setup and Store versions)
-- Print from the command line: `ezreader-portable.exe --print file.pdf`
+- Print from the command line: `ezreader.exe --print file.pdf`
 
 ---
 
