@@ -234,6 +234,13 @@
           <select id="settings-date-format" class="settings-select"></select>
         </div>
         <div class="settings-row">
+          <label for="settings-opening" class="settings-label" data-i18n="settingsOpening">Open files in</label>
+          <select id="settings-opening" class="settings-select">
+            <option value="tabs" data-i18n="settingsOpeningTabs">Tabs in the current window</option>
+            <option value="windows" data-i18n="settingsOpeningWindows">Separate windows</option>
+          </select>
+        </div>
+        <div class="settings-row">
           <label for="settings-brightness" class="settings-label" data-i18n="settingsBrightness">Page brightness</label>
           <div class="settings-brightness">
             <input type="range" id="settings-brightness" class="settings-range" min="40" max="100" step="1" />

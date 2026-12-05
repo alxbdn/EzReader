@@ -132,8 +132,8 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
-      - name: Build Debian package (.deb)
-        run: npx tauri build --bundles deb
+      - name: Build the Debian package and the AppImage
+        run: npx tauri build --bundles deb,appimage
 
       - name: Stage Debian artifacts
         shell: bash
@@ -154,6 +154,20 @@ jobs:
             dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
             dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
           if-no-files-found: error
+      - name: Stage the AppImage
+        shell: bash
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          mkdir -p dist-artifacts
+          cp "src-tauri/target/release/bundle/appimage/EzReader_${VERSION}_amd64.AppImage" \
+             "dist-artifacts/ezreader-${VERSION}-linux-x64.AppImage"
+          ls -lh "dist-artifacts/ezreader-${VERSION}-linux-x64.AppImage"
+      - name: Upload the AppImage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ezreader-linux-appimage-${{ steps.version.outputs.version }}
+          path: dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
+          if-no-files-found: error
 
       - name: Attest build provenance
         id: attest
@@ -163,6 +177,7 @@ jobs:
           subject-path: |
             dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
             dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
+            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
 
       - name: Stage provenance
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.for_release == true
@@ -179,6 +194,7 @@ jobs:
           path: |
             dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
             dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
+            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
             dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux.intoto.jsonl
           if-no-files-found: error
 
@@ -194,6 +210,7 @@ jobs:
           files: |
             dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
             dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
+            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
             dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux.intoto.jsonl
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -96,7 +96,6 @@ Prefer to download? **[Get the latest release](https://github.com/alxbdn/EzReade
 | System | File | What it is |
 |--------|------|------------|
 | **Windows** | `ezreader-<version>-win-x64-setup.exe` | Installer |
-| | `ezreader-portable-<version>-win-x64.exe` | Portable app: a single file you can run from anywhere |
 | **Linux** | `ezreader_<version>_amd64.deb` | Package for Debian, Ubuntu and derivatives |
 | | `ezreader-portable-<version>-linux-x64` | Portable app: make it executable (`chmod +x`) and run it |
 | **macOS** | `ezreader-<version>-macos-universal.dmg` | Disk image, universal (Intel and Apple Silicon) |
