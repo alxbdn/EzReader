@@ -20,39 +20,42 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::{AttachThreadInput, CreateMutexW, GetCurrentThreadId};
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSEINPUT, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
-    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP,
+    RegisterHotKey, SendInput, SetFocus, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MOD_NOREPEAT, MOUSEINPUT, VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
+    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     ExtractIconExW, IFolderView2, IShellBrowser, IShellWindows, IWebBrowser2, SID_STopLevelBrowser, ShellWindows,
     SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, DrawIconEx,
-    FindWindowExW, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetParent, GetWindowLongPtrW,
-    GetWindowRect, GetWindowThreadProcessId, IsWindow, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowsHookExW, ShowWindow, TranslateMessage,
-    UnhookWindowsHookEx, CREATESTRUCTW, CS_DROPSHADOW, DI_NORMAL, GUITHREADINFO, GWLP_USERDATA, HCURSOR, HC_ACTION,
-    HICON, HTCAPTION, HTCLIENT, HWND_MESSAGE, IDC_ARROW, IDC_HAND, KBDLLHOOKSTRUCT, MSG, SW_SHOW, WA_INACTIVE,
-    WH_KEYBOARD_LL, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR,
-    WM_SYSKEYDOWN, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, DrawIconEx, FindWindowExW,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetParent, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindow, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    CREATESTRUCTW, CS_DROPSHADOW, DI_NORMAL, EVENT_OBJECT_FOCUS, EVENT_SYSTEM_FOREGROUND, GUITHREADINFO, GWLP_USERDATA,
+    HCURSOR, HICON, HTCAPTION, HTCLIENT, HWND_MESSAGE, IDC_ARROW, IDC_HAND, MSG, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE,
+    WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const HOST_CLASS: PCWSTR = w!("EzReaderQuickLookHost");
 const WINDOW_CLASS: PCWSTR = w!("EzReaderQuickLook");
-const WM_QUICK_LOOK: u32 = WM_APP + 40;
+const SPACE_HOTKEY: i32 = 0x455A;
+const REARM_TIMER: usize = 0x455A;
+const REARM_DELAY_MS: u32 = 150;
 const REPLAYED: usize = 0x455A_514C;
 
 static HOST: AtomicIsize = AtomicIsize::new(0);
 static OPEN: AtomicIsize = AtomicIsize::new(0);
-static HELD: AtomicBool = AtomicBool::new(false);
-static SPACE_DOWN: AtomicBool = AtomicBool::new(false);
+static ARMED: AtomicBool = AtomicBool::new(false);
+static PASSING_THROUGH: AtomicBool = AtomicBool::new(false);
 static SINGLE: AtomicBool = AtomicBool::new(false);
 
 pub fn run(args: &[String]) -> i32 {
@@ -88,11 +91,36 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         };
         HOST.store(host.0 as isize, Ordering::SeqCst);
-        std::thread::spawn(watch_keyboard);
+        let hooks = [
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                None,
+                Some(focus_changed),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            ),
+            SetWinEventHook(
+                EVENT_OBJECT_FOCUS,
+                EVENT_OBJECT_FOCUS,
+                None,
+                Some(focus_changed),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            ),
+        ];
+        sync_space_hotkey();
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
+        }
+        for hook in hooks {
+            if !hook.is_invalid() {
+                let _ = UnhookWinEvent(hook);
+            }
         }
     }
     0
@@ -150,53 +178,38 @@ fn register_classes() {
     }
 }
 
-fn watch_keyboard() {
-    unsafe {
-        let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), Some(crate::module()), 0) else {
-            return;
-        };
-        let mut message = MSG::default();
-        while GetMessageW(&mut message, None, 0, 0).as_bool() {
-            DispatchMessageW(&message);
-        }
-        let _ = UnhookWindowsHookEx(hook);
+unsafe extern "system" fn focus_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    sync_space_hotkey();
+}
+
+fn host() -> HWND {
+    HWND(HOST.load(Ordering::SeqCst) as *mut _)
+}
+
+fn sync_space_hotkey() {
+    let wanted = !PASSING_THROUGH.load(Ordering::SeqCst) && explorer_with_file_list_focused().is_some();
+    if wanted == ARMED.load(Ordering::SeqCst) {
+        return;
+    }
+    if wanted {
+        let registered = unsafe { RegisterHotKey(Some(host()), SPACE_HOTKEY, MOD_NOREPEAT, VK_SPACE.0 as u32) };
+        ARMED.store(registered.is_ok(), Ordering::SeqCst);
+    } else {
+        disarm_space_hotkey();
     }
 }
 
-unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        let key = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        if key.vkCode == VK_SPACE.0 as u32 && key.dwExtraInfo != REPLAYED {
-            let message = wparam.0 as u32;
-            if message == WM_KEYDOWN || message == WM_SYSKEYDOWN {
-                if HELD.load(Ordering::SeqCst) {
-                    return LRESULT(1);
-                }
-                let repeat = SPACE_DOWN.swap(true, Ordering::SeqCst);
-                if !repeat && !modifiers_down() {
-                    if let Some(explorer) = explorer_with_file_list_focused() {
-                        HELD.store(true, Ordering::SeqCst);
-                        let host = HWND(HOST.load(Ordering::SeqCst) as *mut _);
-                        let _ =
-                            unsafe { PostMessageW(Some(host), WM_QUICK_LOOK, WPARAM(explorer.0 as usize), LPARAM(0)) };
-                        return LRESULT(1);
-                    }
-                }
-            } else {
-                SPACE_DOWN.store(false, Ordering::SeqCst);
-                if HELD.swap(false, Ordering::SeqCst) {
-                    return LRESULT(1);
-                }
-            }
-        }
+fn disarm_space_hotkey() {
+    if ARMED.swap(false, Ordering::SeqCst) {
+        let _ = unsafe { UnregisterHotKey(Some(host()), SPACE_HOTKEY) };
     }
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-fn modifiers_down() -> bool {
-    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0)
+fn pass_space_through(window: HWND) {
+    PASSING_THROUGH.store(true, Ordering::SeqCst);
+    disarm_space_hotkey();
+    replay_space();
+    unsafe { SetTimer(Some(window), REARM_TIMER, REARM_DELAY_MS, None) };
 }
 
 fn class_of(window: HWND) -> String {
@@ -270,18 +283,25 @@ pub fn is_pdf(path: &Path) -> bool {
 
 extern "system" fn host_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
-        WM_QUICK_LOOK => {
-            let explorer = HWND(wparam.0 as *mut _);
+        WM_HOTKEY if wparam.0 as i32 == SPACE_HOTKEY => {
             if close_open_window() {
                 return LRESULT(0);
             }
-            match selected_file(explorer).filter(|p| is_pdf(p)) {
-                Some(path) => show(&path, explorer),
-                None => replay_space(),
+            let explorer = explorer_with_file_list_focused();
+            match explorer.and_then(|e| selected_file(e).filter(|p| is_pdf(p)).map(|p| (e, p))) {
+                Some((explorer, path)) => show(&path, explorer),
+                None => pass_space_through(window),
             }
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == REARM_TIMER => {
+            let _ = unsafe { KillTimer(Some(window), REARM_TIMER) };
+            PASSING_THROUGH.store(false, Ordering::SeqCst);
+            sync_space_hotkey();
+            LRESULT(0)
+        }
         WM_CLOSE => {
+            disarm_space_hotkey();
             close_open_window();
             let _ = unsafe { DestroyWindow(window) };
             LRESULT(0)
