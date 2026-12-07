@@ -39,7 +39,7 @@ winreg = "0.56"
 winapi = { version = "0.3", features = ["winspool", "wingdi", "winnt", "shellapi", "processthreadsapi", "handleapi", "minwinbase", "minwindef", "errhandlingapi", "winerror", "winuser", "commctrl", "windef", "basetsd", "libloaderapi"] }
 webview2-com = "0.39"
 windows-collections = "0.3"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "ApplicationModel",
   "Foundation",
   "Foundation_Collections",
