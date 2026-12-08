@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: '@tauri-apps/*'
+        update-types: [version-update:semver-minor, version-update:semver-major]
     groups:
       vitest:
         patterns: ['vitest', '@vitest/*']
@@ -11,12 +14,19 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: cargo
-    directory: /src-tauri
+    directories:
+      - /src-tauri
+      - /src-tauri/shell-ext
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: 'tauri'
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: 'tauri-*'
+        update-types: [version-update:semver-minor, version-update:semver-major]
     groups:
       windows:
-        patterns: ['windows', 'windows-*']
+        patterns: ['windows', 'windows-collections', 'windows-core', 'windows-*']
       cargo-minor-and-patch:
         update-types: [minor, patch]
 

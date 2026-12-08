@@ -58,8 +58,8 @@ windows = { version = "0.62", features = [
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-17", "download-binaries", "tls-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
-gtk = "0.18"
+webkit2gtk = "3"
+gtk = "0.19"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
