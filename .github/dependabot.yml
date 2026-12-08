@@ -24,6 +24,10 @@ updates:
         update-types: [version-update:semver-minor, version-update:semver-major]
       - dependency-name: 'tauri-*'
         update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: 'windows'
+        update-types: [version-update:semver-major]
+      - dependency-name: 'windows-*'
+        update-types: [version-update:semver-major]
     groups:
       windows:
         patterns: ['windows', 'windows-collections', 'windows-core', 'windows-*']
