@@ -855,7 +855,7 @@ fn add_xobject_to_page(doc: &mut Document, page_id: ObjectId, name: &str, xobj_i
 }
 
 fn add_extgstate_to_page(doc: &mut Document, page_id: ObjectId, a: Alpha) -> Result<(), String> {
-    let o = a.pct as f32 / 100.0;
+    let o = a.pct as f64 / 100.0;
     let mut gs = dictionary! {
         "Type" => Object::Name(b"ExtGState".to_vec()),
         "CA" => Object::Real(o),
