@@ -40,7 +40,7 @@ fn apply(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
 fn num(o: &Object) -> Option<f64> {
     match o {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(f64::from(*r)),
+        Object::Real(r) => Some(*r),
         _ => None,
     }
 }
@@ -233,7 +233,7 @@ impl<'a> Walker<'a> {
         self.shift(adv);
         if hide && self.ts.size.abs() > f64::EPSILON {
             self.erased += 1;
-            Object::Real((-(adv * 1000.0 / self.ts.size)) as f32)
+            Object::Real(-(adv * 1000.0 / self.ts.size))
         } else {
             Object::String(bytes.to_vec(), lopdf::StringFormat::Literal)
         }

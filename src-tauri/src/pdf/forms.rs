@@ -257,7 +257,7 @@ fn set_text(doc: &mut Document, field: &Field, value: &str, font: &mut Option<Ob
             dictionary! {
                 "Type" => "XObject",
                 "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), Object::Real(w as f32), Object::Real(h as f32)],
+                "BBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
                 "Resources" => dictionary! { "Font" => dictionary! { "Helv" => font_id } },
             },
             content,
@@ -295,7 +295,7 @@ fn choice_display(doc: &Document, id: ObjectId, value: &str) -> String {
 fn num(o: &Object) -> Option<f64> {
     match o {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(*r as f64),
+        Object::Real(r) => Some(*r),
         _ => None,
     }
 }

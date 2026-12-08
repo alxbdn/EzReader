@@ -372,7 +372,7 @@ pub fn adjust_pages(input_path: String, output_path: String, pages: Vec<PageAdju
             if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
                 return Err(PdfError::from(format!("page {}: crop area is empty", adj.page)));
             }
-            let real = |v: f64| Object::Real(v as f32);
+            let real = |v: f64| Object::Real(v);
             dict.set("CropBox", Object::Array(vec![real(x0), real(y0), real(x1), real(y1)]));
             for key in [b"TrimBox".as_slice(), b"BleedBox", b"ArtBox"] {
                 dict.remove(key);
@@ -398,7 +398,7 @@ fn page_box(doc: &Document, page_id: ObjectId, inherited: &[(&[u8], Object)], ke
         };
         match o {
             Object::Integer(i) => Some(*i as f64),
-            Object::Real(r) => Some(f64::from(*r)),
+            Object::Real(r) => Some(*r),
             _ => None,
         }
     };
@@ -464,7 +464,7 @@ fn image_page_from_bytes(doc: &mut Document, bytes: &[u8]) -> Result<ObjectId, S
     resources.set("XObject", Object::Dictionary(xobjects));
     let mut dict = lopdf::Dictionary::new();
     dict.set("Type", Object::Name(b"Page".to_vec()));
-    dict.set("MediaBox", Object::Array(vec![0.into(), 0.into(), Object::Real(pw as f32), Object::Real(ph as f32)]));
+    dict.set("MediaBox", Object::Array(vec![0.into(), 0.into(), Object::Real(pw), Object::Real(ph)]));
     dict.set("Resources", Object::Dictionary(resources));
     dict.set("Contents", Object::Reference(contents));
     Ok(doc.add_object(dict))
@@ -595,7 +595,7 @@ fn rewrite_pages(inc: &mut IncrementalDocument, slots: &[PageSlot]) -> CmdResult
                 dict.set("Type", Object::Name(b"Page".to_vec()));
                 dict.set(
                     "MediaBox",
-                    Object::Array(vec![0.into(), 0.into(), Object::Real(*width as f32), Object::Real(*height as f32)]),
+                    Object::Array(vec![0.into(), 0.into(), Object::Real(*width), Object::Real(*height)]),
                 );
                 dict.set("Resources", Object::Dictionary(lopdf::Dictionary::new()));
                 dict.set("Contents", Object::Reference(contents));

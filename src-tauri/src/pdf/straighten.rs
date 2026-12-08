@@ -195,7 +195,7 @@ fn move_annotation(doc: &mut Document, id: ObjectId, map: &[f64; 9]) {
 }
 
 fn real(v: f64) -> Object {
-    Object::Real(v as f32)
+    Object::Real(v)
 }
 
 #[cfg(test)]
