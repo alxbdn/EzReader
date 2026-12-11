@@ -9,13 +9,17 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const PRINT_WINDOW: &str = "book-print";
-#[cfg(any(windows, target_os = "linux"))]
-const PAGE_WIDTH_IN: f64 = 5.83;
-#[cfg(any(windows, target_os = "linux"))]
-const PAGE_HEIGHT_IN: f64 = 8.27;
-#[cfg(any(windows, target_os = "linux"))]
-const MARGIN_IN: f64 = 0.59;
-const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PrintLayout {
+    pub width_in: f64,
+    pub height_in: f64,
+    pub margin_in: f64,
+    pub backgrounds: bool,
+}
+
+const BOOK_LAYOUT: PrintLayout = PrintLayout { width_in: 5.83, height_in: 8.27, margin_in: 0.59, backgrounds: false };
 
 fn other(e: impl ToString) -> PdfError {
     PdfError::new(ErrorCode::Other, e.to_string())
@@ -40,7 +44,7 @@ pub fn print_html_pages(app: AppHandle, pages: Vec<String>, progress: Channel<u3
         std::fs::write(path, html).map_err(other)?;
     }
     let first = file_url(&html_paths[0])?;
-    let window = print_window(&app, first, loaded_tx)?;
+    let window = print_window(&app, PRINT_WINDOW, first, loaded_tx, false)?;
     let result = (|| {
         let mut out = Vec::with_capacity(pages.len());
         for (i, html_path) in html_paths.iter().enumerate() {
@@ -50,7 +54,7 @@ pub fn print_html_pages(app: AppHandle, pages: Vec<String>, progress: Channel<u3
             loaded_rx.recv_timeout(STEP_TIMEOUT).map_err(|_| other("the page took too long to load"))?;
             std::thread::sleep(Duration::from_millis(150));
             let pdf = temp_path(&format!("book-{i}.pdf"));
-            print_to_pdf(&window, &pdf)?;
+            print_to_pdf(&window, &pdf, BOOK_LAYOUT)?;
             let pdf = pdf.to_string_lossy().into_owned();
             crate::allow_viewing(&app, &pdf);
             out.push(pdf);
@@ -65,27 +69,41 @@ pub fn print_html_pages(app: AppHandle, pages: Vec<String>, progress: Channel<u3
     result
 }
 
-fn temp_path(name: &str) -> PathBuf {
+pub(crate) fn temp_path(name: &str) -> PathBuf {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     std::env::temp_dir().join(format!("ezreader-{}-{n:x}-{name}", crate::tempfiles::tag()))
 }
 
-fn file_url(path: &Path) -> CmdResult<url::Url> {
+pub(crate) fn file_url(path: &Path) -> CmdResult<url::Url> {
     url::Url::from_file_path(path).map_err(|_| other("invalid temporary path"))
 }
 
-fn print_window(app: &AppHandle, first: url::Url, loaded: mpsc::Sender<()>) -> CmdResult<WebviewWindow> {
-    if let Some(old) = app.get_webview_window(PRINT_WINDOW) {
+pub(crate) fn allowed_print_navigation(url: &url::Url, allow_web: bool) -> bool {
+    match url.scheme() {
+        "file" | "about" => true,
+        "http" | "https" => allow_web,
+        _ => false,
+    }
+}
+
+pub(crate) fn print_window(
+    app: &AppHandle,
+    label: &str,
+    first: url::Url,
+    loaded: mpsc::Sender<()>,
+    allow_web: bool,
+) -> CmdResult<WebviewWindow> {
+    if let Some(old) = app.get_webview_window(label) {
         let _ = old.destroy();
     }
-    let builder = crate::with_webdriver_args(WebviewWindowBuilder::new(app, PRINT_WINDOW, WebviewUrl::External(first)))
+    let builder = crate::with_webdriver_args(WebviewWindowBuilder::new(app, label, WebviewUrl::External(first)))
         .title("EzReader")
         .inner_size(800.0, 1000.0)
         .position(-20000.0, -20000.0)
         .skip_taskbar(true)
         .focused(false)
         .decorations(false)
-        .on_navigation(|url| url.scheme() == "file" || url.scheme() == "about")
+        .on_navigation(move |url| allowed_print_navigation(url, allow_web))
         .on_page_load(move |_, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 let _ = loaded.send(());
@@ -95,7 +113,7 @@ fn print_window(app: &AppHandle, first: url::Url, loaded: mpsc::Sender<()>) -> C
 }
 
 #[cfg(windows)]
-fn print_to_pdf(window: &WebviewWindow, out: &Path) -> CmdResult<()> {
+pub(crate) fn print_to_pdf(window: &WebviewWindow, out: &Path, layout: PrintLayout) -> CmdResult<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment6, ICoreWebView2_7};
     use webview2_com::PrintToPdfCompletedHandler;
     use windows::core::{Interface, HSTRING, PCWSTR};
@@ -110,13 +128,13 @@ fn print_to_pdf(window: &WebviewWindow, out: &Path) -> CmdResult<()> {
                     let core: ICoreWebView2_7 = pv.controller().CoreWebView2()?.cast()?;
                     let env: ICoreWebView2Environment6 = pv.environment().cast()?;
                     let settings = env.CreatePrintSettings()?;
-                    settings.SetPageWidth(PAGE_WIDTH_IN)?;
-                    settings.SetPageHeight(PAGE_HEIGHT_IN)?;
-                    settings.SetMarginTop(MARGIN_IN)?;
-                    settings.SetMarginBottom(MARGIN_IN)?;
-                    settings.SetMarginLeft(MARGIN_IN)?;
-                    settings.SetMarginRight(MARGIN_IN)?;
-                    settings.SetShouldPrintBackgrounds(false)?;
+                    settings.SetPageWidth(layout.width_in)?;
+                    settings.SetPageHeight(layout.height_in)?;
+                    settings.SetMarginTop(layout.margin_in)?;
+                    settings.SetMarginBottom(layout.margin_in)?;
+                    settings.SetMarginLeft(layout.margin_in)?;
+                    settings.SetMarginRight(layout.margin_in)?;
+                    settings.SetShouldPrintBackgrounds(layout.backgrounds)?;
                     settings.SetShouldPrintHeaderAndFooter(false)?;
                     let handler = PrintToPdfCompletedHandler::create(Box::new(move |result, ok| {
                         let _ = tx.send(match result {
@@ -138,7 +156,7 @@ fn print_to_pdf(window: &WebviewWindow, out: &Path) -> CmdResult<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn print_to_pdf(window: &WebviewWindow, out: &Path) -> CmdResult<()> {
+pub(crate) fn print_to_pdf(window: &WebviewWindow, out: &Path, layout: PrintLayout) -> CmdResult<()> {
     use webkit2gtk::PrintOperationExt;
 
     let (tx, rx) = mpsc::channel::<Result<(), String>>();
@@ -156,14 +174,14 @@ fn print_to_pdf(window: &WebviewWindow, out: &Path) -> CmdResult<()> {
             setup.set_paper_size(&gtk::PaperSize::new_custom(
                 "ezreader-book",
                 "A5",
-                mm(PAGE_WIDTH_IN),
-                mm(PAGE_HEIGHT_IN),
+                mm(layout.width_in),
+                mm(layout.height_in),
                 gtk::Unit::Mm,
             ));
-            setup.set_top_margin(mm(MARGIN_IN), gtk::Unit::Mm);
-            setup.set_bottom_margin(mm(MARGIN_IN), gtk::Unit::Mm);
-            setup.set_left_margin(mm(MARGIN_IN), gtk::Unit::Mm);
-            setup.set_right_margin(mm(MARGIN_IN), gtk::Unit::Mm);
+            setup.set_top_margin(mm(layout.margin_in), gtk::Unit::Mm);
+            setup.set_bottom_margin(mm(layout.margin_in), gtk::Unit::Mm);
+            setup.set_left_margin(mm(layout.margin_in), gtk::Unit::Mm);
+            setup.set_right_margin(mm(layout.margin_in), gtk::Unit::Mm);
             op.set_page_setup(&setup);
             let done = tx.clone();
             op.connect_finished(move |_| {
@@ -186,7 +204,7 @@ fn print_to_pdf(window: &WebviewWindow, out: &Path) -> CmdResult<()> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn print_to_pdf(_window: &WebviewWindow, _out: &Path) -> CmdResult<()> {
+pub(crate) fn print_to_pdf(_window: &WebviewWindow, _out: &Path, _layout: PrintLayout) -> CmdResult<()> {
     Err(other("printing to PDF is not available on this system"))
 }
 

@@ -7,6 +7,7 @@ mod fsutil;
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
 mod grants;
+mod headless;
 #[cfg(test)]
 mod hostile_input_tests;
 mod launch;
@@ -112,7 +113,12 @@ pub(crate) fn with_webdriver_args<'a, R: tauri::Runtime, M: Manager<R>>(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let request = launch::parse_launch(&std::env::args().skip(1).collect::<Vec<_>>(), &cwd);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let context = tauri::generate_context!();
+    if headless::wants_headless(&args) {
+        std::process::exit(headless::run(&args, &cwd, context));
+    }
+    let request = launch::parse_launch(&args, &cwd);
     let should_print = request.print.is_some();
     let (file_path, extra_files) = launch::startup_files(request);
     let startup = StartupArgs { file_path, extra_files, should_print, ..Default::default() };
@@ -226,7 +232,7 @@ pub fn run() {
             commands::window::move_tab,
             resize_border::set_resize_border,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app, event| {
             #[cfg(target_os = "macos")]
