@@ -191,6 +191,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
 - Quick look, like on macOS: turn it on in Settings, then select a PDF in File Explorer and press Space to preview it (Windows setup and Store versions)
 - Print from the command line: `ezreader.exe --print file.pdf`
+- Make a PDF without opening a window, like Chrome or Edge headless: `ezreader --headless --print-to-pdf=out.pdf page.html`. See [docs/command-line.md](docs/command-line.md)
 
 ---
 
