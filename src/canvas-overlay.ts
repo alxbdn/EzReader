@@ -213,7 +213,6 @@ export class CanvasOverlay implements SelectionOwner {
     this.canvas.addEventListener("mousedown",    this.onMouseDown);
     this.canvas.addEventListener("mousemove",    this.onMouseMove);
     this.canvas.addEventListener("mouseup",      this.onMouseUp);
-    this.canvas.addEventListener("mouseleave",   this.onMouseLeave);
     this.canvas.addEventListener("dblclick",     this.onDblClick);
     this.canvas.addEventListener("contextmenu",  this.onContextMenu);
     this.stopKeys = events.listenForKeys(this.onKeyDown);
@@ -308,6 +307,7 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   setTool(tool: ToolKind): void {
+    this.cancelDrawing();
     if (tool !== "select") {
       this.selected = null;
       this.dragging = false;
@@ -328,10 +328,12 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   destroy(): void {
+    this.untrack();
     this.stopKeys();
   }
 
   hide(): void {
+    this.cancelDrawing();
     this.selected = null;
     this.syncToPage(this.currentPage, 1, 841);
     this.shown = false;
@@ -364,6 +366,7 @@ export class CanvasOverlay implements SelectionOwner {
     this.viewport         = viewport ?? null;
     this.viewportRotation = viewport?.rotation ?? 0;
     if (this.selected && !this.committed.includes(this.selected)) this.selected = null;
+    this.cancelDrawing();
     this.dragging = false;
     this.resizing = false;
     this.dragTarget = null;
@@ -1276,11 +1279,14 @@ export class CanvasOverlay implements SelectionOwner {
       return;
     }
 
+    if (e.button !== 0) return;
+
     if (this.activeTool === "text") {
       e.preventDefault();
       this.isDrawing = true;
       this.startX = e.offsetX;
       this.startY = e.offsetY;
+      this.track();
       return;
     }
 
@@ -1288,11 +1294,12 @@ export class CanvasOverlay implements SelectionOwner {
     this.isDrawing = true;
     this.startX = e.offsetX;
     this.startY = e.offsetY;
+    this.track();
   };
 
   private onMouseMove = (e: MouseEvent): void => {
+    if (this.tracking) return;
     if (this.activeTool === "select") {
-      if (this.tracking) return;
       if (this.selected) {
         const h = this.hitHandle(e.offsetX, e.offsetY, this.selected);
         if (h) { this.canvas.style.cursor = HANDLE_CURSORS[h]; return; }
@@ -1307,20 +1314,28 @@ export class CanvasOverlay implements SelectionOwner {
     }
 
     if (!this.isDrawing) return;
+    this.updateDrawing(e.offsetX, e.offsetY);
+  };
+
+  private updateDrawing(x: number, y: number): void {
     if (this.activeTool === "ink" || this.lassoing) {
       const last = this.inkPts[this.inkPts.length - 1];
-      if (!last || Math.hypot(e.offsetX - last[0], e.offsetY - last[1]) >= 1.5) this.inkPts.push([e.offsetX, e.offsetY]);
+      if (!last || Math.hypot(x - last[0], y - last[1]) >= 1.5) this.inkPts.push([x, y]);
     }
-    this.drawLivePreview(e.offsetX, e.offsetY);
-  };
+    this.drawLivePreview(x, y);
+  }
 
   private onMouseUp = (e: MouseEvent): void => {
     if (this.activeTool === "select") return;
-
     if (!this.isDrawing) return;
+    this.finishDrawing(e.offsetX, e.offsetY);
+  };
+
+  private finishDrawing(endX: number, endY: number): void {
+    this.untrack();
     this.isDrawing = false;
 
-    if (!this.lassoing && Math.hypot(e.offsetX - this.startX, e.offsetY - this.startY) < 4 && this.events.hasPickListeners) {
+    if (!this.lassoing && Math.hypot(endX - this.startX, endY - this.startY) < 4 && this.events.hasPickListeners) {
       const hit = this.hitTest(this.startX, this.startY);
       if (hit) {
         this.inkPts = [];
@@ -1332,8 +1347,8 @@ export class CanvasOverlay implements SelectionOwner {
 
     if (this.activeTool === "ink" || this.activeTool === "line" || this.activeTool === "arrow") {
       const pts: [number, number][] = this.activeTool === "ink"
-        ? [...this.inkPts, [e.offsetX, e.offsetY]]
-        : [[this.startX, this.startY], [e.offsetX, e.offsetY]];
+        ? [...this.inkPts, [endX, endY]]
+        : [[this.startX, this.startY], [endX, endY]];
       this.inkPts = [];
       const ann = this.makeInk(pts, this.activeTool === "arrow");
       if (ann) this.session.add(ann);
@@ -1363,7 +1378,7 @@ export class CanvasOverlay implements SelectionOwner {
     }
 
     if (this.lassoing) {
-      const pts: [number, number][] = [...this.inkPts, [e.offsetX, e.offsetY]];
+      const pts: [number, number][] = [...this.inkPts, [endX, endY]];
       this.inkPts = [];
       const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
       if (pts.length > 2 && Math.max(...xs) - Math.min(...xs) >= 4 && Math.max(...ys) - Math.min(...ys) >= 4) {
@@ -1377,9 +1392,9 @@ export class CanvasOverlay implements SelectionOwner {
 
     if (this.activeTool === "note") {
       this.redrawCommitted();
-      const dragged = Math.abs(e.offsetX - this.startX) >= 12 && Math.abs(e.offsetY - this.startY) >= 12;
+      const dragged = Math.abs(endX - this.startX) >= 12 && Math.abs(endY - this.startY) >= 12;
       const [ax, ay] = this.toPdf(this.startX, this.startY);
-      const [bx, by] = dragged ? this.toPdf(e.offsetX, e.offsetY) : [ax + NOTE_W, ay - NOTE_H];
+      const [bx, by] = dragged ? this.toPdf(endX, endY) : [ax + NOTE_W, ay - NOTE_H];
       const ann: NoteAnnotation = {
         kind: "note", page: this.currentPage,
         x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay),
@@ -1390,10 +1405,10 @@ export class CanvasOverlay implements SelectionOwner {
       return;
     }
 
-    const x0 = Math.min(this.startX, e.offsetX);
-    const y0 = Math.min(this.startY, e.offsetY);
-    const w  = Math.abs(e.offsetX - this.startX);
-    const h  = Math.abs(e.offsetY - this.startY);
+    const x0 = Math.min(this.startX, endX);
+    const y0 = Math.min(this.startY, endY);
+    const w  = Math.abs(endX - this.startX);
+    const h  = Math.abs(endY - this.startY);
     if (this.activeTool === "text") {
       this.redrawCommitted();
       const isDrag = w >= 8;
@@ -1447,7 +1462,7 @@ export class CanvasOverlay implements SelectionOwner {
       this.session.add(ann);
       this.redrawCommitted();
     }
-  };
+  }
 
   private track(): void {
     if (this.tracking) return;
@@ -1466,6 +1481,12 @@ export class CanvasOverlay implements SelectionOwner {
   private canvasPoint(e: MouseEvent): [number, number] {
     const r = this.canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  private clampToPage([x, y]: [number, number]): [number, number] {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    if (w <= 0 || h <= 0) return [x, y];
+    return [Math.min(Math.max(x, 0), w), Math.min(Math.max(y, 0), h)];
   }
 
   private clampNearPage([x, y]: [number, number]): [number, number] {
@@ -1517,6 +1538,10 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   private onGestureMove = (e: MouseEvent): void => {
+    if (this.isDrawing) {
+      this.updateDrawing(...this.clampToPage(this.canvasPoint(e)));
+      return;
+    }
     if (this.vertexDrag) {
       this.notifyChangeOnce(this.vertexDrag.ann);
       const { ann, index, pts } = this.vertexDrag;
@@ -1549,8 +1574,12 @@ export class CanvasOverlay implements SelectionOwner {
     }
   };
 
-  private onGestureUp = (): void => {
+  private onGestureUp = (e: MouseEvent): void => {
     this.untrack();
+    if (this.isDrawing) {
+      this.finishDrawing(...this.clampToPage(this.canvasPoint(e)));
+      return;
+    }
     if (this.vertexDrag) {
       if (this.changeNotified) this.session.edited();
       this.vertexDrag = null;
@@ -1606,13 +1635,13 @@ export class CanvasOverlay implements SelectionOwner {
     this.emitShapeSelected((ann.kind === "rect" || ann.kind === "circle" || ann.kind === "ink") ? ann : null);
   }
 
-  private onMouseLeave = (): void => {
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this.inkPts = [];
-      this.redrawCommitted();
-    }
-  };
+  private cancelDrawing(): void {
+    if (!this.isDrawing) return;
+    this.untrack();
+    this.isDrawing = false;
+    this.inkPts = [];
+    this.redrawCommitted();
+  }
 
   private makeInk(canvasPts: [number, number][], arrow: boolean): InkAnnotation | null {
     if (canvasPts.length < 2) return null;

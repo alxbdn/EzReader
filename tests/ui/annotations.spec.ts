@@ -218,4 +218,20 @@ test.describe("annotation editing", () => {
     await page.keyboard.press("Control+z");
     await expect(rows(page)).toHaveCount(1);
   });
+
+  test("finish a shape released past the page edge", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    await panelOpen(page);
+    await expect(async () => {
+      await page.locator("#viewer-scroll").evaluate((el) => { el.scrollTop = 400; });
+      await settle(page, 200);
+      expect((await pageBox(page, 1)).y).toBeLessThan(500);
+    }).toPass();
+    const one = await pageBox(page, 0);
+    await drawRect(page, [one.x + 100, one.y + one.height - 60], [one.x + 220, one.y + one.height + 40]);
+    await expect(rows(page)).toHaveCount(1);
+    const [rect] = await saved(page);
+    expect(rect).toMatchObject({ kind: "rect", page: 1 });
+  });
 });

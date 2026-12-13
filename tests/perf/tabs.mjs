@@ -179,18 +179,45 @@ const jumpMs = [];
 const added = new Map(docs.map((d) => [d.path, 0]));
 
 async function drawRect() {
-  centre = await mainCentre();
   const annotate = page.locator('.mode-btn[data-mode="annotate"]');
   if ((await page.evaluate(() => document.body.dataset.mode)) !== "annotate") await annotate.first().click();
   const shapes = page.locator('.tool-btn[data-group="shapes"]');
   if (!(await shapes.first().isVisible())) return false;
   if ((await shapes.first().getAttribute("aria-pressed")) !== "true") await shapes.first().click();
-  await page.mouse.move(centre.x - 120, centre.y - 60);
+  await pageReady(await visiblePage(), 30000);
+  const rect = await page.evaluate(() => {
+    const root = document.getElementById("viewer-scroll").getBoundingClientRect();
+    const minTop = root.top + 48;
+    let best = null;
+    let bestArea = 0;
+    for (const canvas of document.querySelectorAll("#viewer-scroll .page-wrapper .page-annotation-canvas")) {
+      if (canvas.width <= 0 || canvas.height <= 0) continue;
+      const r = canvas.getBoundingClientRect();
+      const left = Math.max(r.left, root.left);
+      const right = Math.min(r.right, root.right);
+      const top = Math.max(r.top, minTop);
+      const bottom = Math.min(r.bottom, root.bottom);
+      const width = right - left;
+      const height = bottom - top;
+      if (width >= 60 && height >= 60 && width * height > bestArea) {
+        bestArea = width * height;
+        best = { left, top, width, height };
+      }
+    }
+    return best;
+  });
+  if (!rect) return false;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const dx = Math.min(80, Math.max(20, rect.width / 4));
+  const dy = Math.min(50, Math.max(20, rect.height / 4));
+  await page.mouse.move(cx - dx, cy - dy);
   await page.mouse.down();
-  await page.mouse.move(centre.x - 40, centre.y, { steps: 4 });
-  await page.mouse.move(centre.x + 40, centre.y + 40, { steps: 4 });
+  await page.mouse.move(cx, cy, { steps: 4 });
+  await page.mouse.move(cx + dx, cy + dy, { steps: 4 });
   await page.mouse.up();
   await page.keyboard.press("Escape");
+  centre = await mainCentre();
   await page.mouse.move(centre.x, centre.y);
   return true;
 }
