@@ -180,10 +180,18 @@ const added = new Map(docs.map((d) => [d.path, 0]));
 
 async function drawRect() {
   const annotate = page.locator('.mode-btn[data-mode="annotate"]');
-  if ((await page.evaluate(() => document.body.dataset.mode)) !== "annotate") await annotate.first().click();
+  let changed = false;
+  if ((await page.evaluate(() => document.body.dataset.mode)) !== "annotate") {
+    await annotate.first().click();
+    changed = true;
+  }
   const shapes = page.locator('.tool-btn[data-group="shapes"]');
   if (!(await shapes.first().isVisible())) return false;
-  if ((await shapes.first().getAttribute("aria-pressed")) !== "true") await shapes.first().click();
+  if ((await shapes.first().getAttribute("aria-pressed")) !== "true") {
+    await shapes.first().click();
+    changed = true;
+  }
+  if (changed) await settle();
   await pageReady(await visiblePage(), 30000);
   const rect = await page.evaluate(() => {
     const root = document.getElementById("viewer-scroll").getBoundingClientRect();

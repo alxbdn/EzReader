@@ -307,7 +307,7 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   setTool(tool: ToolKind): void {
-    this.cancelDrawing();
+    if (tool !== this.activeTool) this.cancelDrawing();
     if (tool !== "select") {
       this.selected = null;
       this.dragging = false;
@@ -359,6 +359,8 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   syncToPage(page: number, scale: number, pageHeightPt: number, viewport?: PdfViewport): void {
+    const prevScale = this.scale;
+    const samePage = this.shown && this.currentPage === page;
     this.shown        = true;
     this.currentPage  = page;
     this.scale        = scale;
@@ -366,7 +368,16 @@ export class CanvasOverlay implements SelectionOwner {
     this.viewport         = viewport ?? null;
     this.viewportRotation = viewport?.rotation ?? 0;
     if (this.selected && !this.committed.includes(this.selected)) this.selected = null;
-    this.cancelDrawing();
+    if (this.isDrawing) {
+      if (samePage && prevScale > 0 && scale > 0) {
+        const ratio = scale / prevScale;
+        this.startX *= ratio;
+        this.startY *= ratio;
+        for (const p of this.inkPts) { p[0] *= ratio; p[1] *= ratio; }
+      } else {
+        this.cancelDrawing();
+      }
+    }
     this.dragging = false;
     this.resizing = false;
     this.dragTarget = null;
