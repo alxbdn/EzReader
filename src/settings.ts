@@ -1,12 +1,4 @@
-import {
-  checkPdfAssociation,
-  registerPdfHandler,
-  unregisterPdfHandler,
-  registerPrintVerb,
-  openDefaultAppsSettings,
-  quickLookState,
-  setQuickLook,
-} from "./tauri-bridge";
+import { tauriSettingsHost, type SettingsHost } from "./backend";
 import { getTranslations } from "./i18n";
 import { LANGUAGES, systemLanguage } from "./languages";
 import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormatLabel, isDateFormat, type DateFormat } from "./date-format";
@@ -77,8 +69,10 @@ export class SettingsModal {
   private backdrop: HTMLElement;
   private settings: AppSettings;
   private changeHandlers: Array<(s: AppSettings) => void> = [];
+  private host: SettingsHost;
 
-  constructor() {
+  constructor(host: SettingsHost = tauriSettingsHost) {
+    this.host = host;
     this.settings = loadSettings();
     applyTheme(this.settings.theme);
     applyPageBrightness(this.settings.pageBrightness);
@@ -163,7 +157,7 @@ export class SettingsModal {
     const btn = document.getElementById("settings-default-btn") as HTMLButtonElement;
     if (!btn) return;
     try {
-      const isSet = await checkPdfAssociation();
+      const isSet = await this.host.checkPdfAssociation();
       const t = this.getSettings();
       const lang = t.language;
       const translations = getTranslations(lang);
@@ -184,7 +178,7 @@ export class SettingsModal {
     const box = document.getElementById("settings-quick-look") as HTMLInputElement | null;
     if (!section || !box) return;
     try {
-      const state = await quickLookState();
+      const state = await this.host.quickLookState();
       section.classList.toggle("hidden", !state.available);
       box.checked = state.enabled;
     } catch {
@@ -197,7 +191,7 @@ export class SettingsModal {
     const t = getTranslations(this.settings.language);
     box.disabled = true;
     try {
-      await setQuickLook(box.checked);
+      await this.host.setQuickLook(box.checked);
       if (hint) hint.textContent = t.settingsQuickLookHint ?? hint.textContent;
     } catch (e) {
       box.checked = !box.checked;
@@ -297,11 +291,11 @@ export class SettingsModal {
     btn.disabled = true;
     try {
       if (btn.dataset["state"] === "set") {
-        await registerPdfHandler();
-        await registerPrintVerb();
-        void openDefaultAppsSettings();
+        await this.host.registerPdfHandler();
+        await this.host.registerPrintVerb();
+        void this.host.openDefaultAppsSettings();
       } else {
-        await unregisterPdfHandler();
+        await this.host.unregisterPdfHandler();
       }
       await this.refreshDefaultBtn();
     } catch {

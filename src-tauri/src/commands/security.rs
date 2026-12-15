@@ -71,7 +71,9 @@ mod tests {
         let locked = tmp("locked.pdf");
         let open = tmp("unlocked.pdf");
         let pw = random_password();
-        encrypt_pdf(fixture("objstm-indirect-length.pdf"), locked.clone(), pw.clone()).unwrap();
+        let src = fixture("objstm-indirect-length.pdf");
+        crate::grants::allow_file(&src);
+        encrypt_pdf(src, locked.clone(), pw.clone()).unwrap();
 
         let raw = Document::load(&locked);
         assert!(raw.is_err() || raw.unwrap().is_encrypted(), "the file needs its password");
@@ -92,6 +94,8 @@ mod tests {
 
     #[test]
     fn empty_password_is_refused() {
-        assert!(encrypt_pdf(fixture("objstm-indirect-length.pdf"), tmp("x.pdf"), String::new()).is_err());
+        let src = fixture("objstm-indirect-length.pdf");
+        crate::grants::allow_file(&src);
+        assert_eq!(encrypt_pdf(src, tmp("x.pdf"), String::new()).unwrap_err().code, ErrorCode::EmptyPassword);
     }
 }

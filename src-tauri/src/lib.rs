@@ -21,9 +21,7 @@ mod resize_border;
 mod tempfiles;
 #[cfg(test)]
 mod test_util;
-
-use std::collections::HashMap;
-use std::sync::Mutex;
+mod webview_print;
 
 use tauri::{DragDropEvent, Manager, WindowEvent};
 
@@ -64,13 +62,6 @@ fn a4_window(area: (u32, u32), frame: (u32, u32), min_width: u32) -> (u32, u32) 
     let centre = (height - frame.1 as f64).max(0.0) / std::f64::consts::SQRT_2;
     let width = (centre + frame.0 as f64).round().max(min_width as f64).min(area.0 as f64 * 0.95);
     (width as u32, height as u32)
-}
-
-pub struct AppState {
-    pub startup_args: Mutex<StartupArgs>,
-    pub startup_taken: std::sync::atomic::AtomicBool,
-    pub window_args: Mutex<HashMap<String, StartupArgs>>,
-    pub last_focused: Mutex<Option<String>>,
 }
 
 pub(crate) fn allow_viewing<R: tauri::Runtime, M: Manager<R>>(app: &M, path: &str) {
@@ -152,17 +143,12 @@ pub fn run() {
                 }
             }
             WindowEvent::Focused(focused) => {
-                launch::remember_focus(&window.state::<AppState>(), window.label(), *focused)
+                window.state::<launch::LaunchState>().focus_window(window.label(), *focused)
             }
-            WindowEvent::Destroyed => launch::forget_window(&window.state::<AppState>(), window.label()),
+            WindowEvent::Destroyed => window.state::<launch::LaunchState>().destroy_window(window.label()),
             _ => {}
         })
-        .manage(AppState {
-            startup_args: Mutex::new(startup),
-            startup_taken: std::sync::atomic::AtomicBool::new(false),
-            window_args: Mutex::new(HashMap::new()),
-            last_focused: Mutex::new(None),
-        })
+        .manage(launch::LaunchState::new(startup))
         .manage(commands::compress::CompressCancel::default())
         .manage(commands::update::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![

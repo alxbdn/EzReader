@@ -3,10 +3,6 @@ import { getTranslations } from "./i18n";
 
 export type CloseChoice = "tab" | "app" | "cancel";
 
-export function hasSeveralTabs(count: number): boolean {
-  return count > 1;
-}
-
 export async function askWhatToClose(language: string): Promise<CloseChoice> {
   const t = getTranslations(language);
   return choiceDialog<CloseChoice>({

@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Backend, Feedback } from "../backend";
+import type { Backend, Feedback, SettingsHost } from "../backend";
 import type { TextDoc } from "../text-layout";
 
 export function fakeBackend(answers: { savePath?: string | null; dir?: string | null; existing?: string[] } = {}) {
@@ -19,6 +19,20 @@ export function fakeBackend(answers: { savePath?: string | null; dir?: string | 
     onCompressProgress: vi.fn(async () => () => {}),
   };
   return { backend, written };
+}
+
+export function fakeSettingsHost(overrides: Partial<SettingsHost> = {}) {
+  const host: SettingsHost = {
+    checkPdfAssociation: vi.fn(async () => false),
+    registerPdfHandler: vi.fn(async () => {}),
+    unregisterPdfHandler: vi.fn(async () => {}),
+    registerPrintVerb: vi.fn(async () => {}),
+    openDefaultAppsSettings: vi.fn(async () => {}),
+    quickLookState: vi.fn(async () => ({ available: false, enabled: false })),
+    setQuickLook: vi.fn(async () => {}),
+    ...overrides,
+  };
+  return host;
 }
 
 export function fakeFeedback(yes = true) {

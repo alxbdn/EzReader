@@ -2,8 +2,8 @@ use proptest::prelude::*;
 
 use crate::commands::compress::{compress_to_bytes, Job};
 use crate::commands::files::{load_picture, picture_from_bytes};
-use crate::commands::pdf::get_page_count;
 use crate::error::ErrorCode;
+use crate::pdf::document::page_count;
 use crate::test_util::{fixture, tmp};
 
 fn damaged(base: Vec<u8>) -> impl Strategy<Value = Vec<u8>> {
@@ -62,7 +62,7 @@ fn a_file_that_is_not_a_pdf_is_an_error() {
     for (name, bytes) in [("empty.pdf", &b""[..]), ("text.pdf", b"hello"), ("png.pdf", &read("ocr-hello.png"))] {
         let path = tmp(name);
         std::fs::write(&path, bytes).unwrap();
-        assert!(get_page_count(path.clone()).is_err(), "{name}");
+        assert!(page_count(&path).is_err(), "{name}");
         let _ = std::fs::remove_file(path);
     }
 }

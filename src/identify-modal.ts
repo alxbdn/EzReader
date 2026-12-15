@@ -1,6 +1,6 @@
 import { Modal } from "./modal";
 import { ICON_IDENTIFY } from "./icons";
-import type { CopyMatch } from "./watermark-identify";
+import type { CopyMatch } from "./copy-tracking";
 
 export type IdentifyState =
   | { kind: "reading" }

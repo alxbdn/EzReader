@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { StudioPanel, describeAnnotation, followTool } from "../studio-panel";
 import { AnnotationSession } from "../annotation-session";
-import { ToolSelection } from "../tool-selection";
+import { ToolSelection } from "../annotation-editor";
 import { ColorRow, hsvToRgb, parseHex, rgbToHsv } from "../color-row";
 import { brushOf, BRUSHES } from "../tool-row";
 import type { Annotation, InkAnnotation, RectAnnotation, TextAnnotation } from "../models";

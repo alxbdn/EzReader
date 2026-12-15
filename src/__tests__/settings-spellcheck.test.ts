@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import indexHtml from "../../index.html?raw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeSettingsHost } from "./fake-backend";
 
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({
@@ -11,23 +12,13 @@ vi.hoisted(() => {
   })) as unknown as typeof window.matchMedia;
 });
 
-vi.mock("../tauri-bridge", () => ({
-  quickLookState: vi.fn(async () => ({ available: false, enabled: false })),
-  setQuickLook: vi.fn(),
-  checkPdfAssociation: vi.fn(async () => false),
-  registerPdfHandler: vi.fn(),
-  unregisterPdfHandler: vi.fn(),
-  registerPrintVerb: vi.fn(),
-  openDefaultAppsSettings: vi.fn(),
-}));
-
 import { SettingsModal, loadSettings } from "../settings";
 
 function mount(): SettingsModal {
   const start = indexHtml.indexOf('<div id="settings-modal"');
   const end = indexHtml.indexOf('<div id="toast"');
   document.body.innerHTML = `<div id="viewer-scroll"></div>${indexHtml.slice(start, end)}`;
-  return new SettingsModal();
+  return new SettingsModal(fakeSettingsHost());
 }
 
 const viewer = () => document.getElementById("viewer-scroll")!;

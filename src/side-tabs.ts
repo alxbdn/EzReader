@@ -1,5 +1,5 @@
 import { ICON_CLOSE, ICON_EYE, ICON_PEN, ICON_PLUS } from "./icons";
-import type { DocTab } from "./doc-tabs";
+import type { DocTab } from "./doc-workspace";
 import { splitFileName } from "./file-paths";
 
 const DRAG_THRESHOLD_PX = 5;
@@ -84,12 +84,6 @@ export class SideTabs {
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   }
 
-  setPair(pair: readonly [number, number] | null): void {
-    if (this.pair?.[0] === pair?.[0] && this.pair?.[1] === pair?.[1]) return;
-    this.pair = pair;
-    this.render(this.tabs, this.activeId);
-  }
-
   private pairPlace(index: number): "first" | "last" | null {
     const pair = this.pair;
     if (!pair) return null;
@@ -102,9 +96,14 @@ export class SideTabs {
     return null;
   }
 
-  render(tabs: readonly DocTab<unknown>[], activeId: number | null): void {
+  render(
+    tabs: readonly DocTab<unknown>[],
+    activeId: number | null,
+    pair: readonly [number, number] | null = this.pair,
+  ): void {
     this.tabs = tabs;
     this.activeId = activeId;
+    this.pair = pair;
     if (this.drag?.dragging || this.renaming) return;
     const pairShown = !!this.pair && activeId !== null && this.pair.includes(activeId);
     const items = tabs.map((tab, index) => {

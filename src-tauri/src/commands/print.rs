@@ -201,7 +201,7 @@ fn print_pages_linux(
     let _cleanup = TempCleanup(temp_path.clone());
     let temp_path_str = temp_path.to_string_lossy().into_owned();
 
-    crate::commands::pdf::image_bytes_to_pdf(&decoded_pages, &temp_path_str)?;
+    crate::pdf::document::image_bytes_to_pdf(&decoded_pages, &temp_path_str)?;
 
     let mut args: Vec<String> = Vec::new();
     if let Some(name) = printer_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {

@@ -1,17 +1,20 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::time::Duration;
 
-use crate::commands::book_pdf::PrintLayout;
-use crate::commands::pdf::PageSlot;
+use crate::pdf::document::PageSlot;
+use crate::webview_print::{self, NoPrinter, PagePrinter, PrintLayout, WebviewPrintConfig, WebviewPrinter};
 
 pub(crate) const USAGE: &str = "Usage: ezreader --headless --print-to-pdf[=<output.pdf>] <input>...
 Inputs: web pages (.html, .htm, .xhtml, .svg, http:// or https:// links), text files (.txt, .md, .csv, .log), pictures (.png, .jpg, .jpeg, .webp, .gif, .bmp) and PDF files.
 Several inputs are joined into one PDF, in order. Without a name, the output is output.pdf in the current folder.";
 
-const PAGE_LAYOUT: PrintLayout = PrintLayout { width_in: 8.27, height_in: 11.69, margin_in: 0.4, backgrounds: true };
-const PRINT_WINDOW: &str = "headless-print";
-const SETTLE: Duration = Duration::from_millis(500);
+const HEADLESS_CONFIG: WebviewPrintConfig = WebviewPrintConfig {
+    label: "headless-print",
+    layout: PrintLayout { width_in: 8.27, height_in: 11.69, margin_in: 0.4, backgrounds: true },
+    settle: Duration::from_millis(500),
+    allow_web: true,
+    reuse_window: false,
+};
 const TEXT_EXTENSIONS: [&str; 4] = ["txt", "md", "csv", "log"];
 
 pub(crate) const EXIT_OK: i32 = 0;
@@ -126,18 +129,6 @@ pub(crate) fn parse(args: &[String], cwd: &Path) -> Result<HeadlessRequest, Stri
     Ok(HeadlessRequest { output, inputs })
 }
 
-pub(crate) trait PagePrinter {
-    fn print(&mut self, page: &url::Url, out: &Path) -> Result<(), String>;
-}
-
-pub(crate) struct NoPrinter;
-
-impl PagePrinter for NoPrinter {
-    fn print(&mut self, _page: &url::Url, _out: &Path) -> Result<(), String> {
-        Err("printing web pages and text to PDF is not available on this system".into())
-    }
-}
-
 fn html_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -165,7 +156,7 @@ struct Parts {
 
 impl Parts {
     fn temp(&mut self, ext: &str) -> PathBuf {
-        let path = crate::commands::book_pdf::temp_path(&format!("headless-{}.{ext}", self.temps.len()));
+        let path = webview_print::temp_path(&format!("headless-{}.{ext}", self.temps.len()));
         self.temps.push(path.clone());
         path
     }
@@ -184,7 +175,7 @@ fn flush_pictures(pictures: &mut Vec<(String, Vec<u8>)>, parts: &mut Parts) -> R
         return Ok(());
     }
     let out = parts.temp("pdf");
-    crate::commands::pdf::image_bytes_to_pdf(pictures, &out.to_string_lossy())?;
+    crate::pdf::document::image_bytes_to_pdf(pictures, &out.to_string_lossy())?;
     parts.files.push(out);
     pictures.clear();
     Ok(())
@@ -250,34 +241,10 @@ fn join(files: &[PathBuf], output: &Path) -> Result<(), String> {
                         PageSlot::Imported { path: path.clone(), page, rotation: 0 }
                     }
                 }));
-                crate::grants::allow_file(&path);
             }
             let first_text = first.to_string_lossy().into_owned();
-            crate::grants::allow_file(&output_text);
-            crate::commands::pdf::rearrange_pages(first_text, output_text, slots).map_err(|e| e.to_string())
+            crate::pdf::document::rearrange_pages(&first_text, &output_text, &slots).map_err(|e| e.to_string())
         }
-    }
-}
-
-struct WebviewPrinter {
-    app: tauri::AppHandle,
-    printed: usize,
-}
-
-impl PagePrinter for WebviewPrinter {
-    fn print(&mut self, page: &url::Url, out: &Path) -> Result<(), String> {
-        use crate::commands::book_pdf::{print_to_pdf, print_window, STEP_TIMEOUT};
-        let (loaded_tx, loaded_rx) = mpsc::channel::<()>();
-        self.printed += 1;
-        let label = format!("{PRINT_WINDOW}-{}", self.printed);
-        let window = print_window(&self.app, &label, page.clone(), loaded_tx, true).map_err(|e| e.to_string())?;
-        let result = (|| {
-            loaded_rx.recv_timeout(STEP_TIMEOUT).map_err(|_| "the page took too long to load".to_string())?;
-            std::thread::sleep(SETTLE);
-            print_to_pdf(&window, out, PAGE_LAYOUT).map_err(|e| e.to_string())
-        })();
-        let _ = window.destroy();
-        result
     }
 }
 
@@ -320,7 +287,7 @@ pub(crate) fn run(args: &[String], cwd: &Path, context: tauri::Context<tauri::Wr
             return EXIT_USAGE;
         }
     };
-    if !request.needs_webview() || !crate::commands::book_pdf::can_print_html_to_pdf() {
+    if !request.needs_webview() || !webview_print::can_print_html_to_pdf() {
         return finish(render(&request, &mut NoPrinter), &request.output);
     }
     run_with_webview(request, context)
@@ -336,7 +303,7 @@ fn run_with_webview(request: HeadlessRequest, context: tauri::Context<tauri::Wry
     };
     let handle = app.handle().clone();
     std::thread::spawn(move || {
-        let mut printer = WebviewPrinter { app: handle.clone(), printed: 0 };
+        let mut printer = WebviewPrinter::new(handle.clone(), HEADLESS_CONFIG);
         let code = finish(render(&request, &mut printer), &request.output);
         handle.exit(code);
     });
@@ -381,7 +348,7 @@ mod tests {
     impl PagePrinter for FakePrinter {
         fn print(&mut self, page: &url::Url, out: &Path) -> Result<(), String> {
             self.printed.push(page.clone());
-            crate::commands::pdf::image_bytes_to_pdf(&[("page".into(), png())], &out.to_string_lossy())
+            crate::pdf::document::image_bytes_to_pdf(&[("page".into(), png())], &out.to_string_lossy())
         }
     }
 
@@ -472,7 +439,7 @@ mod tests {
     fn mixed_inputs_are_joined_in_order() {
         let picture = touch("cli-mixed.png", &png());
         let existing = PathBuf::from(tmp("cli-existing.pdf"));
-        crate::commands::pdf::image_bytes_to_pdf(
+        crate::pdf::document::image_bytes_to_pdf(
             &[("a".into(), png()), ("b".into(), png()), ("c".into(), png())],
             &existing.to_string_lossy(),
         )
@@ -525,17 +492,5 @@ mod tests {
         let html = text_page("<b>x</b> & y");
         assert!(html.contains("&lt;b&gt;x&lt;/b&gt; &amp; y"));
         assert!(html.contains("charset=\"utf-8\""));
-    }
-
-    #[test]
-    fn the_print_window_reaches_the_web_only_when_asked() {
-        use crate::commands::book_pdf::allowed_print_navigation;
-        let web = url::Url::parse("https://example.com").unwrap();
-        let file = url::Url::parse("file:///tmp/a.html").unwrap();
-        let script = url::Url::parse("javascript:alert(1)").unwrap();
-        assert!(allowed_print_navigation(&web, true));
-        assert!(!allowed_print_navigation(&web, false));
-        assert!(allowed_print_navigation(&file, false));
-        assert!(!allowed_print_navigation(&script, true));
     }
 }

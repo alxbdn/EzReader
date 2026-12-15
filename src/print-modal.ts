@@ -1,5 +1,5 @@
 import type { Translations } from "./i18n";
-import { listPrinters } from "./tauri-bridge";
+import { listPrinters, type PrinterList } from "./tauri-bridge";
 
 export interface PrintSettings {
   printerName: string;
@@ -25,8 +25,10 @@ export class PrintModal {
 
   private _pageCount = 1;
   private _currentPage = 1;
+  private readonly loadPrinters: () => Promise<PrinterList>;
 
-  constructor() {
+  constructor(loadPrinters: () => Promise<PrinterList> = listPrinters) {
+    this.loadPrinters = loadPrinters;
     this.backdrop      = document.getElementById("print-modal")!;
     this.printerSelect = document.getElementById("print-printer-select") as HTMLSelectElement;
     this.rangeCustomInput = document.getElementById("print-range-input") as HTMLInputElement;
@@ -59,7 +61,7 @@ export class PrintModal {
     (this.backdrop.querySelector(`input[name='print-orient'][value='${isLandscape ? "landscape" : "portrait"}']`) as HTMLInputElement).checked = true;
 
     try {
-      const { printers, defaultPrinter } = await listPrinters();
+      const { printers, defaultPrinter } = await this.loadPrinters();
       this.printerSelect.innerHTML = "";
       if (printers.length === 0) {
         this.noPrintersMsg.classList.remove("hidden");

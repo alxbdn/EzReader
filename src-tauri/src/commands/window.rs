@@ -5,7 +5,8 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use crate::{AppState, StartupArgs};
+use crate::launch::LaunchState;
+use crate::StartupArgs;
 
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
 
@@ -29,7 +30,10 @@ async fn extract_to_temp(app: &AppHandle, input_path: String, pages: Vec<u32>, n
     let out_str = out.to_string_lossy().to_string();
     let extract = {
         let out_str = out_str.clone();
-        tauri::async_runtime::spawn_blocking(move || super::pdf::extract_pdf_pages(input_path, out_str, pages))
+        tauri::async_runtime::spawn_blocking(move || {
+            let keep: std::collections::HashSet<u32> = pages.into_iter().collect();
+            crate::pdf::document::extract_pages(&input_path, &out_str, &keep)
+        })
     };
     extract.await.map_err(|e| e.to_string())??;
     crate::allow_viewing(app, &out_str);
@@ -69,7 +73,7 @@ pub fn open_file_in_new_window(app: AppHandle, path: String) -> CmdResult<()> {
 pub(crate) fn open_window(app: &AppHandle, args: StartupArgs, position: Option<(f64, f64)>) -> CmdResult<()> {
     let n = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let label = format!("doc-{n}");
-    app.state::<AppState>().window_args.lock().unwrap().insert(label.clone(), args);
+    app.state::<LaunchState>().register_window(label.clone(), args);
 
     let mut builder =
         crate::with_webdriver_args(WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into())))
@@ -92,7 +96,7 @@ pub(crate) fn open_window(app: &AppHandle, args: StartupArgs, position: Option<(
         builder = builder.position(x, y);
     }
     if let Err(e) = builder.build() {
-        app.state::<AppState>().window_args.lock().unwrap().remove(&label);
+        app.state::<LaunchState>().destroy_window(&label);
         return Err(PdfError::from(e.to_string()));
     }
     Ok(())
@@ -209,7 +213,7 @@ pub async fn pictures_to_new_pdf(app: AppHandle, image_paths: Vec<String>, name:
     let out = new_document_dir()?.join(safe_file_name(&name));
     let out_str = out.to_string_lossy().to_string();
     let target = out_str.clone();
-    tauri::async_runtime::spawn_blocking(move || super::pdf::images_to_pdf(image_paths, target))
+    tauri::async_runtime::spawn_blocking(move || crate::pdf::document::images_to_pdf(&image_paths, &target))
         .await
         .map_err(|e| e.to_string())??;
     crate::allow_viewing(&app, &out_str);

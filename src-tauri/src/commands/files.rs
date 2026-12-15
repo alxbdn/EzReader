@@ -56,6 +56,7 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         std::fs::create_dir_all(&d).unwrap();
+        crate::grants::allow_dir(&d.to_string_lossy());
         d
     }
 
@@ -308,6 +309,7 @@ mod export_tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         std::fs::create_dir_all(&d).unwrap();
+        crate::grants::allow_dir(&d.to_string_lossy());
         d
     }
 

@@ -1,5 +1,4 @@
 import { STAMP_OUTLINES } from "./stamp-marks";
-import { OverlayEvents } from "./overlay-events";
 import {
   canvasToPdf,
   fontCss,
@@ -37,9 +36,32 @@ import { textUnder, type Box } from "./highlight-text";
 import { copyable } from "./annotation-clipboard";
 import { drawVector } from "./signature-ink";
 import type { AnnotationSession } from "./annotation-session";
-import type { SelectionOwner, ToolSelection } from "./tool-selection";
+import type { SelectionOwner, ShapeAnnotation, ToolSelection } from "./annotation-editor";
 
-export type ShapeAnnotation = RectAnnotation | CircleAnnotation | InkAnnotation;
+export type { ShapeAnnotation };
+
+export class OverlayHost {
+  private readonly pickHandlers: ((ann: Annotation, overlay: CanvasOverlay) => void)[] = [];
+  private readonly keyTargets = new Set<(e: KeyboardEvent) => void>();
+  private listening = false;
+
+  onPick(h: (ann: Annotation, overlay: CanvasOverlay) => void): void { this.pickHandlers.push(h); }
+  get hasPickListeners(): boolean { return this.pickHandlers.length > 0; }
+  picked(ann: Annotation, overlay: CanvasOverlay): void { for (const h of this.pickHandlers) h(ann, overlay); }
+
+  listenForKeys(h: (e: KeyboardEvent) => void): () => void {
+    if (!this.listening) {
+      this.listening = true;
+      window.addEventListener("keydown", this.onKeyDown);
+    }
+    this.keyTargets.add(h);
+    return () => { this.keyTargets.delete(h); };
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    for (const h of [...this.keyTargets]) if (this.keyTargets.has(h)) h(e);
+  };
+}
 
 export interface SelectionPillLabels {
   color: string;
@@ -203,7 +225,7 @@ export class CanvasOverlay implements SelectionOwner {
     private readonly tools: ToolSelection,
     private readonly session: AnnotationSession,
     private readonly highlightCanvas: HTMLCanvasElement | null = null,
-    private readonly events: OverlayEvents = new OverlayEvents(),
+    private readonly events: OverlayHost = new OverlayHost(),
   ) {
     this.canvas = canvas;
     this.container = container;
@@ -231,17 +253,11 @@ export class CanvasOverlay implements SelectionOwner {
     this.changeNotified = true;
     this.session.beginEdit(changing);
   }
-  private emitTextSelected     (a: TextAnnotation | null):      void { this.events.textSelected(a); }
-  private emitShapeSelected    (a: ShapeAnnotation | null):     void { this.events.shapeSelected(a); }
-  private emitHighlightSelected(a: HighlightAnnotation | null): void { this.events.highlightSelected(a); }
-
   select(ann: Annotation): void {
     if (!this.committed.includes(ann)) return;
     this.selected = ann;
     this.redrawCommitted();
-    this.emitTextSelected(ann.kind === "text" ? ann : null);
-    this.emitShapeSelected((ann.kind === "rect" || ann.kind === "circle" || ann.kind === "ink") ? ann : null);
-    this.emitHighlightSelected(ann.kind === "highlight" ? ann : null);
+    this.tools.refreshSelection(ann);
   }
 
   get currentTool(): ToolKind { return this.activeTool; }
@@ -250,51 +266,8 @@ export class CanvasOverlay implements SelectionOwner {
 
   get screenRect(): DOMRect { return this.canvas.getBoundingClientRect(); }
 
-  applyHighlightAnnotationStyle(
-    ann: HighlightAnnotation,
-    color: RgbColor,
-    opacity: number,
-  ): void {
-    this.session.beginEdit(ann);
-    ann.color = { ...color };
-    ann.opacity = opacity;
-    this.redrawCommitted();
-    this.session.edited();
-  }
-
-  applyShapeAnnotationStyle(
-    ann: ShapeAnnotation,
-    color: RgbColor,
-    strokeWidth: number,
-    fillColor: RgbColor | null,
-    opacity: number,
-  ): void {
-    this.session.beginEdit(ann);
-    ann.color = { ...color };
-    ann.strokeWidth = ann.kind === "ink" ? Math.max(1, strokeWidth) : strokeWidth;
-    ann.fillColor = fillColor ? { ...fillColor } : null;
-    ann.opacity = opacity;
-    this.redrawCommitted();
-    this.session.edited();
-  }
-
-  applyTextAnnotationStyle(
-    ann: TextAnnotation,
-    style: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline" | "alignment" | "fontFamily" | "fontName" | "textBackground">
-  ): void {
-    this.session.beginEdit(ann);
-    ann.color     = { ...style.color };
-    ann.backgroundColor = style.textBackground ? { ...style.textBackground } : null;
-    ann.fontFamily = style.fontFamily;
-    if (style.fontName) ann.fontName = style.fontName; else delete ann.fontName;
-    ann.fontSize  = style.fontSize;
-    ann.bold      = style.bold;
-    ann.italic    = style.italic;
-    ann.underline = style.underline;
-    ann.alignment = style.alignment;
-    if (ann.cover) ann.width = Math.max(1, this.fitTextWidth(ann.content, { ...ann, fontFamily: ann.fontFamily ?? "helvetica", fontName: ann.fontName }));
-    this.redrawCommitted();
-    this.session.edited();
+  fitCoverWidth(ann: TextAnnotation): number {
+    return this.fitTextWidth(ann.content, { ...ann, fontFamily: ann.fontFamily ?? "helvetica", fontName: ann.fontName });
   }
 
   refreshStyle(): void {
@@ -752,8 +725,11 @@ export class CanvasOverlay implements SelectionOwner {
   private recolor(ann: Annotation, color: RgbColor): void {
     if (ann.kind === "highlight") {
       this.style.highlightColor = { ...color };
-      this.applyHighlightAnnotationStyle(ann, color, ann.opacity);
-      this.emitHighlightSelected(ann);
+      this.session.beginEdit(ann);
+      ann.color = { ...color };
+      this.redrawCommitted();
+      this.session.edited();
+      this.tools.refreshSelection(ann);
       return;
     }
     if (!("color" in ann)) return;
@@ -761,8 +737,7 @@ export class CanvasOverlay implements SelectionOwner {
     ann.color = { ...color };
     this.redrawCommitted();
     this.session.edited();
-    if (ann.kind === "text") this.emitTextSelected(ann);
-    if (ann.kind === "rect" || ann.kind === "circle" || ann.kind === "ink") this.emitShapeSelected(ann);
+    this.tools.refreshSelection(ann);
   }
 
   private removeSelected(): void {
@@ -771,9 +746,6 @@ export class CanvasOverlay implements SelectionOwner {
     this.selected = null;
     this.session.remove(removed);
     this.redrawCommitted();
-    this.emitTextSelected(null);
-    this.emitShapeSelected(null);
-    this.emitHighlightSelected(null);
   }
 
   highlightText(ann: HighlightAnnotation): string {
@@ -1211,9 +1183,6 @@ export class CanvasOverlay implements SelectionOwner {
     if (!hitAnn && !hitHl && !hitH && this.hitVertex(cx, cy, this.selected) === null) {
       this.selected = null;
       this.redrawCommitted();
-      this.emitTextSelected(null);
-      this.emitShapeSelected(null);
-      this.emitHighlightSelected(null);
     }
   };
 
@@ -1237,7 +1206,6 @@ export class CanvasOverlay implements SelectionOwner {
     } else if (this.selected?.kind === "highlight") {
       this.selected = null;
       this.redrawCommitted();
-      this.emitHighlightSelected(null);
     }
   };
 
@@ -1284,9 +1252,6 @@ export class CanvasOverlay implements SelectionOwner {
         this.track();
       }
       this.redrawCommitted();
-      this.emitTextSelected(hit?.kind === "text" ? hit : null);
-      this.emitShapeSelected((hit?.kind === "rect" || hit?.kind === "circle" || hit?.kind === "ink") ? hit : null);
-      this.emitHighlightSelected(null);
       return;
     }
 
@@ -1642,8 +1607,6 @@ export class CanvasOverlay implements SelectionOwner {
     this.track();
     from.redrawCommitted();
     this.redrawCommitted();
-    this.emitTextSelected(ann.kind === "text" ? ann : null);
-    this.emitShapeSelected((ann.kind === "rect" || ann.kind === "circle" || ann.kind === "ink") ? ann : null);
   }
 
   private cancelDrawing(): void {
@@ -1824,10 +1787,6 @@ export class CanvasOverlay implements SelectionOwner {
     if (hit !== this.selected) this.select(hit);
   };
 
-  reorderAnnotation(ann: Annotation, dir: "up" | "down"): void {
-    if (this.session.moveLayer(ann, dir === "up" ? 1 : -1)) this.redrawCommitted();
-  }
-
   private handleTextEdit(ann: TextAnnotation): void {
     const container = this.container;
     const { scale } = this;
@@ -1985,7 +1944,7 @@ export class CanvasOverlay implements SelectionOwner {
   private handleTextStyleEdit(ann: TextAnnotation): void {
     this.selected = ann;
     this.redrawCommitted();
-    this.emitTextSelected(ann);
+    this.tools.refreshSelection(ann);
   }
 
   placeImage(canvasX: number, canvasY: number, imageData: string, widthPt: number, heightPt: number): ImageAnnotation {
@@ -2112,7 +2071,6 @@ export class CanvasOverlay implements SelectionOwner {
       this.session.add(ann);
       this.selected = ann;
       this.redrawCommitted();
-      this.emitTextSelected(ann);
     };
     const outside = (ev: MouseEvent): void => {
       if (input.contains(ev.target as Node)) return;

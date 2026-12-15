@@ -10,7 +10,7 @@ vi.hoisted(() => {
   })) as unknown as typeof window.matchMedia;
 });
 
-import { askWhatToClose, hasSeveralTabs } from "../close-choice";
+import { askWhatToClose } from "../close-choice";
 
 function button(label: string): HTMLButtonElement {
   const found = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
@@ -19,12 +19,6 @@ function button(label: string): HTMLButtonElement {
 }
 
 describe("closing a window that holds several tabs", () => {
-  it("only asks when more than one tab is open", () => {
-    expect(hasSeveralTabs(0)).toBe(false);
-    expect(hasSeveralTabs(1)).toBe(false);
-    expect(hasSeveralTabs(2)).toBe(true);
-  });
-
   it("offers closing the current tab", async () => {
     const answer = askWhatToClose("fr");
     expect(document.body.textContent).toContain("Fermer l'application");

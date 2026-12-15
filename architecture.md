@@ -22,16 +22,16 @@ flowchart LR
 
 - Plain TypeScript (strict mode), no framework, bundled by Vite.
 - `pdf-viewer.ts` drives [PDF.js](https://mozilla.github.io/pdf.js/) to render pages, the text layer and form fields. PDF.js runs with document scripts off (`pdf-options.ts`).
-- Sessions hold the state of an open document: `document-session.ts` (file, unsaved changes), `annotation-session.ts` (annotations, undo and redo, redaction), `page-history.ts` (page edits).
-- Tools and panels are one module each: `toolbar.ts`, `studio-panel.ts`, `page-sidebar.ts`, `doc-tabs.ts`, the `*-modal.ts` dialogs.
-- `backend.ts` defines the interface to the back end; `tauri-backend.ts` implements it with Tauri commands, so the interface can be tested without Tauri.
+- Sessions hold the state of an open document: `document-session.ts` (file, unsaved changes), `annotation-session.ts` (annotations, undo and redo, redaction), `page-editor.ts` (page edits and history), `doc-workspace.ts` (tabs, side-by-side split pairing, and companion previews).
+- Tools and panels are one module each: `toolbar.ts`, `studio-panel.ts`, `page-sidebar.ts`, `side-tabs.ts`, the `*-modal.ts` dialogs.
+- `tauri-bridge.ts` defines the typed IPC command contract (`IpcCommands`); `backend.ts` defines the higher-level ports (`Backend`, `SettingsHost`) and wires them to Tauri commands so the interface can be tested without Tauri.
 - `i18n.ts` holds every interface string in 20 languages.
 
 ## Back end (`src-tauri/src/`)
 
 - `commands/` exposes the Tauri commands, grouped by area: `pdf.rs` (save annotations, rearrange, extract, split, straighten, redact, adjust), `security.rs` (password protection), `compress.rs`, `convert.rs` (Word, Excel, RTF, HTML, text, XML), `ocr.rs`, `book_pdf.rs` (EPUB chapters printed to PDF by the webview, then bookmarked), `files.rs`, `dialog.rs`, `shell.rs` (printing, links, default PDF app), `update.rs`, `window.rs`.
 - `grants.rs` is the security gate: every command that touches a file checks the path against the files and folders the user opened or picked.
-- `pdf/` holds the PDF engines on top of [lopdf](https://github.com/J-F-Liu/lopdf): writing annotations, flattening, forms, redaction, compression, straightening.
+- `pdf/` holds the PDF engines on top of [lopdf](https://github.com/J-F-Liu/lopdf): document editing (`document.rs`), writing annotations, flattening, forms, redaction, compression, straightening; `webview_print.rs` owns offscreen HTML-to-PDF printing behind `PagePrinter`.
 - `convert/` exports text and tables to office formats; `ocr.rs` and `rapid_ocr.rs` recognize text in scans (Windows and macOS system OCR, built-in models on Linux).
 - `tempfiles.rs` manages temporary working copies and removes them at exit or after a crash.
 - `error.rs` returns coded errors (`ErrorCode`) that the interface translates.
