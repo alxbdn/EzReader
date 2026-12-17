@@ -51,7 +51,10 @@ pub(crate) fn on_second_launch(app: &AppHandle, argv: Vec<String>, cwd: String) 
     if let Some(path) = request.print {
         allow_viewing(app, &path);
         let args = StartupArgs { file_path: Some(path), should_print: true, ..Default::default() };
-        let _ = commands::window::open_window(app, args, None);
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = commands::window::open_window(&handle, args, None);
+        });
         if request.files.is_empty() {
             return;
         }

@@ -420,6 +420,21 @@ describe("menus", () => {
     });
     await waitFor("the dark theme", () => document.documentElement.dataset.theme === "dark");
   });
+
+  test("opening a file in a new window returns without hanging", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    await launch(file);
+    await waitForDocument(4);
+    assert.equal(await invoke("open_file_in_new_window", { path: file }), null);
+    const end = Date.now() + 10000;
+    let handles = [];
+    while (Date.now() < end) {
+      handles = await driver.getAllWindowHandles();
+      if (handles.length >= 2) break;
+      await sleep(100);
+    }
+    assert.ok(handles.length >= 2, `expected 2 windows, got ${handles.length}`);
+  });
 });
 
 describe("books", () => {
