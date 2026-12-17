@@ -1,0 +1,64 @@
+name: Retry dropped macOS job
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retry-macos
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-run Release runs whose macOS job never got a runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MAX_ATTEMPTS: '10'
+          MAX_AGE_DAYS: '7'
+        run: |
+          set -euo pipefail
+          since="$(date -u -d "-${MAX_AGE_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)"
+          runs="$(gh api -X GET "repos/${GH_REPO}/actions/workflows/release.yml/runs" -F per_page=5 -f "created=>=${since}" \
+            --jq '.workflow_runs[] | [.id, .status, (.conclusion // "none"), .run_attempt, .head_branch] | join("|")')"
+          latest=""
+          while IFS='|' read -r id status conclusion attempt ref; do
+            [[ -n "${id:-}" ]] || continue
+            if [[ -n "$latest" ]]; then
+              echo "Run $id ($ref): older than the latest Release run, left alone"; continue
+            fi
+            latest="$id"
+            [[ "$status" == "completed" ]] || { echo "Run $id ($ref): still $status"; continue; }
+            [[ "$conclusion" == "failure" || "$conclusion" == "cancelled" ]] || continue
+            if (( attempt >= MAX_ATTEMPTS )); then
+              echo "::warning::Run $id ($ref): $attempt attempts already, not retried"; continue
+            fi
+            jobs="$(gh api "repos/${GH_REPO}/actions/runs/${id}/jobs?filter=latest&per_page=100")"
+            dropped="$(jq '[.jobs[] | select((.name | startswith("macos /"))
+              and (.conclusion == "cancelled" or .conclusion == "failure")
+              and ((.runner_id // 0) == 0) and ((.steps | length) == 0))] | length' <<<"$jobs")"
+            others="$(jq '[.jobs[] | select((.name | startswith("macos /")) | not)
+              | select(.conclusion != "success" and .conclusion != "skipped")] | length' <<<"$jobs")"
+            if (( dropped == 0 )); then
+              echo "Run $id ($ref): failed for another reason, left alone"; continue
+            fi
+            if (( others > 0 )); then
+              echo "Run $id ($ref): other jobs failed too, left alone"; continue
+            fi
+            echo "Run $id ($ref): macOS job got no runner on attempt $attempt, re-running"
+            gh api -X POST "repos/${GH_REPO}/actions/runs/${id}/rerun-failed-jobs"
+            echo "Re-ran $ref (run $id, attempt $((attempt + 1)))" >> "$GITHUB_STEP_SUMMARY"
+          done <<<"$runs"
