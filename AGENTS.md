@@ -23,7 +23,11 @@
 - Merge your own PR once every check is green, it has no conflicts and no reviewer requested changes. Do not merge while a check is still running.
 - Say in the PR body whether the change was tested on Windows. A flaky E2E job may be re-run once; never skip or disable a test to get green.
 - Delete a branch (local and remote) once its PR merges so only `main` and the active work branch exist.
-- Sign commits with `git commit -s` and a `Co-Authored-By:` trailer using your short model name (e.g. `Neon`, `Claude O55`), and sign the PR body with your short model name alongside the human author.
+- Sign commits with `git commit -s` and end each commit message with the trailer of the agent that wrote it, so GitHub shows its avatar next to the author. The email picks the avatar; the name can be your short model name:
+  - Claude: `Co-Authored-By: Claude <noreply@anthropic.com>` (GitHub account `claude`).
+  - Codex or GPT: `Co-Authored-By: Codex <noreply@openai.com>` (GitHub account `codex`).
+  - Antigravity or Gemini: Google has no GitHub account for it, so add no trailer. `noreply@google.com` and `antigravity@google.com` belong to unrelated GitHub users. Name the agent in the PR body instead.
+- Keep these trailers in the squash commit message when you merge, and sign the PR body with your short model name alongside the human author.
 - Run the local CI checks (`npm run build`, `npm test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, plus `src-tauri/shell-ext` when modified) before opening or updating a PR.
 
 ## CI and dependencies
