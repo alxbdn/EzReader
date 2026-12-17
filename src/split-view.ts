@@ -1,6 +1,5 @@
 import { ICON_EYE, ICON_PEN } from "./icons";
 import { splitFileName } from "./file-paths";
-import { TabPair } from "./tab-pair";
 import { VIEWER_PADDING } from "./window-fit";
 
 const ICON_SPLIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>`;
@@ -39,7 +38,6 @@ export interface SplitViewLabels {
 }
 
 export class SplitView {
-  readonly pair = new TabPair();
   readonly companionEl: HTMLElement;
   private readonly divider: HTMLElement;
   private readonly dropEl: HTMLElement;
@@ -55,6 +53,7 @@ export class SplitView {
   private viewer: CompanionViewer | null = null;
   private shown: { id: number; path: string } | null = null;
   private activeId: number | null = null;
+  private companionId: number | null = null;
   private renaming: HTMLInputElement | null = null;
   private loading = 0;
 
@@ -92,33 +91,21 @@ export class SplitView {
 
   get isShown(): boolean { return !this.companionEl.hidden; }
 
-  get partner(): number | null { return this.pair.partnerOf(this.activeId); }
-
   applyTranslations(labels: Partial<SplitViewLabels>): void {
     this.labels = { ...this.labels, ...Object.fromEntries(Object.entries(labels).filter(([, v]) => v)) };
     this.updatePills();
   }
 
-  open(first: number, second: number): void {
-    this.pair.set(first, second);
-  }
-
-  close(): void {
-    this.pair.clear();
-    this.sync(this.activeId, []);
-  }
-
-  sync(activeId: number | null, existing: readonly number[] | null): void {
+  render(activeId: number | null, companionId: number | null): void {
     this.activeId = activeId;
-    if (existing) this.pair.keepOnly(existing);
-    const partner = this.pair.partnerOf(activeId);
-    const source = partner === null ? null : this.host.source(partner);
-    if (partner === null || !source) {
+    this.companionId = companionId;
+    const source = companionId === null ? null : this.host.source(companionId);
+    if (companionId === null || !source) {
       this.hide();
       return;
     }
     this.show();
-    if (this.shown?.id !== partner || this.shown.path !== source.path) void this.load(partner, source);
+    if (this.shown?.id !== companionId || this.shown.path !== source.path) void this.load(companionId, source);
     this.updatePills();
   }
 
@@ -159,8 +146,7 @@ export class SplitView {
   }
 
   private activateCompanion(): void {
-    const partner = this.partner;
-    if (partner !== null) this.host.activate(partner);
+    if (this.companionId !== null) this.host.activate(this.companionId);
   }
 
   private show(): void {
@@ -213,7 +199,7 @@ export class SplitView {
   }
 
   private updatePills(): void {
-    const partner = this.partner;
+    const partner = this.companionId;
     if (this.activeId === null || partner === null) return;
     if (!this.renaming) this.fillPill(this.mainPill, ICON_PEN, this.host.title(this.activeId), this.labels.editing);
     this.mainPill.title = this.host.canRename() ? this.labels.rename : "";

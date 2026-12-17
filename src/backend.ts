@@ -1,6 +1,30 @@
 import type { DocFormat } from "./export-modal";
+import { extractText } from "./text-extract";
 import type { TextDoc } from "./text-layout";
-import type { CompressEstimate, CompressLevel, CompressResult } from "./tauri-bridge";
+import {
+  cancelCompression,
+  checkPdfAssociation,
+  compressPdf,
+  convertText,
+  estimateCompression,
+  existingFiles,
+  exportFlattenedPages,
+  onCompressProgress,
+  openDefaultAppsSettings,
+  pickDirectoryDialog,
+  quickLookState,
+  registerPdfHandler,
+  registerPrintVerb,
+  saveAsDialog,
+  savePdfDialog,
+  setQuickLook,
+  unregisterPdfHandler,
+  writeImageFile,
+  type CompressEstimate,
+  type CompressLevel,
+  type CompressResult,
+  type QuickLookState,
+} from "./tauri-bridge";
 
 export interface Backend {
   savePdfDialog(suggested: string): Promise<string | null>;
@@ -19,7 +43,42 @@ export interface Backend {
   onCompressProgress(cb: (share: number) => void): Promise<() => void>;
 }
 
+export interface SettingsHost {
+  checkPdfAssociation(): Promise<boolean>;
+  registerPdfHandler(): Promise<void>;
+  unregisterPdfHandler(): Promise<void>;
+  registerPrintVerb(): Promise<void>;
+  openDefaultAppsSettings(): Promise<void>;
+  quickLookState(): Promise<QuickLookState>;
+  setQuickLook(enabled: boolean): Promise<void>;
+}
+
 export interface Feedback {
   notify(text: string, isError?: boolean): void;
   ask(text: string, title?: string): Promise<boolean>;
 }
+
+export const tauriBackend: Backend = {
+  savePdfDialog,
+  saveAsDialog,
+  pickDirectory: pickDirectoryDialog,
+  existingFiles,
+  writeImageFile,
+  exportFlattenedPages,
+  extractText,
+  convertText,
+  estimateCompression,
+  compress: compressPdf,
+  cancelCompression,
+  onCompressProgress,
+};
+
+export const tauriSettingsHost: SettingsHost = {
+  checkPdfAssociation,
+  registerPdfHandler,
+  unregisterPdfHandler,
+  registerPrintVerb,
+  openDefaultAppsSettings,
+  quickLookState,
+  setQuickLook,
+};

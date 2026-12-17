@@ -60,17 +60,16 @@ describe("SideTabs", () => {
     const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
     const tabs = new SideTabs(on);
     tabs.applyTranslations({ pair: "Side by side" });
-    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 1);
-    tabs.setPair([1, 2]);
+    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 1, [1, 2]);
     const items = [...tabs.el.querySelectorAll<HTMLElement>(".side-tab[data-tab]")];
     expect(items[0]!.classList.contains("paired-first")).toBe(true);
     expect(items[0]!.dataset["pairLabel"]).toBe("Side by side");
     expect(items[1]!.classList.contains("paired-last")).toBe(true);
     expect(items[2]!.classList.contains("paired")).toBe(false);
     expect(items[0]!.classList.contains("pair-shown")).toBe(true);
-    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 3);
+    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 3, [1, 2]);
     expect(tabs.el.querySelector(".pair-shown")).toBeNull();
-    tabs.setPair(null);
+    tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf"), tab(3, "c.pdf")], 3, null);
     expect(tabs.el.querySelector(".paired")).toBeNull();
   });
 

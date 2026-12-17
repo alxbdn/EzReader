@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use lopdf::{dictionary, Document, Object, Stream};
 
-use crate::commands::pdf::{get_page_count, read_annotations, save_annotated_pdf, strip_annotation_streams};
 use crate::commands::security::decrypt_pdf;
+use crate::pdf::document::{page_count, read_annotations, save_annotated, strip_annotation_streams};
 use crate::pdf::models::Annotation;
 use crate::pdf::writer::FormFieldValue;
 use crate::test_util::assert_lengths_consistent;
@@ -76,6 +76,8 @@ fn working_copy(src: &Path, out: &Path, name: &str) -> PathBuf {
     }
     assert!(raw.windows(8).any(|w| w == b"/Encrypt"), "{name} should be encrypted");
     let plain = out.join(format!("unlocked-{name}"));
+    crate::grants::allow_file(&s(src));
+    crate::grants::allow_file(&s(&plain));
     decrypt_pdf(s(src), s(&plain), password()).unwrap_or_else(|e| panic!("{name}: cannot unlock: {e:?}"));
     plain
 }
@@ -85,13 +87,13 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
     let input = working_copy(src, out, name);
 
     assert_eq!(
-        get_page_count(s(&input)).unwrap_or_else(|e| panic!("{name}: cannot open: {e:?}")),
+        page_count(&s(&input)).unwrap_or_else(|e| panic!("{name}: cannot open: {e:?}")),
         pages,
         "{name}: page count"
     );
-    assert!(read_annotations(s(&input)).unwrap().is_empty(), "{name}: no EzReader annotations yet");
+    assert!(read_annotations(&s(&input)).unwrap().is_empty(), "{name}: no EzReader annotations yet");
     let display = out.join(format!("{stem}.display.pdf"));
-    strip_annotation_streams(s(&input), s(&display)).unwrap();
+    strip_annotation_streams(&s(&input), &s(&display)).unwrap();
 
     let mut anns = annotations(1);
     if pages > 1 {
@@ -107,13 +109,13 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
         vec![]
     };
     let saved = out.join(format!("{stem}.saved.pdf"));
-    save_annotated_pdf(s(&input), s(&saved), anns.clone(), fields)
+    save_annotated(&s(&input), &s(&saved), anns.clone(), fields)
         .unwrap_or_else(|e| panic!("{name}: save failed: {e:?}"));
     check_saved(name, &input, &saved, pages, anns.len());
 
     let resaved = out.join(format!("{stem}.resaved.pdf"));
     let fewer = annotations(1);
-    save_annotated_pdf(s(&saved), s(&resaved), fewer.clone(), vec![])
+    save_annotated(&s(&saved), &s(&resaved), fewer.clone(), vec![])
         .unwrap_or_else(|e| panic!("{name}: second save failed: {e:?}"));
     check_saved(name, &saved, &resaved, pages, fewer.len());
     std::fs::remove_file(display).ok();
@@ -124,7 +126,7 @@ fn check_saved(name: &str, before: &Path, after: &Path, pages: u32, annotation_c
     let new = Document::load(after).unwrap_or_else(|e| panic!("{name}: saved file does not open: {e}"));
     assert_eq!(new.get_pages().len() as u32, pages, "{name}: saved page count");
     assert_eq!(new.xref_recovery, None, "{name}: the saved file's cross-reference table needed repair");
-    assert_eq!(read_annotations(s(after)).unwrap().len(), annotation_count, "{name}: annotations read back");
+    assert_eq!(read_annotations(&s(after)).unwrap().len(), annotation_count, "{name}: annotations read back");
     assert_lengths_consistent(&s(after));
     for ((n, a), (_, b)) in old.get_pages().into_iter().zip(new.get_pages()) {
         let size = |d: &Document, id| d.get_dictionary(id).ok().and_then(|p| p.get(b"MediaBox").ok().cloned());
@@ -244,7 +246,7 @@ fn filled_form_reads_back_with_its_appearances() {
         FormFieldValue { name: "civilite".into(), value: "mme".into() },
         FormFieldValue { name: "pays".into(), value: "Belgique".into() },
     ];
-    save_annotated_pdf(s(&input), s(&saved), vec![], fields).unwrap();
+    save_annotated(&s(&input), &s(&saved), vec![], fields).unwrap();
     assert_lengths_consistent(&s(&saved));
 
     let doc = Document::load(&saved).unwrap();

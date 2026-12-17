@@ -3,10 +3,9 @@ import { SAFE_PDF } from "./pdf-options";
 import { renderFilePages, renderFileForPrint, renderPagesForPrint } from "./pdf-file-render";
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { CanvasOverlay } from "./canvas-overlay";
-import { OverlayEvents } from "./overlay-events";
+import { CanvasOverlay, OverlayHost } from "./canvas-overlay";
 import { createFieldControl, type WidgetData } from "./form-fields";
-import { ToolSelection } from "./tool-selection";
+import { ToolSelection } from "./annotation-editor";
 import { AnnotationSession } from "./annotation-session";
 import { CSS_UNITS, MIN_SCALE, MAX_SCALE } from "./models";
 import { openUrl } from "./tauri-bridge";
@@ -187,7 +186,7 @@ export class PdfPageView {
     private readonly tools: ToolSelection,
     private readonly annotations: AnnotationSession,
     private liveText: LiveText | null = null,
-    private readonly events: OverlayEvents = new OverlayEvents(),
+    private readonly events: OverlayHost = new OverlayHost(),
   ) {
     this.pageNum = pageNum;
 
@@ -786,7 +785,7 @@ export class PdfViewer {
     goToPage: (page) => this.goToPage(page),
   };
 
-  readonly overlayEvents = new OverlayEvents();
+  readonly overlayEvents = new OverlayHost();
 
   pageDimensions: Array<{ width: number; height: number }> = [];
   pageViews: PdfPageView[] = [];

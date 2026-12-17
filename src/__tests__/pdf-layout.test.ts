@@ -11,7 +11,7 @@ import {
   type DestinationDoc,
   type LinkNavigationHandler,
 } from "../pdf-viewer";
-import { ToolSelection } from "../tool-selection";
+import { ToolSelection } from "../annotation-editor";
 import { AnnotationSession } from "../annotation-session";
 
 describe("calculateColumnCount", () => {

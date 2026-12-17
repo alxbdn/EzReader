@@ -1,6 +1,7 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { IpcStubAnswers } from "../../src/tauri-bridge";
 
 const root = join(import.meta.dirname, "..", "..");
 const stub = readFileSync(join(root, "tests", "visual", "tauri-stub.js"), "utf8");
@@ -30,7 +31,7 @@ function answers(png: string) {
   let opened = 0;
   const docs = ["unicode-links-outlines.pdf", "form-acroform.pdf", "encrypted-aes-256.pdf", "foreign-annotations.pdf", "scanned-jpeg.pdf"];
   const next = () => `/docs/${docs[opened++ % docs.length]}`;
-  const extra: Record<string, () => unknown> = {
+  const extra: IpcStubAnswers = {
     open_pages_dialog: () => [next()],
     open_document_dialog: next,
     open_documents_dialog: () => [next()],
@@ -42,11 +43,11 @@ function answers(png: string) {
     save_pdf_dialog: () => "/docs/saved.pdf",
     save_as_dialog: () => "/docs/saved.pdf",
     pick_directory_dialog: () => "/out",
-    list_printers: () => ({ printers: ["Office printer"], default_printer: "Office printer" }),
-    estimate_compression: () => ({ original: 100000, estimates: { low: 90000, medium: 60000, high: 30000 } }),
-    compress_pdf: () => ({ original: 100000, compressed: 50000 }),
-    ocr_image: () => ({ lines: [{ text: "Hello", x: 0, y: 0, width: 10, height: 2 }] }),
-    convert_text: () => null,
+    list_printers: () => ({ printers: ["Office printer"], defaultPrinter: "Office printer" }),
+    estimate_compression: () => ({ originalBytes: 100000, losslessBytes: 90000, balancedBytes: 60000, maximumBytes: 30000 }),
+    compress_pdf: () => ({ originalBytes: 100000, compressedBytes: 50000, reachedTarget: true }),
+    ocr_image: () => ({ text: "Hello", lines: [{ text: "Hello", words: [{ text: "Hello", x: 0, y: 0, w: 10, h: 2 }] }], language: "en-US" }),
+    convert_text: () => undefined,
     extract_pages_to_temp: () => "/tmp/doc (page 1).pdf",
     move_tab: () => "window",
     split_pdf: () => ["/out/a.pdf", "/out/b.pdf"],
@@ -59,7 +60,8 @@ function answers(png: string) {
       (all[event] ??= []).push(handler);
     }
     if (cmd === "save_annotated_pdf") (window as unknown as { __EZ_SAVED__: unknown }).__EZ_SAVED__ = (args as { annotations: unknown }).annotations;
-    return cmd in extra ? extra[cmd]!() : base(cmd, args);
+    const handler = (extra as Record<string, (a?: unknown) => unknown>)[cmd];
+    return handler ? handler(args) : base(cmd, args);
   };
 }
 

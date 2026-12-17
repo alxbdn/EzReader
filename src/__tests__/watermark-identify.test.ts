@@ -1,17 +1,35 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { dotChip, watermarkSeed, type DotReading } from "../watermark";
-import { distinctCopies, identifyCopy, MATCH_THRESHOLD } from "../watermark-identify";
-import { CopyRegistry, type CopyRecord } from "../watermark-registry";
-import { setUpIdentify, type IdentifyDeps } from "../identify-flow";
+import {
+  CopyLedger,
+  distinctCopies,
+  identifyCopy,
+  MATCH_THRESHOLD,
+  setUpCopyTracking,
+  type CopyRecord,
+  type CopyTrackingDeps,
+  type LedgerStorage,
+} from "../copy-tracking";
+import type { IdentifyState } from "../identify-modal";
+import type { WatermarkRequest } from "../watermark-modal";
 
-const key = new Uint8Array(32).fill(5);
+const fixedKey = new Uint8Array(32).fill(5);
+
+function memoryStorage(): LedgerStorage & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+  };
+}
 
 function record(code: string | null, pages = [1, 2, 3], fingerprint = "doc"): CopyRecord {
   return { fingerprint, code, text: `For ${code}`, date: "30/11/2026", pages, file: `${code}.pdf`, madeAt: "2026-11-30T18:00:00.000Z" };
 }
 
-async function readingOf(fingerprint: string, page: number, code: string | null, strength = 1): Promise<DotReading> {
+async function readingOf(key: Uint8Array, fingerprint: string, page: number, code: string | null, strength = 1): Promise<DotReading> {
   const { copy } = await watermarkSeed(key, fingerprint, page, code);
   const cols = 120, rows = 160, n = cols * rows;
   const cells = Uint32Array.from({ length: n }, (_, i) => i);
@@ -24,21 +42,19 @@ async function readingOf(fingerprint: string, page: number, code: string | null,
   return { cols, cells, weights };
 }
 
-describe("copy registry", () => {
-  function storage() {
-    const map = new Map<string, string>();
-    return { map, getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); } };
-  }
-
-  it("keeps each watermarked copy and survives broken data", () => {
-    const s = storage();
-    const registry = new CopyRegistry(s);
-    expect(registry.list()).toEqual([]);
-    registry.add(record("AAAAAA"));
-    registry.add(record("BBBBBB"));
-    expect(registry.list().map((r) => r.code)).toEqual(["AAAAAA", "BBBBBB"]);
+describe("CopyLedger", () => {
+  it("keeps one paired key and copy list and survives broken storage", () => {
+    const s = memoryStorage();
+    const ledger = new CopyLedger(s);
+    const k1 = ledger.key();
+    expect(k1).toHaveLength(32);
+    expect(ledger.key()).toEqual(k1);
+    expect(ledger.list()).toEqual([]);
+    ledger.add(record("AAAAAA"));
+    ledger.add(record("BBBBBB"));
+    expect(ledger.list().map((r) => r.code)).toEqual(["AAAAAA", "BBBBBB"]);
     s.map.set("ezreader.watermarkCopies", "{oops");
-    expect(registry.list()).toEqual([]);
+    expect(ledger.list()).toEqual([]);
   });
 
   it("merges the pages of the same copy saved twice, newest first", () => {
@@ -47,70 +63,150 @@ describe("copy registry", () => {
   });
 });
 
-describe("identify a copy", () => {
+describe("identifyCopy", () => {
   it("finds the copy whose code is hidden in the dots", async () => {
-    const readings = [await readingOf("doc", 1, "BBBBBB")];
-    const match = await identifyCopy(readings, [record("AAAAAA"), record("BBBBBB"), record("CCCCCC")], key);
+    const readings = [await readingOf(fixedKey, "doc", 1, "BBBBBB")];
+    const match = await identifyCopy(readings, [record("AAAAAA"), record("BBBBBB"), record("CCCCCC")], fixedKey);
     expect(match?.record.code).toBe("BBBBBB");
     expect(match?.page).toBe(1);
     expect(match!.score).toBeGreaterThan(MATCH_THRESHOLD);
   });
 
   it("finds a page that was exported on its own", async () => {
-    const readings = [await readingOf("doc", 7, "AAAAAA")];
+    const readings = [await readingOf(fixedKey, "doc", 7, "AAAAAA")];
     const progress = vi.fn();
-    const match = await identifyCopy(readings, [record("AAAAAA", [5, 6, 7])], key, progress);
+    const match = await identifyCopy(readings, [record("AAAAAA", [5, 6, 7])], fixedKey, progress);
     expect(match?.page).toBe(7);
   });
 
-  it("answers nothing for a document it never watermarked", async () => {
-    const readings = [await readingOf("other", 1, "AAAAAA")];
-    expect(await identifyCopy(readings, [record("AAAAAA"), record("BBBBBB")], key)).toBeNull();
-  });
-
-  it("needs the key that made the copy", async () => {
-    const readings = [await readingOf("doc", 1, "AAAAAA")];
-    expect(await identifyCopy(readings, [record("AAAAAA")], new Uint8Array(32).fill(6))).toBeNull();
+  it("answers nothing for a document it never watermarked or under another key", async () => {
+    const readings = [await readingOf(fixedKey, "other", 1, "AAAAAA")];
+    expect(await identifyCopy(readings, [record("AAAAAA"), record("BBBBBB")], fixedKey)).toBeNull();
+    const docReadings = [await readingOf(fixedKey, "doc", 1, "AAAAAA")];
+    expect(await identifyCopy(docReadings, [record("AAAAAA")], new Uint8Array(32).fill(6))).toBeNull();
   });
 });
 
-describe("identify flow", () => {
-  function deps(over: Partial<IdentifyDeps> = {}) {
-    const modal = { isOpen: false, open: vi.fn(), set: vi.fn() };
-    const d: IdentifyDeps = {
-      session: { isOpen: true, materialize: vi.fn(async () => "/tmp/leak.pdf") } as never,
-      modal: modal as never,
-      messages: { errText: String },
-      pageCount: () => 5,
-      read: vi.fn(async (_input: string, pages: number[]) => Promise.all(pages.map(() => readingOf("doc", 1, "AAAAAA")))),
-      records: () => [record("AAAAAA")],
-      key: () => key,
+describe("setUpCopyTracking", () => {
+  function setup(over: Partial<CopyTrackingDeps> = {}) {
+    const storage = memoryStorage();
+    let confirm: ((o: WatermarkRequest) => void | Promise<void>) | null = null;
+    const identifyStates: IdentifyState[] = [];
+    const watermarkModal: CopyTrackingDeps["watermarkModal"] = {
+      isOpen: false,
+      copyLabel: "Unique copy",
+      open: vi.fn(),
+      close: vi.fn(),
+      startRunning: vi.fn(),
+      setProgress: vi.fn(),
+      finishRunning: vi.fn(),
+      onConfirm: (h) => { confirm = h; },
+    };
+    const identifyModal: CopyTrackingDeps["identifyModal"] = {
+      isOpen: false,
+      open: vi.fn(),
+      set: vi.fn((state) => { identifyStates.push(state); }),
+    };
+    const backend: CopyTrackingDeps["backend"] = {
+      savePdfDialog: vi.fn(async (s: string) => s),
+      pickDirectory: vi.fn(async () => "/out"),
+      existingFiles: vi.fn(async () => []),
+      writeImageFile: vi.fn(async () => {}),
+    };
+    const pdf: CopyTrackingDeps["pdf"] = {
+      renderPreview: vi.fn(async () => document.createElement("canvas")),
+      renderWatermarkedPages: vi.fn(async () => []),
+      renderWatermarkedImages: vi.fn(async (_i, _draw, write, _dpi, _prog, pages) => {
+        for (const p of pages) await write(p, `jpeg${p}`);
+      }),
+      watermarkPages: vi.fn(async () => {}),
+      fingerprint: vi.fn(async () => "doc-fp"),
+      readDots: vi.fn(async () => []),
+    };
+    const deps: CopyTrackingDeps = {
+      session: { isOpen: true, sourcePath: "/d/id.pdf", materialize: vi.fn(async () => "/tmp/current.pdf") },
+      watermarkModal,
+      identifyModal,
+      refuse: () => false,
+      messages: {
+        msg: (k, v) => (k === "msgWmFileSuffix" ? "watermarked" : `${k}:${v?.name ?? v?.err ?? ""}`),
+        errText: String,
+      },
+      ui: { notify: vi.fn(), ask: vi.fn(async () => true) },
+      backend,
+      pdf,
+      storage,
+      now: () => new Date("2026-11-30T18:00:00.000Z"),
+      today: () => "26/11/2026",
       formatDate: () => "30 Nov 2026, 19:00",
+      pages: () => ({ current: 2, total: 5 }),
       ...over,
     };
-    return { d, modal, open: setUpIdentify(d) };
+    const flows = setUpCopyTracking(deps);
+    return { deps, storage, watermarkModal, identifyModal, identifyStates, backend, pdf, flows, confirm: () => confirm! };
   }
 
-  it("reads the first three pages and shows the copy found", async () => {
-    const { d, modal, open } = deps();
-    await open();
-    expect(d.read).toHaveBeenCalledWith("/tmp/leak.pdf", [1, 2, 3]);
-    const last = modal.set.mock.calls.at(-1)![0];
+  it("watermarks a copy and identifies it back through the shared key and ledger", async () => {
+    const { deps, storage, pdf, watermarkModal, identifyStates, flows, confirm } = setup();
+    await flows.openWatermark();
+    await confirm()({ text: "For Alice", date: "26/11/2026", code: "ABCDEF", opacity: 0.6, pages: [1, 2], format: "pdf" });
+
+    expect(deps.backend.savePdfDialog).toHaveBeenCalledWith("/d/id-watermarked.pdf");
+    expect(pdf.watermarkPages).toHaveBeenCalledWith("/tmp/current.pdf", "/d/id-watermarked.pdf", []);
+    expect(watermarkModal.close).toHaveBeenCalled();
+
+    const key = new CopyLedger(storage).key();
+    vi.mocked(pdf.readDots).mockResolvedValueOnce([await readingOf(key, "doc-fp", 2, "ABCDEF")]);
+
+    await flows.openIdentify();
+    expect(pdf.readDots).toHaveBeenCalledWith("/tmp/current.pdf", [1, 2, 3]);
+    const last = identifyStates.at(-1)!;
     expect(last.kind).toBe("found");
-    expect(last.match.record.code).toBe("AAAAAA");
-    expect(last.madeAt).toBe("30 Nov 2026, 19:00");
+    if (last.kind === "found") {
+      expect(last.match.record.text).toBe("For Alice");
+      expect(last.match.record.code).toBe("ABCDEF");
+      expect(last.match.page).toBe(2);
+      expect(last.madeAt).toBe("30 Nov 2026, 19:00");
+    }
   });
 
-  it("says when no copy was ever watermarked here", async () => {
-    const { d, modal, open } = deps({ records: () => [] });
-    await open();
-    expect(modal.set).toHaveBeenCalledWith({ kind: "empty" });
-    expect(d.read).not.toHaveBeenCalled();
+  it("exports one JPEG per page and asks before replacing existing files", async () => {
+    const { deps, backend, pdf, flows, confirm } = setup();
+    await flows.openWatermark();
+    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1, 3], format: "jpeg" });
+    expect(backend.savePdfDialog).not.toHaveBeenCalled();
+    expect(backend.writeImageFile).toHaveBeenCalledWith("/out/id-watermarked-p01.jpg", "jpeg1");
+    expect(backend.writeImageFile).toHaveBeenCalledWith("/out/id-watermarked-p03.jpg", "jpeg3");
+
+    vi.mocked(backend.existingFiles).mockResolvedValueOnce(["/out/id-watermarked-p01.jpg"]);
+    vi.mocked(deps.ui.ask).mockResolvedValueOnce(false);
+    vi.mocked(pdf.renderWatermarkedImages).mockClear();
+    await flows.openWatermark();
+    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1], format: "jpeg" });
+    expect(deps.ui.ask).toHaveBeenCalled();
+    expect(pdf.renderWatermarkedImages).not.toHaveBeenCalled();
   });
 
-  it("reports a document it can't read", async () => {
-    const { modal, open } = deps({ read: vi.fn(async () => { throw new Error("broken"); }) });
-    await open();
-    expect(modal.set).toHaveBeenLastCalledWith({ kind: "failed", error: "Error: broken" });
+  it("handles empty ledger, read failures, burn failures, and protected documents", async () => {
+    const { deps, pdf, watermarkModal, identifyStates, flows, confirm } = setup();
+    await flows.openIdentify();
+    expect(identifyStates).toEqual([{ kind: "empty" }]);
+    expect(pdf.readDots).not.toHaveBeenCalled();
+
+    vi.mocked(pdf.watermarkPages).mockRejectedValueOnce(new Error("disk full"));
+    await flows.openWatermark();
+    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1], format: "pdf" });
+    expect(watermarkModal.close).not.toHaveBeenCalled();
+    expect(deps.ui.notify).toHaveBeenCalledWith("msgWatermarkFailed:Error: disk full", true);
+
+    const locked = setup({ refuse: () => true });
+    await locked.flows.openWatermark();
+    expect(locked.watermarkModal.open).not.toHaveBeenCalled();
+
+    const broken = setup();
+    new CopyLedger(broken.storage).add(record("AAAAAA"));
+    vi.mocked(broken.pdf.readDots).mockRejectedValueOnce(new Error("broken"));
+    await broken.flows.openIdentify();
+    expect(broken.identifyStates.at(-1)).toEqual({ kind: "failed", error: "Error: broken" });
   });
 });

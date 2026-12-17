@@ -3,8 +3,7 @@ import { createMessages } from "./messages";
 import { Protection } from "./protection";
 import { setUpCompress } from "./compress-flow";
 import { setUpExport } from "./export-flow";
-import type { Feedback } from "./backend";
-import { tauriBackend } from "./tauri-backend";
+import { tauriBackend, type Feedback } from "./backend";
 import { fileNameOf } from "./file-paths";
 import { mountWelcomeDots } from "./welcome-dots";
 import { mountWelcomeFit } from "./welcome-fit";
@@ -15,12 +14,8 @@ import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
 import { documentFingerprint, readWatermarkDots, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
-import { setUpWatermark } from "./watermark-flow";
-import { drawWatermark, type WatermarkSeed } from "./watermark";
-import { watermarkKey } from "./watermark-key";
-import { CopyRegistry } from "./watermark-registry";
 import { IdentifyModal } from "./identify-modal";
-import { setUpIdentify } from "./identify-flow";
+import { setUpCopyTracking } from "./copy-tracking";
 import { AdjustView, type PageSetting } from "./adjust-view";
 import { Toolbar } from "./toolbar";
 import { Presentation } from "./presentation";
@@ -34,21 +29,20 @@ import { SignatureStore } from "./signature-store";
 import { SignaturePlacement } from "./signature-placement";
 import { SettingsModal, applyPageBrightness } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
-import { askWhatToClose, hasSeveralTabs } from "./close-choice";
+import { askWhatToClose } from "./close-choice";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch, type SearchMatch } from "./doc-search";
-import { planDelete, planInsert, planMove, planRotate, type PagePlan } from "./page-layout";
 import { formatPageRange } from "./page-range";
 import type { PageSlot } from "./tauri-bridge";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt, type Translations } from "./i18n";
 import { SplitView } from "./split-view";
-import type { DocTab } from "./doc-tabs";
+import { DocWorkspace } from "./doc-workspace";
 import { DocumentSession, uniqueTempName, isMicrosoftPrintToPdf } from "./document-session";
 import { AnnotationSession } from "./annotation-session";
-import { PageEditor } from "./page-editor";
-import { ToolSelection } from "./tool-selection";
+import { PageEditor, type HistorySnapshot } from "./page-editor";
+import { AnnotationEditor, ToolSelection } from "./annotation-editor";
 import {
   type Annotation,
   type FormFieldValue,
@@ -111,15 +105,12 @@ import {
   moveTab,
   type StartupArgs,
 } from "./tauri-bridge";
-import { DocWorkspace } from "./doc-workspace";
-import { AnnotationEditor } from "./annotation-editor";
 import { AnnotationClipboard, copyable } from "./annotation-clipboard";
 import { isLinux, isMac, macShortcuts } from "./platform";
 import { SideTabs } from "./side-tabs";
 import { ContextMenu, type ContextItem } from "./context-menu";
 import type { SessionSnapshot } from "./document-session";
 import type { AnnotationSnapshot } from "./annotation-session";
-import type { DocState } from "./page-history";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
@@ -169,10 +160,16 @@ const docs = new DocWorkspace<ParkedDoc>({
   clear: () => session.restore(null),
   close: closeDocument,
   settleUnsaved: () => settleUnsaved("msgSaveBeforeClose"),
+  previewActive: async () => {
+    if (!session.isOpen) return null;
+    annotations.apply();
+    if (session.isProtected || !session.hasPendingEdits()) return null;
+    return session.materialize();
+  },
 }, {
-  render: (tabs, activeId) => {
-    sideTabs.render(tabs, activeId);
-    syncSplit(tabs, activeId);
+  render: (tabs, activeId, pair, companionId) => {
+    sideTabs.render(tabs, activeId, pair);
+    split.render(activeId, companionId);
   },
   dirtyChanged: () => setDirty(session.isDirty),
 }, samePath);
@@ -189,13 +186,13 @@ const sideTabs = new SideTabs({
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
   viewerDrop: {
     over: (id, x, y) => {
-      const other = splitPartnerFor(id);
+      const other = docs.splitPartnerFor(id);
       if (other === null || !split.isOverViewer(x, y)) { split.hideDrop(); return false; }
-      split.showDrop(tabTitle(id), tabTitle(other));
+      split.showDrop(docs.titleOf(id), docs.titleOf(other));
       return true;
     },
     leave: () => split.hideDrop(),
-    drop: (id) => void dropBesideOther(id),
+    drop: (id) => void docs.dropBesideOther(id),
   },
 });
 
@@ -203,102 +200,26 @@ const split = new SplitView(document.getElementById("viewer-scroll")!, {
   source: (id) => {
     const parked = docs.list.find((t) => t.id === id)?.parked;
     if (!parked) return null;
-    const preview = companionPreviews.get(id);
+    const preview = docs.companionPreview(id);
     return preview
       ? { path: preview, password: null, page: parked.page }
       : { path: parked.shownPath, password: parked.session.lock, page: parked.page };
   },
-  title: tabTitle,
-  activate: (id) => void swapPanes(id),
+  title: (id) => docs.titleOf(id),
+  activate: (id) => void docs.swapPanes(id),
   rename: (stem) => toolbar.dispatch({ type: "rename", stem }),
   canRename: () => session.isOpen && sideTabs.canRename,
 }, (el) => new PdfViewer(el));
-
-let shownTabId: number | null = null;
-const companionPreviews = new Map<number, string>();
-
-async function previewActiveForCompanion(): Promise<void> {
-  const id = docs.active?.id;
-  if (id === undefined || !session.isOpen) return;
-  annotations.apply();
-  if (session.isProtected || !session.hasPendingEdits()) { companionPreviews.delete(id); return; }
-  try {
-    companionPreviews.set(id, await session.materialize());
-  } catch {
-    companionPreviews.delete(id);
-  }
-}
-
-async function swapPanes(id: number): Promise<void> {
-  await docs.settled();
-  if (!toolbar.allowed() || pageEditor.busy) return;
-  await previewActiveForCompanion();
-  await docs.switchTo(id);
-}
-let previousTabId: number | null = null;
-
-function syncSplit(tabs: readonly DocTab<ParkedDoc>[], activeId: number | null): void {
-  if (activeId !== shownTabId) {
-    if (shownTabId !== null) previousTabId = shownTabId;
-    shownTabId = activeId;
-    if (activeId !== null) companionPreviews.delete(activeId);
-  }
-  for (const id of companionPreviews.keys()) if (!tabs.some((t) => t.id === id)) companionPreviews.delete(id);
-  split.sync(activeId, tabs.map((t) => t.id));
-  sideTabs.setPair(split.pair.members);
-}
-
-function tabTitle(id: number): string {
-  return docs.list.find((t) => t.id === id)?.title ?? "";
-}
-
-function splitPartnerFor(id: number): number | null {
-  const active = docs.active?.id ?? null;
-  const candidate = active !== null && active !== id ? active : previousTabId;
-  return candidate !== null && candidate !== id && docs.list.some((t) => t.id === candidate) ? candidate : null;
-}
-
-async function openSideBySide(id: number, beside: number): Promise<void> {
-  if (id === beside) return;
-  await docs.settled();
-  if (docs.active?.id === id || docs.list.find((t) => t.id === id)?.dirty) {
-    if (docs.active?.id !== id) await docs.switchTo(id);
-    if (docs.active?.id === id) await previewActiveForCompanion();
-  }
-  if (docs.active?.id !== beside) await docs.switchTo(beside);
-  if (docs.active?.id !== beside) return;
-  split.open(beside, id);
-  const order = docs.list.map((t) => t.id).filter((t) => t !== id);
-  docs.move(id, order.indexOf(beside) + 1);
-}
-
-async function dropBesideOther(id: number): Promise<void> {
-  const other = splitPartnerFor(id);
-  if (other !== null) await openSideBySide(id, other);
-}
-
-function toggleSideBySide(): void {
-  if (split.isShown) { split.close(); docs.render(); return; }
-  const active = docs.active?.id;
-  const other = previousTabId ?? docs.neighbour(1)?.id ?? null;
-  if (active !== undefined && other !== null && other !== active && docs.list.some((t) => t.id === other)) {
-    void openSideBySide(other, active);
-  }
-}
 
 const annotations: AnnotationSession = new AnnotationSession({
   gateEnabled: () => false,
   isDirty: (): boolean => session.isDirty,
 });
-annotations.onChange(() => { setDirty(true); pageEditor.history.clearRedo(); });
+annotations.onChange(() => { setDirty(true); pageEditor.clearRedo(); });
 
-const editor = new AnnotationEditor({
-  overlayOf: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.overlay ?? null,
+const editor = new AnnotationEditor(tools, annotations, {
   redraw: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.builtOverlay?.redrawCommitted(),
-  has: (ann) => annotations.has(ann),
-  beginEdit: (changing) => annotations.beginEdit(changing),
-  edited: () => annotations.edited(),
-  markDirty: () => setDirty(true),
+  fitTextWidth: (ann) => viewer.pageViews.find((p) => p.pageNum === ann.page)?.overlay.fitCoverWidth(ann) ?? ann.width,
 }, {
   showText: (ann) => toolbar.showTextStyles(ann),
   showShape: (ann, panel) => toolbar.showShapeStyles(ann, panel),
@@ -315,6 +236,9 @@ annotations.onPendingChange((pending) => toolbar.setPending(pending));
 const pageEditor = new PageEditor({
   ready: () => session.isOpen && viewer.isLoaded(),
   refused: () => refuseIfProtected() || !toolbar.allowed(),
+  pageCount: () => viewer.pageCount,
+  currentPage: () => viewer.currentPage,
+  sourceName: async () => (session.sourcePath ? basename(session.sourcePath) : null),
   current: async () => ({ path: await session.materialize(), page: viewer.currentPage, dirty: session.isDirty }),
   show: async (path) => {
     const workingCopy = await showInViewer(path, true);
@@ -323,13 +247,20 @@ const pageEditor = new PageEditor({
   },
   setDirty: (dirty) => setDirty(dirty),
   goToPage: (page) => { if (page !== viewer.currentPage) viewer.goToPage(Math.min(page, viewer.pageCount), "instant"); },
+  setSelection: (pages) => pageSidebar.setSelection(pages),
   setBusy: (busy) => pageSidebar.setBusy(busy),
+  rearrange: async (input, slots, name) => {
+    const out = await newTempPath(`pages-${name}`);
+    await rearrangePages(input, out, slots);
+    return out;
+  },
+  pageCountOf: getPageCount,
+  readPicture,
   failed: (kind, err) => showToast(msg(kind === "adjust" ? "msgAdjustFailed" : "msgPagesFailed", { err: errText(err) }), true),
 });
 const compressModal      = new CompressModal();
 const watermarkModal     = new WatermarkModal();
 const identifyModal      = new IdentifyModal();
-const copyRegistry       = new CopyRegistry();
 const exportModal        = new ExportModal();
 const ocrModal = new OcrModal({
   pageCount: () => (viewer.isLoaded() ? viewer.pageCount : 0),
@@ -441,10 +372,7 @@ toolbar.onToolOptions((title, mode, tool) => {
   if (collapse !== null) studio.setCollapsed(collapse);
 });
 annotations.onContentChange(() => studio.refresh());
-tools.onSelect((ann) => {
-  studio.setSelected(ann);
-  editor.selectionChanged(ann);
-});
+tools.onSelect((ann) => studio.setSelected(ann));
 
 function pickAnnotation(ann: Annotation): void {
   if (!annotations.has(ann)) return;
@@ -464,7 +392,6 @@ function pickAnnotation(ann: Annotation): void {
 
 function removeAnnotation(ann: Annotation): void {
   if (!annotations.has(ann)) return;
-  if (tools.selected === ann) tools.select(null);
   editor.removed(ann);
   annotations.remove(ann);
   viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay?.redrawCommitted();
@@ -562,47 +489,28 @@ const openCompress = setUpCompress({
   backend: tauriBackend,
 });
 
-async function seedsFor(pages: number[], code: string | null, seeds: (page: number, code: string | null) => Promise<WatermarkSeed>): Promise<Map<number, WatermarkSeed>> {
-  return new Map(await Promise.all(pages.map(async (page) => [page, await seeds(page, code)] as const)));
-}
-
-const openWatermark = setUpWatermark({
+const { openWatermark, openIdentify } = setUpCopyTracking({
   session,
-  modal: watermarkModal,
+  watermarkModal,
+  identifyModal,
   refuse: () => protection.refuse(),
   messages,
   ui: feedback,
   backend: tauriBackend,
-  renderPreview: renderPagePreview,
-  burn: async (input, output, o, copyLabel, seeds, onProgress) => {
-    const seedByPage = await seedsFor(o.pages, o.code, seeds);
-    const pages = await renderWatermarkedPages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), 300, onProgress, o.pages);
-    await watermarkPages(input, output, pages);
+  pdf: {
+    renderPreview: renderPagePreview,
+    renderWatermarkedPages,
+    renderWatermarkedImages,
+    watermarkPages,
+    fingerprint: documentFingerprint,
+    readDots: (input, pages) => readWatermarkDots(input, pages),
   },
-  burnImages: async (input, o, copyLabel, seeds, write, onProgress) => {
-    const seedByPage = await seedsFor(o.pages, o.code, seeds);
-    await renderWatermarkedImages(input, (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!), write, 300, onProgress, o.pages);
-  },
-  fingerprint: documentFingerprint,
-  key: () => watermarkKey(),
-  remember: (record) => copyRegistry.add(record),
-  now: () => new Date(),
   today: () => {
     const { dateFormat, language } = settingsModal.getSettings();
     return formatDate(new Date(), dateFormat, language);
   },
-  pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
-});
-
-const openIdentify = setUpIdentify({
-  session,
-  modal: identifyModal,
-  messages,
-  pageCount: () => viewer.pageCount,
-  read: (input, pages) => readWatermarkDots(input, pages),
-  records: () => copyRegistry.list(),
-  key: () => watermarkKey(),
   formatDate: (iso) => new Date(iso).toLocaleString(settingsModal.getSettings().language || undefined, { dateStyle: "medium", timeStyle: "short" }),
+  pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
 });
 
 const exportFlow = setUpExport({
@@ -765,10 +673,6 @@ viewer.overlayEvents.onPick((ann, ov) => {
   if (toolState.tool !== "select") toolbar.clearActiveTool();
   ov.select(ann);
 });
-
-viewer.overlayEvents.onTextSelected((ann) => editor.textSelected(ann));
-viewer.overlayEvents.onShapeSelected((ann) => editor.shapeSelected(ann));
-viewer.overlayEvents.onHighlightSelected((ann) => editor.highlightSelected(ann));
 
 viewer.onLayoutChanged((pageViews) => {
   toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
@@ -1056,7 +960,7 @@ async function registerCloseGuard(): Promise<void> {
       event.preventDefault();
       closeGuardBusy = true;
       try {
-        if (hasSeveralTabs(docs.count)) {
+        if (docs.count > 1) {
           const answer = await askWhatToClose(settingsModal.getSettings().language);
           if (answer === "cancel") return;
           if (answer === "tab") {
@@ -1151,7 +1055,7 @@ async function openProtected(fp: string, password?: string | null): Promise<void
   }
   try {
     const workingCopy = await showInViewer(plain);
-    pageEditor.history.clear();
+    pageEditor.clear();
     session.opened(fp, workingCopy ?? plain, used);
     syncProtection();
     setDirty(false);
@@ -1251,7 +1155,7 @@ async function loadPdf(path: string, password?: string | null): Promise<void> {
   if (password) { await openProtected(path, password); return; }
   try {
     const workingCopy = await showInViewer(path);
-    pageEditor.history.clear();
+    pageEditor.clear();
     session.opened(path, workingCopy);
     syncProtection();
     setDirty(false);
@@ -1327,7 +1231,7 @@ async function picturesToTab(paths: string[]): Promise<void> {
 interface ParkedDoc {
   session: SessionSnapshot;
   annotations: AnnotationSnapshot;
-  history: { undo: DocState[]; redo: DocState[] };
+  history: HistorySnapshot;
   forms: [string, string][];
   shownPath: string;
   scale: number;
@@ -1356,7 +1260,7 @@ function parkShown(): ParkedDoc | null {
   return {
     session: session.snapshot(),
     annotations: annotations.snapshot(),
-    history: pageEditor.history.snapshot(),
+    history: pageEditor.snapshot(),
     forms: [...formValues.entries()],
     shownPath,
     scale: viewer.scale,
@@ -1370,7 +1274,7 @@ function parkShown(): ParkedDoc | null {
 async function showParked(p: ParkedDoc): Promise<boolean> {
   session.restore(p.session);
   annotations.restoreParked(p.annotations);
-  pageEditor.history.restore(p.history);
+  pageEditor.restore(p.history);
   formValues.clear();
   for (const [name, value] of p.forms) formValues.set(name, value);
   dropStaleSelection();
@@ -1395,7 +1299,7 @@ async function showParked(p: ParkedDoc): Promise<boolean> {
 
 async function closeDocument(): Promise<void> {
   annotations.clear();
-  pageEditor.history.clear();
+  pageEditor.clear();
   formValues.clear();
   session.restore(null);
   shownPath = null;
@@ -1597,25 +1501,6 @@ async function renderForPrint(pages: number[]): Promise<string[]> {
   return viewer.renderFileForPrint(await session.materialize(), pages, 200);
 }
 
-async function editPages({ slots, keepPage, select }: PagePlan): Promise<boolean> {
-  const source = session.sourcePath;
-  if (!source) return false;
-  const done = await pageEditor.apply(async (input) => {
-    const out = await newTempPath(`pages-${await basename(source)}`);
-    await rearrangePages(input, out, slots);
-    return out;
-  });
-  if (!done) return false;
-  if (keepPage !== null && keepPage !== viewer.currentPage) viewer.goToPage(keepPage, "instant");
-  pageSidebar.setSelection(select);
-  return true;
-}
-
-async function insertSlots(after: number, inserted: PageSlot[]): Promise<void> {
-  if (await editPages(planInsert(viewer.pageCount, after, inserted))) showToast(msg("msgPagesUpdated"));
-}
-
-
 function openAdjust(kind: "crop" | "straighten"): void {
   const doc = viewer.document;
   if (!doc || adjustView.isOpen) return;
@@ -1664,69 +1549,33 @@ pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
 toolbar.updateSidebar(pageSidebar.visible);
 
 pageSidebar.onDelete(async (pages) => {
-  if (!viewer.isLoaded()) return;
-  const plan = planDelete(viewer.pageCount, pages, viewer.currentPage);
-  if (!plan) {
-    showToast(msg("msgCannotDeleteAll"), true);
-    return;
-  }
-  if (await editPages(plan)) showToast(msg("msgPagesDeleted", { n: pages.length }));
+  const outcome = await pageEditor.deletePages(pages);
+  if (outcome === "cannot-delete-all") showToast(msg("msgCannotDeleteAll"), true);
+  else if (outcome === "done") showToast(msg("msgPagesDeleted", { n: pages.length }));
 });
 
 pageSidebar.onRotate(async (pages, quarterTurns) => {
-  await editPages(planRotate(viewer.pageCount, pages, quarterTurns));
+  await pageEditor.rotatePages(pages, quarterTurns);
 });
 
 pageSidebar.onMove(async (pages, insertAt) => {
-  await editPages(planMove(viewer.pageCount, pages, insertAt, viewer.currentPage));
+  await pageEditor.movePages(pages, insertAt);
 });
 
 pageSidebar.onInsertBlank(async (after) => {
   const ref = viewer.pageDimensions[Math.max(0, after - 1)] ?? { width: 595.28, height: 841.89 };
-  await insertSlots(after, [{ kind: "blank", width: ref.width, height: ref.height, rotation: 0 }]);
+  if (await pageEditor.insertBlank(after, ref.width, ref.height)) showToast(msg("msgPagesUpdated"));
 });
 
 pageSidebar.onInsertImages(async (after) => {
   const paths = await openImagesDialog();
-  if (paths.length > 0) await insertPictures(after, paths);
+  if (await pageEditor.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
 });
 
 pageSidebar.onInsertPdf(async (after) => {
   const paths = await openPagesDialog();
-  await insertFiles(after, paths);
+  if (await pageEditor.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
 });
-
-async function insertFiles(after: number, paths: string[]): Promise<void> {
-  const slots: PageSlot[] = [];
-  for (const path of paths) {
-    if (isImagePath(path)) {
-      const pic = await readPicture(path);
-      if (pic) slots.push({ kind: "image", data: pic.data, rotation: 0 });
-    } else if (path.toLowerCase().endsWith(".pdf")) {
-      let count: number;
-      try {
-        count = await getPageCount(path);
-      } catch (err) {
-        showToast(msg("msgPagesFailed", { err: errText(err) }), true);
-        return;
-      }
-      for (let i = 1; i <= count; i++) slots.push({ kind: "imported", path, page: i, rotation: 0 });
-    }
-  }
-  if (slots.length > 0) await insertSlots(after, slots);
-}
-
-async function insertPdfAt(after: number, path: string): Promise<void> {
-  let count: number;
-  try {
-    count = await getPageCount(path);
-  } catch (err) {
-    showToast(msg("msgPagesFailed", { err: errText(err) }), true);
-    return;
-  }
-  if (count < 1) return;
-  await insertSlots(after, Array.from({ length: count }, (_, i): PageSlot => ({ kind: "imported", path, page: i + 1, rotation: 0 })));
-}
 
 pageSidebar.onExport(async (pages) => {
   const source = session.sourcePath;
@@ -1734,15 +1583,14 @@ pageSidebar.onExport(async (pages) => {
   const name = (await basename(source)).replace(/\.pdf$/i, "");
   const out  = await savePdfDialog(`${name} (pages).pdf`);
   if (!out) return;
-  pageSidebar.setBusy(true);
-  try {
-    await extractPdfPages(await session.materialize(), out, pages);
-    showToast(msg("msgPagesExported", { n: pages.length }));
-  } catch (err) {
-    showToast(msg("msgExportFailed", { err: errText(err) }), true);
-  } finally {
-    pageSidebar.setBusy(false);
-  }
+  await pageEditor.runBusy(async () => {
+    try {
+      await extractPdfPages(await session.materialize(), out, pages);
+      showToast(msg("msgPagesExported", { n: pages.length }));
+    } catch (err) {
+      showToast(msg("msgExportFailed", { err: errText(err) }), true);
+    }
+  });
 });
 
 function pagesDocName(pages: number[]): string {
@@ -1753,31 +1601,28 @@ function pagesDocName(pages: number[]): string {
 
 pageSidebar.onDragOut(async (pages, x, y) => {
   if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
-  pageSidebar.setBusy(true);
-  try {
-    await openPagesInNewWindow(await session.materialize(), pages, pagesDocName(pages), x, y);
-  } catch (err) {
-    showToast(msg("msgNewWindowFailed", { err: errText(err) }), true);
-  } finally {
-    pageSidebar.setBusy(false);
-  }
+  await pageEditor.runBusy(async () => {
+    try {
+      await openPagesInNewWindow(await session.materialize(), pages, pagesDocName(pages), x, y);
+    } catch (err) {
+      showToast(msg("msgNewWindowFailed", { err: errText(err) }), true);
+    }
+  });
 });
 
 pageSidebar.onTabZone((over) => setTitleBarDropTarget(over));
 
 pageSidebar.onDragToTab(async (pages) => {
   if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
-  let file: string;
-  pageSidebar.setBusy(true);
-  try {
-    file = await extractPagesToTemp(await session.materialize(), pages, pagesDocName(pages));
-  } catch (err) {
-    showToast(msg("msgOpenFailed", { err: errText(err) }), true);
-    return;
-  } finally {
-    pageSidebar.setBusy(false);
-  }
-  await openTransferred({ filePath: file, shouldPrint: false, unsaved: true });
+  const file = await pageEditor.runBusy(async () => {
+    try {
+      return await extractPagesToTemp(await session.materialize(), pages, pagesDocName(pages));
+    } catch (err) {
+      showToast(msg("msgOpenFailed", { err: errText(err) }), true);
+      return null;
+    }
+  });
+  if (file) await openTransferred({ filePath: file, shouldPrint: false, unsaved: true });
 });
 
 splitModal.onConfirm(async (req) => {
@@ -1906,7 +1751,7 @@ toolbar.on(async (e) => {
       if (viewer.isLoaded()) {
         const selected = pageSidebar.selection;
         const pages = e.pages ?? (selected.length > 0 ? selected : [viewer.currentPage]);
-        await editPages(planRotate(viewer.pageCount, pages, e.quarterTurns));
+        await pageEditor.rotatePages(pages, e.quarterTurns);
       }
       break;
 
@@ -2295,14 +2140,14 @@ function tabMenu(id: number): ContextItem[] {
   const active = docs.active?.id === id;
   const others = docs.list.filter((tab) => tab.id !== id).map((tab) => tab.id);
   const current = docs.active?.id ?? null;
-  const paired = split.pair.has(id);
+  const paired = docs.isPaired(id);
   const splitShortcut = isMac ? macShortcuts("Ctrl+Shift+\\") : "Ctrl+Shift+\\";
   return [
     paired
       ? { label: t.sideBySideClose ?? "Close side by side", shortcut: split.isShown ? splitShortcut : undefined,
-        run: () => { split.close(); docs.render(); } }
+        run: () => docs.closeSplit() }
       : { label: t.sideBySideOpen ?? "Open side by side", disabled: active || current === null || !toolbar.allowed(),
-        run: () => { if (current !== null) void openSideBySide(id, current); } },
+        run: () => { if (current !== null) void docs.openSideBySide(id, current); } },
     { label: t.ctxNewWindow ?? "Open in a new window", disabled: docs.count < 2 || !toolbar.allowed(),
       run: () => void moveTabToNewWindow(id) },
     "sep",
@@ -2409,7 +2254,7 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.code === "Backslash" || e.key === "\\" || e.key === "|")) {
     e.preventDefault();
-    toggleSideBySide();
+    void docs.toggleSideBySide();
     return;
   }
   if (e.key === "Enter" && toolbar.isPending) {
@@ -2568,15 +2413,6 @@ document.addEventListener("paste", async (e) => {
   if (pic) await insertPicture(pic);
 });
 
-async function insertPictures(after: number, paths: string[]): Promise<void> {
-  const slots: PageSlot[] = [];
-  for (const path of paths) {
-    const pic = await readPicture(path);
-    if (pic) slots.push({ kind: "image", data: pic.data, rotation: 0 });
-  }
-  if (slots.length > 0) await insertSlots(after, slots);
-}
-
 document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
   if (toolState.tool !== "highlight" && toolState.tool !== "redact-text") return;
   setTimeout(() => {
@@ -2675,8 +2511,11 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   }
   if (gap !== null && viewer.isLoaded()) {
     if (!toolbar.allowed()) return;
-    if (images.length > 0) await insertPictures(gap, images);
-    else await insertPdfAt(gap, pdfs[0]);
+    if (images.length > 0) {
+      if (await pageEditor.insertFiles(gap, images)) showToast(msg("msgPagesUpdated"));
+    } else if (await pageEditor.insertFiles(gap, [pdfs[0]])) {
+      showToast(msg("msgPagesUpdated"));
+    }
     return;
   }
   if (images.length > 0 && at && viewer.isLoaded()) {

@@ -1,126 +1,269 @@
-import { describe, it, expect } from "vitest";
-import { AnnotationEditor } from "../annotation-editor";
+import { describe, expect, it, vi } from "vitest";
+import { AnnotationEditor, ToolSelection, type SelectionOwner } from "../annotation-editor";
+import { AnnotationSession } from "../annotation-session";
+import {
+  defaultToolState,
+  type HighlightAnnotation,
+  type InkAnnotation,
+  type RectAnnotation,
+  type SignatureAnnotation,
+  type TextAnnotation,
+} from "../models";
 
-const fromPartial = <T>(v: object): T => v as T;
-const idOf = (a: object) => (a as { id: string }).id;
-import type { CanvasOverlay } from "../canvas-overlay";
-import { defaultToolState, type HighlightAnnotation, type InkAnnotation, type RectAnnotation, type SignatureAnnotation, type TextAnnotation } from "../models";
+const makeText = (page = 1, cover = false): TextAnnotation => ({
+  kind: "text",
+  page,
+  x: 10,
+  y: 20,
+  width: 80,
+  content: "Hello",
+  color: { r: 0, g: 0, b: 0 },
+  fontSize: 12,
+  bold: false,
+  italic: false,
+  underline: false,
+  alignment: "left",
+  fontFamily: "helvetica",
+  backgroundColor: null,
+  ...(cover ? { cover: { x: 9, y: 16, width: 82, height: 14, color: { r: 255, g: 255, b: 255 } } } : {}),
+});
+
+const makeRect = (page = 1): RectAnnotation => ({
+  kind: "rect",
+  page,
+  x: 0,
+  y: 0,
+  width: 50,
+  height: 30,
+  color: { r: 200, g: 0, b: 0 },
+  strokeWidth: 2,
+});
+
+const makePencil = (page = 1): InkAnnotation => ({
+  kind: "ink",
+  page,
+  x: 0,
+  y: 0,
+  width: 40,
+  height: 20,
+  points: [[0, 0], [40, 20]],
+  color: { r: 0, g: 0, b: 200 },
+  strokeWidth: 3,
+});
+
+const makeHighlight = (page = 1): HighlightAnnotation => ({
+  kind: "highlight",
+  page,
+  x: 0,
+  y: 0,
+  width: 100,
+  height: 12,
+  rects: [{ x: 0, y: 0, width: 100, height: 12 }],
+  color: { r: 255, g: 235, b: 59 },
+  opacity: 0.4,
+});
+
+const makeSignature = (page = 2): SignatureAnnotation => ({
+  kind: "signature",
+  page,
+  x: 10,
+  y: 10,
+  width: 100,
+  height: 40,
+  imageData: "",
+  vector: { w: 50, h: 20, segs: [0, 0, 1, 1, 2, 2, 3, 3, 2] },
+  color: { r: 1, g: 2, b: 3 },
+});
+
+const owner = () => ({ selectionLost: vi.fn<() => void>() }) satisfies SelectionOwner;
 
 function setup() {
   const log: string[] = [];
-  const overlay = fromPartial<CanvasOverlay>({
-    applyTextAnnotationStyle: (a: object) => log.push(`text-style ${idOf(a)}`),
-    applyShapeAnnotationStyle: (a: object) => log.push(`shape-style ${idOf(a)}`),
-    applyHighlightAnnotationStyle: (a: object) => log.push(`highlight-style ${idOf(a)}`),
-    reorderAnnotation: (a: object, dir: string) => log.push(`reorder ${idOf(a)} ${dir}`),
-  });
-  const kept = new Set<unknown>();
-  const editor = new AnnotationEditor({
-    overlayOf: () => overlay,
-    redraw: (page) => log.push(`redraw ${page}`),
-    has: (a) => kept.has(a),
-    beginEdit: () => log.push("begin"),
-    edited: () => log.push("edited"),
-    markDirty: () => log.push("dirty"),
-  }, {
-    showText: () => log.push("show text"),
-    showShape: (_a, panel) => log.push(`show shape ${panel}`),
-    showHighlight: () => log.push("show highlight"),
-    showSignature: () => log.push("show signature"),
-    hide: (p) => log.push(`hide ${p}`),
-  });
-  return { log, editor, kept };
+  const tools = new ToolSelection();
+  const session = new AnnotationSession();
+  const editor = new AnnotationEditor(
+    tools,
+    session,
+    {
+      redraw: (page) => log.push(`redraw ${page}`),
+      fitTextWidth: (ann) => ann.fontSize * 10,
+    },
+    {
+      showText: () => log.push("show text"),
+      showShape: (_a, panel) => log.push(`show shape ${panel}`),
+      showHighlight: () => log.push("show highlight"),
+      showSignature: () => log.push("show signature"),
+      hide: (p) => log.push(`hide ${p}`),
+    },
+  );
+  return { log, tools, session, editor };
 }
 
-const text = fromPartial<TextAnnotation>({ id: "t", kind: "text", page: 1 });
-const rect = fromPartial<RectAnnotation>({ id: "r", kind: "rect", page: 1 });
-const pencil = fromPartial<InkAnnotation>({ id: "i", kind: "ink", page: 1 });
-const highlight = fromPartial<HighlightAnnotation>({ id: "h", kind: "highlight", page: 1 });
+describe("ToolSelection and AnnotationEditor", () => {
+  it("tracks one selection across pages and notifies the previous owner", () => {
+    const tools = new ToolSelection();
+    const state = tools.state;
+    tools.setTool("rect");
+    tools.setStyle({ strokeWidth: 7 });
+    expect(tools.state).toBe(state);
+    expect(state).toMatchObject({ tool: "rect", strokeWidth: 7 });
 
-describe("AnnotationEditor", () => {
-  it("edits one of text box, shape and highlight at a time", () => {
-    const { log, editor } = setup();
-    editor.textSelected(text);
-    expect(log).toEqual(["show text", "hide shape", "hide highlight"]);
+    const page1 = owner();
+    const page2 = owner();
+    const a = makeRect(1);
+    const b = makeRect(2);
+    tools.select(a, page1);
+    tools.select(a, page1);
+    expect(page1.selectionLost).not.toHaveBeenCalled();
+
+    tools.select(b, page2);
+    expect(tools.selected).toBe(b);
+    expect(page1.selectionLost).toHaveBeenCalledTimes(1);
+    expect(page2.selectionLost).not.toHaveBeenCalled();
+
+    tools.deselectOnPage(1);
+    expect(tools.selected).toBe(b);
+    tools.deselectOnPage(2);
+    expect(tools.selected).toBeNull();
+    expect(page2.selectionLost).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows one style panel at a time from the single selection source", () => {
+    const { log, tools, editor } = setup();
+    const text = makeText();
+    const pencil = makePencil();
+
+    tools.select(text);
+    expect(log).toEqual(["show text"]);
+    expect(editor.editing).toBe(text);
+
     log.length = 0;
-    editor.shapeSelected(pencil);
-    expect(log).toEqual(["show shape pencil", "hide text", "hide highlight"]);
+    tools.select(pencil);
+    expect(log).toEqual(["hide text", "show shape pencil"]);
     expect(editor.editing).toBe(pencil);
-    editor.textSelected(null);
-    expect(editor.editing).toBe(pencil);
-    editor.shapeSelected(null);
+
+    log.length = 0;
+    tools.select(null);
+    expect(log).toEqual(["hide shape"]);
     expect(editor.editing).toBeNull();
   });
 
-  it("applies a style change to the annotation being edited", () => {
-    const { log, editor } = setup();
-    editor.highlightSelected(highlight);
-    log.length = 0;
-    editor.restyle(defaultToolState());
-    expect(log).toEqual(["highlight-style h", "dirty"]);
-    editor.shapeSelected(rect);
-    log.length = 0;
-    editor.restyle(defaultToolState());
-    expect(log).toEqual(["shape-style r", "dirty"]);
-  });
+  it("mutates text, shape, highlight, and signature annotations directly in AnnotationSession with undo", () => {
+    const { log, tools, session, editor } = setup();
+    const text = makeText(1, true);
+    const pencil = makePencil(1);
+    const highlight = makeHighlight(1);
+    const sig = makeSignature(2);
+    session.add(text);
+    session.add(pencil);
+    session.add(highlight);
+    session.add(sig);
 
-  it("does nothing to annotations on a style change when nothing is edited", () => {
-    const { log, editor } = setup();
-    editor.restyle(defaultToolState());
-    expect(log).toEqual([]);
-  });
-
-  it("recolours a drawn signature's ink once", () => {
-    const { log, editor, kept } = setup();
-    const sig = fromPartial<SignatureAnnotation>({ id: "s", kind: "signature", page: 2, vector: fromPartial({}), color: { r: 1, g: 2, b: 3 } });
-    kept.add(sig);
-    editor.selectionChanged(sig);
-    expect(log).toEqual(["show signature"]);
+    tools.select(text);
     log.length = 0;
-    const style = { ...defaultToolState(), signatureColor: { r: 9, g: 9, b: 9 } };
-    editor.restyle(style);
-    expect(log).toEqual(["begin", "redraw 2", "edited"]);
+    editor.restyle({
+      ...defaultToolState(),
+      color: { r: 10, g: 20, b: 30 },
+      fontSize: 18,
+      bold: true,
+      fontName: "Georgia",
+    });
+    expect(text).toMatchObject({ color: { r: 10, g: 20, b: 30 }, fontSize: 18, bold: true, fontName: "Georgia", width: 180 });
+    expect(log).toEqual(["redraw 1"]);
+    expect(session.undo()).toBe(true);
+    expect((session.forPage(1)[0] as TextAnnotation).fontSize).toBe(12);
+
+    tools.select(pencil);
+    log.length = 0;
+    editor.restyle({
+      ...defaultToolState(),
+      shapeColor: { r: 5, g: 6, b: 7 },
+      strokeWidth: 0,
+      opacity: 0.5,
+    });
+    expect(pencil).toMatchObject({ color: { r: 5, g: 6, b: 7 }, strokeWidth: 1, opacity: 0.5 });
+    expect(log).toEqual(["redraw 1"]);
+
+    tools.select(highlight);
+    log.length = 0;
+    editor.restyle({
+      ...defaultToolState(),
+      highlightColor: { r: 0, g: 255, b: 0 },
+      highlightOpacity: 0.7,
+    });
+    expect(highlight).toMatchObject({ color: { r: 0, g: 255, b: 0 }, opacity: 0.7 });
+    expect(log).toEqual(["redraw 1"]);
+
+    tools.select(sig);
+    log.length = 0;
+    const sigStyle = { ...defaultToolState(), signatureColor: { r: 9, g: 9, b: 9 } };
+    editor.restyle(sigStyle);
     expect(sig.color).toEqual({ r: 9, g: 9, b: 9 });
+    expect(log).toEqual(["redraw 2"]);
     log.length = 0;
-    editor.restyle(style);
+    editor.restyle(sigStyle);
     expect(log).toEqual([]);
-    editor.selectionChanged(null);
-    expect(log).toEqual(["hide signature"]);
   });
 
-  it("stops editing a deleted annotation and hides its panel only", () => {
-    const { log, editor } = setup();
-    editor.textSelected(text);
-    log.length = 0;
-    editor.removed(rect);
-    expect(log).toEqual([]);
-    editor.removed(text);
-    expect(log).toEqual(["hide text"]);
-    expect(editor.editing).toBeNull();
-  });
+  it("reorders text boxes and shapes inside AnnotationSession, ignoring highlights", () => {
+    const { log, tools, session, editor } = setup();
+    const first = makeText(1);
+    const second = makeRect(1);
+    const hl = makeHighlight(1);
+    session.add(first);
+    session.add(second);
+    session.add(hl);
 
-  it("reorders text boxes and shapes, not highlights", () => {
-    const { log, editor } = setup();
-    editor.highlightSelected(highlight);
+    tools.select(hl);
     log.length = 0;
     editor.reorder("up");
     expect(log).toEqual([]);
-    editor.textSelected(text);
+
+    tools.select(second);
     log.length = 0;
     editor.reorder("down");
-    expect(log).toEqual(["reorder t down"]);
+    expect(log).toEqual(["redraw 1"]);
+    expect(session.forPage(1).indexOf(second)).toBeLessThan(session.forPage(1).indexOf(first));
   });
 
-  it("drops the edit and hides the panels, or releases it quietly", () => {
-    const { log, editor } = setup();
-    editor.textSelected(text);
+  it("drops selection and hides all four panels including signatures, or releases quietly", () => {
+    const { log, tools, session, editor } = setup();
+    const sig = makeSignature(2);
+    session.add(sig);
+
+    tools.select(sig);
     log.length = 0;
     editor.release();
     expect(log).toEqual([]);
     expect(editor.editing).toBeNull();
-    editor.textSelected(text);
+
+    tools.refreshSelection(sig);
     log.length = 0;
     editor.drop();
-    expect(log).toEqual(["hide text", "hide shape", "hide highlight"]);
+    expect(tools.selected).toBeNull();
+    expect(editor.editing).toBeNull();
+    expect(log).toContain("hide signature");
+    expect(log).toContain("hide text");
+    expect(log).toContain("hide shape");
+    expect(log).toContain("hide highlight");
+  });
+
+  it("stops editing and clears selection when the active annotation is removed", () => {
+    const { log, tools, session, editor } = setup();
+    const text = makeText();
+    const other = makeRect();
+    session.add(text);
+    session.add(other);
+
+    tools.select(text);
+    log.length = 0;
+    editor.removed(other);
+    expect(log).toEqual([]);
+    expect(editor.editing).toBe(text);
+
+    editor.removed(text);
+    expect(log).toEqual(["hide text"]);
+    expect(editor.editing).toBeNull();
+    expect(tools.selected).toBeNull();
   });
 });

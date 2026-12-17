@@ -99,14 +99,11 @@ pub fn is_granted_file(path: &str) -> bool {
 }
 
 pub fn check(path: &str) -> CmdResult<()> {
-    if cfg!(test) {
-        return Ok(());
-    }
     GRANTS.check(path, &std::env::temp_dir())
 }
 
 pub fn check_dir(path: &str) -> CmdResult<()> {
-    if cfg!(test) || GRANTS.dir_granted(Path::new(path)) {
+    if GRANTS.dir_granted(Path::new(path)) {
         return Ok(());
     }
     Err(PdfError::new(ErrorCode::NotAllowed, format!("not a folder you chose: {path}")))

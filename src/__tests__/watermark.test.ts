@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { dotCenter, hueAt, inkWeight, luma, newCopyCode, pageWave, rasterDots, seededRandom, watermarkGeometry, watermarkPhrase, watermarkSeed, type DotGrid } from "../watermark";
-import { watermarkKey } from "../watermark-key";
-import { setUpWatermark, watermarkedImagePaths, watermarkedName, type WatermarkDeps } from "../watermark-flow";
+import { watermarkKey, watermarkedImagePaths, watermarkedName } from "../copy-tracking";
 import { WatermarkModal, watermarkPages } from "../watermark-modal";
 
 describe("watermark text", () => {
@@ -193,103 +192,9 @@ describe("watermark dialog pages", () => {
     expect(m.okBtn.disabled).toBe(false);
     expect(m.options().pages).toEqual([2, 4]);
   });
-});
-
-describe("watermark flow", () => {
-  function deps(over: Partial<WatermarkDeps> = {}) {
-    let confirm: ((o: never) => Promise<void>) | null = null;
-    const d = {
-      session: { isOpen: true, sourcePath: "/d/id.pdf", materialize: vi.fn(async () => "/tmp/current.pdf") },
-      modal: {
-        isOpen: false, copyLabel: "Unique copy",
-        open: vi.fn(), close: vi.fn(), startRunning: vi.fn(), setProgress: vi.fn(), finishRunning: vi.fn(),
-        onConfirm: (h: (o: never) => Promise<void>) => { confirm = h; },
-      },
-      refuse: () => false,
-      messages: { msg: (k: string, v?: Record<string, string>) => (k === "msgWmFileSuffix" ? "watermarked" : `${k}:${v?.name ?? v?.err ?? ""}`), errText: String },
-      ui: { notify: vi.fn(), ask: vi.fn() },
-      backend: {
-        savePdfDialog: vi.fn(async (s: string) => s),
-        pickDirectory: vi.fn(async () => "/out"),
-        existingFiles: vi.fn(async () => [] as string[]),
-        writeImageFile: vi.fn(async () => {}),
-      },
-      renderPreview: vi.fn(),
-      burn: vi.fn(async () => {}),
-      burnImages: vi.fn(async (_i: string, o: { pages: number[] }, _l: string, _s: unknown, write: (p: number, d: string) => Promise<void>) => {
-        for (const p of o.pages) await write(p, `jpeg${p}`);
-      }),
-      fingerprint: vi.fn(async () => "fp"),
-      key: () => new Uint8Array(32),
-      remember: vi.fn(),
-      now: () => new Date("2026-11-30T18:00:00.000Z"),
-      today: () => "26/11/2026",
-      pages: () => ({ current: 2, total: 3 }),
-      ...over,
-    } as unknown as WatermarkDeps;
-    const open = setUpWatermark(d);
-    return { d, open, confirm: () => confirm! };
-  }
-
-  it("saves a copy next to the original and leaves the original alone", async () => {
-    const { d, open, confirm } = deps();
-    await open();
-    const o = { text: "x", date: null, code: "ABCDEF", opacity: 0.6, pages: [1, 2], format: "pdf" };
-    await confirm()(o as never);
-    expect(d.backend.savePdfDialog).toHaveBeenCalledWith("/d/id-watermarked.pdf");
-    expect(d.burn).toHaveBeenCalledWith("/tmp/current.pdf", "/d/id-watermarked.pdf", o, "Unique copy", expect.any(Function), expect.any(Function));
-    expect(d.modal.close).toHaveBeenCalled();
-    expect(d.ui.notify).toHaveBeenCalledWith("msgWatermarked:id-watermarked.pdf");
-    expect(d.remember).toHaveBeenCalledWith({
-      fingerprint: "fp", code: "ABCDEF", text: "x", date: null, pages: [1, 2], file: "id-watermarked.pdf", madeAt: "2026-11-30T18:00:00.000Z",
-    });
-  });
-
-  it("exports one JPEG per page into the chosen folder", async () => {
-    const { d, open, confirm } = deps();
-    await open();
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1, 3], format: "jpeg" } as never);
-    expect(d.backend.savePdfDialog).not.toHaveBeenCalled();
-    expect(d.backend.writeImageFile).toHaveBeenCalledWith("/out/id-watermarked-p01.jpg", "jpeg1");
-    expect(d.backend.writeImageFile).toHaveBeenCalledWith("/out/id-watermarked-p03.jpg", "jpeg3");
-    expect(d.modal.close).toHaveBeenCalled();
-    expect(d.ui.notify).toHaveBeenCalledWith("msgExportedMany:");
-  });
-
-  it("asks before replacing pictures and stops when refused", async () => {
-    const { d, open, confirm } = deps();
-    (d.backend.existingFiles as ReturnType<typeof vi.fn>).mockResolvedValue(["/out/id-watermarked-p01.jpg"]);
-    (d.ui.ask as ReturnType<typeof vi.fn>).mockResolvedValue(false);
-    await open();
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1], format: "jpeg" } as never);
-    expect(d.ui.ask).toHaveBeenCalled();
-    expect(d.burnImages).not.toHaveBeenCalled();
-  });
 
   it("names the pictures after the watermarked copy, in a Windows folder too", () => {
     expect(watermarkedImagePaths("C:\\out", "C:\\docs\\ID card.pdf", "filigrane", [2, 10], 12))
       .toEqual(["C:\\out\\ID card-filigrane-p02.jpg", "C:\\out\\ID card-filigrane-p10.jpg"]);
-  });
-
-  it("reports a failure and keeps the dialog open", async () => {
-    const { d, open, confirm } = deps({ burn: vi.fn(async () => { throw new Error("disk full"); }) });
-    await open();
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1] } as never);
-    expect(d.modal.close).not.toHaveBeenCalled();
-    expect(d.ui.notify).toHaveBeenCalledWith("msgWatermarkFailed:Error: disk full", true);
-  });
-
-  it("opens on the page in view and saves nothing without pages", async () => {
-    const { d, open, confirm } = deps();
-    await open();
-    expect(d.modal.open).toHaveBeenCalledWith(expect.any(Function), "26/11/2026", { current: 2, total: 3 }, expect.any(Function));
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [] } as never);
-    expect(d.backend.savePdfDialog).not.toHaveBeenCalled();
-  });
-
-  it("does nothing on a protected document", async () => {
-    const { d, open } = deps({ refuse: () => true });
-    await open();
-    expect(d.modal.open).not.toHaveBeenCalled();
   });
 });

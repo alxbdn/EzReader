@@ -1,16 +1,10 @@
 use crate::error::CmdResult;
+use crate::launch::LaunchState;
 use tauri::State;
 
-use crate::AppState;
-
 #[tauri::command]
-pub fn get_startup_args(window: tauri::WebviewWindow, state: State<AppState>) -> crate::StartupArgs {
-    if window.label() == "main" {
-        let args = state.startup_args.lock().unwrap();
-        state.startup_taken.store(true, std::sync::atomic::Ordering::SeqCst);
-        return args.clone();
-    }
-    state.window_args.lock().unwrap().get(window.label()).cloned().unwrap_or_default()
+pub fn get_startup_args(window: tauri::WebviewWindow, state: State<LaunchState>) -> crate::StartupArgs {
+    state.take_startup_args(window.label())
 }
 
 #[cfg(target_os = "windows")]
