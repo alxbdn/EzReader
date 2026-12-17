@@ -60,7 +60,7 @@ pub async fn extract_pages_to_temp(
     extract_to_temp(&app, input_path, pages, &name).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_file_in_new_window(app: AppHandle, path: String) -> CmdResult<()> {
     crate::grants::check(&path)?;
     open_window(&app, StartupArgs { file_path: Some(path), ..Default::default() }, None)
