@@ -7,16 +7,35 @@
 - Keep EzReader local and offline (only the GitHub release check touches the network).
 - Check every file path in a Tauri command with `crate::grants::check` or `crate::grants::check_all`.
 - Build Tauri windows off the UI thread (`#[tauri::command(async)]`, `async fn`, or `spawn_blocking`) so Windows WebView2 stays responsive.
+- Never install a global keyboard hook (`WH_KEYBOARD_LL`) in Windows helpers such as Quick Look; antivirus tools flag it as a keylogger. Track focus with `SetWinEventHook` and claim keys with `RegisterHotKey` only while they are needed. Give every shipped `.exe` version info and the app icon.
+
+## UI
+
+- Follow the `ezdesign` skill for any UI change (CSS, dialogs, toolbars, panels, icons, welcome screen, UI copy).
+- For a new interaction (drag, resize, preview), agree on a mockup or a two-line spec before coding it.
+- Attach before/after screenshots, light and dark, to every PR that changes the UI.
 
 ## Workflow
 
+- Write commits, PR titles, PR descriptions, branch names and docs in English.
 - Branch from `origin/main`, include an automated regression test, and open one focused PR per change.
+- Never put Claude session links (`claude.ai/code/session_...`) or `Claude-Session:` lines in commits, PRs, issues or comments.
+- Merge your own PR once every check is green, it has no conflicts and no reviewer requested changes. Do not merge while a check is still running.
+- Say in the PR body whether the change was tested on Windows. A flaky E2E job may be re-run once; never skip or disable a test to get green.
 - Delete a branch (local and remote) once its PR merges so only `main` and the active work branch exist.
 - Sign commits with `git commit -s` and a `Co-Authored-By:` trailer using your short model name (e.g. `Neon`, `Claude O55`), and sign the PR body with your short model name alongside the human author.
 - Run the local CI checks (`npm run build`, `npm test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, plus `src-tauri/shell-ext` when modified) before opening or updating a PR.
 
+## CI and dependencies
+
+- macOS runs in one job only: `macos-dmg.yml` builds a universal DMG on `macos-latest`, called by `release.yml` on `v*` tags or by `workflow_dispatch`. Never add macOS jobs to PR or `main` push CI (runner shortages, cost; see #130, #131, #182, #195, #218). The DMG builds in parallel; only the final `publish` job waits for `macos-attach`.
+- Bump Tauri as one manual PR that moves the `@tauri-apps/*` npm packages and the `tauri*` crates to the same minor; Dependabot ignores their minor and major updates.
+- `windows` crate majors wait until `webview2-com` supports them.
+- Keep the Playwright Docker image in `app-tests.yml` on the same version as `@playwright/test` in `package.json`.
+
 ## Releases
 
+- Never start a release (Bump & Release or a tag push) without Alex's go-ahead.
 - Add `docs/release-notes/vX.Y.Z.md` on `main` before running Bump & Release.
 - Write user-facing English notes from PRs merged since the last tag in STE style (`asd-ste100` skill: <=25-word active-voice sentences in simple tenses, lists for 3+ items, verified with `scripts/ste-lint.py`).
 - Layout: `## What's new in X.Y.Z`, then `### New`, `### Improvements`, `### Fixes`, `### Under the hood` as needed. Fix published release notes by merging the file and running Apply release notes with the tag.
