@@ -1,4 +1,5 @@
 import { crc32 } from "node:zlib";
+import { CHAPTER_DROP } from "../../src/epub-pages";
 
 function zip(files: Record<string, string>): Buffer {
   const locals: Buffer[] = [];
@@ -90,8 +91,8 @@ const PHOTO = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600">
 
 export function layoutBook(): Buffer {
   const parts = {
-    c1: page(`<h1 id="title" style="margin-top:4em">Chapter one</h1><div style="height:760px"></div><h2 id="low">Low heading</h2>${lines(40, "Low")}`),
-    c2: page(`<h1>Chapter two</h1><div style="height:760px"></div><h2 id="kept">Short ending</h2><p>The last line of chapter two.</p>`),
+    c1: page(`<h1 id="title" style="margin-top:4em">Chapter one</h1><div style="height:${760 - CHAPTER_DROP}px"></div><h2 id="low">Low heading</h2>${lines(40, "Low")}`),
+    c2: page(`<h1>Chapter two</h1><div style="height:${760 - CHAPTER_DROP}px"></div><h2 id="kept">Short ending</h2><p>The last line of chapter two.</p>`),
     r1: page(`<p class="photo"><img src="photo.svg" alt=""/></p><h2 id="fits">Recipe that fits</h2><div class="steps" style="height:960px"></div><p id="fits-end">Serve the dish.</p>`),
     r2: page(`<p class="photo"><img src="photo.svg" alt=""/></p><h2 id="spills">Long recipe</h2><div style="height:1500px"></div><p id="spills-end">Serve the long dish.</p>`),
     r3: page(`<p class="photo"><img src="photo.svg" alt=""/></p><h2>Next recipe</h2><p>Short.</p>`),
