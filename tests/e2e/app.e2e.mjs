@@ -445,7 +445,17 @@ describe("books", () => {
     await waitFor("chapter 1", () => document.querySelector(".epub-frame").contentDocument?.querySelector("h1")?.textContent === "Le départ");
     await waitFor("the page count", () => /^1 \/ \d+$/.test(document.querySelector(".epub-position").textContent));
     const total = Number((await driver.executeScript(() => document.querySelector(".epub-position").textContent)).split("/")[1]);
-    assert.ok(total > 3, `expected more A4 pages than chapters, got ${total}`);
+    const layout = await driver.executeScript(() => {
+      const d = document.querySelector(".epub-frame").contentDocument;
+      const b = getComputedStyle(d.body);
+      const h = getComputedStyle(d.documentElement);
+      return JSON.stringify({
+        ua: navigator.userAgent, cols: b.columnCount, wcols: b.webkitColumnCount, fill: b.columnFill, gap: b.columnGap, bodyH: b.height, htmlH: h.height,
+        vars: d.documentElement.getAttribute("style"), scrollW: d.documentElement.scrollWidth, innerH: d.defaultView.innerHeight,
+        last: [...d.querySelector(".ez-last").getClientRects()].map((r) => [Math.round(r.left), Math.round(r.top)]),
+      });
+    });
+    assert.ok(total > 3, `expected more A4 pages than chapters, got ${total}: ${layout}`);
     await click(".epub-nav .page-nav-step:last-child");
     await waitFor("page 2", () => document.querySelector(".epub-position").textContent === `2 / ${document.querySelector(".epub-position").textContent.split(" / ")[1]}`);
     await click("#epub-reader .epub-bar-side .tb-square");
