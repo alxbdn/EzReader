@@ -15,8 +15,18 @@ export default defineConfig({
     timezoneId: "UTC",
     reducedMotion: "reduce",
     actionTimeout: 2000,
-    launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
   },
+  projects: [
+    {
+      name: "chromium",
+      use: { launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {} },
+    },
+    {
+      name: "webkit",
+      testMatch: "epub.spec.ts",
+      use: { browserName: "webkit" },
+    },
+  ],
   webServer: {
     command: "npx vite --host 127.0.0.1 --port 5174 --strictPort",
     cwd: "../..",

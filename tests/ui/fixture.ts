@@ -11,7 +11,8 @@ const CORPUS = join(root, "src-tauri", "tests", "corpus");
 
 export const test = base.extend<{ coverage: void }>({
   coverage: [
-    async ({ page }, use, info) => {
+    async ({ page, browserName }, use, info) => {
+      if (browserName !== "chromium") return use();
       await page.coverage.startJSCoverage({ resetOnNavigation: false });
       await use();
       const entries = (await page.coverage.stopJSCoverage()).filter((e) => new URL(e.url).pathname.startsWith("/src/"));

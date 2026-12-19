@@ -83,13 +83,7 @@ export class InfoPanel {
     doc: PDFDocumentProxy, fileName: string, t: Translations, lang: string,
     fonts: () => Promise<string[]> = async () => [],
   ): Promise<void> {
-    this._open = true;
-    const bar = document.getElementById("toolbar-container");
-    if (bar) this.el.style.setProperty("--info-top", `${Math.round(bar.getBoundingClientRect().bottom) + 12}px`);
-    this.el.classList.remove("hidden");
-    this.el.setAttribute("aria-hidden", "false");
-    this.titleEl.textContent = t.infoTitle ?? "Document info";
-
+    this.reveal(t.infoTitle ?? "Document info");
     const token = ++this.renderToken;
     const [meta, page, fontNames] = await Promise.all([
       doc.getMetadata().catch(() => null),
@@ -125,6 +119,26 @@ export class InfoPanel {
       [t.infoFonts ?? "Fonts", fontNames.length ? fontNames.join("\n") : null],
     ];
 
+    this.fill(rows);
+  }
+
+  showRows(title: string, rows: [string, string | null][], top?: number): void {
+    this.reveal(title, top);
+    ++this.renderToken;
+    this.fill(rows);
+  }
+
+  private reveal(title: string, top?: number): void {
+    this._open = true;
+    const bar = document.getElementById("toolbar-container");
+    const edge = top ?? (bar ? bar.getBoundingClientRect().bottom : null);
+    if (edge !== null) this.el.style.setProperty("--info-top", `${Math.round(edge) + 12}px`);
+    this.el.classList.remove("hidden");
+    this.el.setAttribute("aria-hidden", "false");
+    this.titleEl.textContent = title;
+  }
+
+  private fill(rows: [string, string | null][]): void {
     this.body.replaceChildren();
     for (const [label, value] of rows) {
       if (value == null) continue;

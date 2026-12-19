@@ -60,3 +60,26 @@ export function testBook(): Buffer {
     "OEBPS/c3.xhtml": chapter(3),
   });
 }
+
+export function bigBook(small = 600, huge = 6000): Buffer {
+  const files: Record<string, string> = {};
+  const items: string[] = [];
+  const nav: string[] = [];
+  for (let i = 0; i < small; i++) {
+    files[`OEBPS/s${i}.xhtml`] = `<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>Section ${i}</h2><p>Short section ${i} with a common needle word.</p></body></html>`;
+    items.push(`s${i}`);
+    nav.push(i % 50 === 0 ? `<li><a href="s${i}.xhtml">Part ${i / 50}</a><ol>` : "", `<li><a href="s${i}.xhtml">Section ${i}</a></li>`, i % 50 === 49 || i === small - 1 ? "</ol></li>" : "");
+  }
+  files["OEBPS/huge.xhtml"] = `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Huge</h1>${Array.from({ length: huge }, (_, i) => `<p>Line ${i} of the huge chapter, needle.</p>`).join("")}<p>Last line of the book.</p></body></html>`;
+  items.push("huge");
+  nav.push(`<li><a href="huge.xhtml">Huge</a></li>`);
+  return zip({
+    mimetype: "application/epub+zip",
+    "META-INF/container.xml": `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    "OEBPS/content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Big Book</dc:title><dc:language>en</dc:language></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${items.map((id) => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join("")}</manifest>
+<spine>${items.map((id) => `<itemref idref="${id}"/>`).join("")}</spine></package>`,
+    "OEBPS/nav.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${nav.join("")}</ol></nav></body></html>`,
+    ...files,
+  });
+}

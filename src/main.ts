@@ -123,6 +123,7 @@ import { tempDir, basename } from "@tauri-apps/api/path";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ViewZoom, type FitMode } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
+import type { Spread } from "./view-controls";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, printHtmlPages, finishBookPdf } from "./tauri-bridge";
@@ -721,6 +722,12 @@ const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
   openUrl: (url) => void openExternalUrl(url).catch(() => {}),
   titleChanged: (title) => {
     sideTabs.setRenamable(!title);
+    toolbar.setBookOpen(title !== null);
+    if (title) toolbar.updateLayout(...spreadLayout(epubReader.spreadState));
+    else {
+      if (bookInfoOpen) { infoPanel.close(); bookInfoOpen = false; }
+      toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+    }
     if (title) {
       toolbar.setDocTitle(title, false);
       document.title = `${title} – EzReader`;
@@ -735,7 +742,31 @@ const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
       key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true,
     }));
   },
+  themeToggled: (dark) => settingsModal.setTheme(dark ? "dark" : "light"),
+  spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
+  infoRequested: () => toggleBookInfo(),
+  notify: (text) => showToast(text),
 });
+
+let bookInfoOpen = false;
+
+function spreadLayout(spread: Spread): [number, "vertical", number, boolean] {
+  const n = spread === "1" ? 1 : 2;
+  return [n, "vertical", n, spread === "2-even"];
+}
+
+function toggleBookInfo(): void {
+  if (bookInfoOpen && infoPanel.isOpen) {
+    infoPanel.close();
+    bookInfoOpen = false;
+    return;
+  }
+  const s = settingsModal.getSettings();
+  const t = getTranslations(s.language);
+  const bar = document.querySelector("#epub-reader .epub-bar");
+  infoPanel.showRows(t.infoTitle ?? "Document info", epubReader.infoRows(t, s.language), bar?.getBoundingClientRect().bottom);
+  bookInfoOpen = true;
+}
 
 void canPrintHtmlToPdf().then((can) => epubReader.setCanConvert(can)).catch(() => {});
 
@@ -845,11 +876,15 @@ applyLanguage(settingsModal.getSettings().language);
 toolbar.brightness.value = settingsModal.getSettings().pageBrightness;
 toolbar.brightness.onInput((v) => applyPageBrightness(v));
 toolbar.brightness.onCommit((v) => settingsModal.setPageBrightness(v));
+epubReader.brightness.value = settingsModal.getSettings().pageBrightness;
+epubReader.brightness.onInput((v) => applyPageBrightness(v));
+epubReader.brightness.onCommit((v) => settingsModal.setPageBrightness(v));
 
 pageSidebar.setOutlineExpanded(settingsModal.getSettings().outlineExpanded);
 
 settingsModal.onChange(s => {
   toolbar.brightness.value = s.pageBrightness;
+  epubReader.brightness.value = s.pageBrightness;
   pageSidebar.setOutlineExpanded(s.outlineExpanded);
   applyLanguage(s.language);
 });
@@ -1773,10 +1808,12 @@ toolbar.on(async (e) => {
 
     case "zoom-in":
     case "zoom-out":
+      if (epubReader.isOpen) { epubReader.zoomStep(e.type === "zoom-in" ? 1 : -1); break; }
       await zoom.step(e.type === "zoom-in" ? 1 : -1);
       break;
 
     case "zoom-reset":
+      if (epubReader.isOpen) { epubReader.fitPage(); break; }
       await applyDefaultZoom();
       break;
 
@@ -1794,6 +1831,7 @@ toolbar.on(async (e) => {
       break;
 
     case "columns":
+      if (epubReader.isOpen) { epubReader.setSpread(e.n === 1 ? "1" : e.even ? "2-even" : "2-odd"); break; }
       viewer.setColumns(e.n, e.even ?? false);
       if (e.n != null && viewer.scrollMode === "horizontal") viewer.setScrollMode("vertical");
       toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
@@ -1823,6 +1861,10 @@ toolbar.on(async (e) => {
 
     case "theme":
       settingsModal.setTheme(e.dark ? "dark" : "light");
+      break;
+
+    case "toggle-theme":
+      settingsModal.setTheme(document.documentElement.dataset["theme"] === "dark" ? "light" : "dark");
       break;
 
     case "rename":

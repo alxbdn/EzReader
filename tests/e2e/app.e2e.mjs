@@ -438,14 +438,34 @@ describe("menus", () => {
 });
 
 describe("books", () => {
-  test("opens an EPUB given on the command line and moves between chapters", async () => {
+  test("opens an EPUB given on the command line and turns its A4 pages", async () => {
     await launch(makeEpub());
     await waitFor("the book", () => !document.getElementById("epub-reader").hidden);
     assert.ok(await driver.executeScript(() => document.getElementById("welcome-screen").classList.contains("hidden")));
     await waitFor("chapter 1", () => document.querySelector(".epub-frame").contentDocument?.querySelector("h1")?.textContent === "Le départ");
-    assert.equal(await driver.executeScript(() => document.querySelector(".epub-position").textContent), "1 / 3");
+    await waitFor("the page count", () => /^1 \/ \d+$/.test(document.querySelector(".epub-position").textContent));
+    const total = Number((await driver.executeScript(() => document.querySelector(".epub-position").textContent)).split("/")[1]);
+    const layout = await driver.executeScript(() => {
+      const d = document.querySelector(".epub-frame").contentDocument;
+      const b = getComputedStyle(d.body);
+      const h = getComputedStyle(d.documentElement);
+      return JSON.stringify({
+        ua: navigator.userAgent, cols: b.columnCount, wcols: b.webkitColumnCount, fill: b.columnFill, gap: b.columnGap, bodyH: b.height, htmlH: h.height,
+        vars: d.documentElement.getAttribute("style"), scrollW: d.documentElement.scrollWidth, innerH: d.defaultView.innerHeight,
+        last: [...d.querySelector(".ez-last").getClientRects()].map((r) => [Math.round(r.left), Math.round(r.top)]),
+      });
+    });
+    assert.ok(total > 3, `expected more A4 pages than chapters, got ${total}: ${layout}`);
     await click(".epub-nav .page-nav-step:last-child");
-    await waitFor("chapter 2", () => document.querySelector(".epub-frame").contentDocument?.querySelector("h1")?.textContent === "La forêt");
+    await waitFor("page 2", () => document.querySelector(".epub-position").textContent === `2 / ${document.querySelector(".epub-position").textContent.split(" / ")[1]}`);
+    await click("#epub-reader .epub-bar-side .tb-square");
+    await driver.executeScript(() => [...document.querySelectorAll(".epub-toc-entry")].find((b) => b.textContent === "La forêt").click());
+    await waitFor("chapter 2 at the top of a page", () => {
+      const frame = document.querySelector(".epub-frame");
+      const h = [...frame.contentDocument.querySelectorAll("h1")].find((e) => e.textContent === "La forêt");
+      const left = h.getBoundingClientRect().left;
+      return left >= 0 && left < 794 && h.getBoundingClientRect().top < 200;
+    });
     assert.match(await driver.executeScript(() => document.title), /Le Petit Voyageur/);
   });
 

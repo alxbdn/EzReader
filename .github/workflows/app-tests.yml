@@ -161,6 +161,12 @@ jobs:
         env:
           HOME: /root
 
+      - name: EPUB reader in WebKit
+        if: ${{ !inputs.update_baselines }}
+        run: npx playwright test -c tests/ui/playwright.config.ts --project=webkit
+        env:
+          HOME: /root
+
       - name: Regenerate the baselines
         if: ${{ inputs.update_baselines }}
         run: npx playwright test -c tests/visual/playwright.config.ts --update-snapshots

@@ -12,6 +12,7 @@ import { getTranslations, type Translations } from "./i18n";
 import { isMac } from "./platform";
 import { MacMenu } from "./mac-menu";
 import { matchesShortcut, type KeyPress } from "./shortcuts";
+import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import {
   ICON_INFO,
   ICON_MORE,
@@ -19,9 +20,6 @@ import {
   ICON_EYE,
   ICON_PEN,
   ICON_EDIT_TEXT,
-  ICON_PAGES_1,
-  ICON_PAGES_2,
-  ICON_PAGES_2_EVEN,
   ICON_SIDEBAR,
   ICON_SAVE,
   ICON_UNDO,
@@ -32,10 +30,6 @@ import {
   ICON_COMPRESS_LAYERS,
   ICON_LOCK,
   ICON_UNLOCK,
-  ICON_SUN,
-  ICON_MOON,
-  ICON_CHEVRON_UP,
-  ICON_CHEVRON_DOWN,
 } from "./icons";
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
@@ -93,6 +87,7 @@ export type ToolbarEvent =
   | { type: "print" }
   | { type: "settings" }
   | { type: "theme"; dark: boolean }
+  | { type: "toggle-theme" }
   | { type: "undo" }
   | { type: "redo" }
   | { type: "duplicate" }
@@ -109,6 +104,7 @@ interface MenuItemDef {
   command: ToolbarEvent;
   action: () => void;
   requiresDoc?: boolean;
+  alsoForBooks?: boolean;
   mark?: { id: string; kind: "radio" | "check" };
 }
 
@@ -135,7 +131,9 @@ export class Toolbar {
   private activeMenuId: string | null = null;
   private dropdowns = new Map<string, HTMLElement>();
   private menuButtons = new Map<string, HTMLButtonElement>();
-  private docMenuEntries: HTMLButtonElement[] = [];
+  private docMenuEntries: [HTMLButtonElement, boolean][] = [];
+  private docLoaded = false;
+  private bookOpen = false;
   private markEntries = new Map<string, HTMLButtonElement>();
   private shortcutEls: [HTMLElement, string][] = [];
 
@@ -143,12 +141,9 @@ export class Toolbar {
   private pointer: PointerMode = "select";
   private modeBtns: HTMLButtonElement[] = [];
   private pointerBtns: HTMLButtonElement[] = [];
-  private zoomLabel!: HTMLButtonElement;
+  private zoom!: ZoomControl;
   readonly brightness = new BrightnessButton();
-  private zoomInput!: HTMLInputElement;
-  private pagesBtn!: HTMLButtonElement;
-  private shownColumns = 1;
-  private shownEvenSpread = false;
+  private pages!: PagesButton;
   private infoEntry!: HTMLButtonElement;
   private moreBtn!: HTMLButtonElement;
   private moreMenu!: HTMLElement;
@@ -157,12 +152,11 @@ export class Toolbar {
   private lockEntry!: HTMLButtonElement;
   private lockBtn!: HTMLButtonElement;
   private infoBtn!: HTMLButtonElement;
-  private themeSwitch!: HTMLButtonElement;
+  private themeSwitch!: ThemeSwitch;
   private idleParts: HTMLElement[] = [];
   private lockTexts = { on: "Remove the password…", off: "Protect with a password…" };
   private lockTitles = { on: "Protected: remove the password", off: "Protect with a password" };
   private locked = false;
-  private _lastScale = CSS_UNITS;
 
   private macMenu: MacMenu | null = null;
 
@@ -201,6 +195,9 @@ export class Toolbar {
     this.setProtected(this.locked);
     const shift = t.kbdShift ?? "Shift";
     for (const [el, raw] of this.shortcutEls) el.textContent = raw.replace("Shift", shift);
+    this.zoom.applyTranslations(t);
+    this.pages.applyTranslations(t);
+    this.themeSwitch.applyTranslations(t);
     this.search.applyTranslations(t);
     this.tools.applyTranslations(t);
     this.macMenu?.applyTranslations(t);
@@ -263,22 +260,14 @@ export class Toolbar {
   get pointerMode(): PointerMode { return this.pointer; }
 
   updateZoom(scale: number): void {
-    this._lastScale = scale;
-    this.zoomLabel.textContent = `${Math.round(scale / CSS_UNITS * 100)} %`;
+    this.zoom.show(scale / CSS_UNITS * 100);
   }
 
   updateFitMode(_mode: "none" | "fit-width" | "fit-height" | "fit-page"): void {}
 
   updateLayout(columns: number | null, mode: "vertical" | "horizontal", shown: number = columns ?? 1, even = false): void {
-    this.shownColumns = mode === "vertical" && shown >= 2 ? 2 : 1;
-    this.shownEvenSpread = this.shownColumns === 2 && even;
-    const state = this.shownColumns === 1 ? "1" : this.shownEvenSpread ? "2-even" : "2-odd";
-    this.pagesBtn.innerHTML = state === "1" ? ICON_PAGES_1 : state === "2-odd" ? ICON_PAGES_2 : ICON_PAGES_2_EVEN;
-    this.pagesBtn.dataset["cols"] = state;
-    const nextKey: keyof Translations = state === "1" ? "ttPages2" : state === "2-odd" ? "ttPages2Even" : "ttPages1";
-    const nextFb = state === "1" ? "Two pages (odd on left)" : state === "2-odd" ? "Two pages (even on left)" : "One page per row";
-    this._i18nTitle.set(this.pagesBtn, nextKey);
-    this.pagesBtn.title = this._lastT?.[nextKey] ?? nextFb;
+    const two = mode === "vertical" && shown >= 2;
+    this.pages.show(!two ? "1" : even ? "2-even" : "2-odd");
     this.setMark("cols-1", mode === "vertical" && columns === 1);
     this.setMark("cols-2", mode === "vertical" && columns === 2 && !even);
     this.setMark("cols-2-even", mode === "vertical" && columns === 2 && even);
@@ -319,10 +308,8 @@ export class Toolbar {
     this.lockBtn.title = this.lockEntry.title;
   }
 
-  private syncThemeSwitch(): void {
-    const dark = document.documentElement.dataset["theme"] === "dark";
-    this.themeSwitch.classList.toggle("on", dark);
-    this.themeSwitch.setAttribute("aria-checked", String(dark));
+  private syncThemeMark(): void {
+    this.setMark("dark-theme", document.documentElement.dataset["theme"] === "dark");
   }
 
   updateSidebar(visible: boolean): void {
@@ -334,11 +321,20 @@ export class Toolbar {
   setLoaded(loaded: boolean): void {
     this.contextEl.classList.toggle("tb-idle", !loaded);
     for (const el of this.idleParts) el.inert = !loaded;
-    for (const btn of this.docMenuEntries) {
-      btn.disabled = !loaded;
-    }
+    this.docLoaded = loaded;
+    this.syncDocMenu();
     this.macMenu?.setLoaded(loaded);
     if (!loaded) this.search.close();
+  }
+
+  setBookOpen(open: boolean): void {
+    this.bookOpen = open;
+    this.syncDocMenu();
+    this.macMenu?.setBookOpen(open);
+  }
+
+  private syncDocMenu(): void {
+    for (const [btn, books] of this.docMenuEntries) btn.disabled = !(this.docLoaded || (books && this.bookOpen));
   }
 
   getStyle(): ActiveToolState { return this.tools.getStyle(); }
@@ -467,16 +463,16 @@ export class Toolbar {
         id: "view",
         label: "menuView",
         items: [
-          { label: "menuZoomIn", shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true },
-          { label: "menuZoomOut", shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true },
-          { label: "menuActualSize", shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true },
+          { label: "menuZoomIn", shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, alsoForBooks: true },
+          { label: "menuZoomOut", shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, alsoForBooks: true },
+          { label: "menuActualSize", shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, alsoForBooks: true },
           null,
           { label: "menuFitWidth", command: { type: "fit-width" }, requiresDoc: true },
           { label: "menuFitHeight", command: { type: "fit-height" }, requiresDoc: true },
           null,
-          { label: "ttPages1", command: { type: "columns", n: 1, even: false }, requiresDoc: true, mark: { id: "cols-1", kind: "radio" } },
-          { label: "ttPages2", command: { type: "columns", n: 2, even: false }, requiresDoc: true, mark: { id: "cols-2", kind: "radio" } },
-          { label: "ttPages2Even", command: { type: "columns", n: 2, even: true }, requiresDoc: true, mark: { id: "cols-2-even", kind: "radio" } },
+          { label: "ttPages1", command: { type: "columns", n: 1, even: false }, requiresDoc: true, alsoForBooks: true, mark: { id: "cols-1", kind: "radio" } },
+          { label: "ttPages2", command: { type: "columns", n: 2, even: false }, requiresDoc: true, alsoForBooks: true, mark: { id: "cols-2", kind: "radio" } },
+          { label: "ttPages2Even", command: { type: "columns", n: 2, even: true }, requiresDoc: true, alsoForBooks: true, mark: { id: "cols-2-even", kind: "radio" } },
           null,
           { label: "ttScrollVertical", command: { type: "scroll-mode", mode: "vertical" }, requiresDoc: true, mark: { id: "scroll-vertical", kind: "radio" } },
           { label: "menuScrollHorizontal", command: { type: "scroll-mode", mode: "horizontal" }, requiresDoc: true, mark: { id: "scroll-horizontal", kind: "radio" } },
@@ -485,6 +481,8 @@ export class Toolbar {
           null,
           { label: "menuPresent", shortcut: "F5", command: { type: "present" }, requiresDoc: true },
           { label: "menuFullscreen", shortcut: "F11", command: { type: "fullscreen" } },
+          null,
+          { label: "ttDarkTheme", command: { type: "toggle-theme" }, mark: { id: "dark-theme", kind: "check" } },
         ],
       },
       {
@@ -573,7 +571,7 @@ export class Toolbar {
 
         if (item.requiresDoc) {
           entry.disabled = true;
-          this.docMenuEntries.push(entry);
+          this.docMenuEntries.push([entry, item.alsoForBooks === true]);
         }
 
         dropdown.append(entry);
@@ -714,50 +712,20 @@ export class Toolbar {
     });
     this.syncPointerBtns();
 
-    this.zoomLabel = this.btn("100 %", "Click to type a zoom level (Ctrl+0 resets it)", "zoom-label");
-    this.reg(this.zoomLabel, undefined, "ttZoomLabel");
-    this.zoomLabel.addEventListener("click", () => this.startZoomEdit());
-    this.zoomInput = document.createElement("input");
-    this.zoomInput.type = "text";
-    this.zoomInput.className = "zoom-input";
-    this.zoomInput.hidden = true;
-    this.zoomInput.inputMode = "numeric";
-    this.reg(this.zoomInput, undefined, "ttZoomInput");
-    this.zoomInput.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Enter") { this.commitZoomInput(); this.endZoomEdit(); }
-      else if (e.key === "Escape") this.endZoomEdit();
-    });
-    this.zoomInput.addEventListener("blur", () => this.endZoomEdit());
-
-    const stack = document.createElement("span");
-    stack.className = "zoom-stack";
-    const stackBtn = (icon: string, title: string, key: keyof Translations, e: ToolbarEvent): HTMLButtonElement => {
-      const b = this.btn(icon, title, "zoom-stack-btn");
-      this.reg(b, undefined, key);
-      b.addEventListener("click", () => this.emit(e));
-      return b;
-    };
-    stack.append(
-      stackBtn(ICON_CHEVRON_UP, "Zoom in (Ctrl++)", "ttZoomIn", { type: "zoom-in" }),
-      stackBtn(ICON_CHEVRON_DOWN, "Zoom out (Ctrl+−)", "ttZoomOut", { type: "zoom-out" }),
-    );
-    const realSizeBtn = this.btn("1:1", "Real size (1:1)", "icon-btn text-icon-btn tb-real");
-    this.reg(realSizeBtn, undefined, "ttRealSize");
-    realSizeBtn.addEventListener("click", () => this.emit({ type: "zoom-real" }));
+    this.zoom = new ZoomControl({
+      step: (dir) => this.emit({ type: dir === 1 ? "zoom-in" : "zoom-out" }),
+      set: (percent) => {
+        const scale = percent / 100 * CSS_UNITS;
+        this.updateZoom(scale);
+        this.emit({ type: "zoom-set", scale });
+      },
+      real: () => this.emit({ type: "zoom-real" }),
+    }, { min: MIN_SCALE, max: MAX_SCALE });
 
     this.reg(this.brightness.button, undefined, "settingsBrightness");
 
-    this.pagesBtn = this.btn(ICON_PAGES_1, "Two pages (odd on left)", "icon-btn tb-pages");
-    this.reg(this.pagesBtn, undefined, "ttPages2");
-    this.pagesBtn.addEventListener("click", () => {
-      if (this.shownColumns === 1) {
-        this.emit({ type: "columns", n: 2, even: false });
-      } else if (!this.shownEvenSpread) {
-        this.emit({ type: "columns", n: 2, even: true });
-      } else {
-        this.emit({ type: "columns", n: 1, even: false });
-      }
+    this.pages = new PagesButton((next: Spread) => {
+      this.emit({ type: "columns", n: next === "1" ? 1 : 2, even: next === "2-even" });
     });
 
     const modeDefs: [AppMode, keyof Translations, string, string][] = [
@@ -846,33 +814,22 @@ export class Toolbar {
       action(ICON_COMPRESS_LAYERS, "Compress PDF", "ttCompress", { type: "compress" }),
       this.lockBtn,
       this.brightness.el,
-      this.pagesBtn,
+      this.pages.el,
       action(ICON_PRESENT, "Present (F5)", "ttPresent", { type: "present" }),
       this.infoBtn,
     );
     actions.classList.add("tb-actions");
 
-    this.themeSwitch = document.createElement("button");
-    this.themeSwitch.className = "theme-switch";
-    this.themeSwitch.setAttribute("role", "switch");
-    this.themeSwitch.title = "Dark theme";
-    this.reg(this.themeSwitch, undefined, "ttDarkTheme");
-    this.themeSwitch.innerHTML =
-      `<span class="theme-switch-icon sun" aria-hidden="true">${ICON_SUN}</span>` +
-      `<span class="theme-switch-icon moon" aria-hidden="true">${ICON_MOON}</span>` +
-      `<span class="theme-switch-knob" aria-hidden="true"></span>`;
-    this.themeSwitch.addEventListener("click", () => {
-      this.emit({ type: "theme", dark: document.documentElement.dataset["theme"] !== "dark" });
-    });
-    this.syncThemeSwitch();
+    this.themeSwitch = new ThemeSwitch((dark) => this.emit({ type: "theme", dark }));
+    this.syncThemeMark();
     if (typeof MutationObserver !== "undefined") {
-      new MutationObserver(() => this.syncThemeSwitch())
+      new MutationObserver(() => this.syncThemeMark())
         .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
 
     const right = document.createElement("div");
     right.className = "toolbar-group tb-right";
-    right.append(moreWrap, this.themeSwitch, this.search.el);
+    right.append(moreWrap, this.themeSwitch.el, this.search.el);
 
     const left = document.createElement("div");
     left.className = "toolbar-group tb-left";
@@ -880,7 +837,7 @@ export class Toolbar {
       this.sidebarBtn, modeSeg, this.sep(),
       this.saveBtn, this.segment(undo, redo), this.sep(),
       this.pointerSegment(),
-      this.segment(this.zoomLabel, this.zoomInput, stack, realSizeBtn),
+      this.zoom.el,
       actions,
     );
     main.append(left, right);
@@ -1000,30 +957,6 @@ export class Toolbar {
       const on = b.dataset["pointer"] === this.pointer;
       b.classList.toggle("active", on);
       b.setAttribute("aria-pressed", String(on));
-    }
-  }
-
-  private startZoomEdit(): void {
-    this.zoomInput.value = String(Math.round(this._lastScale / CSS_UNITS * 100));
-    this.zoomLabel.hidden = true;
-    this.zoomInput.hidden = false;
-    this.zoomInput.focus();
-    this.zoomInput.select();
-  }
-
-  private endZoomEdit(): void {
-    if (this.zoomInput.hidden) return;
-    this.zoomInput.hidden = true;
-    this.zoomLabel.hidden = false;
-  }
-
-  private commitZoomInput(): void {
-    const raw = this.zoomInput.value.replace("%", "").trim();
-    const pct = parseFloat(raw);
-    if (!isNaN(pct) && pct >= MIN_SCALE * 100 && pct <= MAX_SCALE * 100) {
-      const scale = Math.round(pct) / 100 * CSS_UNITS;
-      this.updateZoom(scale);
-      this.emit({ type: "zoom-set", scale });
     }
   }
 
