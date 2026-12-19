@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { settle } from "./helpers";
-import { bigBook, testBook } from "./epub-file";
+import { bigBook, layoutBook, testBook } from "./epub-file";
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__);
 const BOOK = "/books/test.epub";
@@ -264,6 +264,46 @@ test.describe("EPUB reader", () => {
     expect((await pageNumbers(page)).total).toBeGreaterThan(3);
     await page.keyboard.press("End");
     await expect(frame(page).getByText("The end of the web page.")).toBeInViewport();
+  });
+
+  test("start chapters at the top, move low headings and fit recipes on their page", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("ezreader.epub.spread", "2-odd"));
+    await start(page, { stub: { startupFile: "/books/layout.epub" }, files: { "layout.epub": layoutBook() } });
+    await expect(position(page)).toHaveText(/^\d+–\d+ \/ \d+$/);
+    const at = (sel: string) => frame(page).locator(sel).evaluate((el) => {
+      const rects = el.getClientRects();
+      const first = rects[0]!, last = rects[rects.length - 1]!;
+      const slot = (r: DOMRect) => Math.floor((r.left + el.ownerDocument.defaultView!.scrollX + 1) / 794);
+      return { slot: slot(first), lastSlot: slot(last), top: Math.round(first.top - 76), cls: el.className };
+    });
+    await expect.poll(async () => (await at("#title")).top).toBe(0);
+    const low = await at("#low");
+    expect(low.cls).toContain("ez-push");
+    expect(low.top).toBe(0);
+    expect(low.slot).toBe((await at("#title")).slot + 1);
+    const kept = await at("#kept");
+    expect(kept.cls).not.toContain("ez-push");
+    expect(kept.top).toBeGreaterThan(700);
+
+    const fits = await at("#fits");
+    expect(fits.cls).toContain("ez-fit");
+    expect((await at("#fits-end")).lastSlot).toBe(fits.slot);
+    const spills = await at("#spills");
+    expect(spills.cls).not.toContain("ez-fit");
+    expect((await at("#spills-end")).lastSlot).toBeGreaterThan(spills.slot);
+    const rows = await frame(page).locator(".ez-row").evaluateAll((rs) => rs.map((r) => {
+      const tops = Array.from(r.children).map((t) => Math.round(t.getBoundingClientRect().top));
+      return { id: r.parentElement!.id, perRow: (r as HTMLElement).dataset["perRow"] ?? "", lines: new Set(tops).size, zoom: (r.firstElementChild as HTMLElement).style.getPropertyValue("--ez-cell") };
+    }));
+    expect(rows).toEqual([
+      { id: "w30", perRow: "3", lines: 1, zoom: "" },
+      { id: "w45", perRow: "2", lines: 2, zoom: "" },
+      { id: "w53", perRow: "2", lines: 2, zoom: "0.92" },
+      { id: "w70", perRow: "", lines: 3, zoom: "" },
+    ]);
+    for (const photo of await frame(page).locator(".ez-leadpic").evaluateAll((ps) => ps.map((p) => Math.floor((p.getClientRects()[0]!.left + p.ownerDocument.defaultView!.scrollX + 1) / 794)))) {
+      expect(photo % 2).toBe(0);
+    }
   });
 
   test("reopen the book where reading stopped", async ({ page }) => {

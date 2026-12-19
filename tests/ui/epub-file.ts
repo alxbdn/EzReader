@@ -83,3 +83,29 @@ export function bigBook(small = 600, huge = 6000): Buffer {
     ...files,
   });
 }
+
+const page = (body: string) => `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`;
+const lines = (n: number, label: string) => Array.from({ length: n }, (_, i) => `<p>${label} line ${i + 1}, with enough words to fill a line.</p>`).join("");
+const PHOTO = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="#c84"/></svg>`;
+
+export function layoutBook(): Buffer {
+  const parts = {
+    c1: page(`<h1 id="title" style="margin-top:4em">Chapter one</h1><div style="height:760px"></div><h2 id="low">Low heading</h2>${lines(40, "Low")}`),
+    c2: page(`<h1>Chapter two</h1><div style="height:760px"></div><h2 id="kept">Short ending</h2><p>The last line of chapter two.</p>`),
+    r1: page(`<p class="photo"><img src="photo.svg" alt=""/></p><h2 id="fits">Recipe that fits</h2><div class="steps" style="height:960px"></div><p id="fits-end">Serve the dish.</p>`),
+    r2: page(`<p class="photo"><img src="photo.svg" alt=""/></p><h2 id="spills">Long recipe</h2><div style="height:1500px"></div><p id="spills-end">Serve the long dish.</p>`),
+    r3: page(`<p class="photo"><img src="photo.svg" alt=""/></p><h2>Next recipe</h2><p>Short.</p>`),
+    t1: page(`<h1>Tables</h1>${[30, 45, 53, 70].map((w) => `<div id="w${w}">${Array.from({ length: 3 }, () => `<table style="width:${w}%"><tr><td>Calories</td><td>${w}</td></tr></table>`).join(" ")}</div>`).join("")}`),
+  };
+  const ids = Object.keys(parts);
+  return zip({
+    mimetype: "application/epub+zip",
+    "META-INF/container.xml": `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    "OEBPS/content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Layout Book</dc:title><dc:language>en</dc:language></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="photo" href="photo.svg" media-type="image/svg+xml"/>${ids.map((id) => `<item id="${id}" href="${id}.xhtml" media-type="application/xhtml+xml"/>`).join("")}</manifest>
+<spine>${ids.map((id) => `<itemref idref="${id}"/>`).join("")}</spine></package>`,
+    "OEBPS/nav.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>${ids.map((id) => `<li><a href="${id}.xhtml">${id}</a></li>`).join("")}</ol></nav></body></html>`,
+    "OEBPS/photo.svg": PHOTO,
+    ...Object.fromEntries(ids.map((id) => [`OEBPS/${id}.xhtml`, parts[id as keyof typeof parts]])),
+  });
+}

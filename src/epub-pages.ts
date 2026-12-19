@@ -102,3 +102,36 @@ export function chapterBreaks(info: BookInfo, pictures: readonly boolean[], star
   });
   return out;
 }
+
+export const CHAPTER_DROP = 0;
+export const TEXT_ROOM = A4.height - 2 * PAGE_MARGIN;
+export const LOW_HEADING = 0.75;
+export const MIN_FIT = 0.8;
+export const FIT_STEP = 0.02;
+
+export function headingTooLow(top: number, room: number = TEXT_ROOM): boolean {
+  return top > room * LOW_HEADING && top < room;
+}
+
+export function fitRatio(height: number, room: number = TEXT_ROOM): number | null {
+  if (!(height > 0) || height <= room) return 1;
+  const ratio = Math.floor((room / height) * 100) / 100;
+  return ratio >= MIN_FIT ? ratio : null;
+}
+
+export function nextFit(current: number): number | null {
+  const next = Math.round((current - FIT_STEP) * 100) / 100;
+  return next >= MIN_FIT ? next : null;
+}
+
+export const ROW_GAP = 0.02;
+export const ROW_STRETCH = 0.05;
+
+export function rowPlan(width: number): { perRow: 2 | 3; zoom: number } | null {
+  if (!(width > 0)) return null;
+  if (width <= (1 - 2 * ROW_GAP) / 3) return { perRow: 3, zoom: 1 };
+  const half = (1 - ROW_GAP) / 2;
+  if (width <= half) return { perRow: 2, zoom: 1 };
+  if (width <= half + ROW_STRETCH) return { perRow: 2, zoom: Math.floor((half / width) * 100) / 100 };
+  return null;
+}
