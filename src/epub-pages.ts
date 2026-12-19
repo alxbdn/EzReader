@@ -103,7 +103,7 @@ export function chapterBreaks(info: BookInfo, pictures: readonly boolean[], star
   return out;
 }
 
-export const CHAPTER_DROP = 0;
+export const CHAPTER_DROP = 80;
 export const TEXT_ROOM = A4.height - 2 * PAGE_MARGIN;
 export const LOW_HEADING = 0.75;
 export const MIN_FIT = 0.8;

@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { settle } from "./helpers";
 import { bigBook, layoutBook, testBook } from "./epub-file";
+import { CHAPTER_DROP } from "../../src/epub-pages";
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__);
 const BOOK = "/books/test.epub";
@@ -276,7 +277,7 @@ test.describe("EPUB reader", () => {
       const slot = (r: DOMRect) => Math.floor((r.left + el.ownerDocument.defaultView!.scrollX + 1) / 794);
       return { slot: slot(first), lastSlot: slot(last), top: Math.round(first.top - 76), cls: el.className };
     });
-    await expect.poll(async () => (await at("#title")).top).toBe(0);
+    await expect.poll(async () => (await at("#title")).top).toBe(CHAPTER_DROP);
     const low = await at("#low");
     expect(low.cls).toContain("ez-push");
     expect(low.top).toBe(0);
