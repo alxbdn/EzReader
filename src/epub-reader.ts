@@ -56,7 +56,7 @@ body {
   box-sizing: border-box !important;
   width: var(--ez-vw) !important; max-width: none !important; height: var(--ez-h) !important; min-height: 0 !important; max-height: var(--ez-h) !important;
   margin: 0 !important; padding: var(--ez-m) !important;
-  column-count: var(--ez-cols) !important; column-gap: calc(2 * var(--ez-m)) !important; column-fill: auto !important;
+  column-width: calc(var(--ez-w) - 2 * var(--ez-m)) !important; column-count: auto !important; column-gap: calc(2 * var(--ez-m)) !important; column-fill: auto !important;
   background: transparent !important; position: static !important; overflow: visible !important;
   overflow-wrap: break-word; orphans: 2; widows: 2;
 }
@@ -556,7 +556,7 @@ export class EpubReader {
     html.style.setProperty("--ez-m", `${PAGE_MARGIN}px`);
     html.style.setProperty("--ez-h", `${A4.height}px`);
     html.style.setProperty("--ez-vw", `${A4.width * pages}px`);
-    html.style.setProperty("--ez-cols", String(pages));
+    html.style.setProperty("--ez-w", `${A4.width}px`);
     html.classList.toggle("ez-lead-on", this.lead > 0);
     this.frame.width = String(A4.width * pages);
     this.frame.style.width = `${A4.width * pages}px`;
