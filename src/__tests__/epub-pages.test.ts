@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   A4, chapterBreaks, clampSlot, decodePosition, encodePosition, fitScale, leadPages, pageForPosition, pagesLabel,
-  parseSpread, parseZoom, positionForPage, sectionAt, stepZoom, viewStart,
+  parseSpread, parseZoom, positionForPage, sectionAt, stepZoom, viewStart, TEXT_ROOM, fitRatio, headingTooLow, nextFit, MIN_FIT, rowPlan,
 } from "../epub-pages";
 import type { BookInfo } from "../epub-book";
 
@@ -72,5 +72,33 @@ describe("EPUB pages", () => {
     const book = info([], ["a", "b", "c", "d"]);
     expect([...chapterBreaks(book, [false, false, false, false], [true, false, true, false])].sort()).toEqual([2]);
     expect([...chapterBreaks(book, [false, true, false, false], [false, false, false, false])].sort()).toEqual([1, 2]);
+  });
+});
+
+describe("page fitting rules", () => {
+  it("moves a heading only from the last quarter of a page", () => {
+    expect(headingTooLow(0)).toBe(false);
+    expect(headingTooLow(TEXT_ROOM * 0.75)).toBe(false);
+    expect(headingTooLow(TEXT_ROOM * 0.8)).toBe(true);
+    expect(headingTooLow(TEXT_ROOM)).toBe(false);
+  });
+
+  it("shrinks a slightly long recipe and leaves a long one alone", () => {
+    expect(fitRatio(TEXT_ROOM)).toBe(1);
+    expect(fitRatio(0)).toBe(1);
+    expect(fitRatio(TEXT_ROOM * 1.1)).toBe(0.9);
+    expect(fitRatio(TEXT_ROOM * 1.3)).toBeNull();
+    expect(nextFit(0.9)).toBe(0.88);
+    expect(nextFit(MIN_FIT)).toBeNull();
+  });
+});
+
+describe("tables side by side", () => {
+  it("puts three narrow tables, or two half-width tables, on one row", () => {
+    expect(rowPlan(0.3)).toEqual({ perRow: 3, zoom: 1 });
+    expect(rowPlan(0.45)).toEqual({ perRow: 2, zoom: 1 });
+    expect(rowPlan(0.53)).toEqual({ perRow: 2, zoom: 0.92 });
+    expect(rowPlan(0.6)).toBeNull();
+    expect(rowPlan(0)).toBeNull();
   });
 });

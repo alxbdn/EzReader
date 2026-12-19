@@ -6,8 +6,8 @@ import { BrightnessButton } from "./brightness-button";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import {
-  A4, MAX_ZOOM, MIN_ZOOM, PAGE_MARGIN, chapterBreaks, clampSlot, decodePosition, encodePosition, fitScale,
-  leadPages, pageForPosition, pagesLabel, parseSpread, parseZoom, perView, positionForPage, stepZoom, type Zoom,
+  A4, CHAPTER_DROP, MAX_ZOOM, MIN_ZOOM, PAGE_MARGIN, TEXT_ROOM, chapterBreaks, clampSlot, decodePosition, encodePosition, fitRatio, fitScale,
+  headingTooLow, leadPages, nextFit, rowPlan, pageForPosition, pagesLabel, parseSpread, parseZoom, perView, positionForPage, stepZoom, type Zoom,
 } from "./epub-pages";
 import { completeToc } from "./epub-toc";
 
@@ -67,6 +67,13 @@ body {
 .ez-section :is(img, svg, video) { max-width: 100% !important; max-height: calc(var(--ez-h) - 2 * var(--ez-m)) !important; object-fit: contain; break-inside: avoid; }
 .ez-section pre { white-space: pre-wrap !important; }
 .ez-section table { max-width: 100%; }
+.ez-section .ez-fit { zoom: var(--ez-fit); }
+.ez-section .ez-top, .ez-section .ez-push { margin-top: 0 !important; }
+.ez-section .ez-push { break-before: column !important; }
+.ez-section.ez-chapter { padding-top: var(--ez-drop, 0px); }
+.ez-section .ez-row.ez-row-on { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 2%; }
+.ez-section .ez-row.ez-row-on > table { margin-left: 0; margin-right: 0; flex: 0 0 auto; }
+.ez-section .ez-row.ez-row-on > table.ez-shrunk { zoom: var(--ez-cell); width: var(--ez-cell-w) !important; }
 .ez-section .ez-leadpic { display: block; break-after: column !important; text-align: center; text-indent: 0; }
 .ez-section .ez-leadpic :is(img, svg) { display: block; margin: 0 auto; }
 .ez-lead { display: none; }
@@ -130,6 +137,45 @@ export function leadPicture(body: Element): Element | null {
   while (block.parentElement && block.parentElement !== body && !(block.parentElement.textContent ?? "").trim()) block = block.parentElement;
   return block;
 }
+
+const hasContent = (el: Element) => (el.textContent ?? "").trim() !== "" || el.matches("img, svg") || el.querySelector("img, svg") !== null;
+
+export function topChain(root: Element): Element[] {
+  const chain: Element[] = [];
+  for (let el = Array.from(root.children).find(hasContent); el; el = Array.from(el.children).find(hasContent)) chain.push(el);
+  return chain;
+}
+
+export function blocksAfter(el: Element, root: Element): Element[] {
+  const out: Element[] = [];
+  for (let n: Element | null = el; n && n !== root; n = n.parentElement) {
+    for (let next = n.nextElementSibling; next; next = next.nextElementSibling) out.push(next);
+  }
+  return out;
+}
+
+export function rowTables(root: Element): number {
+  let rows = 0;
+  for (const table of Array.from(root.querySelectorAll("table"))) {
+    if (table.parentElement?.classList.contains("ez-row")) continue;
+    const run = [table];
+    for (let n = table.nextSibling; n; n = n.nextSibling) {
+      if (n.nodeType === Node.TEXT_NODE && !(n.nodeValue ?? "").trim()) continue;
+      if (n.nodeType === Node.ELEMENT_NODE && (n as Element).localName === "table") { run.push(n as HTMLTableElement); continue; }
+      break;
+    }
+    if (run.length < 2) continue;
+    const row = root.ownerDocument.createElement("div");
+    row.className = "ez-row";
+    table.before(row);
+    row.append(...run);
+    rows++;
+  }
+  return rows;
+}
+
+const MAX_PASSES = 24;
+const HEADINGS = "h1, h2, h3, h4";
 
 export class EpubReader {
   private book: Book | null = null;
@@ -531,7 +577,12 @@ export class EpubReader {
       section.dataset["ezIndex"] = String(i);
       section.lang = chapter.language;
       for (const node of Array.from(chapter.body.childNodes)) section.append(d.importNode(node, true));
+      rowTables(section);
       if (leadPics[i]) leadPicture(section)?.classList.add("ez-leadpic");
+      else if ((i === 0 || breaks.has(i)) && !pictures[i]) {
+        section.classList.add("ez-chapter");
+        for (const el of topChain(section)) el.classList.add("ez-top");
+      }
       d.body.append(section);
       return section;
     });
@@ -557,12 +608,18 @@ export class EpubReader {
     html.style.setProperty("--ez-h", `${A4.height}px`);
     html.style.setProperty("--ez-vw", `${A4.width * pages}px`);
     html.style.setProperty("--ez-w", `${A4.width}px`);
+    html.style.setProperty("--ez-drop", `${CHAPTER_DROP}px`);
     html.classList.toggle("ez-lead-on", this.lead > 0);
     this.frame.width = String(A4.width * pages);
     this.frame.style.width = `${A4.width * pages}px`;
     this.frame.style.height = `${A4.height}px`;
     this.sheet.classList.toggle("two", pages === 2);
     for (const pad of Array.from(d.querySelectorAll(".ez-pad"))) pad.remove();
+    if (!html.classList.contains("ez-pictures")) {
+      this.arrangeRows(d);
+      this.keepHeadings(d);
+      this.fitPictureSections(d);
+    }
     if (pages === 2) {
       for (const section of this.sections) {
         if (!section.querySelector(".ez-leadpic") || !section.classList.contains("ez-break")) continue;
@@ -575,6 +632,99 @@ export class EpubReader {
     }
     this.measure();
     this.applyScale();
+  }
+
+  private arrangeRows(d: Document): void {
+    const rows = Array.from(d.querySelectorAll<HTMLElement>(".ez-row"));
+    for (const row of rows) {
+      row.classList.remove("ez-row-on");
+      delete row.dataset["perRow"];
+      for (const t of Array.from(row.children) as HTMLElement[]) { t.classList.remove("ez-shrunk"); t.style.removeProperty("--ez-cell"); }
+    }
+    const widths = rows.map((row) => {
+      const room = row.getBoundingClientRect().width;
+      return room > 0 ? Math.max(...Array.from(row.children).map((t) => t.getBoundingClientRect().width)) / room : 0;
+    });
+    rows.forEach((row, i) => {
+      const plan = rowPlan(widths[i]!);
+      if (!plan) return;
+      row.classList.add("ez-row-on");
+      row.dataset["perRow"] = String(plan.perRow);
+      if (plan.zoom === 1) return;
+      for (const t of Array.from(row.children) as HTMLElement[]) {
+        t.classList.add("ez-shrunk");
+        t.style.setProperty("--ez-cell", String(plan.zoom));
+        t.style.setProperty("--ez-cell-w", `${Math.floor(widths[i]! * plan.zoom * 1000) / 10}%`);
+      }
+    });
+  }
+
+  private keepHeadings(d: Document): void {
+    for (const h of Array.from(d.querySelectorAll(".ez-push"))) h.classList.remove("ez-push");
+    const runs: Element[][] = [];
+    for (const section of this.sections) {
+      if (runs.length === 0 || section.classList.contains("ez-break")) runs.push([]);
+      runs[runs.length - 1]!.push(...Array.from(section.querySelectorAll(HEADINGS)));
+    }
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      const stuck = runs.map((run) => run.find((h) => !h.classList.contains("ez-push") && this.stuckAtBottom(h)));
+      if (!stuck.some(Boolean)) return;
+      for (const h of stuck) h?.classList.add("ez-push");
+    }
+  }
+
+  private stuckAtBottom(h: Element): boolean {
+    const r = h.getClientRects()[0];
+    if (!r || !headingTooLow(r.top - PAGE_MARGIN)) return false;
+    const section = h.closest(".ez-section");
+    if (!section) return false;
+    const slot = this.slotOf(h);
+    for (const block of blocksAfter(h, section)) {
+      if (block.matches(HEADINGS) || block.querySelector(HEADINGS)) return false;
+      if (this.lastSlotOf(block) > slot) return true;
+    }
+    return false;
+  }
+
+  private fitPictureSections(d: Document): void {
+    for (const el of Array.from(d.querySelectorAll<HTMLElement>(".ez-fit"))) {
+      el.style.removeProperty("--ez-fit");
+      el.classList.remove("ez-fit");
+    }
+    let open = this.sections.flatMap((section) => {
+      const pic = section.querySelector(".ez-leadpic");
+      const blocks = pic ? blocksAfter(pic, section) as HTMLElement[] : [];
+      return pic && blocks.length > 0 ? [{ pic, blocks, ratio: 1 }] : [];
+    });
+    for (let pass = 0; pass < MAX_PASSES && open.length > 0; pass++) {
+      const next: typeof open = [];
+      for (const fit of open) {
+        const first = this.slotOf(fit.pic) + 1;
+        const end = fit.blocks[fit.blocks.length - 1]!;
+        const slot = this.lastSlotOf(end);
+        if (slot <= first) continue;
+        const ratio = fit.ratio === 1 && slot === first + 1 ? fitRatio(TEXT_ROOM + this.bottomOf(end) - PAGE_MARGIN) : nextFit(fit.ratio);
+        if (ratio === null || ratio === 1 || slot > first + 1) {
+          for (const b of fit.blocks) { b.style.removeProperty("--ez-fit"); b.classList.remove("ez-fit"); }
+          continue;
+        }
+        for (const b of fit.blocks) { b.style.setProperty("--ez-fit", String(ratio)); b.classList.add("ez-fit"); }
+        next.push({ ...fit, ratio });
+      }
+      open = next;
+    }
+  }
+
+  private lastSlotOf(el: Element): number {
+    const w = this.frame.contentWindow;
+    const rects = el.getClientRects();
+    const r = rects[rects.length - 1] ?? el.getBoundingClientRect();
+    return Math.max(0, Math.floor((r.left + (w?.scrollX ?? 0) + 1) / A4.width));
+  }
+
+  private bottomOf(el: Element): number {
+    const rects = el.getClientRects();
+    return (rects[rects.length - 1] ?? el.getBoundingClientRect()).bottom;
   }
 
   private measure(): void {

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { EpubBook, EpubError, ResourceUrls, type BookInfo, type TocEntry } from "../epub-book";
 import {
   chapterBreaks, clampSlot, decodePosition, encodePosition, fitScale, pageForPosition, pagesLabel, positionForPage,
-  stepZoom, MAX_ZOOM, MIN_ZOOM,
+  stepZoom, MAX_ZOOM, MIN_ZOOM, MIN_FIT, ROW_GAP, TEXT_ROOM, fitRatio, nextFit, rowPlan,
 } from "../epub-pages";
 import { completeToc } from "../epub-toc";
-import { leadPicture } from "../epub-reader";
+import { blocksAfter, leadPicture, rowTables, topChain } from "../epub-reader";
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -131,6 +131,33 @@ describe("EPUB pagination fuzz", () => {
     }
   });
 
+  it("shrinks text only between the floor and full size, and always fits what it shrinks", () => {
+    const r = rng(8);
+    for (let run = 0; run < 2000; run++) {
+      const height = r() < 0.05 ? pick(r, [0, -1, Number.NaN, Infinity]) : r() * TEXT_ROOM * 2.5;
+      const ratio = fitRatio(height);
+      if (ratio === null) { expect(height * MIN_FIT).toBeGreaterThan(TEXT_ROOM); continue; }
+      expect(ratio).toBeGreaterThanOrEqual(MIN_FIT);
+      expect(ratio).toBeLessThanOrEqual(1);
+      if (Number.isFinite(height) && height > 0) expect(height * ratio).toBeLessThanOrEqual(TEXT_ROOM + 0.001);
+      let steps = 0;
+      for (let z: number | null = ratio; z !== null; z = nextFit(z)) { expect(z).toBeGreaterThanOrEqual(MIN_FIT); steps++; }
+      expect(steps).toBeLessThan(20);
+    }
+  });
+
+  it("only puts tables on one row when they fit across the page", () => {
+    const r = rng(11);
+    for (let run = 0; run < 2000; run++) {
+      const width = r() < 0.05 ? pick(r, [0, -0.5, Number.NaN, Infinity]) : r() * 1.2;
+      const plan = rowPlan(width);
+      if (!plan) continue;
+      expect(plan.zoom).toBeGreaterThan(0.85);
+      expect(plan.zoom).toBeLessThanOrEqual(1);
+      expect(plan.perRow * width * plan.zoom + (plan.perRow - 1) * ROW_GAP).toBeLessThanOrEqual(1 + 1e-9);
+    }
+  });
+
   it("breaks pages only at sections that exist", () => {
     const r = rng(4);
     for (let run = 0; run < 500; run++) {
@@ -147,7 +174,7 @@ describe("EPUB pagination fuzz", () => {
   });
 });
 
-const TAGS = ["p", "div", "span", "h1", "h2", "h3", "h4", "img", "svg", "section", "a", "b", "i", "figure"];
+const TAGS = ["table", "table", "p", "div", "span", "h1", "h2", "h3", "h4", "img", "svg", "section", "a", "b", "i", "figure"];
 const TEXTS = ["", " ", "1", "Chapter one", "CHAPTER ONE", "Chapítulo", "***", " ", "x".repeat(200), "Émile", "第1章", "🙂"];
 
 function randomTree(r: () => number, parent: Element, depth: number): void {
@@ -182,6 +209,41 @@ describe("EPUB contents and pictures fuzz", () => {
         if (toc.includes(e)) continue;
         const section = sections.find((s) => s.path === e.path)!;
         expect(section.root.querySelector(`[id="${CSS.escape(e.fragment)}"]`)).not.toBeNull();
+      }
+    }
+  });
+
+  it("walks the top of a section and what follows an element without leaving it", () => {
+    const r = rng(9);
+    for (let run = 0; run < 1000; run++) {
+      const root = document.createElement("section");
+      randomTree(r, root, 0);
+      const chain = topChain(root);
+      chain.forEach((el, i) => expect(el.parentElement).toBe(i === 0 ? root : chain[i - 1]));
+      const all = Array.from(root.querySelectorAll("*"));
+      if (all.length === 0) continue;
+      const el = pick(r, all);
+      for (const b of blocksAfter(el, root)) {
+        expect(root.contains(b)).toBe(true);
+        expect(el.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(b.contains(el)).toBe(false);
+      }
+    }
+  });
+
+  it("keeps every table and all text when it groups tables in rows", () => {
+    const r = rng(10);
+    for (let run = 0; run < 1000; run++) {
+      const root = document.createElement("section");
+      randomTree(r, root, 0);
+      const tables = root.querySelectorAll("table").length;
+      const text = root.textContent;
+      rowTables(root);
+      expect(root.querySelectorAll("table").length).toBe(tables);
+      expect(root.textContent?.replace(/\s/g, "")).toBe(text?.replace(/\s/g, ""));
+      for (const row of Array.from(root.querySelectorAll(".ez-row"))) {
+        expect(row.children.length).toBeGreaterThanOrEqual(2);
+        for (const c of Array.from(row.children)) expect(c.localName).toBe("table");
       }
     }
   });
