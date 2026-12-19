@@ -254,6 +254,16 @@ test.describe("EPUB reader", () => {
     await expect(reader(page).locator(".epub-mark-row")).toHaveCount(0);
   });
 
+  test("pages a web page whose own style lays the body out as a flex box", async ({ page }) => {
+    const parts = Array.from({ length: 6 }, (_, c) => `<h1>Part ${c + 1}</h1>${"<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. </p>".repeat(40)}`).join("");
+    const html = `<!doctype html><html lang="en"><head><title>Web page</title><style>body{display:flex;flex-direction:column}</style></head><body>${parts}<p>The end of the web page.</p></body></html>`;
+    await start(page, { stub: { startupFile: "/books/page.html" }, files: { "page.html": Buffer.from(html) } });
+    await expect(position(page)).toHaveText(/^\d+ \/ \d+$/);
+    expect((await pageNumbers(page)).total).toBeGreaterThan(3);
+    await page.keyboard.press("End");
+    await expect(frame(page).getByText("The end of the web page.")).toBeInViewport();
+  });
+
   test("reopen the book where reading stopped", async ({ page }) => {
     await openBook(page, { [`ezreader.epub.pos:${BOOK}`]: "2:0.0000", "ezreader.epub.zoom": "1.25", "ezreader.epub.toc": "1" });
     await expect(frame(page).locator("h1", { hasText: "Chapter 3" })).toBeInViewport();

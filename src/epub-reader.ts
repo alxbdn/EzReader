@@ -55,7 +55,7 @@ html {
 body {
   box-sizing: border-box !important;
   width: var(--ez-vw) !important; max-width: none !important; height: var(--ez-h) !important; min-height: 0 !important; max-height: var(--ez-h) !important;
-  margin: 0 !important; padding: var(--ez-m) !important;
+  display: block !important; margin: 0 !important; padding: var(--ez-m) !important;
   column-width: calc(var(--ez-w) - 2 * var(--ez-m)) !important; column-count: auto !important; column-gap: calc(2 * var(--ez-m)) !important; column-fill: auto !important;
   background: transparent !important; position: static !important; overflow: visible !important;
   overflow-wrap: break-word; orphans: 2; widows: 2;
