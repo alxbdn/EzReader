@@ -48,13 +48,13 @@ img { height: auto; }
 
 const READER_CSS = `
 html {
-  width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important;
+  width: var(--ez-vw) !important; height: var(--ez-h) !important; margin: 0 !important; padding: 0 !important;
   overflow: hidden !important; background: #fff !important; color: #1a1a1a;
   font-size: 100% !important; -webkit-text-size-adjust: none; color-scheme: light;
 }
 body {
   box-sizing: border-box !important;
-  width: 100% !important; max-width: none !important; height: 100% !important; min-height: 0 !important;
+  width: var(--ez-vw) !important; max-width: none !important; height: var(--ez-h) !important; min-height: 0 !important; max-height: var(--ez-h) !important;
   margin: 0 !important; padding: var(--ez-m) !important;
   column-count: var(--ez-cols) !important; column-gap: calc(2 * var(--ez-m)) !important; column-fill: auto !important;
   background: transparent !important; position: static !important; overflow: visible !important;
@@ -555,6 +555,7 @@ export class EpubReader {
     const html = d.documentElement;
     html.style.setProperty("--ez-m", `${PAGE_MARGIN}px`);
     html.style.setProperty("--ez-h", `${A4.height}px`);
+    html.style.setProperty("--ez-vw", `${A4.width * pages}px`);
     html.style.setProperty("--ez-cols", String(pages));
     html.classList.toggle("ez-lead-on", this.lead > 0);
     this.frame.width = String(A4.width * pages);
