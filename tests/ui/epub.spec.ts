@@ -33,7 +33,9 @@ test.describe("EPUB reader", () => {
     const ratio = await reader(page).locator(".epub-sheet").evaluate((el) => el.clientHeight / el.clientWidth);
     expect(ratio).toBeCloseTo(297 / 210, 2);
 
-    await reader(page).locator(".page-nav-step").last().click();
+    const next = reader(page).locator(".page-nav-step").last();
+    await expect(next).toBeEnabled();
+    await next.click({ timeout: 10_000 });
     await expect(position(page)).toHaveText(`2 / ${total}`);
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("PageDown");
