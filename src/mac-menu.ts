@@ -7,6 +7,7 @@ export interface NativeMenuItem {
   shortcut?: string;
   action: () => void;
   requiresDoc?: boolean;
+  alsoForBooks?: boolean;
   mark?: { id: string; kind: "radio" | "check" };
   appMenu?: boolean;
 }
@@ -48,6 +49,7 @@ export class MacMenu {
   private marks = new Map<string, CheckMenuItem>();
   private submenus: [Submenu, keyof Translations][] = [];
   private loaded = false;
+  private bookOpen = false;
   private ready: Promise<void>;
   private menu: Menu | null = null;
 
@@ -147,9 +149,18 @@ export class MacMenu {
 
   setLoaded(loaded: boolean): void {
     this.loaded = loaded;
+    this.syncEnabled();
+  }
+
+  setBookOpen(open: boolean): void {
+    this.bookOpen = open;
+    this.syncEnabled();
+  }
+
+  private syncEnabled(): void {
     void this.ready.then(async () => {
       for (const { item, def } of this.entries) {
-        if (def.requiresDoc) await item.setEnabled(this.loaded);
+        if (def.requiresDoc) await item.setEnabled(this.loaded || (def.alsoForBooks === true && this.bookOpen));
       }
     });
   }
