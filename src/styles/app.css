@@ -3635,8 +3635,8 @@ body.fullscreen .window-controls { display: none; }
 }
 .epub-bar-side { flex: 1 1 0; min-width: max-content; display: flex; align-items: center; gap: 8px; }
 .epub-bar-right { justify-content: flex-end; }
-.epub-nav { flex: 0 0 auto; min-width: 132px; }
-.epub-position { cursor: default; color: var(--foreground); font-variant-numeric: tabular-nums; padding: 0 10px; }
+.epub-nav { flex: 0 0 auto; min-width: 132px; max-width: none; }
+.epub-position { cursor: default; color: var(--foreground); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0 10px; }
 .epub-clean { font-family: Georgia, "Palatino Linotype", serif; font-size: 13px; font-weight: 600; }
 .epub-bar .icon-btn.active { background: var(--accent); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--input); }
 .epub-bar .epub-mark.active { color: var(--selection); }

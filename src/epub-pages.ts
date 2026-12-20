@@ -135,3 +135,30 @@ export function rowPlan(width: number): { perRow: 2 | 3; zoom: number } | null {
   if (width <= half + ROW_STRETCH) return { perRow: 2, zoom: Math.floor((half / width) * 100) / 100 };
   return null;
 }
+
+export const FLOAT_TABLE_MAX_WIDTH = 0.45;
+export const FLOAT_TABLE_MAX_HEIGHT = 0.6;
+export const FLOAT_TABLE_MIN_TEXT = 60;
+
+export function shouldFloatTable(
+  widthRatio: number,
+  height: number,
+  followingText: number,
+  room: number = TEXT_ROOM,
+): boolean {
+  if (!(widthRatio > 0) || widthRatio > FLOAT_TABLE_MAX_WIDTH) return false;
+  if (!(height > 0) || height > room * FLOAT_TABLE_MAX_HEIGHT) return false;
+  return followingText >= FLOAT_TABLE_MIN_TEXT;
+}
+
+export const MIN_BAR_GAP = 10;
+export const DEFAULT_BAR_GAP = 12;
+export const MAX_BAR_GAP = 28;
+
+export function barGap(current: number, siblingGap?: number): number | null {
+  if (!Number.isFinite(current) || current >= MIN_BAR_GAP) return null;
+  if (siblingGap !== undefined && Number.isFinite(siblingGap) && siblingGap >= MIN_BAR_GAP) {
+    return Math.min(MAX_BAR_GAP, Math.round(siblingGap));
+  }
+  return DEFAULT_BAR_GAP;
+}

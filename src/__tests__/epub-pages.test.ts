@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   A4, chapterBreaks, clampSlot, decodePosition, encodePosition, fitScale, leadPages, pageForPosition, pagesLabel,
   parseSpread, parseZoom, positionForPage, sectionAt, stepZoom, viewStart, TEXT_ROOM, fitRatio, headingTooLow, nextFit, MIN_FIT, rowPlan,
+  shouldFloatTable, barGap, DEFAULT_BAR_GAP, MAX_BAR_GAP, MIN_BAR_GAP,
 } from "../epub-pages";
 import type { BookInfo } from "../epub-book";
 
@@ -100,5 +101,23 @@ describe("tables side by side", () => {
     expect(rowPlan(0.53)).toEqual({ perRow: 2, zoom: 0.92 });
     expect(rowPlan(0.6)).toBeNull();
     expect(rowPlan(0)).toBeNull();
+  });
+
+  it("floats a narrow, moderately tall table only when text follows it", () => {
+    expect(shouldFloatTable(0.3, 220, 200)).toBe(true);
+    expect(shouldFloatTable(0.45, 400, 60)).toBe(true);
+    expect(shouldFloatTable(0.5, 220, 200)).toBe(false);
+    expect(shouldFloatTable(0.3, TEXT_ROOM * 0.7, 200)).toBe(false);
+    expect(shouldFloatTable(0.3, 220, 30)).toBe(false);
+    expect(shouldFloatTable(0, 220, 200)).toBe(false);
+  });
+
+  it("pads tight left-bordered elements and matches an indented sibling", () => {
+    expect(barGap(0)).toBe(DEFAULT_BAR_GAP);
+    expect(barGap(2, 16)).toBe(16);
+    expect(barGap(0, 48)).toBe(MAX_BAR_GAP);
+    expect(barGap(0, 4)).toBe(DEFAULT_BAR_GAP);
+    expect(barGap(MIN_BAR_GAP)).toBeNull();
+    expect(barGap(16, 20)).toBeNull();
   });
 });
