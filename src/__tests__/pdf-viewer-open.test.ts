@@ -39,7 +39,12 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
 }));
 
+const observerOptions: (IntersectionObserverInit | undefined)[] = [];
+
 class NoopObserver {
+  constructor(_cb?: unknown, options?: IntersectionObserverInit) {
+    observerOptions.push(options);
+  }
   observe(): void {}
   unobserve(): void {}
   disconnect(): void {}
@@ -52,6 +57,7 @@ async function settle(): Promise<void> {
 describe("PdfViewer opening", () => {
   beforeEach(() => {
     tasks.length = 0;
+    observerOptions.length = 0;
     document.body.innerHTML = `<div id="viewer-scroll"></div>`;
     vi.stubGlobal("IntersectionObserver", NoopObserver);
     vi.stubGlobal("ResizeObserver", NoopObserver);
@@ -76,6 +82,19 @@ describe("PdfViewer opening", () => {
     expect(v.pageCount).toBe(7);
     expect(tasks[0]!.destroy).toHaveBeenCalled();
     expect(tasks[1]!.destroy).not.toHaveBeenCalled();
+  });
+
+  it("pre-renders pages within a fixed 300 px band so zoom re-renders stay cheap", async () => {
+    const { PRERENDER_MARGIN_Y, PRERENDER_MARGIN_X, PRERENDER_ROOT_MARGIN } = await import("../pdf-viewer");
+    expect(PRERENDER_MARGIN_Y).toBe(300);
+    expect(PRERENDER_MARGIN_X).toBe(200);
+    const v = await viewer();
+    const opening = v.load("a.pdf");
+    await settle();
+    tasks[0]!.open(5);
+    await opening;
+    const pageObserver = observerOptions.find((o) => o?.root === document.getElementById("viewer-scroll"));
+    expect(pageObserver?.rootMargin).toBe(PRERENDER_ROOT_MARGIN);
   });
 
   it("drops a document still loading when the viewer closes", async () => {

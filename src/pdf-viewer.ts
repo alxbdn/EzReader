@@ -27,6 +27,9 @@ export function toViewportRect(
 
 const MAX_COLUMNS = 3;
 const PAGE_GAP = 12;
+export const PRERENDER_MARGIN_Y = 300;
+export const PRERENDER_MARGIN_X = 200;
+export const PRERENDER_ROOT_MARGIN = `${PRERENDER_MARGIN_Y}px ${PRERENDER_MARGIN_X}px`;
 
 export function calculateColumnCount(
   containerWidth: number,
@@ -1109,7 +1112,7 @@ export class PdfViewer {
         this._evictDistantPages();
         this._pumpRenderQueue();
       },
-      { root: this.scrollEl, rootMargin: "100% 200px" }
+      { root: this.scrollEl, rootMargin: PRERENDER_ROOT_MARGIN }
     );
 
     for (const pv of this.pageViews) this.observer.observe(pv.wrapper);
@@ -1529,15 +1532,14 @@ export class PdfViewer {
   private _renderVisible(): void {
     this._renderQueue.clear();
     const scrollRect = this.scrollEl.getBoundingClientRect();
-    const marginY = Math.max(300, this.scrollEl.clientHeight);
-    const startIdx = Math.max(0, this._focusedPage - 9);
-    const endIdx = Math.min(this.pageViews.length - 1, this._focusedPage + 8);
+    const startIdx = Math.max(0, this._focusedPage - 7);
+    const endIdx = Math.min(this.pageViews.length - 1, this._focusedPage + 6);
     for (let i = startIdx; i <= endIdx; i++) {
       const view = this.pageViews[i];
       if (view.rendered) continue;
       const r = view.wrapper.getBoundingClientRect();
-      if (r.bottom > scrollRect.top - marginY && r.top < scrollRect.bottom + marginY &&
-          r.right > scrollRect.left - 200 && r.left < scrollRect.right + 200) {
+      if (r.bottom > scrollRect.top - PRERENDER_MARGIN_Y && r.top < scrollRect.bottom + PRERENDER_MARGIN_Y &&
+          r.right > scrollRect.left - PRERENDER_MARGIN_X && r.left < scrollRect.right + PRERENDER_MARGIN_X) {
         this._queueRender(view);
       }
     }
