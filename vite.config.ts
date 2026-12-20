@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import { resolve } from "path";
 import { readFileSync, readdirSync } from "fs";
 import { PDFJS_ASSETS, PDFJS_ASSETS_DIR, shippedFiles, type PdfjsAssetDir } from "./src/pdf-assets.ts";
+import { exposePdfWorkerHandler } from "./src/pdf-worker-build.ts";
 
 const PDFJS_DIST = resolve(import.meta.dirname, "node_modules/pdfjs-dist");
 const ASSET_DIRS = Object.keys(PDFJS_ASSETS) as PdfjsAssetDir[];
@@ -39,6 +40,10 @@ export default defineConfig({
   },
   resolve: {
     alias: [{ find: /^pdfjs-dist$/, replacement: "pdfjs-dist/legacy/build/pdf.mjs" }],
+  },
+  worker: {
+    format: "es",
+    plugins: () => [exposePdfWorkerHandler()],
   },
   build: {
     outDir: "dist",
