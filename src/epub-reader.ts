@@ -6,8 +6,9 @@ import { BrightnessButton } from "./brightness-button";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import {
-  A4, CHAPTER_DROP, MAX_ZOOM, MIN_ZOOM, PAGE_MARGIN, TEXT_ROOM, chapterBreaks, clampSlot, decodePosition, encodePosition, fitRatio, fitScale,
-  headingTooLow, leadPages, nextFit, rowPlan, pageForPosition, pagesLabel, parseSpread, parseZoom, perView, positionForPage, stepZoom, type Zoom,
+  A4, CHAPTER_DROP, DEFAULT_BAR_GAP, MAX_ZOOM, MIN_BAR_GAP, MIN_ZOOM, PAGE_MARGIN, TEXT_ROOM, barGap, chapterBreaks,
+  clampSlot, decodePosition, encodePosition, fitRatio, fitScale, headingTooLow, leadPages, nextFit, pageForPosition,
+  pagesLabel, parseSpread, parseZoom, perView, positionForPage, rowPlan, shouldFloatTable, stepZoom, type Zoom,
 } from "./epub-pages";
 import { completeToc } from "./epub-toc";
 
@@ -74,6 +75,14 @@ body {
 .ez-section .ez-row.ez-row-on { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 2%; }
 .ez-section .ez-row.ez-row-on > table { margin-left: 0; margin-right: 0; flex: 0 0 auto; }
 .ez-section .ez-row.ez-row-on > table.ez-shrunk { zoom: var(--ez-cell); width: var(--ez-cell-w) !important; }
+.ez-section .ez-float { float: right !important; margin: 0 0 .75em 1.5em !important; break-inside: avoid; }
+.ez-section .ez-float-wrap { box-sizing: border-box; width: var(--ez-float-w) !important; max-width: 100%; }
+.ez-section .ez-float-wrap table { width: 100% !important; margin: 0 !important; }
+.ez-section.ez-has-float :is(h1, h2, hr, .ez-row) { clear: both; }
+.ez-section.ez-has-float::after { content: ""; display: block; clear: both; }
+.ez-section .ez-bar-pad { padding-left: var(--ez-bar-pad) !important; box-sizing: border-box; }
+.ez-section .ez-bar-unindent { text-indent: 0 !important; }
+.ez-section .ez-bar-dedup { border-left: none !important; }
 .ez-section .ez-leadpic { display: block; break-after: column !important; text-align: center; text-indent: 0; }
 .ez-section .ez-leadpic :is(img, svg) { display: block; margin: 0 auto; }
 .ez-lead { display: none; }
@@ -172,6 +181,104 @@ export function rowTables(root: Element): number {
     rows++;
   }
   return rows;
+}
+
+const FLOAT_WRAPPERS = new Set(["div", "figure", "aside", "p"]);
+const FLOAT_STOP = "h1, h2, hr, table, .ez-row, .ez-leadpic";
+
+export function floatBox(table: Element, section: Element): HTMLElement {
+  let box: Element = table;
+  while (box.parentElement && box.parentElement !== section) {
+    const parent = box.parentElement;
+    if (!FLOAT_WRAPPERS.has(parent.localName)) break;
+    const hasText = Array.from(parent.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? "").trim() !== "");
+    if (hasText || parent.children.length !== 1) break;
+    box = parent;
+  }
+  return box as HTMLElement;
+}
+
+export function followingTextLength(box: Element, view: Window | null): number {
+  let total = 0;
+  for (let s = box.nextElementSibling; s; s = s.nextElementSibling) {
+    if (s.matches(FLOAT_STOP) || s.querySelector("table, .ez-row, .ez-leadpic") !== null) break;
+    if (view) {
+      const cs = view.getComputedStyle(s);
+      if (cs.clear !== "none" || /flex|grid|table/.test(cs.display)) break;
+    }
+    total += (s.textContent ?? "").trim().length;
+  }
+  return total;
+}
+
+const BAR_SKIP_TAGS = new Set(["svg", "img", "hr", "br", "table", "thead", "tbody", "tfoot", "tr", "colgroup", "col"]);
+const BAR_DISPLAYS = new Set(["block", "flow-root", "list-item", "flex", "grid", "table-cell"]);
+
+function hasVisibleLeftBorder(el: HTMLElement, cs: CSSStyleDeclaration): boolean {
+  if (BAR_SKIP_TAGS.has(el.localName) || cs.direction === "rtl" || !BAR_DISPLAYS.has(cs.display)) return false;
+  if (el.localName === "td" || el.localName === "th") {
+    const table = el.closest("table");
+    if (!table || Array.from(table.rows).some((r) => r.cells.length > 1)) return false;
+  }
+  if (!((parseFloat(cs.borderLeftWidth) || 0) > 0)) return false;
+  if (cs.borderLeftStyle === "none" || cs.borderLeftStyle === "hidden") return false;
+  return cs.borderLeftColor !== "rgba(0, 0, 0, 0)" && cs.borderLeftColor !== "transparent";
+}
+
+function isLeftBarOnly(cs: CSSStyleDeclaration): boolean {
+  if (!((parseFloat(cs.borderRightWidth) || 0) > 0)) return true;
+  if (cs.borderRightStyle === "none" || cs.borderRightStyle === "hidden") return true;
+  return cs.borderRightColor === "rgba(0, 0, 0, 0)" || cs.borderRightColor === "transparent";
+}
+
+function hasDirectText(el: Element): boolean {
+  return Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? "").trim() !== "");
+}
+
+function blockChildren(el: Element, view: Window, allowMedia: boolean): HTMLElement[] {
+  return Array.from(el.children).filter((c): c is HTMLElement => {
+    if (c.namespaceURI !== "http://www.w3.org/1999/xhtml") return false;
+    if (!(allowMedia ? hasContent(c) : (c.textContent ?? "").trim() !== "")) return false;
+    return !/^inline/.test(view.getComputedStyle(c).display);
+  });
+}
+
+function rectAt(el: Element, x: number): DOMRect {
+  const rects = Array.from(el.getClientRects());
+  return rects.find((r) => x >= r.left - 2 && x < r.right + 2) ?? rects[0] ?? el.getBoundingClientRect();
+}
+
+function contentGap(el: HTMLElement, bar: HTMLElement, barBw: number, view: Window, depth = 0): number {
+  const cs = view.getComputedStyle(el);
+  const r = el.getClientRects()[0] ?? el.getBoundingClientRect();
+  const edge = rectAt(bar, r.left).left + barBw;
+  const own = r.left + (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0) + Math.min(0, parseFloat(cs.textIndent) || 0) - edge;
+  if (depth >= 3 || hasDirectText(el)) return own;
+  const kids = blockChildren(el, view, true);
+  if (kids.length === 0) return own;
+  return Math.min(...kids.map((k) => contentGap(k, bar, barBw, view, depth + 1)));
+}
+
+function barNeighbors(el: HTMLElement): Element[] {
+  if (el.localName === "td" || el.localName === "th") {
+    const tr = el.parentElement;
+    return [tr?.previousElementSibling?.firstElementChild, tr?.nextElementSibling?.firstElementChild].filter((n): n is Element => Boolean(n));
+  }
+  return [el.previousElementSibling, el.nextElementSibling].filter((n): n is Element => Boolean(n));
+}
+
+function adjacentBarGap(el: HTMLElement, elLeft: number, view: Window): number | undefined {
+  for (const n of barNeighbors(el)) {
+    if (n.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+    const html = n as HTMLElement;
+    const ncs = view.getComputedStyle(html);
+    if (!hasVisibleLeftBorder(html, ncs)) continue;
+    const nr = html.getClientRects()[0] ?? html.getBoundingClientRect();
+    if (Math.abs(nr.left - elLeft) > 2) continue;
+    const g = contentGap(html, html, parseFloat(ncs.borderLeftWidth) || 0, view);
+    if (g >= MIN_BAR_GAP) return g;
+  }
+  return undefined;
 }
 
 const MAX_PASSES = 24;
@@ -617,6 +724,8 @@ export class EpubReader {
     for (const pad of Array.from(d.querySelectorAll(".ez-pad"))) pad.remove();
     if (!html.classList.contains("ez-pictures")) {
       this.arrangeRows(d);
+      this.floatNarrowTables(d);
+      this.padLeftBars(d);
       this.keepHeadings(d);
       this.fitPictureSections(d);
     }
@@ -657,6 +766,144 @@ export class EpubReader {
         t.style.setProperty("--ez-cell-w", `${Math.floor(widths[i]! * plan.zoom * 1000) / 10}%`);
       }
     });
+  }
+
+  private floatNarrowTables(d: Document): void {
+    const view = d.defaultView;
+    if (!view) return;
+    for (const el of Array.from(d.querySelectorAll<HTMLElement>(".ez-float"))) {
+      el.classList.remove("ez-float", "ez-float-wrap");
+      el.style.removeProperty("--ez-float-w");
+    }
+    for (const s of Array.from(d.querySelectorAll(".ez-has-float"))) s.classList.remove("ez-has-float");
+    const seen = new Set<HTMLElement>();
+    const plan: { box: HTMLElement; table: HTMLTableElement; section: Element; width: number }[] = [];
+    for (const table of Array.from(d.querySelectorAll<HTMLTableElement>(".ez-section table"))) {
+      if (table.closest(".ez-row") || table.parentElement?.closest("table")) continue;
+      const section = table.closest(".ez-section");
+      if (!section) continue;
+      const box = floatBox(table, section);
+      if (seen.has(box)) continue;
+      seen.add(box);
+      const parent = box.parentElement;
+      if (!parent) continue;
+      const parentCs = view.getComputedStyle(parent);
+      if (/flex|grid/.test(parentCs.display)) continue;
+      const boxCs = view.getComputedStyle(box);
+      if (boxCs.float !== "none") continue;
+      if (table.getClientRects().length !== 1) continue;
+      const tr = table.getBoundingClientRect();
+      const pr = rectAt(parent, tr.left);
+      const pLeft = pr.left + (parseFloat(parentCs.borderLeftWidth) || 0) + (parseFloat(parentCs.paddingLeft) || 0);
+      const pRight = pr.right - (parseFloat(parentCs.borderRightWidth) || 0) - (parseFloat(parentCs.paddingRight) || 0);
+      const room = pRight - pLeft;
+      if (!(room > 0)) continue;
+      const leftGap = tr.left - pLeft;
+      const rightGap = pRight - tr.right;
+      if (leftGap > 16 && Math.abs(leftGap - rightGap) <= 4) continue;
+      if (!shouldFloatTable(tr.width / room, tr.height, followingTextLength(box, view))) continue;
+      const extra = box === table ? 0 : (parseFloat(boxCs.borderLeftWidth) || 0) + (parseFloat(boxCs.paddingLeft) || 0) + (parseFloat(boxCs.borderRightWidth) || 0) + (parseFloat(boxCs.paddingRight) || 0);
+      plan.push({ box, table, section, width: Math.ceil(tr.width + extra) });
+    }
+    for (const { box, table, section, width } of plan) {
+      box.classList.add("ez-float");
+      section.classList.add("ez-has-float");
+      if (box !== table) {
+        box.classList.add("ez-float-wrap");
+        box.style.setProperty("--ez-float-w", `${width}px`);
+      }
+    }
+  }
+
+  private padLeftBars(d: Document): void {
+    const view = d.defaultView;
+    if (!view) return;
+    for (const el of Array.from(d.querySelectorAll<HTMLElement>(".ez-bar-pad"))) {
+      el.classList.remove("ez-bar-pad");
+      el.style.removeProperty("--ez-bar-pad");
+    }
+    for (const el of Array.from(d.querySelectorAll(".ez-bar-unindent"))) el.classList.remove("ez-bar-unindent");
+    for (const el of Array.from(d.querySelectorAll(".ez-bar-dedup"))) el.classList.remove("ez-bar-dedup");
+    const edits = new Map<HTMLElement, { pad: number | null; unindent: boolean }>();
+    const dedup = new Set<HTMLElement>();
+    const queue = (el: HTMLElement, pad: number | null, unindent: boolean) => {
+      const prev = edits.get(el);
+      const nextPad = prev?.pad != null && pad != null ? Math.max(prev.pad, pad) : (pad ?? prev?.pad ?? null);
+      edits.set(el, { pad: nextPad, unindent: Boolean(prev?.unindent || unindent) });
+    };
+    for (const el of Array.from(d.querySelectorAll<HTMLElement>(".ez-section *"))) {
+      if (dedup.has(el)) continue;
+      const cs = view.getComputedStyle(el);
+      if (cs.borderLeftStyle === "none" || cs.borderLeftWidth === "0px") continue;
+      if (!hasVisibleLeftBorder(el, cs)) continue;
+      const barOnly = isLeftBarOnly(cs);
+      if (barOnly ? !hasContent(el) : !(el.textContent ?? "").trim()) continue;
+      const er = el.getClientRects()[0] ?? el.getBoundingClientRect();
+      if (!(er.width > 0 && er.height > 0)) continue;
+      const bw = parseFloat(cs.borderLeftWidth) || 0;
+      const elPad = parseFloat(cs.paddingLeft) || 0;
+      let host: HTMLElement = el;
+      for (let depth = 0; depth < 3; depth++) {
+        if (hasDirectText(host)) break;
+        const inner = blockChildren(host, view, barOnly);
+        if (inner.length !== 1) break;
+        const only = inner[0]!;
+        if (hasVisibleLeftBorder(only, view.getComputedStyle(only))) break;
+        host = only;
+      }
+      const kids = hasDirectText(host) ? [] : blockChildren(host, view, barOnly);
+      if (kids.length === 0) {
+        const hcs = host === el ? cs : view.getComputedStyle(host);
+        const indent = parseFloat(hcs.textIndent) || 0;
+        const gap = contentGap(host, el, bw, view);
+        const target = barGap(gap, adjacentBarGap(el, er.left, view));
+        if (target === null) continue;
+        const unindent = indent < 0;
+        const effective = unindent ? gap - indent : gap;
+        if (unindent) queue(host, null, true);
+        if (effective < target) queue(el, Math.ceil(elPad + (target - effective)), false);
+        continue;
+      }
+      const entries = kids.map((k) => {
+        const kcs = view.getComputedStyle(k);
+        const kr = k.getClientRects()[0] ?? k.getBoundingClientRect();
+        const kEdge = rectAt(el, kr.left).left + bw;
+        let droppedBw = 0;
+        if (barOnly && hasVisibleLeftBorder(k, kcs) && isLeftBarOnly(kcs) && Math.abs(kr.left - kEdge) <= 2) {
+          dedup.add(k);
+          droppedBw = parseFloat(kcs.borderLeftWidth) || 0;
+        }
+        return { k, gap: contentGap(k, el, bw, view) - droppedBw };
+      });
+      const good = entries.filter((e) => e.gap >= MIN_BAR_GAP).map((e) => e.gap);
+      const tight = entries.filter((e) => e.gap < MIN_BAR_GAP);
+      if (tight.length === 0) continue;
+      if (good.length === 0 && elPad < MIN_BAR_GAP && tight.every((e) => e.gap >= 0)) {
+        const minGap = Math.min(...tight.map((e) => e.gap));
+        const target = barGap(minGap, adjacentBarGap(el, er.left, view));
+        if (target !== null) queue(el, Math.ceil(elPad + (target - minGap)), false);
+        continue;
+      }
+      const refGap = good.length > 0 ? Math.min(...good) : Math.max(elPad, DEFAULT_BAR_GAP);
+      for (const { k, gap } of tight) {
+        const kcs = view.getComputedStyle(k);
+        const kPad = parseFloat(kcs.paddingLeft) || 0;
+        const kIndent = parseFloat(kcs.textIndent) || 0;
+        const target = barGap(gap, refGap);
+        if (target === null) continue;
+        const unindent = kIndent < 0;
+        const effective = unindent ? gap - kIndent : gap;
+        queue(k, effective < target ? Math.ceil(kPad + (target - effective)) : null, unindent);
+      }
+    }
+    for (const el of dedup) el.classList.add("ez-bar-dedup");
+    for (const [el, { pad, unindent }] of edits) {
+      if (pad !== null) {
+        el.classList.add("ez-bar-pad");
+        el.style.setProperty("--ez-bar-pad", `${pad}px`);
+      }
+      if (unindent) el.classList.add("ez-bar-unindent");
+    }
   }
 
   private keepHeadings(d: Document): void {

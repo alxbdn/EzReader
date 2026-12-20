@@ -240,6 +240,12 @@ test.describe("EPUB reader", () => {
     expect(huge).toBeGreaterThan(5);
     await reader(page).locator(".tb-pages").click();
     await expect(position(page)).toHaveText(new RegExp(`(^|\u2013)${huge}( |\u2013)|^${huge - 1}\u2013${huge} `));
+    const pillRect = await position(page).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { height: r.height, lines: el.getClientRects().length };
+    });
+    expect(pillRect.lines).toBe(1);
+    expect(pillRect.height).toBeLessThanOrEqual(28);
 
     await page.keyboard.press("Control+f");
     await reader(page).locator(".search-pill-input").fill("needle");
@@ -305,6 +311,63 @@ test.describe("EPUB reader", () => {
     for (const photo of await frame(page).locator(".ez-leadpic").evaluateAll((ps) => ps.map((p) => Math.floor((p.getClientRects()[0]!.left + p.ownerDocument.defaultView!.scrollX + 1) / 794)))) {
       expect(photo % 2).toBe(0);
     }
+
+    const floated = await frame(page).locator("#narrow-table").evaluate((t) => {
+      const p = t.ownerDocument.querySelector("#ing-first")!;
+      const tr = t.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      return { cls: t.className, tableLeft: tr.left, tableTop: tr.top, textLeft: pr.left, textTop: pr.top };
+    });
+    expect(floated.cls).toContain("ez-float");
+    expect(floated.tableLeft).toBeGreaterThan(floated.textLeft + 200);
+    expect(Math.abs(floated.tableTop - floated.textTop)).toBeLessThan(20);
+
+    const wrapped = await frame(page).locator("#wrapped-box").evaluate((b) => {
+      const p = b.ownerDocument.querySelector("#wrapped-ing")!;
+      const br = b.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      return { cls: b.className, boxLeft: br.left, boxTop: br.top, textLeft: pr.left, textTop: pr.top };
+    });
+    expect(wrapped.cls).toContain("ez-float");
+    expect(wrapped.cls).toContain("ez-float-wrap");
+    expect(wrapped.boxLeft).toBeGreaterThan(wrapped.textLeft + 200);
+    expect(Math.abs(wrapped.boxTop - wrapped.textTop)).toBeLessThan(20);
+
+    const wide = await frame(page).locator("#wide-table").evaluate((t) => {
+      const p = t.ownerDocument.querySelector("#wide-after")!;
+      return { cls: t.className, tableBottom: t.getBoundingClientRect().bottom, textTop: p.getBoundingClientRect().top };
+    });
+    expect(wide.cls).not.toContain("ez-float");
+    expect(wide.textTop).toBeGreaterThanOrEqual(wide.tableBottom - 1);
+
+    const bars = await frame(page).locator("#bar-split").evaluate((split) => {
+      const d = split.ownerDocument;
+      const gapOf = (barSel: string, textSel: string) => {
+        const bar = d.querySelector(barSel)!;
+        const txt = d.querySelector(textSel)!;
+        const bcs = d.defaultView!.getComputedStyle(bar);
+        const tcs = d.defaultView!.getComputedStyle(txt);
+        const edge = bar.getBoundingClientRect().left + (parseFloat(bcs.borderLeftWidth) || 0);
+        return Math.round(txt.getBoundingClientRect().left + (parseFloat(tcs.borderLeftWidth) || 0) + (parseFloat(tcs.paddingLeft) || 0) - edge);
+      };
+      return {
+        splitHeading: gapOf("#bar-split", "#bar-heading"),
+        splitBody: gapOf("#bar-split", "#bar-body"),
+        nestedHeading: gapOf("#bar-nested", "#nested-heading"),
+        nestedBody: gapOf("#bar-nested", "#nested-body"),
+        nestedInnerBorder: d.defaultView!.getComputedStyle(d.querySelector("#nested-body")!).borderLeftWidth,
+        sibHeading: gapOf("#sib-heading", "#sib-heading"),
+        sibBody: gapOf("#sib-body", "#sib-body"),
+        plain: gapOf("#bar-plain", "#bar-plain-p"),
+      };
+    });
+    expect(bars.splitHeading).toBe(bars.splitBody);
+    expect(bars.splitHeading).toBeGreaterThanOrEqual(16);
+    expect(bars.nestedHeading).toBe(bars.nestedBody);
+    expect(bars.nestedInnerBorder).toBe("0px");
+    expect(bars.sibHeading).toBe(bars.sibBody);
+    expect(bars.sibHeading).toBeGreaterThanOrEqual(18);
+    expect(bars.plain).toBeGreaterThanOrEqual(12);
   });
 
   test("reopen the book where reading stopped", async ({ page }) => {

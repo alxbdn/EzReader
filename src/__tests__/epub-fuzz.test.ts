@@ -4,9 +4,11 @@ import { EpubBook, EpubError, ResourceUrls, type BookInfo, type TocEntry } from 
 import {
   chapterBreaks, clampSlot, decodePosition, encodePosition, fitScale, pageForPosition, pagesLabel, positionForPage,
   stepZoom, MAX_ZOOM, MIN_ZOOM, MIN_FIT, ROW_GAP, TEXT_ROOM, fitRatio, nextFit, rowPlan,
+  FLOAT_TABLE_MAX_WIDTH, FLOAT_TABLE_MAX_HEIGHT, FLOAT_TABLE_MIN_TEXT, shouldFloatTable,
+  MIN_BAR_GAP, MAX_BAR_GAP, barGap,
 } from "../epub-pages";
 import { completeToc } from "../epub-toc";
-import { blocksAfter, leadPicture, rowTables, topChain } from "../epub-reader";
+import { blocksAfter, floatBox, followingTextLength, leadPicture, rowTables, topChain } from "../epub-reader";
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -158,6 +160,30 @@ describe("EPUB pagination fuzz", () => {
     }
   });
 
+  it("floats a table and pads a left bar only within their bounds", () => {
+    const r = rng(12);
+    for (let run = 0; run < 2000; run++) {
+      const width = r() < 0.05 ? pick(r, [0, -1, Number.NaN, Infinity]) : r() * 1.2;
+      const height = r() < 0.05 ? pick(r, [0, -1, Number.NaN, Infinity]) : r() * TEXT_ROOM * 1.5;
+      const chars = int(r, 400);
+      if (shouldFloatTable(width, height, chars)) {
+        expect(width).toBeGreaterThan(0);
+        expect(width).toBeLessThanOrEqual(FLOAT_TABLE_MAX_WIDTH);
+        expect(height).toBeGreaterThan(0);
+        expect(height).toBeLessThanOrEqual(TEXT_ROOM * FLOAT_TABLE_MAX_HEIGHT);
+        expect(chars).toBeGreaterThanOrEqual(FLOAT_TABLE_MIN_TEXT);
+      }
+      const gap = r() < 0.05 ? pick(r, [-10, Number.NaN, Infinity]) : r() * 40 - 10;
+      const sib = r() < 0.5 ? undefined : r() * 60;
+      const padded = barGap(gap, sib);
+      if (padded !== null) {
+        expect(gap).toBeLessThan(MIN_BAR_GAP);
+        expect(padded).toBeGreaterThanOrEqual(MIN_BAR_GAP);
+        expect(padded).toBeLessThanOrEqual(MAX_BAR_GAP);
+      }
+    }
+  });
+
   it("breaks pages only at sections that exist", () => {
     const r = rng(4);
     for (let run = 0; run < 500; run++) {
@@ -244,6 +270,13 @@ describe("EPUB contents and pictures fuzz", () => {
       for (const row of Array.from(root.querySelectorAll(".ez-row"))) {
         expect(row.children.length).toBeGreaterThanOrEqual(2);
         for (const c of Array.from(row.children)) expect(c.localName).toBe("table");
+      }
+      for (const table of Array.from(root.querySelectorAll("table"))) {
+        const box = floatBox(table, root);
+        expect(root.contains(box)).toBe(true);
+        expect(box).not.toBe(root);
+        expect(box.contains(table)).toBe(true);
+        expect(followingTextLength(box, null)).toBeGreaterThanOrEqual(0);
       }
     }
   });
