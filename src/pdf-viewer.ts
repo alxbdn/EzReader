@@ -1,7 +1,8 @@
 import { pdfjsLib } from "./pdfjs";
+import { takePdfWorker } from "./pdf-worker";
 import { SAFE_PDF } from "./pdf-options";
 import { renderFilePages, renderFileForPrint, renderPagesForPrint } from "./pdf-file-render";
-import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy, PDFWorker, PageViewport, RenderTask } from "pdfjs-dist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { CanvasOverlay, OverlayHost } from "./canvas-overlay";
 import { createFieldControl, type WidgetData } from "./form-fields";
@@ -281,7 +282,8 @@ export class PdfPageView {
     formValues: Map<string, string>,
     onFormChange: (name: string, val: string) => void,
     linkHandler?: LinkNavigationHandler,
-    onPainted?: () => void
+    onPainted?: () => void,
+    waitForLayerSlot?: (stale: () => boolean) => Promise<void>
   ): Promise<void> {
     if (this.rendering) return;
     this.build();
@@ -353,13 +355,18 @@ export class PdfPageView {
       );
       onPainted?.();
 
+      if (waitForLayerSlot) {
+        await waitForLayerSlot(stale);
+        if (stale()) return;
+      }
+
       const hasText = await this.buildTextLayer(page, viewport, stale);
       if (stale()) return;
       if (!hasText && this.liveText) void this.addLiveText(page, viewport, stale);
-      await this.buildLinkLayer(page, viewport, stale, linkHandler);
+      const annotations = await page.getAnnotations({ intent: "display" });
       if (stale()) return;
-      await this.buildFormLayer(page, viewport, stale, formValues, onFormChange);
-      if (stale()) return;
+      this.buildLinkLayer(annotations, viewport, linkHandler);
+      this.buildFormLayer(annotations as WidgetData[], viewport, formValues, onFormChange);
 
       this._renderedScale = scale;
       this._renderedDpr = dpr;
@@ -513,12 +520,11 @@ export class PdfPageView {
     return activeMark;
   }
 
-  private async buildLinkLayer(
-    page: PDFPageProxy,
+  private buildLinkLayer(
+    annotations: any[],
     viewport: PageViewport,
-    stale: () => boolean,
     linkHandler?: LinkNavigationHandler
-  ): Promise<void> {
+  ): void {
     this.linkLayer.innerHTML = "";
     this.linkLayer.style.width  = `${viewport.width}px`;
     this.linkLayer.style.height = `${viewport.height}px`;
@@ -638,8 +644,6 @@ export class PdfPageView {
       }
     }
 
-    const annotations: any[] = await (page as any).getAnnotations();
-    if (stale()) return;
     const addedUrls = new Set<string>();
 
     const normalizeViewportRect = ([x1, y1, x2, y2]: number[]): Rect | null => {
@@ -725,19 +729,16 @@ export class PdfPageView {
     }
   }
 
-  private async buildFormLayer(
-    page: PDFPageProxy,
+  private buildFormLayer(
+    annotations: WidgetData[],
     viewport: PageViewport,
-    stale: () => boolean,
     storedValues: Map<string, string>,
     onChange: (name: string, val: string) => void
-  ): Promise<void> {
+  ): void {
     this.formLayer.innerHTML = "";
     this.formLayer.style.width  = `${viewport.width}px`;
     this.formLayer.style.height = `${viewport.height}px`;
 
-    const annotations = (await page.getAnnotations({ intent: "display" })) as WidgetData[];
-    if (stale()) return;
     const fieldEls: { el: HTMLElement; top: number }[] = [];
 
     for (const a of annotations) {
@@ -770,6 +771,7 @@ export class PdfPageView {
 
 export class PdfViewer {
   private pdfDoc: PDFDocumentProxy | null = null;
+  private worker: PDFWorker | null = null;
   private _openSeq = 0;
   private _currentPage = 1;
   private _focusedPage = 1;
@@ -806,6 +808,9 @@ export class PdfViewer {
   private _renderBusy = false;
   private _pageOffsets: { start: number; size: number }[] | null = null;
   private _scrollRaf = 0;
+  private _scrollDir: 1 | -1 = 1;
+  private _lastScrollPos = 0;
+  private _layerWaiters = new Set<() => void>();
   private resizeObserver: ResizeObserver | null = null;
   private _search = { query: "", page: 0, index: -1, scroll: false };
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -877,7 +882,33 @@ export class PdfViewer {
   private _forgetActiveRenders(): void {
     this._renderEpoch++;
     this._activeRenders = 0;
+    this._wakeLayerWaiters();
     this._updateRenderActivity();
+  }
+
+  private _wakeLayerWaiters(): void {
+    if (this._layerWaiters.size === 0) return;
+    const waiters = [...this._layerWaiters];
+    this._layerWaiters.clear();
+    for (const wake of waiters) wake();
+  }
+
+  private _waitForLayerSlot(stale: () => boolean): Promise<void> {
+    if (stale() || (this._activeRenders === 0 && this._renderQueue.size === 0)) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this._layerWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, 180);
+      this._layerWaiters.add(done);
+    });
   }
 
   private _updateRenderActivity(): void {
@@ -921,8 +952,11 @@ export class PdfViewer {
 
   private async _releaseDocument(): Promise<void> {
     const previous = this.pdfDoc;
+    const previousWorker = this.worker;
     this.pdfDoc = null;
+    this.worker = null;
     if (previous) await previous.loadingTask.destroy();
+    previousWorker?.destroy();
   }
 
   private async _openDoc(url: string, password?: string): Promise<void> {
@@ -937,26 +971,42 @@ export class PdfViewer {
     this.observer?.disconnect();
     this._visiblePages.clear();
     this._pageOffsets = null;
+    this._scrollDir = 1;
+    this._lastScrollPos = 0;
     if (this._scrollRaf) { cancelAnimationFrame(this._scrollRaf); this._scrollRaf = 0; }
     if (this._scrollHandler) { this.scrollEl.removeEventListener("scroll", this._scrollHandler); this._scrollHandler = null; }
 
     this.liveText.reset();
-    const loadingTask = (await pdfjsLib()).getDocument(password ? { ...SAFE_PDF, ...VIEWER_FONTS, url, password } : { ...SAFE_PDF, ...VIEWER_FONTS, url });
+    const lib = await pdfjsLib();
+    if (superseded()) return;
+    const worker = takePdfWorker(lib);
+    const workerOpt = worker ? { worker } : {};
+    const loadingTask = lib.getDocument(password ? { ...SAFE_PDF, ...VIEWER_FONTS, ...workerOpt, url, password } : { ...SAFE_PDF, ...VIEWER_FONTS, ...workerOpt, url });
     let doc: PDFDocumentProxy;
     let initialPages: PDFPageProxy[];
     try {
       doc = await loadingTask.promise;
-      if (superseded()) { await loadingTask.destroy(); return; }
+      if (superseded()) {
+        await loadingTask.destroy();
+        worker?.destroy();
+        return;
+      }
       initialPages = await Promise.all(
         Array.from({ length: Math.min(doc.numPages, 16) }, (_, i) => doc.getPage(i + 1))
       );
     } catch (err) {
       await loadingTask.destroy().catch(() => {});
+      worker?.destroy();
       if (superseded()) return;
       throw err;
     }
-    if (superseded()) { await loadingTask.destroy(); return; }
+    if (superseded()) {
+      await loadingTask.destroy();
+      worker?.destroy();
+      return;
+    }
     this.pdfDoc = doc;
+    this.worker = worker ?? null;
     this._pageCount   = doc.numPages;
     this._currentPage = 1;
     this._focusedPage = 1;
@@ -1059,7 +1109,7 @@ export class PdfViewer {
         this._evictDistantPages();
         this._pumpRenderQueue();
       },
-      { root: this.scrollEl, rootMargin: "300px 200px" }
+      { root: this.scrollEl, rootMargin: "100% 200px" }
     );
 
     for (const pv of this.pageViews) this.observer.observe(pv.wrapper);
@@ -1083,7 +1133,7 @@ export class PdfViewer {
     const minV = Math.min(...visiblePages);
     const maxV = Math.max(...visiblePages);
     const keepMargin = 3;
-    const maxCached = 10;
+    const maxCached = 14;
 
     const keptWithPixels: PdfPageView[] = [];
     for (const view of this.pageViews) {
@@ -1121,8 +1171,13 @@ export class PdfViewer {
   private _updateFocusedPage(): void {
     const horizontal = this._scrollMode === "horizontal";
     const el = this.scrollEl;
+    const pos = horizontal ? el.scrollLeft : el.scrollTop;
+    if (pos !== this._lastScrollPos) {
+      this._scrollDir = pos > this._lastScrollPos ? 1 : -1;
+      this._lastScrollPos = pos;
+    }
     const best = focusedPageAt(
-      horizontal ? el.scrollLeft : el.scrollTop,
+      pos,
       horizontal ? el.clientWidth : el.clientHeight,
       horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight,
       this._getPageOffsets(),
@@ -1152,7 +1207,9 @@ export class PdfViewer {
         }
         const r = pv.wrapper.getBoundingClientRect();
         const onScreen = r.bottom > screen.top && r.top < screen.bottom && r.right > screen.left && r.left < screen.right;
-        const dist = Math.abs(pv.pageNum - focus) + (onScreen ? 0 : 10_000);
+        const delta = pv.pageNum - focus;
+        const trailing = delta !== 0 && Math.sign(delta) !== this._scrollDir;
+        const dist = Math.abs(delta) * (trailing ? 4 : 1) + (onScreen ? 0 : 10_000);
         if (dist < bestDist) {
           bestDist = dist;
           best = pv;
@@ -1161,6 +1218,9 @@ export class PdfViewer {
       if (!best) break;
       this._renderQueue.delete(best);
       void this._renderPage(best);
+    }
+    if (this._activeRenders === 0 && this._renderQueue.size === 0) {
+      this._wakeLayerWaiters();
     }
     this._updateRenderActivity();
   }
@@ -1186,7 +1246,8 @@ export class PdfViewer {
         this._formValues,
         this._onFormChange,
         this._linkHandler,
-        release
+        release,
+        (stale) => this._waitForLayerSlot(stale)
       );
       if (epoch !== this._renderEpoch) return;
       if (pageView.viewport) {
@@ -1468,13 +1529,14 @@ export class PdfViewer {
   private _renderVisible(): void {
     this._renderQueue.clear();
     const scrollRect = this.scrollEl.getBoundingClientRect();
-    const startIdx = Math.max(0, this._focusedPage - 7);
-    const endIdx = Math.min(this.pageViews.length - 1, this._focusedPage + 6);
+    const marginY = Math.max(300, this.scrollEl.clientHeight);
+    const startIdx = Math.max(0, this._focusedPage - 9);
+    const endIdx = Math.min(this.pageViews.length - 1, this._focusedPage + 8);
     for (let i = startIdx; i <= endIdx; i++) {
       const view = this.pageViews[i];
       if (view.rendered) continue;
       const r = view.wrapper.getBoundingClientRect();
-      if (r.bottom > scrollRect.top - 300 && r.top < scrollRect.bottom + 300 &&
+      if (r.bottom > scrollRect.top - marginY && r.top < scrollRect.bottom + marginY &&
           r.right > scrollRect.left - 200 && r.left < scrollRect.right + 200) {
         this._queueRender(view);
       }

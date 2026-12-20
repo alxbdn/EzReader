@@ -293,6 +293,70 @@ describe("PdfPageView internal link layer", () => {
     expect(nextCanvas.width).toBe(1200);
     expect(nextCanvas.height).toBe(1600);
   });
+
+  it("queries page annotations once for links and forms and skips layer queries if cleared while deferred", async () => {
+    stubCanvas2d();
+
+    const fakeViewport = {
+      width: 600,
+      height: 800,
+      rotation: 0,
+      scale: 1,
+      convertToViewportPoint: (x: number, y: number) => [x, 800 - y],
+      convertToPdfPoint: (x: number, y: number) => [x, 800 - y],
+    } as unknown as PageViewport;
+
+    let annotationCalls = 0;
+    let textCalls = 0;
+    const fakePage = {
+      rotate: 0,
+      getViewport: () => fakeViewport,
+      render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+      getTextContent: async () => {
+        textCalls++;
+        return { items: [], styles: {} };
+      },
+      getAnnotations: async () => {
+        annotationCalls++;
+        return [
+          { subtype: "Link", dest: "intro", rect: [10, 700, 120, 720] },
+          { subtype: "Widget", fieldType: "Tx", fieldName: "invoice", fieldValue: "42", rect: [10, 600, 120, 624] },
+        ];
+      },
+      cleanup: () => {},
+    } as unknown as PDFPageProxy;
+
+    const fakeDoc = { getPage: async () => fakePage } as unknown as PDFDocumentProxy;
+
+    const view = new PdfPageView(1, new ToolSelection(), new AnnotationSession());
+    await view.render(fakeDoc, 1, new Map(), () => {}, { goToDestination: vi.fn() });
+    expect(annotationCalls).toBe(1);
+    expect(view.wrapper.querySelectorAll(".page-link-layer a")).toHaveLength(1);
+    expect(view.wrapper.querySelector<HTMLInputElement>(".page-form-layer input")?.value).toBe("42");
+
+    view.clear();
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const deferred = view.render(
+      fakeDoc,
+      1,
+      new Map(),
+      () => {},
+      undefined,
+      undefined,
+      () => gate,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(view.hasPixels).toBe(true);
+    view.clear();
+    releaseGate();
+    await deferred;
+    expect(textCalls).toBe(1);
+    expect(annotationCalls).toBe(1);
+  });
 });
 
 describe("toViewportRect", () => {
