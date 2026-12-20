@@ -2,6 +2,7 @@ import { tauriSettingsHost, type SettingsHost } from "./backend";
 import { getTranslations } from "./i18n";
 import { LANGUAGES, systemLanguage } from "./languages";
 import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormatLabel, isDateFormat, type DateFormat } from "./date-format";
+import { syncWebviewBackground } from "./webview-background";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -42,7 +43,9 @@ export function applySpellcheck(enabled: boolean): void {
 
 export function applyTheme(pref: ThemePref): void {
   const dark = pref === "dark" || (pref === "system" && darkQuery.matches);
-  document.documentElement.dataset["theme"] = dark ? "dark" : "light";
+  const theme = dark ? "dark" : "light";
+  document.documentElement.dataset["theme"] = theme;
+  syncWebviewBackground(theme);
 }
 
 export function loadSettings(): AppSettings {
