@@ -1,4 +1,5 @@
 pub mod annotation_layer;
+pub mod cert_store;
 pub mod clean_scan;
 pub mod compress;
 pub mod document;
@@ -9,6 +10,7 @@ pub mod forms;
 pub mod iso_annots;
 pub mod models;
 pub mod ocr_layer;
+pub mod pades;
 pub mod redact;
 pub mod redact_stream;
 pub mod straighten;

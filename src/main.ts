@@ -23,6 +23,8 @@ import { OcrModal, savedLanguage as ocrLanguage } from "./ocr-modal";
 import { PasswordModal } from "./password-modal";
 import { PrintModal } from "./print-modal";
 import { SignatureModal } from "./signature-modal";
+import { SignCertModal } from "./sign-cert-modal";
+import { SignatureBanner } from "./signature-banner";
 import { SignatureStore } from "./signature-store";
 import { SignaturePlacement } from "./signature-placement";
 import { SettingsModal, applyPageBrightness } from "./settings";
@@ -91,6 +93,8 @@ import {
   adjustPages,
   encryptPdf,
   decryptPdf,
+  inspectPdfSignatures,
+  signPdfWithCertificate,
   tempTag,
   setResizeBorder,
   isDefaultPdfReader,
@@ -339,6 +343,8 @@ const ocrModal = new OcrModal({
 const printModal         = new PrintModal();
 const sigStore           = new SignatureStore();
 const sigModal           = new SignatureModal(sigStore);
+const signCertModal      = new SignCertModal();
+const signatureBanner    = new SignatureBanner();
 const signaturePlacement = new SignaturePlacement({
   scrollEl: viewerScroll,
   overlayOf: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.overlay ?? null,
@@ -364,6 +370,7 @@ const adjustView         = new AdjustView(appEl, applyAdjust, () => {
   appEl.classList.remove("adjusting");
   toolbar.setBlocker(null);
 });
+document.getElementById("viewer-area")!.before(signatureBanner.el);
 document.getElementById("viewer-area")!.after(adjustView.el);
 workbench.mount(document.getElementById("context-toolbar")!, document.getElementById("viewer-area")!);
 
@@ -839,6 +846,8 @@ function applyLanguage(language: string): void {
   exportModal.applyTranslations(t);
   ocrModal.applyTranslations(t);
   passwordModal.applyTranslations(t);
+  signCertModal.applyTranslations(t);
+  signatureBanner.applyTranslations(t);
   pageSidebar.applyTranslations(t);
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
@@ -998,6 +1007,25 @@ function showThumbnails(reload = false): void {
   pageSidebar.setCurrentPage(viewer.currentPage, !reload);
   docSearch.reset(viewer.document);
   void runSearch(toolbar.search.query, false);
+  void refreshDigitalSignatures();
+}
+
+let sigCheckToken = 0;
+async function refreshDigitalSignatures(): Promise<void> {
+  const token = ++sigCheckToken;
+  const path = activeDoc.sourcePath;
+  if (!path || !viewer.isLoaded()) {
+    signatureBanner.setSignatures([]);
+    return;
+  }
+  try {
+    const sigs = await inspectPdfSignatures(path);
+    if (token !== sigCheckToken) return;
+    signatureBanner.setSignatures(sigs);
+  } catch {
+    if (token !== sigCheckToken) return;
+    signatureBanner.setSignatures([]);
+  }
 }
 
 let searchMatches: SearchMatch[] = [];
@@ -1053,6 +1081,10 @@ toolbar.search.onStep((dir) => {
 function setWelcomeVisible(visible: boolean): void {
   const el = document.getElementById("welcome-screen");
   if (el) el.classList.toggle("hidden", !visible);
+  if (visible) {
+    sigCheckToken++;
+    signatureBanner.setSignatures([]);
+  }
 }
 
 async function openFile(): Promise<void> {
@@ -1455,7 +1487,13 @@ toolbar.on(async (e) => {
       break;
 
     case "save":
+      if (signatureBanner.hasSignatures) {
+        const t = getTranslations(settingsModal.getSettings().language);
+        const warn = t.sigInvalidateConfirm ?? "This PDF has a digital signature. Saving changes will invalidate existing signatures. Continue?";
+        if (!window.confirm(warn)) break;
+      }
       await activeDoc.save(false);
+      void refreshDigitalSignatures();
       break;
 
     case "save-as":
@@ -1613,6 +1651,27 @@ toolbar.on(async (e) => {
     case "signature":
       sigModal.open();
       break;
+
+    case "sign-certificate": {
+      const source = activeDoc.sourcePath;
+      if (!source || !viewer.isLoaded() || activeDoc.refuseIfProtected()) break;
+      await signCertModal.open(viewer.currentPage, async (req) => {
+        const stem = (await basename(source)).replace(/\.pdf$/i, "");
+        const out = await savePdfDialog(`${stem} (signed).pdf`);
+        if (!out) return false;
+        try {
+          const input = await activeDoc.materialize();
+          await signPdfWithCertificate(input, out, req);
+          showToast(msg("msgSignedSaved"));
+          await openPath(out);
+          return true;
+        } catch (err) {
+          signCertModal.showError(errText(err));
+          return false;
+        }
+      });
+      break;
+    }
 
     case "adjust":
       openAdjust(e.kind);

@@ -127,6 +127,46 @@ export interface CleanScanPageInput {
   heightPt: number;
 }
 
+export interface CertificateSummary {
+  id: string;
+  subject: string;
+  issuer: string;
+  notAfter: string | null;
+  source: string;
+}
+
+export interface PdfSignatureInfo {
+  fieldName: string;
+  signer: string;
+  issuer: string;
+  reason: string | null;
+  location: string | null;
+  signingTime: string | null;
+  subFilter: string | null;
+  thumbprint: string | null;
+  isPades: boolean;
+  coversWholeFile: boolean;
+  digestMatches: boolean;
+  status: "intact" | "modified" | "unknown";
+}
+
+export interface VisibleStamp {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SignPdfRequest {
+  thumbprint?: string;
+  p12Path?: string;
+  password?: string;
+  reason?: string;
+  location?: string;
+  visible?: VisibleStamp;
+}
+
 export interface PageAdjust {
   page: number;
   crop?: [number, number, number, number];
@@ -236,6 +276,13 @@ export interface IpcCommands {
   adjust_pages: { args: { inputPath: string; outputPath: string; pages: PageAdjust[] }; result: void };
   encrypt_pdf: { args: { inputPath: string; outputPath: string; password: string }; result: void };
   decrypt_pdf: { args: { inputPath: string; outputPath: string; password: string }; result: void };
+  list_signing_certificates: { args: undefined; result: CertificateSummary[] };
+  open_certificate_dialog: { args: undefined; result: string | null };
+  inspect_pdf_signatures: { args: { filePath: string }; result: PdfSignatureInfo[] };
+  sign_pdf_with_certificate: {
+    args: { inputPath: string; outputPath: string; request: SignPdfRequest };
+    result: PdfSignatureInfo;
+  };
   open_images_dialog: { args: undefined; result: string[] };
   temp_tag: { args: undefined; result: string };
   existing_files: { args: { paths: string[] }; result: string[] };
@@ -543,6 +590,26 @@ export async function encryptPdf(inputPath: string, outputPath: string, password
 
 export async function decryptPdf(inputPath: string, outputPath: string, password: string): Promise<void> {
   return call("decrypt_pdf", { inputPath, outputPath, password });
+}
+
+export async function listSigningCertificates(): Promise<CertificateSummary[]> {
+  return call("list_signing_certificates");
+}
+
+export async function openCertificateDialog(): Promise<string | null> {
+  return call("open_certificate_dialog");
+}
+
+export async function inspectPdfSignatures(filePath: string): Promise<PdfSignatureInfo[]> {
+  return call("inspect_pdf_signatures", { filePath });
+}
+
+export async function signPdfWithCertificate(
+  inputPath: string,
+  outputPath: string,
+  request: SignPdfRequest,
+): Promise<PdfSignatureInfo> {
+  return call("sign_pdf_with_certificate", { inputPath, outputPath, request });
 }
 
 export async function openImagesDialog(): Promise<string[]> {
