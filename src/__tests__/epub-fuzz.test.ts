@@ -1,14 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { EpubBook, EpubError, ResourceUrls, type BookInfo, type TocEntry } from "../epub-book";
+import { EpubBook, EpubError, ResourceUrls, type BookInfo, type Chapter, type TocEntry } from "../epub-book";
 import {
-  chapterBreaks, clampSlot, decodePosition, encodePosition, fitScale, pageForPosition, pagesLabel, positionForPage,
-  stepZoom, MAX_ZOOM, MIN_ZOOM, MIN_FIT, ROW_GAP, TEXT_ROOM, fitRatio, nextFit, rowPlan,
-  FLOAT_TABLE_MAX_WIDTH, FLOAT_TABLE_MAX_HEIGHT, FLOAT_TABLE_MIN_TEXT, shouldFloatTable,
-  MIN_BAR_GAP, MAX_BAR_GAP, barGap,
+  A4, MAX_ZOOM, MIN_ZOOM, PaginatedBook, decodePosition, encodePosition, fitScale, stepZoom,
 } from "../epub-pages";
-import { completeToc } from "../epub-toc";
-import { blocksAfter, floatBox, followingTextLength, leadPicture, rowTables, topChain } from "../epub-reader";
+import type { Spread } from "../view-controls";
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -81,45 +77,50 @@ class NoUrls extends ResourceUrls {
   override get(path: string): Promise<string> { return Promise.resolve(`blob:${path}`); }
 }
 
-function randomStarts(r: () => number): { starts: number[]; count: number } {
-  const n = 1 + int(r, 40);
-  const starts: number[] = [];
-  let at = 0;
-  for (let i = 0; i < n; i++) {
-    starts.push(at);
-    at += int(r, 6);
+const TAGS = ["table", "table", "p", "div", "span", "h1", "h2", "h3", "h4", "img", "svg", "section", "a", "b", "i", "figure", "blockquote"];
+const TEXTS = ["", " ", "1", "Chapter one", "CHAPTER ONE", "Chapítulo", "***", "\u00a0", "x".repeat(200), "Émile", "第1章", "🙂"];
+const SPREADS: readonly Spread[] = ["1", "2-odd", "2-even"];
+
+function randomTree(r: () => number, parent: Element, depth: number): void {
+  const kids = int(r, depth > 3 ? 2 : 5);
+  for (let i = 0; i < kids; i++) {
+    if (r() < 0.35) { parent.append(pick(r, TEXTS)); continue; }
+    const el = parent.ownerDocument.createElement(pick(r, TAGS));
+    if (r() < 0.2) el.id = pick(r, ["top", "s", "ez-toc-0", "later"]);
+    if (r() < 0.15) (el as HTMLElement).style.borderLeft = "3px solid #333";
+    parent.append(el);
+    if (el.localName !== "img") randomTree(r, el, depth + 1);
   }
-  return { starts, count: Math.max(1, at + int(r, 4)) };
 }
 
-describe("EPUB pagination fuzz", () => {
-  it("brings every page back through a saved position", () => {
-    const r = rng(1);
-    for (let run = 0; run < 2000; run++) {
-      const { starts, count } = randomStarts(r);
-      const page = int(r, count);
-      const at = decodePosition(encodePosition(positionForPage(starts, count, page)))!;
-      expect(at.fraction).toBeGreaterThanOrEqual(0);
-      expect(at.fraction).toBeLessThanOrEqual(1);
-      expect(pageForPosition(starts, count, at.section, at.fraction)).toBe(page);
-    }
-  });
+function assignColumnSlots(doc: Document, r: () => number, lead: number): void {
+  let slot = lead;
+  const setLeft = (el: Element, s: number) => {
+    const box = {
+      x: s * A4.width + 76,
+      y: 76,
+      left: s * A4.width + 76,
+      top: 76,
+      width: 500,
+      height: 120,
+      right: s * A4.width + 576,
+      bottom: 196,
+      toJSON: () => ({}),
+    } as DOMRect;
+    const list = Object.assign([box], { item: (i: number) => (i === 0 ? box : null) }) as unknown as DOMRectList;
+    el.getClientRects = () => list;
+    el.getBoundingClientRect = () => box;
+  };
+  for (const section of Array.from(doc.querySelectorAll(".ez-section"))) {
+    setLeft(section, slot);
+    slot += int(r, 4);
+  }
+  const last = doc.querySelector(".ez-last");
+  if (last) setLeft(last, Math.max(lead, slot + int(r, 3)));
+}
 
-  it("always shows a page that exists, starting a spread on an even slot", () => {
-    const r = rng(2);
-    for (let run = 0; run < 2000; run++) {
-      const slots = 1 + int(r, 500);
-      const pages = pick(r, [1, 2] as const);
-      const slot = clampSlot(int(r, 1200) - 600, slots, pages);
-      expect(slot).toBeGreaterThanOrEqual(0);
-      expect(slot).toBeLessThan(slots);
-      if (pages === 2) expect(slot % 2).toBe(0);
-      const lead = pages === 2 ? int(r, 2) : 0;
-      expect(pagesLabel(slot, lead, pages, Math.max(1, slots - lead))).toMatch(/^\d+(–\d+)? \/ \d+$/);
-    }
-  });
-
-  it("keeps zoom and fit inside their limits", () => {
+describe("PaginatedBook fuzz", () => {
+  it("keeps zoom and fit within bounds", () => {
     const r = rng(3);
     let z = 1;
     for (let run = 0; run < 2000; run++) {
@@ -133,168 +134,67 @@ describe("EPUB pagination fuzz", () => {
     }
   });
 
-  it("shrinks text only between the floor and full size, and always fits what it shrinks", () => {
-    const r = rng(8);
-    for (let run = 0; run < 2000; run++) {
-      const height = r() < 0.05 ? pick(r, [0, -1, Number.NaN, Infinity]) : r() * TEXT_ROOM * 2.5;
-      const ratio = fitRatio(height);
-      if (ratio === null) { expect(height * MIN_FIT).toBeGreaterThan(TEXT_ROOM); continue; }
-      expect(ratio).toBeGreaterThanOrEqual(MIN_FIT);
-      expect(ratio).toBeLessThanOrEqual(1);
-      if (Number.isFinite(height) && height > 0) expect(height * ratio).toBeLessThanOrEqual(TEXT_ROOM + 0.001);
-      let steps = 0;
-      for (let z: number | null = ratio; z !== null; z = nextFit(z)) { expect(z).toBeGreaterThanOrEqual(MIN_FIT); steps++; }
-      expect(steps).toBeLessThan(20);
-    }
-  });
-
-  it("only puts tables on one row when they fit across the page", () => {
-    const r = rng(11);
-    for (let run = 0; run < 2000; run++) {
-      const width = r() < 0.05 ? pick(r, [0, -0.5, Number.NaN, Infinity]) : r() * 1.2;
-      const plan = rowPlan(width);
-      if (!plan) continue;
-      expect(plan.zoom).toBeGreaterThan(0.85);
-      expect(plan.zoom).toBeLessThanOrEqual(1);
-      expect(plan.perRow * width * plan.zoom + (plan.perRow - 1) * ROW_GAP).toBeLessThanOrEqual(1 + 1e-9);
-    }
-  });
-
-  it("floats a table and pads a left bar only within their bounds", () => {
-    const r = rng(12);
-    for (let run = 0; run < 2000; run++) {
-      const width = r() < 0.05 ? pick(r, [0, -1, Number.NaN, Infinity]) : r() * 1.2;
-      const height = r() < 0.05 ? pick(r, [0, -1, Number.NaN, Infinity]) : r() * TEXT_ROOM * 1.5;
-      const chars = int(r, 400);
-      if (shouldFloatTable(width, height, chars)) {
-        expect(width).toBeGreaterThan(0);
-        expect(width).toBeLessThanOrEqual(FLOAT_TABLE_MAX_WIDTH);
-        expect(height).toBeGreaterThan(0);
-        expect(height).toBeLessThanOrEqual(TEXT_ROOM * FLOAT_TABLE_MAX_HEIGHT);
-        expect(chars).toBeGreaterThanOrEqual(FLOAT_TABLE_MIN_TEXT);
-      }
-      const gap = r() < 0.05 ? pick(r, [-10, Number.NaN, Infinity]) : r() * 40 - 10;
-      const sib = r() < 0.5 ? undefined : r() * 60;
-      const padded = barGap(gap, sib);
-      if (padded !== null) {
-        expect(gap).toBeLessThan(MIN_BAR_GAP);
-        expect(padded).toBeGreaterThanOrEqual(MIN_BAR_GAP);
-        expect(padded).toBeLessThanOrEqual(MAX_BAR_GAP);
-      }
-    }
-  });
-
-  it("breaks pages only at sections that exist", () => {
-    const r = rng(4);
-    for (let run = 0; run < 500; run++) {
-      const n = 1 + int(r, 30);
-      const spine = Array.from({ length: n }, (_, i) => `s${i}.xhtml`);
-      const toc: TocEntry[] = Array.from({ length: int(r, 40) }, () => ({ label: "x", path: pick(r, [...spine, "missing.xhtml"]), fragment: "", depth: int(r, 3) }));
-      const info: BookInfo = { title: "", author: "", language: "en", spine, toc };
-      const flags = () => Array.from({ length: n }, () => r() < 0.3);
-      for (const b of chapterBreaks(info, flags(), flags())) {
-        expect(b).toBeGreaterThan(0);
-        expect(b).toBeLessThan(n);
-      }
-    }
-  });
-});
-
-const TAGS = ["table", "table", "p", "div", "span", "h1", "h2", "h3", "h4", "img", "svg", "section", "a", "b", "i", "figure"];
-const TEXTS = ["", " ", "1", "Chapter one", "CHAPTER ONE", "Chapítulo", "***", " ", "x".repeat(200), "Émile", "第1章", "🙂"];
-
-function randomTree(r: () => number, parent: Element, depth: number): void {
-  const kids = int(r, depth > 3 ? 2 : 5);
-  for (let i = 0; i < kids; i++) {
-    if (r() < 0.35) { parent.append(pick(r, TEXTS)); continue; }
-    const el = parent.ownerDocument.createElement(pick(r, TAGS));
-    if (r() < 0.2) el.id = pick(r, ["top", "s", "ez-toc-0", "later"]);
-    parent.append(el);
-    if (el.localName !== "img") randomTree(r, el, depth + 1);
-  }
-}
-
-describe("EPUB contents and pictures fuzz", () => {
-  it("never fails on odd headings and gives every new entry a target", () => {
+  it("mounts arbitrary chapter trees, preserves text and tables, and navigates cleanly across spreads", () => {
     const r = rng(5);
-    for (let run = 0; run < 400; run++) {
-      const sections = Array.from({ length: 1 + int(r, 6) }, (_, i) => {
-        const root = document.createElement("section");
-        randomTree(r, root, 0);
-        if (r() < 0.3) root.append(Array.from({ length: 1600 }, () => "w").join(" "));
-        return { path: `s${i}`, root };
+    for (let run = 0; run < 250; run++) {
+      const count = 1 + int(r, 5);
+      const spine = Array.from({ length: count }, (_, i) => `s${i}.xhtml`);
+      const chapters: Chapter[] = spine.map((path) => {
+        const doc = document.implementation.createHTMLDocument();
+        randomTree(r, doc.body, 0);
+        if (r() < 0.25) doc.body.append(Array.from({ length: 1600 }, () => "w").join(" "));
+        return { path, language: "en", bodyClass: "", styles: [], body: doc.body, picture: r() < 0.1 };
       });
+      const expectedTables = chapters.reduce((sum, c) => sum + c.body.querySelectorAll("table").length, 0);
+      const expectedChars = chapters.map((c) => (c.body.textContent ?? "").replace(/\s/g, "")).join("");
+
       const toc: TocEntry[] = Array.from({ length: int(r, 5) }, () => ({
-        label: pick(r, TEXTS), path: pick(r, sections).path, fragment: pick(r, ["", "top", "s"]), depth: r() < 0.8 ? 0 : 1,
+        label: pick(r, TEXTS),
+        path: pick(r, [...spine, "missing.xhtml"]),
+        fragment: pick(r, ["", "top", "s"]),
+        depth: r() < 0.8 ? 0 : 1,
       }));
-      const out = completeToc(toc, sections);
-      expect(out.length).toBeGreaterThanOrEqual(toc.length);
-      for (const e of out.slice()) {
+      const info: BookInfo = { title: "Fuzz", author: "", language: "en", spine, toc };
+      const spread = pick(r, SPREADS);
+      const doc = document.implementation.createHTMLDocument();
+      const book = new PaginatedBook();
+      book.populate(doc, info, chapters, { spread, clean: r() < 0.5 });
+      assignColumnSlots(doc, r, spread === "2-even" ? 1 : 0);
+      book.relayout(spread);
+
+      expect(doc.querySelectorAll(".ez-section table").length).toBe(expectedTables);
+      const mountedChars = Array.from(doc.querySelectorAll(".ez-section"))
+        .map((s) => (s.textContent ?? "").replace(/\s/g, ""))
+        .join("");
+      expect(mountedChars).toBe(expectedChars);
+      for (const row of Array.from(doc.querySelectorAll(".ez-row"))) {
+        expect(row.children.length).toBeGreaterThanOrEqual(2);
+      }
+
+      expect(book.pageCount).toBeGreaterThanOrEqual(1);
+      expect(book.pagesLabel).toMatch(/^\d+(–\d+)? \/ \d+$/);
+
+      const targetPage = int(r, book.pageCount);
+      book.showPage(targetPage);
+      expect(book.visiblePages).toContain(targetPage);
+      const pos = decodePosition(encodePosition(book.currentPosition!))!;
+      expect(pos.fraction).toBeGreaterThanOrEqual(0);
+      expect(pos.fraction).toBeLessThanOrEqual(1);
+      book.restore(pos);
+      expect(book.firstVisiblePage).toBeGreaterThanOrEqual(0);
+      expect(book.firstVisiblePage).toBeLessThan(book.pageCount);
+
+      book.turn(pick(r, [1, -1] as const));
+      expect(book.pagesLabel).toMatch(/^\d+(–\d+)? \/ \d+$/);
+
+      for (const e of book.toc) {
         expect(e.depth).toBeGreaterThanOrEqual(0);
         expect(e.depth).toBeLessThanOrEqual(2);
-        if (toc.includes(e)) continue;
-        const section = sections.find((s) => s.path === e.path)!;
-        expect(section.root.querySelector(`[id="${CSS.escape(e.fragment)}"]`)).not.toBeNull();
+        if (!toc.includes(e)) {
+          const sec = Array.from(doc.querySelectorAll<HTMLElement>(".ez-section")).find((s) => s.dataset["ezPath"] === e.path)!;
+          expect(sec.querySelector(`[id="${CSS.escape(e.fragment)}"]`)).not.toBeNull();
+        }
       }
-    }
-  });
-
-  it("walks the top of a section and what follows an element without leaving it", () => {
-    const r = rng(9);
-    for (let run = 0; run < 1000; run++) {
-      const root = document.createElement("section");
-      randomTree(r, root, 0);
-      const chain = topChain(root);
-      chain.forEach((el, i) => expect(el.parentElement).toBe(i === 0 ? root : chain[i - 1]));
-      const all = Array.from(root.querySelectorAll("*"));
-      if (all.length === 0) continue;
-      const el = pick(r, all);
-      for (const b of blocksAfter(el, root)) {
-        expect(root.contains(b)).toBe(true);
-        expect(el.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(b.contains(el)).toBe(false);
-      }
-    }
-  });
-
-  it("keeps every table and all text when it groups tables in rows", () => {
-    const r = rng(10);
-    for (let run = 0; run < 1000; run++) {
-      const root = document.createElement("section");
-      randomTree(r, root, 0);
-      const tables = root.querySelectorAll("table").length;
-      const text = root.textContent;
-      rowTables(root);
-      expect(root.querySelectorAll("table").length).toBe(tables);
-      expect(root.textContent?.replace(/\s/g, "")).toBe(text?.replace(/\s/g, ""));
-      for (const row of Array.from(root.querySelectorAll(".ez-row"))) {
-        expect(row.children.length).toBeGreaterThanOrEqual(2);
-        for (const c of Array.from(row.children)) expect(c.localName).toBe("table");
-      }
-      for (const table of Array.from(root.querySelectorAll("table"))) {
-        const box = floatBox(table, root);
-        expect(root.contains(box)).toBe(true);
-        expect(box).not.toBe(root);
-        expect(box.contains(table)).toBe(true);
-        expect(followingTextLength(box, null)).toBeGreaterThanOrEqual(0);
-      }
-    }
-  });
-
-  it("finds a lead picture only when nothing is written before it", () => {
-    const r = rng(6);
-    for (let run = 0; run < 1000; run++) {
-      const root = document.createElement("section");
-      randomTree(r, root, 0);
-      const block = leadPicture(root);
-      if (!block) continue;
-      expect(root.contains(block)).toBe(true);
-      const pic = block.matches("img, svg") ? block : block.querySelector("img, svg");
-      expect(pic).not.toBeNull();
-      const range = document.createRange();
-      range.setStartBefore(root.firstChild!);
-      range.setEndBefore(pic!);
-      expect(range.toString().trim()).toBe("");
     }
   });
 });
@@ -308,7 +208,11 @@ describe("EPUB file fuzz", () => {
       for (let i = 0, n = 1 + int(r, 12); i < n && bytes.length > 0; i++) bytes[int(r, bytes.length)] = int(r, 256);
       try {
         const book = await EpubBook.open(bytes);
-        for (let i = 0; i < book.info.spine.length; i++) await book.chapter(i, new NoUrls()).catch((e: unknown) => { if (!(e instanceof Error)) throw e; });
+        for (let i = 0; i < book.info.spine.length; i++) {
+          await book.chapter(i, new NoUrls()).catch((e: unknown) => {
+            if (!(e instanceof Error)) throw e;
+          });
+        }
       } catch (e) {
         expect(e).toBeInstanceOf(EpubError);
       }

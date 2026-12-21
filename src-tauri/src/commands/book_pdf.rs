@@ -5,7 +5,7 @@ use tauri::ipc::Channel;
 use tauri::AppHandle;
 
 use crate::error::{CmdResult, ErrorCode, PdfError};
-use crate::pdf::document::{self, Bookmark};
+use crate::pdf::document::{self, BookTocEntry};
 use crate::webview_print::{self, PagePrinter, PrintLayout, WebviewPrintConfig, WebviewPrinter};
 
 const BOOK_CONFIG: WebviewPrintConfig = WebviewPrintConfig {
@@ -20,132 +20,243 @@ fn other(e: impl ToString) -> PdfError {
     PdfError::new(ErrorCode::Other, e.to_string())
 }
 
+struct TempBatch(Vec<PathBuf>);
+
+impl TempBatch {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn alloc(&mut self, name: &str) -> PathBuf {
+        let path = webview_print::temp_path(name);
+        self.0.push(path.clone());
+        path
+    }
+}
+
+impl Drop for TempBatch {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 #[tauri::command]
 pub fn can_print_html_to_pdf() -> bool {
     webview_print::can_print_html_to_pdf()
 }
 
-fn print_book_pages(
-    pages: &[String],
+#[allow(clippy::too_many_arguments)]
+fn export_book(
+    chapters: &[String],
+    output: &str,
+    spine: &[String],
+    toc: &[BookTocEntry],
+    title: &str,
+    author: &str,
     printer: &mut dyn PagePrinter,
-    mut on_printed: impl FnMut(&str, u32),
-) -> CmdResult<Vec<String>> {
-    if pages.is_empty() {
-        return Ok(Vec::new());
+    mut on_printed: impl FnMut(u32),
+) -> CmdResult<()> {
+    if chapters.is_empty() {
+        return Err(PdfError::new(ErrorCode::InvalidPages, "No chapter to print"));
     }
-    let html_paths: Vec<PathBuf> =
-        (0..pages.len()).map(|i| webview_print::temp_path(&format!("book-{i}.html"))).collect();
-    for (path, html) in html_paths.iter().zip(pages) {
-        std::fs::write(path, html).map_err(other)?;
+    let mut temps = TempBatch::new();
+    let mut html_paths = Vec::with_capacity(chapters.len());
+    for (i, html) in chapters.iter().enumerate() {
+        let path = temps.alloc(&format!("book-{i}.html"));
+        std::fs::write(&path, html).map_err(other)?;
+        html_paths.push(path);
     }
-    let result = (|| {
-        let mut out = Vec::with_capacity(pages.len());
-        for (i, html_path) in html_paths.iter().enumerate() {
-            let url = webview_print::file_url(html_path).map_err(other)?;
-            let pdf = webview_print::temp_path(&format!("book-{i}.pdf"));
-            printer.print(&url, &pdf).map_err(other)?;
-            let pdf = pdf.to_string_lossy().into_owned();
-            on_printed(&pdf, i as u32 + 1);
-            out.push(pdf);
-        }
-        Ok(out)
-    })();
-    for path in &html_paths {
-        let _ = std::fs::remove_file(path);
+    let mut pdf_paths = Vec::with_capacity(chapters.len());
+    for (i, html_path) in html_paths.iter().enumerate() {
+        let url = webview_print::file_url(html_path).map_err(other)?;
+        let pdf = temps.alloc(&format!("book-{i}.pdf"));
+        printer.print(&url, &pdf).map_err(other)?;
+        on_printed(i as u32 + 1);
+        pdf_paths.push(pdf);
     }
-    result
+    document::assemble_book(&pdf_paths, output, spine, toc, title, author)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn export_granted_book(
+    chapters: &[String],
+    output: &str,
+    spine: &[String],
+    toc: &[BookTocEntry],
+    title: &str,
+    author: &str,
+    printer: &mut dyn PagePrinter,
+    on_printed: impl FnMut(u32),
+) -> CmdResult<()> {
+    crate::grants::check(output)?;
+    export_book(chapters, output, spine, toc, title, author, printer, on_printed)
+}
+
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
-pub fn print_html_pages(app: AppHandle, pages: Vec<String>, progress: Channel<u32>) -> CmdResult<Vec<String>> {
+pub fn export_book_pdf(
+    app: AppHandle,
+    output: String,
+    title: String,
+    author: String,
+    spine: Vec<String>,
+    toc: Vec<BookTocEntry>,
+    chapters: Vec<String>,
+    progress: Channel<u32>,
+) -> CmdResult<()> {
+    crate::grants::check(&output)?;
     if !can_print_html_to_pdf() {
         return Err(other("printing to PDF is not available on this system"));
     }
-    let mut printer = WebviewPrinter::new(app.clone(), BOOK_CONFIG);
-    print_book_pages(&pages, &mut printer, |pdf, done| {
-        crate::allow_viewing(&app, pdf);
+    let mut printer = WebviewPrinter::new(app, BOOK_CONFIG);
+    export_granted_book(&chapters, &output, &spine, &toc, &title, &author, &mut printer, |done| {
         let _ = progress.send(done);
     })
-}
-
-#[tauri::command(async)]
-pub fn finish_book_pdf(
-    input: String,
-    output: String,
-    bookmarks: Vec<Bookmark>,
-    title: String,
-    author: String,
-) -> CmdResult<()> {
-    crate::grants::check_all([&input, &output])?;
-    document::finish_book(&input, &output, &bookmarks, &title, &author)
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
+    use lopdf::{dictionary, Document, Object, Stream};
+
     use super::*;
+
+    fn write_text_pdf(out: &Path, page_texts: &[&str]) -> Result<(), String> {
+        let mut doc = Document::with_version("1.7");
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::new();
+        for text in page_texts {
+            let content = doc
+                .add_object(Stream::new(dictionary! {}, format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET").into_bytes()));
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 420.into(), 595.into()],
+                "Resources" => resources_id,
+                "Contents" => content,
+            });
+            kids.push(Object::Reference(page_id));
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => page_texts.len() as i64,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        let mut file = std::fs::File::create(out).map_err(|e| e.to_string())?;
+        doc.save_modern(&mut file).map_err(|e| e.to_string())
+    }
 
     struct FakePrinter {
         fail_on: Option<usize>,
+        chapter_pages: Vec<Vec<&'static str>>,
         seen_html_paths: Vec<PathBuf>,
+        seen_pdf_paths: Vec<PathBuf>,
     }
 
     impl PagePrinter for FakePrinter {
         fn print(&mut self, page: &url::Url, out: &Path) -> Result<(), String> {
             let html = page.to_file_path().unwrap();
             assert!(html.exists());
+            let idx = self.seen_html_paths.len();
             self.seen_html_paths.push(html);
-            if self.fail_on == Some(self.seen_html_paths.len()) {
+            self.seen_pdf_paths.push(out.to_path_buf());
+            if self.fail_on == Some(idx + 1) {
                 return Err("printer failed".into());
             }
-            std::fs::write(out, b"%PDF-1.7").map_err(|e| e.to_string())
+            let pages = self.chapter_pages.get(idx).map(Vec::as_slice).unwrap_or(&["Chapter"]);
+            write_text_pdf(out, pages)
         }
     }
 
     #[test]
-    fn prints_chapters_in_order_reports_progress_and_cleans_temp_html() {
-        let mut printer = FakePrinter { fail_on: None, seen_html_paths: Vec::new() };
+    fn exports_combined_book_with_bookmarks_metadata_and_cleans_all_temps() {
+        let mut printer = FakePrinter {
+            fail_on: None,
+            chapter_pages: vec![vec!["Chapter One", "Filler", "Deep Forest Section"], vec!["Chapter Two"]],
+            seen_html_paths: Vec::new(),
+            seen_pdf_paths: Vec::new(),
+        };
         let mut progress = Vec::new();
-        let pages = vec!["<h1>One</h1>".into(), "<h1>Two</h1>".into()];
-        let out = print_book_pages(&pages, &mut printer, |_, done| progress.push(done)).unwrap();
-        assert_eq!(out.len(), 2);
+        let out = webview_print::temp_path("assembled-book.pdf");
+        let chapters = vec!["<h1>One</h1>".into(), "<h1>Two</h1>".into()];
+        let spine = vec!["c0.xhtml".into(), "c1.xhtml".into()];
+        let toc = vec![
+            BookTocEntry { label: "One".into(), path: "c0.xhtml".into(), fragment: String::new(), depth: 0 },
+            BookTocEntry { label: "Deep Forest".into(), path: "c0.xhtml".into(), fragment: "forest".into(), depth: 1 },
+            BookTocEntry { label: "Two".into(), path: "c1.xhtml".into(), fragment: String::new(), depth: 0 },
+        ];
+        export_book(&chapters, &out.to_string_lossy(), &spine, &toc, "My Book", "Alice", &mut printer, |done| {
+            progress.push(done)
+        })
+        .unwrap();
+
         assert_eq!(progress, vec![1, 2]);
-        assert_eq!(printer.seen_html_paths.len(), 2);
-        for html in &printer.seen_html_paths {
-            assert!(!html.exists());
+        for path in printer.seen_html_paths.iter().chain(printer.seen_pdf_paths.iter()) {
+            assert!(!path.exists(), "temp file leaked: {}", path.display());
         }
-        for pdf in &out {
-            assert!(Path::new(pdf).exists());
-            let _ = std::fs::remove_file(pdf);
-        }
+
+        let saved = Document::load(&out).unwrap();
+        assert_eq!(saved.get_pages().len(), 4);
+        assert!(saved.extract_text(&[3]).unwrap().contains("Deep Forest"));
+        assert!(saved.extract_text(&[4]).unwrap().contains("Chapter Two"));
+        let outlines_id = saved.catalog().unwrap().get(b"Outlines").unwrap().as_reference().unwrap();
+        let outlines = saved.get_dictionary(outlines_id).unwrap();
+        assert_eq!(outlines.get(b"Count").unwrap().as_i64().unwrap(), 2);
+        let info = saved.get_dictionary(saved.trailer.get(b"Info").unwrap().as_reference().unwrap()).unwrap();
+        assert_eq!(info.get(b"Title").unwrap().as_str().unwrap(), b"My Book");
+        assert_eq!(info.get(b"Author").unwrap().as_str().unwrap(), b"Alice");
+        let _ = std::fs::remove_file(out);
     }
 
     #[test]
-    fn cleans_up_temp_html_when_printing_fails_mid_book() {
-        let mut printer = FakePrinter { fail_on: Some(2), seen_html_paths: Vec::new() };
-        let pages = vec!["<p>1</p>".into(), "<p>2</p>".into(), "<p>3</p>".into()];
-        let err = print_book_pages(&pages, &mut printer, |_, _| {}).unwrap_err();
+    fn cleans_up_temp_html_and_pdf_when_printing_fails_mid_book() {
+        let mut printer = FakePrinter {
+            fail_on: Some(2),
+            chapter_pages: vec![vec!["Page 1"]],
+            seen_html_paths: Vec::new(),
+            seen_pdf_paths: Vec::new(),
+        };
+        let out = webview_print::temp_path("failed-book.pdf");
+        let chapters = vec!["<p>1</p>".into(), "<p>2</p>".into(), "<p>3</p>".into()];
+        let err = export_book(&chapters, &out.to_string_lossy(), &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
         assert_eq!(err.code, ErrorCode::Other);
-        for html in &printer.seen_html_paths {
-            assert!(!html.exists());
+        assert!(!out.exists());
+        for path in printer.seen_html_paths.iter().chain(printer.seen_pdf_paths.iter()) {
+            assert!(!path.exists(), "temp file leaked: {}", path.display());
         }
     }
 
     #[test]
-    fn empty_book_returns_immediately() {
+    fn empty_book_returns_invalid_pages() {
         let mut printer = webview_print::NoPrinter;
-        assert!(print_book_pages(&[], &mut printer, |_, _| {}).unwrap().is_empty());
+        let out = webview_print::temp_path("empty-book.pdf");
+        let err = export_book(&[], &out.to_string_lossy(), &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidPages);
     }
 
     #[test]
     fn refuses_files_it_was_not_given() {
+        let mut printer = webview_print::NoPrinter;
         let dir = std::env::temp_dir().join(format!("ungranted-book-{}", std::process::id()));
-        let input = dir.join("book-not-granted.pdf").to_string_lossy().into_owned();
         let output = dir.join("book-not-granted-out.pdf").to_string_lossy().into_owned();
-        assert_eq!(
-            finish_book_pdf(input, output, vec![], String::new(), String::new()).unwrap_err().code,
-            ErrorCode::NotAllowed
-        );
+        let chapters = vec!["<h1>One</h1>".into()];
+        let err = export_granted_book(&chapters, &output, &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotAllowed);
     }
 }

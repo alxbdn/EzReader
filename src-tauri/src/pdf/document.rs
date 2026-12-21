@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, StringFormat};
 use serde::{Deserialize, Serialize};
@@ -43,10 +44,20 @@ pub struct SplitRange {
     pub end: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Bookmark {
     pub title: String,
     pub page: u32,
+    pub depth: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookTocEntry {
+    pub label: String,
+    pub path: String,
+    #[serde(default)]
+    pub fragment: String,
     pub depth: u32,
 }
 
@@ -382,11 +393,171 @@ pub fn list_fonts(file_path: &str, password: Option<&str>) -> CmdResult<Vec<Stri
     Ok(fonts::font_names(&doc))
 }
 
-pub fn finish_book(input: &str, output: &str, bookmarks: &[Bookmark], title: &str, author: &str) -> CmdResult<()> {
-    let mut doc = Document::load(input).map_err(|e| PdfError::new(ErrorCode::Other, e.to_string()))?;
-    add_outline(&mut doc, bookmarks)?;
+pub fn join_pdfs(files: &[PathBuf], output: &Path) -> Result<(), String> {
+    let output_text = output.to_string_lossy().into_owned();
+    match files {
+        [] => Err("nothing to print".into()),
+        [only] => {
+            Document::load(only).map_err(|e| format!("{}: {e}", only.display()))?;
+            fsutil::copy_atomic(only, output)
+        }
+        [first, ..] => {
+            let mut counted = Vec::with_capacity(files.len());
+            for file in files {
+                let doc = Document::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
+                counted.push((file.clone(), doc.get_pages().len() as u32));
+            }
+            let slots = join_slots(&counted);
+            let first_text = first.to_string_lossy().into_owned();
+            rearrange_pages(&first_text, &output_text, &slots).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn join_slots(parts: &[(PathBuf, u32)]) -> Vec<PageSlot> {
+    let mut slots = Vec::new();
+    for (i, (file, count)) in parts.iter().enumerate() {
+        let path = file.to_string_lossy().into_owned();
+        slots.extend((1..=*count).map(|page| {
+            if i == 0 {
+                PageSlot::Original { page, rotation: 0 }
+            } else {
+                PageSlot::Imported { path: path.clone(), page, rotation: 0 }
+            }
+        }));
+    }
+    slots
+}
+
+pub fn assemble_book(
+    chapter_pdfs: &[PathBuf],
+    output: &str,
+    spine: &[String],
+    toc: &[BookTocEntry],
+    title: &str,
+    author: &str,
+) -> CmdResult<()> {
+    if chapter_pdfs.is_empty() {
+        return Err(PdfError::new(ErrorCode::InvalidPages, "No chapter to print"));
+    }
+    let text_needed = chapters_needing_text(spine, toc);
+    let mut counted = Vec::with_capacity(chapter_pdfs.len());
+    let mut starts = Vec::with_capacity(chapter_pdfs.len());
+    let mut texts: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut first_doc = None;
+    let mut next_page = 1u32;
+
+    for (i, path) in chapter_pdfs.iter().enumerate() {
+        let doc = Document::load(path).map_err(|e| PdfError::new(ErrorCode::Other, e.to_string()))?;
+        let count = doc.get_pages().len() as u32;
+        starts.push(next_page);
+        next_page += count;
+        if text_needed.contains(&i) {
+            let pages = (1..=count).map(|p| doc.extract_text(&[p]).unwrap_or_default()).collect();
+            texts.insert(i, pages);
+        }
+        if chapter_pdfs.len() == 1 {
+            first_doc = Some(doc);
+        }
+        counted.push((path.clone(), count));
+    }
+
+    let bookmarks = plan_bookmarks(spine, toc, &starts, |ch| texts.get(&ch).map(Vec::as_slice).unwrap_or(&[]));
+    let mut doc = match first_doc {
+        Some(doc) => doc,
+        None => {
+            let first = counted[0].0.to_string_lossy().into_owned();
+            let mut inc = fsutil::load_incremental(&first)?;
+            rewrite_pages(&mut inc, &join_slots(&counted))?;
+            fsutil::compacted(&mut inc)?
+        }
+    };
+    add_outline(&mut doc, &bookmarks)?;
     set_info(&mut doc, title, author);
     fsutil::save_document(&mut doc, output).map_err(|e| PdfError::new(ErrorCode::Other, e))
+}
+
+fn chapters_needing_text(spine: &[String], toc: &[BookTocEntry]) -> HashSet<usize> {
+    let mut seen = HashSet::new();
+    let mut needed = HashSet::new();
+    for entry in toc {
+        let Some(ch) = spine.iter().position(|p| p == &entry.path) else { continue };
+        if !entry.fragment.is_empty() && seen.contains(&ch) {
+            needed.insert(ch);
+        }
+        seen.insert(ch);
+    }
+    needed
+}
+
+fn squash_heading(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if ('\u{0300}'..='\u{036f}').contains(&c) {
+            continue;
+        }
+        for lc in c.to_lowercase() {
+            match lc {
+                'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => out.push('a'),
+                'æ' => out.push_str("ae"),
+                'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push('c'),
+                'ď' | 'đ' => out.push('d'),
+                'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push('e'),
+                'ĝ' | 'ğ' | 'ġ' | 'ģ' => out.push('g'),
+                'ĥ' | 'ħ' => out.push('h'),
+                'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push('i'),
+                'ĵ' => out.push('j'),
+                'ķ' => out.push('k'),
+                'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => out.push('l'),
+                'ñ' | 'ń' | 'ņ' | 'ň' => out.push('n'),
+                'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push('o'),
+                'œ' => out.push_str("oe"),
+                'ŕ' | 'ŗ' | 'ř' => out.push('r'),
+                'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => out.push('s'),
+                'ß' => out.push_str("ss"),
+                'ţ' | 'ť' | 'ŧ' | 'ț' => out.push('t'),
+                'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push('u'),
+                'ŵ' => out.push('w'),
+                'ý' | 'ÿ' | 'ŷ' => out.push('y'),
+                'ź' | 'ż' | 'ž' => out.push('z'),
+                _ if lc.is_alphanumeric() => out.push(lc),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+fn find_heading_page(texts: &[String], label: &str, from: usize) -> Option<usize> {
+    let needle = squash_heading(label);
+    if needle.chars().count() < 3 {
+        return None;
+    }
+    texts.iter().enumerate().skip(from).find_map(|(i, text)| squash_heading(text).contains(&needle).then_some(i))
+}
+
+fn plan_bookmarks<'a>(
+    spine: &[String],
+    toc: &[BookTocEntry],
+    starts: &[u32],
+    mut page_texts: impl FnMut(usize) -> &'a [String],
+) -> Vec<Bookmark> {
+    let mut out = Vec::new();
+    let mut reached: HashMap<usize, usize> = HashMap::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    for entry in toc {
+        let Some(ch) = spine.iter().position(|p| p == &entry.path) else { continue };
+        let Some(&start) = starts.get(ch) else { continue };
+        let mut offset = 0usize;
+        if !entry.fragment.is_empty() && seen.contains(&ch) {
+            let prev = reached.get(&ch).copied().unwrap_or(0);
+            offset = find_heading_page(page_texts(ch), &entry.label, prev).unwrap_or(prev);
+        }
+        seen.insert(ch);
+        reached.insert(ch, offset);
+        out.push(Bookmark { title: entry.label.clone(), page: start + offset as u32, depth: entry.depth });
+    }
+    out
 }
 
 fn extract_from_incremental(
@@ -1870,5 +2041,37 @@ mod tests {
         assert_eq!(&author[..2], &[0xfe, 0xff]);
         assert_eq!(author.len(), 2 + 2 * "Zoé".encode_utf16().count());
         assert!(matches!(text_string("plain"), Object::String(_, StringFormat::Literal)));
+    }
+
+    #[test]
+    fn plans_bookmarks_across_chapters_and_intra_chapter_headings() {
+        let pages = vec!["Premier\nIl était une fois".into(), "texte".into(), "LA FORÊT\nprofonde. Le chemin".into()];
+        assert_eq!(find_heading_page(&pages, "La forêt profonde", 0), Some(2));
+        assert_eq!(find_heading_page(&pages, "La fore\u{0302}t profonde", 0), Some(2));
+        assert_eq!(find_heading_page(&pages, "La forêt profonde", 3), None);
+        assert_eq!(find_heading_page(&pages, "ab", 0), None);
+
+        let spine = vec!["c0.xhtml".into(), "c1.xhtml".into(), "c2.xhtml".into()];
+        let toc = vec![
+            BookTocEntry { label: "Premier".into(), path: "c0.xhtml".into(), fragment: String::new(), depth: 0 },
+            BookTocEntry {
+                label: "La forêt profonde".into(),
+                path: "c0.xhtml".into(),
+                fragment: "s2".into(),
+                depth: 1,
+            },
+            BookTocEntry { label: "Introuvable".into(), path: "c0.xhtml".into(), fragment: "s3".into(), depth: 1 },
+            BookTocEntry { label: "Dernier".into(), path: "c2.xhtml".into(), fragment: String::new(), depth: 0 },
+        ];
+        let marks = plan_bookmarks(&spine, &toc, &[1, 4, 9], |ch| if ch == 0 { &pages } else { &[] });
+        assert_eq!(
+            marks,
+            vec![
+                Bookmark { title: "Premier".into(), page: 1, depth: 0 },
+                Bookmark { title: "La forêt profonde".into(), page: 3, depth: 1 },
+                Bookmark { title: "Introuvable".into(), page: 3, depth: 1 },
+                Bookmark { title: "Dernier".into(), page: 9, depth: 0 },
+            ]
+        );
     }
 }

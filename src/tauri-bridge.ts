@@ -92,6 +92,22 @@ export interface PageAdjust {
   flipV?: boolean;
 }
 
+export interface BookTocInput {
+  label: string;
+  path: string;
+  fragment: string;
+  depth: number;
+}
+
+export interface BookPdfExportArgs {
+  output: string;
+  title: string;
+  author: string;
+  spine: string[];
+  toc: BookTocInput[];
+  chapters: string[];
+}
+
 export interface LoadedPicture {
   data: string;
   width: number;
@@ -116,17 +132,7 @@ export interface IpcCommands {
   open_for_display: { args: { filePath: string; workingPath: string }; result: DisplayCopy };
   inflate_raw: { args: Uint8Array; result: ArrayBuffer };
   can_print_html_to_pdf: { args: undefined; result: boolean };
-  print_html_pages: { args: { pages: string[]; progress: Channel<number> }; result: string[] };
-  finish_book_pdf: {
-    args: {
-      input: string;
-      output: string;
-      bookmarks: { title: string; page: number; depth: number }[];
-      title: string;
-      author: string;
-    };
-    result: void;
-  };
+  export_book_pdf: { args: BookPdfExportArgs & { progress: Channel<number> }; result: void };
   open_file_in_new_window: { args: { path: string }; result: void };
   get_startup_args: { args: undefined; result: StartupArgs };
   check_pdf_association: { args: undefined; result: boolean };
@@ -285,20 +291,10 @@ export async function canPrintHtmlToPdf(): Promise<boolean> {
   return call("can_print_html_to_pdf");
 }
 
-export async function printHtmlPages(pages: string[], done: (n: number) => void): Promise<string[]> {
+export async function exportBookPdf(request: BookPdfExportArgs, done: (n: number) => void): Promise<void> {
   const progress = new Channel<number>();
   progress.onmessage = done;
-  return call("print_html_pages", { pages, progress });
-}
-
-export async function finishBookPdf(
-  input: string,
-  output: string,
-  bookmarks: { title: string; page: number; depth: number }[],
-  title: string,
-  author: string,
-): Promise<void> {
-  return call("finish_book_pdf", { input, output, bookmarks, title, author });
+  return call("export_book_pdf", { ...request, progress });
 }
 
 export async function openFileInNewWindow(path: string): Promise<void> {

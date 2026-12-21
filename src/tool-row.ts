@@ -111,7 +111,7 @@ export class ToolRow {
   readonly row: HTMLElement;
   readonly options: HTMLElement;
 
-  private state: ActiveToolState = defaultToolState();
+  private readonly state: ActiveToolState;
   private mode: AppMode = "read";
   private group: ToolGroup | null = null;
   private panel: ToolGroup | null = null;
@@ -186,7 +186,12 @@ export class ToolRow {
   onSync: ((title: string | null, mode: AppMode, tool: ToolGroup | null) => void) | null = null;
   onExpand: (() => void) | null = null;
 
-  constructor(private emit: (e: ToolbarEvent) => void, private canSwitch: () => boolean) {
+  constructor(
+    private emit: (e: ToolbarEvent) => void,
+    private canSwitch: () => boolean,
+    state: ActiveToolState = defaultToolState(),
+  ) {
+    this.state = state;
     this.row = document.createElement("div");
     this.row.className = "tb-row tb-tools";
     this.row.hidden = true;
@@ -304,7 +309,14 @@ export class ToolRow {
     this.emit({ type: "tool-change", tool: "select" });
   }
 
-  showTextStyles(st: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & { fontFamily?: FontFamilyValue; fontName?: string | null; backgroundColor?: RgbColor | null }): void {
+  showTextStyles(
+    st: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & {
+      fontFamily?: FontFamilyValue;
+      fontName?: string | null;
+      backgroundColor?: RgbColor | null;
+      alignment?: ActiveToolState["alignment"];
+    },
+  ): void {
     this.state.color = { ...st.color };
     this.state.fontFamily = st.fontFamily ?? "helvetica";
     this.state.fontName = st.fontName ?? null;
@@ -312,6 +324,7 @@ export class ToolRow {
     this.state.bold = st.bold;
     this.state.italic = st.italic;
     this.state.underline = st.underline;
+    if (st.alignment !== undefined) this.state.alignment = st.alignment;
     if (st.backgroundColor !== undefined) this.state.textBackground = st.backgroundColor ? { ...st.backgroundColor } : null;
     this.selectionPanel = this.mode === "edit" ? "etext" : "text";
     this.panel = this.selectionPanel;

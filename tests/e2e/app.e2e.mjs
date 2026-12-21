@@ -473,35 +473,37 @@ describe("books", () => {
     await launch();
     if (!(await invoke("can_print_html_to_pdf", {}))) return t.skip("no webview printing here");
     const page = (title) => `<!doctype html><html><head><meta charset="utf-8"></head><body><h1>${title}</h1>${"<p>Bonjour tout le monde.</p>".repeat(80)}</body></html>`;
-    const parts = await driver.executeAsyncScript((pages, done) => {
-      const id = window.__TAURI_INTERNALS__.transformCallback(() => {});
-      window.__TAURI_INTERNALS__.invoke("print_html_pages", { pages, progress: `__CHANNEL__:${id}` }).then(done, (e) => done({ error: e && typeof e === "object" ? JSON.stringify(e) : String(e) }));
-    }, [page("Un"), page("Deux")]);
-    assert.ok(Array.isArray(parts), JSON.stringify(parts));
-    assert.equal(parts.length, 2);
-    const counts = [];
-    for (const p of parts) counts.push(await invoke("get_page_count", { filePath: p }));
-    assert.ok(counts.every((n) => n >= 2), `pages per chapter: ${counts}`);
-    const merged = join(tmpdir(), `ezreader-e2e-${Date.now()}-merged.pdf`);
-    const slots = [
-      ...Array.from({ length: counts[0] }, (_, k) => ({ kind: "original", page: k + 1, rotation: 0 })),
-      ...Array.from({ length: counts[1] }, (_, k) => ({ kind: "imported", path: parts[1], page: k + 1, rotation: 0 })),
-    ];
-    assert.equal(await invoke("rearrange_pages", { inputPath: parts[0], outputPath: merged, slots }), null);
     const out = join(tmpdir(), `ezreader-e2e-${Date.now()}-book.pdf`);
-    const bookmarks = [{ title: "Un", page: 1, depth: 0 }, { title: "Deux", page: counts[0] + 1, depth: 0 }];
-    assert.equal(await invoke("finish_book_pdf", { input: merged, output: out, bookmarks, title: "Livre", author: "Moi" }), null);
+    const toc = [
+      { label: "Un", path: "c0.xhtml", fragment: "", depth: 0 },
+      { label: "Deux", path: "c1.xhtml", fragment: "", depth: 0 },
+    ];
+    const res = await driver.executeAsyncScript((output, chapters, spine, tocEntries, done) => {
+      const id = window.__TAURI_INTERNALS__.transformCallback(() => {});
+      window.__TAURI_INTERNALS__.invoke("export_book_pdf", {
+        output,
+        title: "Livre",
+        author: "Moi",
+        spine,
+        toc: tocEntries,
+        chapters,
+        progress: `__CHANNEL__:${id}`,
+      }).then(done, (e) => done({ error: e && typeof e === "object" ? JSON.stringify(e) : String(e) }));
+    }, out, [page("Un"), page("Deux")], ["c0.xhtml", "c1.xhtml"], toc);
+    assert.equal(res, null, JSON.stringify(res));
     const task = getDocument({ data: new Uint8Array(readFileSync(out)), isEvalSupported: false, verbosity: 0 });
     const doc = await task.promise;
     try {
-      assert.equal(doc.numPages, counts[0] + counts[1]);
+      assert.ok(doc.numPages >= 4, `total pages: ${doc.numPages}`);
       assert.deepEqual((await doc.getOutline()).map((o) => o.title), ["Un", "Deux"]);
-      const text = (await (await doc.getPage(counts[0] + 1)).getTextContent()).items.map((i) => i.str).join(" ");
-      assert.match(text, /Deux/);
+      const pagesText = [];
+      for (let n = 1; n <= doc.numPages; n++) {
+        pagesText.push((await (await doc.getPage(n)).getTextContent()).items.map((i) => i.str).join(" "));
+      }
+      assert.ok(pagesText.some((s) => /Deux/.test(s)));
       assert.equal((await doc.getMetadata()).info.Title, "Livre");
     } finally {
       await task.destroy();
-      rmSync(merged, { force: true });
       rmSync(out, { force: true });
     }
   });

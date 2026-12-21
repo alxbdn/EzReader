@@ -1,5 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
-import { DocumentSession, isMicrosoftPrintToPdf, uniqueTempName } from "../document-session";
+import { DocWorkspace } from "../doc-workspace";
+import {
+  ActiveDocument,
+  DocumentSession,
+  isMicrosoftPrintToPdf,
+  uniqueTempName,
+  type DocumentHost,
+  type DocumentViewPort,
+  type ParkedDocument,
+  type ShownPdf,
+  type ViewSnapshot,
+} from "../document-session";
+import { createMessages } from "../messages";
+import { CommandError } from "../errors";
 import type { Annotation, FormFieldValue } from "../models";
 
 function makeSession() {
@@ -282,5 +295,382 @@ describe("DocumentSession naming (rename in the title bar, Save / Save As)", () 
     session.rename("b");
     session.renameFailed();
     expect(session.displayName).toBe("a.pdf");
+  });
+});
+
+function makeActiveDocumentHarness() {
+  let tempSeq = 0;
+  const files = new Map<string, { pages: number; password: string | null; annotations: Annotation[]; forms: FormFieldValue[] }>();
+  const putFile = (path: string, opts: { pages?: number; password?: string | null; annotations?: Annotation[] } = {}) => {
+    files.set(path, {
+      pages: opts.pages ?? 4,
+      password: opts.password ?? null,
+      annotations: opts.annotations ?? [],
+      forms: [],
+    });
+  };
+
+  const viewState = {
+    loaded: false,
+    shownPath: null as string | null,
+    pageCount: 0,
+    currentPage: 1,
+    scale: 1,
+    fitMode: "none" as ViewSnapshot["fitMode"],
+    scrollTop: 0,
+    scrollLeft: 0,
+    readOnly: false,
+    locked: false,
+    saving: false,
+    flashes: [] as ("ok" | "error")[],
+    allowed: true,
+    selection: [] as number[],
+    sidebarBusy: false,
+    title: null as string | null,
+    dirty: false,
+    overlaysSynced: 0,
+    onDirtyExtra: null as (() => void) | null,
+  };
+
+  const toasts: { text: string; isError: boolean }[] = [];
+  let nextSaveDialog: string | null = null;
+  let nextConfirm = true;
+  let nextUnsavedChoice: "save" | "discard" | "cancel" = "save";
+  const openPasswords: string[] = [];
+  let currentPasswordPrompt: string | null = null;
+  let newPasswordPrompt: string | null = null;
+  let readOnlyRefusedCb: (() => void) | null = null;
+
+  const host: DocumentHost = {
+    tempPath: async (suffix) => `/tmp/${++tempSeq}-${suffix}`,
+    openForDisplay: vi.fn(async (input: string, workingCopy: string): Promise<ShownPdf> => {
+      const entry = files.get(input);
+      if (!entry) throw new Error(`ENOENT: ${input}`);
+      if (entry.password) throw new Error("PasswordException: Need a password");
+      if (entry.annotations.length > 0) {
+        files.set(workingCopy, { pages: entry.pages, password: null, annotations: [], forms: [...entry.forms] });
+        return { annotations: [...entry.annotations], workingCopy: true };
+      }
+      return { annotations: [], workingCopy: false };
+    }),
+    saveAnnotated: vi.fn(async (input, output, annotations, formFields) => {
+      const src = files.get(input) ?? { pages: 1, password: null, annotations: [], forms: [] };
+      files.set(output, { pages: src.pages, password: null, annotations: [...annotations], forms: [...formFields] });
+    }),
+    redact: vi.fn(async (input, output) => {
+      const src = files.get(input) ?? { pages: 1, password: null, annotations: [], forms: [] };
+      files.set(output, { pages: src.pages, password: null, annotations: [], forms: [...src.forms] });
+    }),
+    encrypt: vi.fn(async (input, output, password) => {
+      const src = files.get(input) ?? { pages: 1, password: null, annotations: [], forms: [] };
+      files.set(output, { ...src, password });
+    }),
+    decrypt: vi.fn(async (input, output, password) => {
+      const src = files.get(input);
+      if (!src) throw new Error(`ENOENT: ${input}`);
+      if (src.password !== password) throw new CommandError("wrong-password", "Wrong password");
+      files.set(output, { ...src, password: null });
+    }),
+    renameFile: vi.fn(async (from, to) => {
+      if (files.has(to)) throw new CommandError("exists", "Already exists");
+      const src = files.get(from);
+      if (!src) throw new Error(`ENOENT: ${from}`);
+      files.delete(from);
+      files.set(to, src);
+    }),
+    savePdfDialog: vi.fn(async () => nextSaveDialog),
+    picturesToNewPdf: vi.fn(async (paths, title) => {
+      const out = `/tmp/pics-${title}`;
+      putFile(out, { pages: paths.length });
+      return out;
+    }),
+    rearrangePages: vi.fn(async (input, output, slots) => {
+      const src = files.get(input) ?? { pages: 1, password: null, annotations: [], forms: [] };
+      files.set(output, { ...src, pages: slots.length });
+    }),
+    pageCountOf: vi.fn(async (path) => files.get(path)?.pages ?? 1),
+    readPicture: vi.fn(async () => ({ data: "base64img" })),
+    askUnsaved: vi.fn(async () => nextUnsavedChoice),
+    passwords: {
+      askToOpen: vi.fn(async (_name, check) => {
+        for (const pw of openPasswords) {
+          if (await check(pw)) return true;
+        }
+        return false;
+      }),
+      askCurrent: vi.fn(async (check) => currentPasswordPrompt !== null && check(currentPasswordPrompt)),
+      askNew: vi.fn(async () => newPasswordPrompt),
+    },
+    messages: createMessages(() => "en"),
+    ui: {
+      notify: (text, isError = false) => { toasts.push({ text, isError }); },
+      ask: vi.fn(async () => nextConfirm),
+    },
+  };
+
+  const view: DocumentViewPort = {
+    toolbar: {
+      allowed: () => viewState.allowed,
+      setSaving: (on) => { viewState.saving = on; },
+      flashSave: (state) => { viewState.flashes.push(state); },
+      setProtected: (on) => { viewState.locked = on; },
+      setReadOnly: (on) => { viewState.readOnly = on; },
+      onReadOnlyRefused: (cb) => { readOnlyRefusedCb = cb; },
+    },
+    isLoaded: () => viewState.loaded,
+    pageCount: () => viewState.pageCount,
+    currentPage: () => viewState.currentPage,
+    goToPage: (page) => { viewState.currentPage = page; },
+    loadViewer: async (displayPath, reload) => {
+      const entry = files.get(displayPath);
+      if (!entry) throw new Error(`ENOENT: ${displayPath}`);
+      viewState.shownPath = displayPath;
+      viewState.loaded = true;
+      viewState.pageCount = entry.pages;
+      if (!reload) viewState.currentPage = 1;
+    },
+    closeViewer: async () => {
+      viewState.loaded = false;
+      viewState.shownPath = null;
+      viewState.pageCount = 0;
+      viewState.currentPage = 1;
+    },
+    dropSelection: () => {},
+    cancelPlacement: () => {},
+    syncOverlays: () => { viewState.overlaysSynced += 1; },
+    captureView: () => ({
+      scale: viewState.scale,
+      fitMode: viewState.fitMode,
+      page: viewState.currentPage,
+      scrollTop: viewState.scrollTop,
+      scrollLeft: viewState.scrollLeft,
+    }),
+    restoreView: async (s) => {
+      viewState.scale = s.scale;
+      viewState.fitMode = s.fitMode;
+      viewState.currentPage = s.page;
+      viewState.scrollTop = s.scrollTop;
+      viewState.scrollLeft = s.scrollLeft;
+    },
+    afterOpen: async () => {},
+    refreshInfo: async () => {},
+    setPageSelection: (pages) => { viewState.selection = pages; },
+    setSidebarBusy: (busy) => { viewState.sidebarBusy = busy; },
+    onDirtyChange: (dirty, displayName) => {
+      viewState.dirty = dirty;
+      viewState.title = displayName;
+      viewState.onDirtyExtra?.();
+    },
+  };
+
+  const doc = new ActiveDocument(host, view);
+  return {
+    doc,
+    host,
+    view,
+    files,
+    putFile,
+    viewState,
+    toasts,
+    setSaveDialog: (p: string | null) => { nextSaveDialog = p; },
+    setConfirm: (v: boolean) => { nextConfirm = v; },
+    setUnsavedChoice: (c: "save" | "discard" | "cancel") => { nextUnsavedChoice = c; },
+    queueOpenPasswords: (...pws: string[]) => { openPasswords.splice(0, openPasswords.length, ...pws); },
+    setCurrentPasswordPrompt: (pw: string | null) => { currentPasswordPrompt = pw; },
+    setNewPasswordPrompt: (pw: string | null) => { newPasswordPrompt = pw; },
+    triggerReadOnlyRefused: () => readOnlyRefusedCb?.(),
+  };
+}
+
+describe("ActiveDocument lifecycle", () => {
+  it("opens, annotates, fills forms, and saves in place or via Save As", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/report.pdf", { pages: 3, annotations: [rect] });
+
+    await h.doc.openPdf("/docs/report.pdf");
+    expect(h.doc.isOpen).toBe(true);
+    expect(h.doc.displayName).toBe("report.pdf");
+    expect(h.doc.isDirty).toBe(false);
+    expect(h.doc.annotations.all()).toEqual([rect]);
+
+    const note = { kind: "rect", page: 2, x: 5, y: 5, width: 20, height: 20 } as unknown as Annotation;
+    h.doc.annotations.add(note);
+    h.doc.setFormValue("author", "Alex");
+    expect(h.doc.isDirty).toBe(true);
+
+    await h.doc.save(false);
+    expect(h.doc.isDirty).toBe(false);
+    expect(h.files.get("/docs/report.pdf")?.annotations).toEqual([rect, note]);
+    expect(h.files.get("/docs/report.pdf")?.forms).toEqual([{ name: "author", value: "Alex" }]);
+    expect(h.viewState.flashes).toEqual(["ok"]);
+
+    h.setSaveDialog("/docs/copy.pdf");
+    await h.doc.save(true);
+    expect(h.doc.sourcePath).toBe("/docs/copy.pdf");
+    expect(h.doc.displayName).toBe("copy.pdf");
+    expect(h.files.has("/docs/copy.pdf")).toBe(true);
+  });
+
+  it("renames in place on Save, preserves page, and recovers cleanly when target exists", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/draft.pdf", { pages: 5 });
+    h.putFile("/docs/taken.pdf", { pages: 2 });
+
+    await h.doc.openPdf("/docs/draft.pdf");
+    h.viewState.currentPage = 4;
+    expect(h.doc.rename("taken")).toBe(true);
+    expect(h.doc.isDirty).toBe(true);
+
+    await h.doc.save(false);
+    expect(h.doc.sourcePath).toBe("/docs/draft.pdf");
+    expect(h.doc.displayName).toBe("draft.pdf");
+    expect(h.doc.isDirty).toBe(false);
+    expect(h.toasts.at(-1)?.isError).toBe(true);
+
+    expect(h.doc.rename("final")).toBe(true);
+    await h.doc.save(false);
+    expect(h.doc.sourcePath).toBe("/docs/final.pdf");
+    expect(h.doc.displayName).toBe("final.pdf");
+    expect(h.viewState.currentPage).toBe(4);
+    expect(h.files.has("/docs/draft.pdf")).toBe(false);
+    expect(h.files.has("/docs/final.pdf")).toBe(true);
+  });
+
+  it("asks confirmation before burning redactions and reloads at the current page", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/secret.pdf", { pages: 6 });
+    await h.doc.openPdf("/docs/secret.pdf");
+    h.viewState.currentPage = 5;
+
+    const blackout = { kind: "redact", page: 5, x: 0, y: 0, width: 50, height: 15 } as Annotation;
+    h.doc.annotations.add(blackout);
+
+    h.setConfirm(false);
+    await h.doc.save(false);
+    expect(h.host.redact).not.toHaveBeenCalled();
+    expect(h.doc.isDirty).toBe(true);
+
+    h.setConfirm(true);
+    await h.doc.save(false);
+    expect(h.host.redact).toHaveBeenCalledTimes(1);
+    expect(h.doc.isDirty).toBe(false);
+    expect(h.viewState.currentPage).toBe(5);
+  });
+
+  it("retries encrypted PDFs via password prompt, enforces read-only protection, unlocks, and re-protects", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/locked.pdf", { pages: 2, password: "open-sesame" });
+    h.queueOpenPasswords("wrong-pass", "open-sesame");
+
+    await h.doc.openPdf("/docs/locked.pdf");
+    expect(h.doc.isOpen).toBe(true);
+    expect(h.doc.isProtected).toBe(true);
+    expect(h.viewState.readOnly).toBe(true);
+    expect(h.viewState.locked).toBe(true);
+
+    h.doc.setFormValue("field", "blocked");
+    expect(h.doc.formValues.size).toBe(0);
+    h.triggerReadOnlyRefused();
+    expect(h.toasts.at(-1)?.isError).toBe(true);
+
+    h.setCurrentPasswordPrompt("open-sesame");
+    await h.doc.editPassword();
+    expect(h.doc.isProtected).toBe(false);
+    expect(h.viewState.readOnly).toBe(false);
+    expect(h.doc.isDirty).toBe(true);
+
+    await h.doc.save(false);
+    expect(h.files.get("/docs/locked.pdf")?.password).toBeNull();
+
+    h.setNewPasswordPrompt("new-secret");
+    await h.doc.editPassword();
+    expect(h.viewState.locked).toBe(true);
+    await h.doc.save(false);
+    expect(h.doc.isProtected).toBe(true);
+    expect(h.files.get("/docs/locked.pdf")?.password).toBe("new-secret");
+  });
+
+  it("creates an unsaved PDF from pictures and prompts for a destination on plain Save", async () => {
+    const h = makeActiveDocumentHarness();
+    await h.doc.openPictures(["/pics/scan1.png", "/pics/scan2.png"]);
+    expect(h.doc.isOpen).toBe(true);
+    expect(h.doc.isUnsavedCopy).toBe(true);
+    expect(h.doc.isDirty).toBe(true);
+
+    h.setSaveDialog("/pics/Scans.pdf");
+    await h.doc.save(false);
+    expect(h.host.savePdfDialog).toHaveBeenCalledTimes(1);
+    expect(h.doc.isUnsavedCopy).toBe(false);
+    expect(h.doc.sourcePath).toBe("/pics/Scans.pdf");
+    expect(h.doc.isDirty).toBe(false);
+  });
+
+  it("prioritizes annotation undo/redo before page-history undo/redo", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/pages.pdf", { pages: 3 });
+    await h.doc.openPdf("/docs/pages.pdf");
+
+    await h.doc.deletePages([2]);
+    expect(h.viewState.pageCount).toBe(2);
+
+    h.doc.annotations.add(rect);
+    expect(h.doc.annotations.all()).toHaveLength(1);
+
+    await h.doc.undoRedo(false);
+    expect(h.doc.annotations.all()).toHaveLength(0);
+    expect(h.viewState.pageCount).toBe(2);
+
+    await h.doc.undoRedo(false);
+    expect(h.viewState.pageCount).toBe(3);
+
+    await h.doc.undoRedo(true);
+    expect(h.viewState.pageCount).toBe(2);
+  });
+
+  it("parks, switches, previews, transfers, and settles tabs inside DocWorkspace", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/one.pdf", { pages: 4 });
+    h.putFile("/docs/two.pdf", { pages: 2 });
+
+    const docs = new DocWorkspace<ParkedDocument>(
+      h.doc.asWorkspaceSource(),
+      { render: () => {}, dirtyChanged: () => {} },
+      (a, b) => a === b,
+    );
+    h.viewState.onDirtyExtra = () => docs.sync();
+
+    await docs.inNewTab(() => h.doc.openPdf("/docs/one.pdf"), "one.pdf");
+    h.viewState.currentPage = 3;
+    h.doc.setFormValue("note", "tab-one");
+    const firstId = docs.active!.id;
+
+    await docs.inNewTab(() => h.doc.openPdf("/docs/two.pdf"), "two.pdf");
+    const secondId = docs.active!.id;
+    expect(docs.count).toBe(2);
+    expect(h.doc.sourcePath).toBe("/docs/two.pdf");
+    expect(h.doc.formValues.size).toBe(0);
+
+    const parkedOne = docs.list.find((t) => t.id === firstId)!.parked;
+    expect(h.doc.companionSource(parkedOne, null)?.page).toBe(3);
+
+    await docs.switchTo(firstId);
+    expect(h.doc.sourcePath).toBe("/docs/one.pdf");
+    expect(h.viewState.currentPage).toBe(3);
+    expect(h.doc.formValues.get("note")).toBe("tab-one");
+
+    const transfer = await h.doc.toTransfer();
+    expect(transfer.args.dirty).toBe(true);
+    expect(transfer.args.savePath).toBe("/docs/one.pdf");
+    expect(transfer.args.page).toBe(3);
+
+    h.setUnsavedChoice("cancel");
+    await docs.close(firstId);
+    expect(docs.count).toBe(2);
+
+    h.setUnsavedChoice("save");
+    await docs.close(firstId);
+    expect(docs.count).toBe(1);
+    expect(docs.active?.id).toBe(secondId);
+    expect(h.files.get("/docs/one.pdf")?.forms).toEqual([{ name: "note", value: "tab-one" }]);
   });
 });

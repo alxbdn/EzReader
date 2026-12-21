@@ -1,5 +1,15 @@
+import { AnnotationSession, type AnnotationSnapshot } from "./annotation-session";
+import type { Feedback } from "./backend";
+import type { ShownDocument } from "./doc-workspace";
+import { errorCode } from "./errors";
 import { fileNameOf, isValidFileStem, splitFileName, withFileName } from "./file-paths";
+import type { Messages } from "./messages";
 import { isRedaction, type Annotation, type FormFieldValue, type RedactAnnotation, type StoredAnnotation } from "./models";
+import { PageEditor, type HistorySnapshot, type PageTransform } from "./page-editor";
+import { picturesDocument } from "./pictures";
+import { Protection } from "./protection";
+import type { PageSlot, StartupArgs } from "./tauri-bridge";
+import type { FitMode } from "./view-zoom";
 
 export interface PendingEdits {
   annotations(): Annotation[];
@@ -228,4 +238,543 @@ export function uniqueTempName(dir: string, tag: string, suffix: string): string
 
 export function isMicrosoftPrintToPdf(printerName: string): boolean {
   return /^microsoft print to pdf$/i.test(printerName.trim());
+}
+
+export interface ViewSnapshot {
+  scale: number;
+  fitMode: FitMode;
+  page: number;
+  scrollTop: number;
+  scrollLeft: number;
+}
+
+export interface ParkedDocument {
+  session: SessionSnapshot;
+  annotations: AnnotationSnapshot;
+  history: HistorySnapshot;
+  forms: [string, string][];
+  shownPath: string;
+  view: ViewSnapshot;
+}
+
+export interface ShownPdf {
+  annotations: Annotation[];
+  workingCopy: boolean;
+}
+
+export interface DocumentPasswords {
+  askToOpen(fileName: string, check: (password: string) => Promise<boolean>): Promise<boolean>;
+  askCurrent(check: (password: string) => boolean): Promise<boolean>;
+  askNew(): Promise<string | null>;
+}
+
+export interface UnsavedChoicePrompt {
+  title: string;
+  text: string;
+  yes: string;
+  no: string;
+  cancel: string;
+}
+
+export interface DocumentToolbarPort {
+  allowed(): boolean;
+  setSaving(on: boolean): void;
+  flashSave(state: "ok" | "error"): void;
+  setProtected(on: boolean): void;
+  setReadOnly(on: boolean): void;
+  onReadOnlyRefused(cb: () => void): void;
+}
+
+export interface DocumentHost extends SessionIO {
+  openForDisplay(input: string, workingCopy: string): Promise<ShownPdf>;
+  decrypt(input: string, output: string, password: string): Promise<void>;
+  renameFile(from: string, to: string): Promise<void>;
+  savePdfDialog(defaultPath: string): Promise<string | null>;
+  picturesToNewPdf(paths: string[], title: string): Promise<string>;
+  rearrangePages(input: string, output: string, slots: PageSlot[]): Promise<void>;
+  pageCountOf(path: string): Promise<number>;
+  readPicture(path: string): Promise<{ data: string } | null>;
+  askUnsaved(prompt: UnsavedChoicePrompt): Promise<"save" | "discard" | "cancel">;
+  passwords: DocumentPasswords;
+  messages: Messages;
+  ui: Feedback;
+}
+
+export interface DocumentViewPort {
+  toolbar: DocumentToolbarPort;
+  isLoaded(): boolean;
+  pageCount(): number;
+  currentPage(): number;
+  goToPage(page: number, instant: boolean): void;
+  loadViewer(displayPath: string, reload: boolean): Promise<void>;
+  closeViewer(): Promise<void>;
+  dropSelection(): void;
+  cancelPlacement(): void;
+  syncOverlays(): void;
+  captureView(): ViewSnapshot;
+  restoreView(snapshot: ViewSnapshot): Promise<void>;
+  afterOpen(): Promise<void>;
+  refreshInfo(): Promise<void>;
+  setPageSelection(pages: number[]): void;
+  setSidebarBusy(busy: boolean): void;
+  onDirtyChange(dirty: boolean, displayName: string | null): void;
+}
+
+export class ActiveDocument {
+  readonly annotations: AnnotationSession;
+  readonly formValues = new Map<string, string>();
+  private readonly session: DocumentSession;
+  private readonly pageEditor: PageEditor;
+  private readonly protection: Protection;
+  private shownPath: string | null = null;
+  private settlingUnsaved = false;
+
+  constructor(
+    private readonly host: DocumentHost,
+    private readonly view: DocumentViewPort,
+  ) {
+    this.annotations = new AnnotationSession({
+      gateEnabled: () => false,
+      isDirty: () => this.session.isDirty,
+    });
+    this.session = new DocumentSession(
+      {
+        annotations: () => this.annotations.all(),
+        formFields: () => [...this.formValues.entries()].map(([name, value]): FormFieldValue => ({ name, value })),
+      },
+      host,
+    );
+    this.protection = new Protection({
+      session: this.session,
+      toolbar: view.toolbar,
+      passwords: host.passwords,
+      msg: host.messages.msg,
+      notify: (text, isError) => host.ui.notify(text, isError),
+      setDirty: (dirty) => this.setDirty(dirty),
+    });
+    this.pageEditor = new PageEditor({
+      ready: () => this.session.isOpen && this.view.isLoaded(),
+      refused: () => this.protection.refuse() || !this.view.toolbar.allowed(),
+      pageCount: () => this.view.pageCount(),
+      currentPage: () => this.view.currentPage(),
+      sourceName: async () => (this.session.sourcePath ? fileNameOf(this.session.sourcePath) : null),
+      current: async () => ({
+        path: await this.session.materialize(),
+        page: this.view.currentPage(),
+        dirty: this.session.isDirty,
+      }),
+      show: async (path) => {
+        const workingCopy = await this.showInViewer(path, true);
+        this.session.replacedWorkingCopy(workingCopy ?? path);
+        this.view.dropSelection();
+      },
+      setDirty: (dirty) => this.setDirty(dirty),
+      goToPage: (page) => {
+        if (page !== this.view.currentPage()) {
+          this.view.goToPage(Math.min(page, this.view.pageCount()), true);
+        }
+      },
+      setSelection: (pages) => this.view.setPageSelection(pages),
+      setBusy: (busy) => this.view.setSidebarBusy(busy),
+      rearrange: async (input, slots, name) => {
+        const out = await this.host.tempPath(`pages-${name}`);
+        await this.host.rearrangePages(input, out, slots);
+        return out;
+      },
+      pageCountOf: (path) => this.host.pageCountOf(path),
+      readPicture: (path) => this.host.readPicture(path),
+      failed: (kind, err) => {
+        const { msg, errText } = this.host.messages;
+        this.host.ui.notify(msg(kind === "adjust" ? "msgAdjustFailed" : "msgPagesFailed", { err: errText(err) }), true);
+      },
+    });
+    this.annotations.onChange(() => {
+      this.setDirty(true);
+      this.pageEditor.clearRedo();
+    });
+  }
+
+  get isOpen(): boolean { return this.session.isOpen; }
+  get sourcePath(): string | null { return this.session.sourcePath; }
+  get saveTarget(): string | null { return this.session.saveTarget; }
+  get displayName(): string | null { return this.session.displayName; }
+  get pendingName(): string | null { return this.session.pendingName; }
+  get filePassword(): string | null { return this.session.filePassword; }
+  get isDirty(): boolean { return this.session.isDirty; }
+  get isProtected(): boolean { return this.session.isProtected; }
+  get isUnsavedCopy(): boolean { return this.session.isUnsavedCopy; }
+  get busy(): boolean { return this.pageEditor.busy; }
+  get isSettlingUnsaved(): boolean { return this.settlingUnsaved; }
+
+  hasPendingEdits(): boolean { return this.session.hasPendingEdits(); }
+
+  materialize(opts?: { annotations?: boolean }): Promise<string> {
+    return this.session.materialize(opts);
+  }
+
+  refuseIfProtected(): boolean { return this.protection.refuse(); }
+
+  editPassword(): Promise<void> { return this.protection.edit(); }
+
+  setDirty(dirty: boolean): void {
+    this.session.markDirty(dirty);
+    this.view.onDirtyChange(dirty, this.session.displayName);
+  }
+
+  markClean(): void {
+    this.session.markDirty(false);
+  }
+
+  setFormValue(name: string, val: string): void {
+    if (this.protection.refuse()) return;
+    this.formValues.set(name, val);
+    this.setDirty(true);
+  }
+
+  rename(stem: string): boolean {
+    if (!this.session.isOpen) return false;
+    if (!this.session.rename(stem)) {
+      this.host.ui.notify(this.host.messages.msg("msgRenameInvalid"), true);
+      return false;
+    }
+    this.setDirty(this.session.needsSave);
+    return true;
+  }
+
+  async openPdf(path: string, password?: string | null): Promise<void> {
+    this.session.forgetName();
+    this.annotations.apply();
+    if (password) {
+      await this.openProtected(path, password);
+      return;
+    }
+    try {
+      const workingCopy = await this.showInViewer(path);
+      this.pageEditor.clear();
+      this.session.opened(path, workingCopy);
+      this.protection.sync();
+      this.setDirty(false);
+      await this.view.afterOpen();
+      await this.view.refreshInfo();
+    } catch (err: unknown) {
+      const why = String(err);
+      if (why.includes("PasswordException") || why.includes("password")) {
+        await this.openProtected(path);
+      } else {
+        this.host.ui.notify(this.host.messages.msg("msgOpenFailed", { err: why }), true);
+      }
+    }
+  }
+
+  async openPictures(paths: string[]): Promise<void> {
+    const { msg, errText } = this.host.messages;
+    const { name, suggested } = picturesDocument(paths);
+    let pdf: string;
+    try {
+      pdf = await this.host.picturesToNewPdf(paths, name);
+    } catch (err) {
+      this.host.ui.notify(msg("msgImageFailed", { err: errText(err) }), true);
+      return;
+    }
+    await this.openPdf(pdf);
+    if (this.session.sourcePath === pdf) {
+      this.session.markUnsavedCopy(suggested);
+      this.setDirty(true);
+    }
+  }
+
+  async openTransferred(t: StartupArgs): Promise<void> {
+    const file = t.filePath;
+    if (!file) return;
+    await this.openPdf(file, t.password ?? null);
+    if (!this.session.isOpen) return;
+    if (t.unsaved) this.session.markUnsavedCopy();
+    else if (t.savePath) this.session.adoptSavePath(t.savePath);
+    this.setDirty(!!(t.dirty || t.unsaved));
+    if (t.page && t.page > 1) {
+      this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
+    }
+  }
+
+  async toTransfer(): Promise<{ args: StartupArgs; name: string | null }> {
+    const page = this.view.currentPage();
+    this.annotations.apply();
+    const base = { shouldPrint: false, page };
+    if (this.session.isProtected) {
+      return { args: { ...base, filePath: this.session.sourcePath, password: this.session.filePassword }, name: null };
+    }
+    const unsaved = this.session.isUnsavedCopy;
+    if (!this.session.isDirty && !unsaved) {
+      return { args: { ...base, filePath: this.session.sourcePath }, name: null };
+    }
+    const file = await this.session.materialize();
+    return {
+      args: { ...base, filePath: file, unsaved, dirty: this.session.isDirty, savePath: unsaved ? null : this.session.saveTarget },
+      name: unsaved ? this.session.displayName : null,
+    };
+  }
+
+  async save(forceDialog: boolean): Promise<void> {
+    const { msg, errText } = this.host.messages;
+    const current = this.session.saveTarget;
+    if (!current || this.protection.refuse()) return;
+    let target = current;
+    const { dialog, renameTo } = this.session.planSave(forceDialog);
+    if (dialog !== null) {
+      const picked = await this.host.savePdfDialog(dialog);
+      if (!picked) return;
+      target = picked;
+    }
+    const redacting = this.session.hasRedactions();
+    if (redacting) {
+      const ok = await this.host.ui.ask(msg("msgRedactConfirm"), msg("msgRedactTitle"));
+      if (!ok) return;
+    }
+    this.view.toolbar.setSaving(true);
+    try {
+      await this.session.saveTo(target);
+      if (dialog !== null) this.session.savedAs();
+      if (renameTo) {
+        const page = this.view.currentPage();
+        try {
+          await this.host.renameFile(target, renameTo);
+        } catch (err) {
+          this.session.renameFailed();
+          this.setDirty(false);
+          const code = errorCode(err);
+          this.host.ui.notify(
+            code === "exists" ? msg("msgRenameExists")
+              : code === "invalid-name" ? msg("msgRenameInvalid")
+              : msg("msgRenameFailed", { err: errText(err) }),
+            true,
+          );
+          this.view.toolbar.flashSave("ok");
+          return;
+        }
+        const password = this.session.filePassword;
+        this.session.saved(renameTo);
+        await this.openPdf(renameTo, password);
+        this.view.goToPage(page, true);
+        this.host.ui.notify(msg("msgRenamed", { name: fileNameOf(renameTo) }));
+        this.view.toolbar.flashSave("ok");
+        return;
+      }
+      this.setDirty(false);
+      if (redacting) {
+        const page = this.view.currentPage();
+        await this.openPdf(target, this.session.filePassword);
+        this.view.goToPage(page, false);
+      }
+      this.protection.sync();
+      this.host.ui.notify(msg(this.session.isProtected ? "msgSavedProtected" : "msgSaved"));
+      this.view.toolbar.flashSave("ok");
+    } catch (err: unknown) {
+      this.host.ui.notify(msg("msgSaveFailed", { err: errText(err) }), true);
+      this.view.toolbar.flashSave("error");
+    } finally {
+      this.view.toolbar.setSaving(false);
+    }
+  }
+
+  async settleUnsaved(key: "msgSaveBeforeClose" | "msgSaveBeforeOpen" = "msgSaveBeforeClose"): Promise<boolean> {
+    if (!this.session.isDirty) return true;
+    const { msg } = this.host.messages;
+    const answer = await this.host.askUnsaved({
+      title: msg("msgUnsavedTitle"),
+      text: msg(key, { name: this.session.displayName ?? "" }),
+      yes: msg("msgYes"),
+      no: msg("msgNo"),
+      cancel: msg("msgCancel"),
+    });
+    if (answer === "cancel") return false;
+    if (answer === "discard") return true;
+    this.settlingUnsaved = true;
+    try {
+      await this.save(false);
+    } finally {
+      this.settlingUnsaved = false;
+    }
+    return !this.session.isDirty;
+  }
+
+  async undoRedo(redo: boolean): Promise<void> {
+    if (redo ? this.annotations.redo() : this.annotations.undo()) {
+      this.view.dropSelection();
+      this.view.syncOverlays();
+      this.setDirty(true);
+      return;
+    }
+    await this.pageEditor.step(redo);
+  }
+
+  discardDraft(): void {
+    const dirty = this.annotations.discard();
+    if (dirty === null) return;
+    this.view.dropSelection();
+    this.view.syncOverlays();
+    this.setDirty(dirty || this.session.pendingName !== null);
+  }
+
+  deletePages(pages: readonly number[]): Promise<"done" | "cannot-delete-all" | "skipped"> {
+    return this.pageEditor.deletePages(pages);
+  }
+
+  rotatePages(pages: readonly number[], quarterTurns: number): Promise<boolean> {
+    return this.pageEditor.rotatePages(pages, quarterTurns);
+  }
+
+  movePages(pages: readonly number[], insertAt: number): Promise<boolean> {
+    return this.pageEditor.movePages(pages, insertAt);
+  }
+
+  insertBlank(after: number, width: number, height: number): Promise<boolean> {
+    return this.pageEditor.insertBlank(after, width, height);
+  }
+
+  insertFiles(after: number, paths: readonly string[]): Promise<boolean> {
+    return this.pageEditor.insertFiles(after, paths);
+  }
+
+  applyPageTransform(transform: PageTransform, opts?: { kind?: "pages" | "adjust"; guarded?: boolean }): Promise<boolean> {
+    return this.pageEditor.apply(transform, opts);
+  }
+
+  runBusy<T>(body: () => Promise<T>): Promise<T | undefined> {
+    return this.pageEditor.runBusy(body);
+  }
+
+  park(): ParkedDocument | null {
+    if (!this.shownPath || !this.view.isLoaded()) return null;
+    this.annotations.apply();
+    this.view.dropSelection();
+    this.view.cancelPlacement();
+    return {
+      session: this.session.snapshot(),
+      annotations: this.annotations.snapshot(),
+      history: this.pageEditor.snapshot(),
+      forms: [...this.formValues.entries()],
+      shownPath: this.shownPath,
+      view: this.view.captureView(),
+    };
+  }
+
+  async restoreParked(p: ParkedDocument): Promise<boolean> {
+    this.session.restore(p.session);
+    this.annotations.restoreParked(p.annotations);
+    this.pageEditor.restore(p.history);
+    this.formValues.clear();
+    for (const [name, value] of p.forms) this.formValues.set(name, value);
+    this.view.dropSelection();
+    this.shownPath = p.shownPath;
+    try {
+      await this.view.loadViewer(p.shownPath, false);
+    } catch (err) {
+      this.host.ui.notify(this.host.messages.msg("msgOpenFailed", { err: String(err) }), true);
+      return false;
+    }
+    await this.view.restoreView(p.view);
+    this.protection.sync();
+    this.setDirty(this.session.isDirty);
+    await this.view.refreshInfo();
+    return true;
+  }
+
+  async close(): Promise<void> {
+    this.annotations.clear();
+    this.pageEditor.clear();
+    this.formValues.clear();
+    this.session.restore(null);
+    this.shownPath = null;
+    this.view.dropSelection();
+    this.view.cancelPlacement();
+    await this.view.closeViewer();
+    this.protection.sync();
+    this.setDirty(false);
+  }
+
+  companionSource(
+    parked: ParkedDocument | null | undefined,
+    preview: string | null,
+  ): { path: string; password: string | null; page: number } | null {
+    if (!parked) return null;
+    return preview
+      ? { path: preview, password: null, page: parked.view.page }
+      : { path: parked.shownPath, password: parked.session.lock, page: parked.view.page };
+  }
+
+  asWorkspaceSource(): ShownDocument<ParkedDocument> {
+    return {
+      isOpen: () => this.session.isOpen,
+      title: () => this.session.displayName,
+      isDirty: () => this.session.isDirty,
+      canLeave: () => !this.pageEditor.busy && this.view.toolbar.allowed(),
+      canOpen: () => this.view.toolbar.allowed(),
+      fileOf: (p) => {
+        const s = p ? p.session : null;
+        if (s) return s.unsavedCopy ? null : s.sourcePath;
+        return this.session.isUnsavedCopy ? null : this.session.sourcePath;
+      },
+      park: () => this.park(),
+      show: (p) => this.restoreParked(p),
+      clear: () => this.session.restore(null),
+      close: () => this.close(),
+      settleUnsaved: () => this.settleUnsaved("msgSaveBeforeClose"),
+      previewActive: async () => {
+        if (!this.session.isOpen) return null;
+        this.annotations.apply();
+        if (this.session.isProtected || !this.session.hasPendingEdits()) return null;
+        return this.session.materialize();
+      },
+    };
+  }
+
+  private async showInViewer(path: string, reload = false): Promise<string | null> {
+    this.annotations.clear();
+    this.formValues.clear();
+    const working = await this.host.tempPath(`display-${fileNameOf(path)}`);
+    const shown = await this.host.openForDisplay(path, working);
+    this.annotations.load(shown.annotations);
+    const workingCopy = shown.workingCopy ? working : null;
+    const displayPath = workingCopy ?? path;
+    await this.view.loadViewer(displayPath, reload);
+    this.shownPath = displayPath;
+    return workingCopy;
+  }
+
+  private async openProtected(fp: string, password?: string | null): Promise<void> {
+    const { msg, errText } = this.host.messages;
+    const name = fileNameOf(fp);
+    let plain: string | null = null;
+    let used = "";
+    let failure: unknown = null;
+    const tryOpen = async (pw: string): Promise<boolean> => {
+      const tmp = await this.host.tempPath(`unlocked-${name}`);
+      try {
+        await this.host.decrypt(fp, tmp, pw);
+      } catch (err) {
+        if (errorCode(err) === "wrong-password") return false;
+        failure = err;
+        return true;
+      }
+      plain = tmp;
+      used = pw;
+      return true;
+    };
+    if (!(password && await tryOpen(password)) && !await this.host.passwords.askToOpen(name, tryOpen)) return;
+    if (failure !== null || plain === null) {
+      if (failure !== null) this.host.ui.notify(msg("msgOpenProtectedFailed", { err: errText(failure) }), true);
+      return;
+    }
+    try {
+      const workingCopy = await this.showInViewer(plain);
+      this.pageEditor.clear();
+      this.session.opened(fp, workingCopy ?? plain, used);
+      this.protection.sync();
+      this.setDirty(false);
+      await this.view.afterOpen();
+      await this.view.refreshInfo();
+    } catch (err) {
+      this.host.ui.notify(msg("msgOpenProtectedFailed", { err: errText(err) }), true);
+    }
+  }
 }
