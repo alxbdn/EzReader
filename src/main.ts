@@ -37,6 +37,7 @@ import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt } from "./i18n";
 import { SplitView } from "./split-view";
+import { DiffModal } from "./diff-modal";
 import { DocWorkspace } from "./doc-workspace";
 import { ActiveDocument, uniqueTempName, isMicrosoftPrintToPdf, type ParkedDocument } from "./document-session";
 import { AnnotationWorkbench } from "./annotation-editor";
@@ -88,6 +89,7 @@ import {
   embedOcrText,
   cleanScanPages,
   renameFile,
+  fileIdentity,
   openImageDialog,
   openImagesDialog,
   adjustPages,
@@ -286,12 +288,33 @@ const sideTabs = new SideTabs({
   },
 });
 
+const diffModal = new DiffModal();
+
 const split = new SplitView(viewerScroll, {
   source: (id) => activeDoc.companionSource(docs.list.find((t) => t.id === id)?.parked, docs.companionPreview(id)),
   title: (id) => docs.titleOf(id),
   activate: (id) => void docs.swapPanes(id),
   rename: (stem) => toolbar.dispatch({ type: "rename", stem }),
   canRename: () => activeDoc.isOpen && sideTabs.canRename,
+  compare: (activeId, companionId) => {
+    void (async () => {
+      const comp = activeDoc.companionSource(
+        docs.list.find((t) => t.id === companionId)?.parked,
+        docs.companionPreview(companionId),
+      );
+      if (!comp || !activeDoc.isOpen) return;
+      let leftPath = activeDoc.sourcePath;
+      try { leftPath = await activeDoc.materialize(); } catch {}
+      if (!leftPath) return;
+      await diffModal.open({
+        leftPath,
+        leftTitle: docs.titleOf(activeId),
+        rightPath: comp.path,
+        rightTitle: docs.titleOf(companionId),
+        rightPassword: comp.password,
+      });
+    })();
+  },
 }, (el) => new PdfViewer(el));
 
 const workbench = new AnnotationWorkbench(activeDoc.annotations, {
@@ -851,9 +874,18 @@ function applyLanguage(language: string): void {
   pageSidebar.applyTranslations(t);
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
+  diffModal.applyTranslations(t);
   adjustView.applyTranslations(t);
   sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint, pair: t.sideBySideGroup });
-  split.applyTranslations({ editing: t.sideBySideEditing, clickToEdit: t.sideBySideClickToEdit, dropTitle: t.sideBySideOpen, dropHint: t.sideBySideDropHint, rename: t.tabsRenameHint });
+  split.applyTranslations({
+    editing: t.sideBySideEditing,
+    clickToEdit: t.sideBySideClickToEdit,
+    dropTitle: t.sideBySideOpen,
+    dropHint: t.sideBySideDropHint,
+    rename: t.tabsRenameHint,
+    syncScroll: t.splitSyncScroll,
+    compare: t.splitCompare,
+  });
   setSelectionPillLabels({
     color: t.selColor ?? "Color",
     copyText: t.selCopyText ?? "Copy text",
@@ -1113,7 +1145,14 @@ async function openPath(path: string): Promise<void> {
   if (openKind(path) === "pictures") { await openPictures([path]); return; }
   const open = docs.showing(path);
   if (open) { await docs.switchTo(open.id); return; }
+  let identity: string | null = null;
+  try { identity = await fileIdentity(path); } catch {}
+  if (identity) {
+    const byId = docs.showingIdentity(identity);
+    if (byId) { await docs.switchTo(byId.id); return; }
+  }
   await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
+  if (identity && docs.active) docs.setIdentity(docs.active.id, identity);
 }
 
 async function openExternally(path: string): Promise<void> {

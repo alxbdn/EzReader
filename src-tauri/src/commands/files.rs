@@ -45,6 +45,63 @@ pub fn rename_file(app: AppHandle, from: String, to: String) -> CmdResult<()> {
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn file_identity(path: String) -> CmdResult<Option<String>> {
+    crate::grants::check(&path)?;
+    Ok(compute_file_identity(Path::new(&path)))
+}
+
+#[cfg(unix)]
+fn compute_file_identity(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    Some(format!("{}:{}", meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn compute_file_identity(path: &Path) -> Option<String> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use winapi::um::libloaderapi::{FreeLibrary, GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    struct ByHandleFileInfo {
+        attrs: u32,
+        created: [u32; 2],
+        accessed: [u32; 2],
+        written: [u32; 2],
+        vol_serial: u32,
+        size_hi: u32,
+        size_lo: u32,
+        links: u32,
+        index_hi: u32,
+        index_lo: u32,
+    }
+    type FnGetFileInfo = unsafe extern "system" fn(*mut c_void, *mut ByHandleFileInfo) -> i32;
+
+    if let Ok(file) = std::fs::File::open(path) {
+        let k32: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
+        unsafe {
+            let h = LoadLibraryW(k32.as_ptr());
+            if !h.is_null() {
+                let proc = GetProcAddress(h, c"GetFileInformationByHandle".as_ptr());
+                if !proc.is_null() {
+                    let get_info: FnGetFileInfo = std::mem::transmute(proc);
+                    let mut info: ByHandleFileInfo = std::mem::zeroed();
+                    let ok = get_info(file.as_raw_handle().cast(), &mut info);
+                    FreeLibrary(h);
+                    if ok != 0 {
+                        return Some(format!("{:08X}:{:08X}{:08X}", info.vol_serial, info.index_hi, info.index_lo));
+                    }
+                } else {
+                    FreeLibrary(h);
+                }
+            }
+        }
+    }
+    std::fs::canonicalize(path).ok().map(|p| p.to_string_lossy().to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +126,20 @@ mod tests {
         rename_no_clobber(&a, &b).unwrap();
         assert!(!a.exists());
         assert_eq!(std::fs::read(&b).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn file_identity_matches_same_file_and_refuses_ungranted() {
+        let d = dir();
+        let a = d.join("same.pdf");
+        std::fs::write(&a, b"pdf").unwrap();
+        let id1 = file_identity(a.to_string_lossy().into_owned()).unwrap();
+        let id2 = file_identity(d.join(".").join("same.pdf").to_string_lossy().into_owned()).unwrap();
+        assert!(id1.is_some());
+        assert_eq!(id1, id2);
+        let ungranted = std::env::temp_dir().join(format!("ungranted-id-{}.pdf", std::process::id()));
+        assert_eq!(file_identity(ungranted.to_string_lossy().into_owned()).unwrap_err().code, ErrorCode::NotAllowed);
         let _ = std::fs::remove_dir_all(d);
     }
 
