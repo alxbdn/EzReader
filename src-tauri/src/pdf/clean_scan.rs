@@ -619,14 +619,32 @@ fn build_paper_integrals(rgb: &RgbImage) -> ([Vec<u64>; 3], Vec<u64>) {
     ([sum_r, sum_g, sum_b], count)
 }
 
+fn is_scanned_paper(rgb: &RgbImage) -> bool {
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    if chunks.is_empty() {
+        return false;
+    }
+    let mut off_white = 0usize;
+    for &[r, g, b] in chunks {
+        let luma = luma_of(r, g, b);
+        let sat = r.max(g).max(b) - r.min(g).min(b);
+        if sat < 30 && (185..=253).contains(&luma) {
+            off_white += 1;
+        }
+    }
+    off_white * 100 >= chunks.len() * 8
+}
+
 pub fn whiten_paper(rgb: &mut RgbImage) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     if w == 0 || h == 0 {
         return;
     }
+    let scanned = is_scanned_paper(rgb);
     let ([sum_r, sum_g, sum_b], count) = build_paper_integrals(rgb);
     let stride = w + 1;
-    let rad = (w.min(h) / 28).clamp(12, 48);
+    let rad = (w.min(h) / 24).clamp(16, 56);
     let raw = rgb.as_mut();
     let (chunks, _) = raw.as_chunks_mut::<3>();
 
@@ -647,7 +665,7 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
             let bg_b = window_sum(&sum_b, stride, x0, y0, x1, y1) as f64 / denom;
             let bg_luma = 0.299 * bg_r + 0.587 * bg_g + 0.114 * bg_b;
             let bg_sat = bg_r.max(bg_g).max(bg_b) - bg_r.min(bg_g).min(bg_b);
-            if bg_luma >= 248.0 && bg_sat <= 6.0 {
+            if !scanned && bg_luma >= 248.0 && bg_sat <= 6.0 {
                 continue;
             }
             let gr = (255.0 / bg_r.max(95.0)).min(2.6);
@@ -659,7 +677,20 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
             let mut b = (f64::from(px[2]) * gb).clamp(0.0, 255.0);
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            if luma > 240.0 && sat < 18.0 {
+            if scanned {
+                if sat < 26.0 && luma >= 224.0 {
+                    r = 255.0;
+                    g = 255.0;
+                    b = 255.0;
+                } else if sat < 28.0 && luma < 224.0 {
+                    let t = ((luma - 55.0) / 169.0).clamp(0.0, 1.0);
+                    let target = t.powf(2.2) * 255.0;
+                    let k = target / luma.max(1.0);
+                    r = (r * k).clamp(0.0, 255.0);
+                    g = (g * k).clamp(0.0, 255.0);
+                    b = (b * k).clamp(0.0, 255.0);
+                }
+            } else if luma > 240.0 && sat < 18.0 {
                 r = 255.0;
                 g = 255.0;
                 b = 255.0;
@@ -675,15 +706,65 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
     }
 }
 
+fn build_bright_luma_integrals(luma: &[u8], w: usize, h: usize) -> (Vec<u64>, Vec<u64>) {
+    let stride = w + 1;
+    let len = stride * (h + 1);
+    let mut sum = vec![0u64; len];
+    let mut count = vec![0u64; len];
+    for y in 0..h {
+        let (mut rs, mut rc) = (0u64, 0u64);
+        let prev = y * stride;
+        let curr = (y + 1) * stride;
+        for x in 0..w {
+            let v = luma[y * w + x];
+            if v >= 100 {
+                rs += u64::from(v);
+                rc += 1;
+            }
+            sum[curr + x + 1] = sum[prev + x + 1] + rs;
+            count[curr + x + 1] = count[prev + x + 1] + rc;
+        }
+    }
+    (sum, count)
+}
+
+fn close_stroke_pinholes(mask: &mut [u8], w: usize, h: usize) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    let copy = mask.to_vec();
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let idx = y * w + x;
+            if copy[idx] != 0 {
+                continue;
+            }
+            let cardinal =
+                copy[(y - 1) * w + x] + copy[y * w + (x - 1)] + copy[y * w + (x + 1)] + copy[(y + 1) * w + x];
+            let diag = copy[(y - 1) * w + (x - 1)]
+                + copy[(y - 1) * w + (x + 1)]
+                + copy[(y + 1) * w + (x - 1)]
+                + copy[(y + 1) * w + (x + 1)];
+            if cardinal >= 3 || cardinal + diag >= 6 {
+                mask[idx] = 1;
+            }
+        }
+    }
+}
+
 fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec<u8> {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let (sum, sq) = build_luma_integrals(rgb);
     let stride = w + 1;
-    let rad = (w.min(h) / 40).clamp(8, 28);
+    let rad = if neutral_only { (w.min(h) / 40).clamp(8, 28) } else { (w.min(h) / 20).clamp(16, 48) };
     let raw = rgb.as_raw();
     let (chunks, _) = raw.as_chunks::<3>();
     let mut mask = vec![0u8; w * h];
-    let max_luma = if neutral_only { 115.0 } else { 208.0 };
+    let max_luma = if neutral_only { 115.0 } else { 224.0 };
+    let raw_luma: Vec<u8> =
+        if neutral_only { Vec::new() } else { chunks.iter().map(|&[r, g, b]| luma_of(r, g, b)).collect() };
+    let (bright_sum, bright_cnt) =
+        if neutral_only { (Vec::new(), Vec::new()) } else { build_bright_luma_integrals(&raw_luma, w, h) };
 
     for y in 0..h {
         let y0 = y.saturating_sub(rad);
@@ -697,16 +778,31 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
             let mean = s / area;
             let var = (q / area - mean * mean).max(0.0);
             let std = var.sqrt();
-            let thresh = (mean * (1.0 + 0.22 * (std / 128.0 - 1.0))).clamp(38.0, 222.0);
             let [r, g, b] = chunks[y * w + x];
-            let luma = f64::from(luma_of(r, g, b));
             let sat = r.max(g).max(b) - r.min(g).min(b);
+            let (luma, thresh) = if neutral_only {
+                let t = (mean * (1.0 + 0.22 * (std / 128.0 - 1.0))).clamp(38.0, 222.0);
+                (f64::from(luma_of(r, g, b)), t)
+            } else {
+                let bc = window_sum(&bright_cnt, stride, x0, y0, x1, y1);
+                let bg = if bc * 16 >= ((x1 - x0) * (y1 - y0)) as u64 && bc > 0 {
+                    window_sum(&bright_sum, stride, x0, y0, x1, y1) as f64 / (bc as f64)
+                } else {
+                    mean
+                };
+                let ref_luma = mean.max(bg);
+                let t = (ref_luma * (0.82 + 0.06 * (std / 128.0).min(1.0))).clamp(60.0, 224.0);
+                (f64::from(raw_luma[y * w + x]), t)
+            };
             if luma < thresh && luma < max_luma && (!neutral_only || sat < 28) {
                 mask[y * w + x] = 1;
             }
         }
     }
 
+    if !neutral_only {
+        close_stroke_pinholes(&mut mask, w, h);
+    }
     if despeckle {
         despeckle_mask(&mut mask, w, h);
     }
@@ -991,5 +1087,52 @@ mod tests {
         assert_eq!(mask[6], 0);
         assert_eq!(mask[17], 1);
         assert_eq!(mask[18], 1);
+    }
+
+    #[test]
+    fn scanned_receipt_removes_bleed_through_and_keeps_bw_strokes_solid() {
+        let mut img = RgbImage::from_pixel(240, 320, Rgb([245, 243, 238]));
+        for y in 20..50 {
+            for x in 30..110 {
+                img.put_pixel(x, y, Rgb([222, 222, 220]));
+            }
+        }
+        for y in 250..290 {
+            for x in 0..240 {
+                img.put_pixel(x, y, Rgb([185, 182, 178]));
+            }
+        }
+        for y in 120..124 {
+            for x in 40..200 {
+                img.put_pixel(x, y, Rgb([115, 115, 115]));
+            }
+        }
+        for bar in 0..8 {
+            let bx = 40 + bar * 12;
+            for y in 160..210 {
+                for x in bx..(bx + 6) {
+                    img.put_pixel(x, y, Rgb([125, 125, 125]));
+                }
+            }
+        }
+        img.put_pixel(43, 185, Rgb([170, 170, 170]));
+
+        let b64 = png_b64(&img);
+        let color_b64 = preview_clean_scan(&b64, &CleanScanOptions::default()).unwrap();
+        let color_bytes = base64::engine::general_purpose::STANDARD.decode(&color_b64).unwrap();
+        let color_out = image::load_from_memory(&color_bytes).unwrap().to_rgb8();
+
+        assert!(color_out.get_pixel(60, 35).0[0] >= 250);
+        assert!(color_out.get_pixel(120, 270).0[0] >= 250);
+        assert!(color_out.get_pixel(100, 122).0[0] <= 95);
+
+        let bw_opts = CleanScanOptions { mode: CleanScanMode::Bw, ..CleanScanOptions::default() };
+        let bw_b64 = preview_clean_scan(&b64, &bw_opts).unwrap();
+        let bw_bytes = base64::engine::general_purpose::STANDARD.decode(&bw_b64).unwrap();
+        let bw_out = image::load_from_memory(&bw_bytes).unwrap().to_luma8();
+
+        assert_eq!(bw_out.get_pixel(60, 35).0[0], 255);
+        assert_eq!(bw_out.get_pixel(100, 122).0[0], 0);
+        assert_eq!(bw_out.get_pixel(43, 185).0[0], 0);
     }
 }
