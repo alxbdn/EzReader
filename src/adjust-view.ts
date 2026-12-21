@@ -934,11 +934,14 @@ export class AdjustView {
     const token = ++this.previewToken;
     this.previewTimer = window.setTimeout(() => {
       void (async () => {
-        const k = Math.min(1, 900 / Math.max(r.canvas.width, r.canvas.height));
+        const k = Math.min(1, 1800 / Math.max(r.canvas.width, r.canvas.height));
         const c = document.createElement("canvas");
         c.width = Math.max(1, Math.round(r.canvas.width * k));
         c.height = Math.max(1, Math.round(r.canvas.height * k));
-        c.getContext("2d")!.drawImage(r.canvas, 0, 0, c.width, c.height);
+        const ctx = c.getContext("2d")!;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(r.canvas, 0, 0, c.width, c.height);
         const dataUrl = c.toDataURL("image/png");
         c.width = c.height = 0;
         const b64 = dataUrl.slice(dataUrl.indexOf(",") + 1);

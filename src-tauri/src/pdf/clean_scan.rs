@@ -12,6 +12,7 @@ use crate::pdf::writer;
 
 const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 8000;
+const MAX_MRC_BG_SIDE: u32 = 1800;
 const BG_NAME: &str = "EzBg";
 const FG_NAME: &str = "EzFg";
 
@@ -39,7 +40,7 @@ pub struct CleanScanOptions {
 }
 
 fn default_quality() -> u8 {
-    75
+    85
 }
 
 impl Default for CleanScanOptions {
@@ -191,7 +192,7 @@ fn process_rgb(mut rgb: RgbImage, options: &CleanScanOptions) -> RgbImage {
     }
     if options.deskew {
         let angle = estimate_skew_angle(&rgb);
-        if angle.abs() >= 0.15 {
+        if angle.abs() >= 0.25 {
             rgb = rotate_bilinear_white(&rgb, angle);
         }
     }
@@ -199,6 +200,17 @@ fn process_rgb(mut rgb: RgbImage, options: &CleanScanOptions) -> RgbImage {
         whiten_paper(&mut rgb);
     }
     rgb
+}
+
+fn mrc_bg_dims(w: u32, h: u32) -> (u32, u32) {
+    let max_side = w.max(h);
+    if max_side <= MAX_MRC_BG_SIDE {
+        return (w, h);
+    }
+    let scale = f64::from(MAX_MRC_BG_SIDE) / f64::from(max_side);
+    let bg_w = ((f64::from(w) * scale).round() as u32).max(1);
+    let bg_h = ((f64::from(h) * scale).round() as u32).max(1);
+    (bg_w, bg_h)
 }
 
 fn encode_layer(rgb: &RgbImage, options: &CleanScanOptions) -> Result<EncodedLayer, String> {
@@ -209,12 +221,15 @@ fn encode_layer(rgb: &RgbImage, options: &CleanScanOptions) -> Result<EncodedLay
             let mask = compute_text_mask(rgb, true, options.despeckle);
             let ink_rgb = average_ink_rgb(rgb, &mask);
             let bg_full = inpaint_background(rgb, &mask);
-            let bg_w = (w / 2).max(1);
-            let bg_h = (h / 2).max(1);
-            let bg_small = DynamicImage::ImageRgb8(bg_full)
-                .resize_exact(bg_w, bg_h, image::imageops::FilterType::Triangle)
-                .to_rgb8();
-            let bg_jpeg = encode_rgb_jpeg(&bg_small, quality)?;
+            let (bg_w, bg_h) = mrc_bg_dims(w, h);
+            let bg_jpeg = if bg_w == w && bg_h == h {
+                encode_rgb_jpeg(&bg_full, quality)?
+            } else {
+                let bg_scaled = DynamicImage::ImageRgb8(bg_full)
+                    .resize_exact(bg_w, bg_h, image::imageops::FilterType::CatmullRom)
+                    .to_rgb8();
+                encode_rgb_jpeg(&bg_scaled, quality)?
+            };
             let packed = pack_1bit_mask(&mask, w, h, true);
             let fg_flate = flate_compress(&packed)?;
             Ok(EncodedLayer::Mrc { bg_jpeg, bg_w, bg_h, fg_flate, fg_w: w, fg_h: h, ink_rgb })
@@ -241,13 +256,15 @@ fn render_mrc_preview(rgb: &RgbImage, options: &CleanScanOptions) -> DynamicImag
     let ir = (ink[0] * 255.0).round().clamp(0.0, 255.0) as u8;
     let ig = (ink[1] * 255.0).round().clamp(0.0, 255.0) as u8;
     let ib = (ink[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-    let bg_full = inpaint_background(rgb, &mask);
-    let bg_small = DynamicImage::ImageRgb8(bg_full).resize_exact(
-        (w / 2).max(1),
-        (h / 2).max(1),
-        image::imageops::FilterType::Triangle,
-    );
-    let mut comp = bg_small.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgb8();
+    let (bg_w, bg_h) = mrc_bg_dims(w, h);
+    let mut comp = if bg_w == w && bg_h == h {
+        rgb.clone()
+    } else {
+        let bg_full = inpaint_background(rgb, &mask);
+        let bg_scaled =
+            DynamicImage::ImageRgb8(bg_full).resize_exact(bg_w, bg_h, image::imageops::FilterType::CatmullRom);
+        bg_scaled.resize_exact(w, h, image::imageops::FilterType::CatmullRom).to_rgb8()
+    };
     for (idx, &is_ink) in mask.iter().enumerate() {
         if is_ink != 0 {
             let x = (idx as u32) % w;
@@ -476,8 +493,9 @@ pub fn estimate_skew_angle(rgb: &RgbImage) -> f64 {
         bins.iter().map(|&c| f64::from(c) * f64::from(c)).sum()
     };
 
+    let zero_score = score_angle(0.0);
     let mut best_deg = 0.0f64;
-    let mut best_score = score_angle(0.0);
+    let mut best_score = zero_score;
     for step in -10..=10 {
         let deg = f64::from(step) * 0.5;
         let s = score_angle(deg);
@@ -494,6 +512,9 @@ pub fn estimate_skew_angle(rgb: &RgbImage) -> f64 {
             best_score = s;
             best_deg = deg;
         }
+    }
+    if best_deg.abs() < 0.25 || best_score <= zero_score * 1.06 {
+        return 0.0;
     }
     best_deg
 }
@@ -565,12 +586,45 @@ fn window_sum(integral: &[u64], stride: usize, x0: usize, y0: usize, x1: usize, 
     integral[y1 * stride + x1] + integral[y0 * stride + x0] - integral[y0 * stride + x1] - integral[y1 * stride + x0]
 }
 
+fn build_paper_integrals(rgb: &RgbImage) -> ([Vec<u64>; 3], Vec<u64>) {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let stride = w + 1;
+    let len = stride * (h + 1);
+    let mut sum_r = vec![0u64; len];
+    let mut sum_g = vec![0u64; len];
+    let mut sum_b = vec![0u64; len];
+    let mut count = vec![0u64; len];
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    for y in 0..h {
+        let (mut rr, mut rg, mut rb, mut rc) = (0u64, 0u64, 0u64, 0u64);
+        let prev = y * stride;
+        let curr = (y + 1) * stride;
+        for x in 0..w {
+            let [r, g, b] = chunks[y * w + x];
+            let luma = luma_of(r, g, b);
+            let sat = r.max(g).max(b) - r.min(g).min(b);
+            if luma >= 85 && sat < 50 {
+                rr += u64::from(r);
+                rg += u64::from(g);
+                rb += u64::from(b);
+                rc += 1;
+            }
+            sum_r[curr + x + 1] = sum_r[prev + x + 1] + rr;
+            sum_g[curr + x + 1] = sum_g[prev + x + 1] + rg;
+            sum_b[curr + x + 1] = sum_b[prev + x + 1] + rb;
+            count[curr + x + 1] = count[prev + x + 1] + rc;
+        }
+    }
+    ([sum_r, sum_g, sum_b], count)
+}
+
 pub fn whiten_paper(rgb: &mut RgbImage) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     if w == 0 || h == 0 {
         return;
     }
-    let (sum, _) = build_luma_integrals(rgb);
+    let ([sum_r, sum_g, sum_b], count) = build_paper_integrals(rgb);
     let stride = w + 1;
     let rad = (w.min(h) / 28).clamp(12, 48);
     let raw = rgb.as_mut();
@@ -582,24 +636,37 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
         for x in 0..w {
             let x0 = x.saturating_sub(rad);
             let x1 = (x + rad + 1).min(w);
-            let area = ((x1 - x0) * (y1 - y0)) as f64;
-            let mean = (window_sum(&sum, stride, x0, y0, x1, y1) as f64) / area;
-            let bg = mean.max(105.0);
-            let gain = (255.0 / bg).min(2.6);
+            let area = ((x1 - x0) * (y1 - y0)) as u64;
+            let cnt = window_sum(&count, stride, x0, y0, x1, y1);
+            if cnt == 0 || cnt * 16 < area {
+                continue;
+            }
+            let denom = cnt as f64;
+            let bg_r = window_sum(&sum_r, stride, x0, y0, x1, y1) as f64 / denom;
+            let bg_g = window_sum(&sum_g, stride, x0, y0, x1, y1) as f64 / denom;
+            let bg_b = window_sum(&sum_b, stride, x0, y0, x1, y1) as f64 / denom;
+            let bg_luma = 0.299 * bg_r + 0.587 * bg_g + 0.114 * bg_b;
+            let bg_sat = bg_r.max(bg_g).max(bg_b) - bg_r.min(bg_g).min(bg_b);
+            if bg_luma >= 248.0 && bg_sat <= 6.0 {
+                continue;
+            }
+            let gr = (255.0 / bg_r.max(95.0)).min(2.6);
+            let gg = (255.0 / bg_g.max(95.0)).min(2.6);
+            let gb = (255.0 / bg_b.max(95.0)).min(2.6);
             let px = &mut chunks[y * w + x];
-            let mut r = (f64::from(px[0]) * gain).clamp(0.0, 255.0);
-            let mut g = (f64::from(px[1]) * gain).clamp(0.0, 255.0);
-            let mut b = (f64::from(px[2]) * gain).clamp(0.0, 255.0);
+            let mut r = (f64::from(px[0]) * gr).clamp(0.0, 255.0);
+            let mut g = (f64::from(px[1]) * gg).clamp(0.0, 255.0);
+            let mut b = (f64::from(px[2]) * gb).clamp(0.0, 255.0);
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            if luma > 234.0 && sat < 24.0 {
+            if luma > 240.0 && sat < 18.0 {
                 r = 255.0;
                 g = 255.0;
                 b = 255.0;
-            } else if luma < 145.0 {
-                r *= 0.88;
-                g *= 0.88;
-                b *= 0.88;
+            } else if luma < 110.0 && sat < 28.0 {
+                r *= 0.85;
+                g *= 0.85;
+                b *= 0.85;
             }
             px[0] = r.round() as u8;
             px[1] = g.round() as u8;
@@ -616,6 +683,7 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
     let raw = rgb.as_raw();
     let (chunks, _) = raw.as_chunks::<3>();
     let mut mask = vec![0u8; w * h];
+    let max_luma = if neutral_only { 115.0 } else { 208.0 };
 
     for y in 0..h {
         let y0 = y.saturating_sub(rad);
@@ -633,7 +701,7 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
             let [r, g, b] = chunks[y * w + x];
             let luma = f64::from(luma_of(r, g, b));
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            if luma < thresh && luma < 208.0 && (!neutral_only || sat < 44) {
+            if luma < thresh && luma < max_luma && (!neutral_only || sat < 28) {
                 mask[y * w + x] = 1;
             }
         }
@@ -664,7 +732,7 @@ fn despeckle_mask(mask: &mut [u8], w: usize, h: usize) {
                 + copy[(y + 1) * w + (x - 1)]
                 + copy[(y + 1) * w + x]
                 + copy[(y + 1) * w + (x + 1)];
-            if neighbors < 2 {
+            if neighbors == 0 {
                 mask[idx] = 0;
             }
         }
@@ -693,18 +761,35 @@ fn average_ink_rgb(rgb: &RgbImage, mask: &[u8]) -> [f64; 3] {
 fn inpaint_background(rgb: &RgbImage, mask: &[u8]) -> RgbImage {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let mut out = rgb.clone();
-    let white = Rgb([255, 255, 255]);
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
     for y in 0..h {
+        let y0 = y.saturating_sub(2);
+        let y1 = (y + 3).min(h);
         for x in 0..w {
-            if mask[y * w + x] != 0 {
-                out.put_pixel(x as u32, y as u32, white);
-                if x + 1 < w {
-                    out.put_pixel((x + 1) as u32, y as u32, white);
-                }
-                if y + 1 < h {
-                    out.put_pixel(x as u32, (y + 1) as u32, white);
+            if mask[y * w + x] == 0 {
+                continue;
+            }
+            let x0 = x.saturating_sub(2);
+            let x1 = (x + 3).min(w);
+            let (mut sr, mut sg, mut sb, mut cnt) = (0u32, 0u32, 0u32, 0u32);
+            for ny in y0..y1 {
+                for nx in x0..x1 {
+                    let nidx = ny * w + nx;
+                    if mask[nidx] == 0 {
+                        let [r, g, b] = chunks[nidx];
+                        sr += u32::from(r);
+                        sg += u32::from(g);
+                        sb += u32::from(b);
+                        cnt += 1;
+                    }
                 }
             }
+            let fill = match (sr.checked_div(cnt), sg.checked_div(cnt), sb.checked_div(cnt)) {
+                (Some(r), Some(g), Some(b)) => Rgb([r as u8, g as u8, b as u8]),
+                _ => Rgb([255, 255, 255]),
+            };
+            out.put_pixel(x as u32, y as u32, fill);
         }
     }
     out
@@ -861,5 +946,50 @@ mod tests {
 
         let preview = preview_clean_scan(&b64, &CleanScanOptions::default()).unwrap();
         assert!(!preview.is_empty());
+    }
+
+    #[test]
+    fn clean_digital_page_stays_sharp_without_eroding_thin_strokes_or_colors() {
+        let mut img = RgbImage::from_pixel(240, 320, Rgb([255, 255, 255]));
+        for y in 24..44 {
+            for x in 40..200 {
+                img.put_pixel(x, y, Rgb([116, 81, 235]));
+            }
+        }
+        for line in 0..4 {
+            let y0 = 80 + line * 32;
+            for x in 32..208 {
+                img.put_pixel(x, y0, Rgb([24, 24, 24]));
+                img.put_pixel(x, y0 + 1, Rgb([24, 24, 24]));
+            }
+        }
+        for y in 220..236 {
+            img.put_pixel(60, y, Rgb([20, 20, 20]));
+        }
+        for x in 40..120 {
+            img.put_pixel(x, 285, Rgb([180, 180, 180]));
+            img.put_pixel(x, 286, Rgb([180, 180, 180]));
+        }
+
+        assert_eq!(estimate_skew_angle(&img), 0.0);
+
+        let b64 = png_b64(&img);
+        let out_b64 = preview_clean_scan(&b64, &CleanScanOptions::default()).unwrap();
+        let out_bytes = base64::engine::general_purpose::STANDARD.decode(&out_b64).unwrap();
+        let out = image::load_from_memory(&out_bytes).unwrap().to_rgb8();
+
+        assert_eq!(out.dimensions(), (240, 320));
+        assert_eq!(out.get_pixel(120, 34).0, [116, 81, 235]);
+        assert!(out.get_pixel(60, 228).0[0] <= 60);
+        assert!(out.get_pixel(80, 285).0[0] <= 195);
+
+        let mut mask = vec![0u8; 25];
+        mask[6] = 1;
+        mask[17] = 1;
+        mask[18] = 1;
+        despeckle_mask(&mut mask, 5, 5);
+        assert_eq!(mask[6], 0);
+        assert_eq!(mask[17], 1);
+        assert_eq!(mask[18], 1);
     }
 }

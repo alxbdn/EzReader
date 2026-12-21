@@ -4145,6 +4145,9 @@ body.fullscreen .window-controls { display: none; }
 .studio-options .opt-split { display: grid; grid-template-columns: 1fr 1fr; align-self: stretch; }
 .studio-options .opt-split[hidden] { display: none; }
 .studio-options .opt-split .opt-btn { height: 28px; }
+.studio-options .opt-stack { display: flex; flex-direction: column; align-self: stretch; flex-wrap: nowrap; gap: 2px; padding: 3px; }
+.studio-options .opt-stack[hidden] { display: none; }
+.studio-options .opt-stack .opt-btn { width: 100%; height: 30px; justify-content: flex-start; padding: 0 10px; gap: 8px; }
 .studio-options .color-row[hidden], .studio-options .slider-row[hidden] { display: none; }
 .studio-options .opt-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-self: stretch; padding: 0; background: none; border: 0; }
 .studio-options .opt-tiles .opt-btn {

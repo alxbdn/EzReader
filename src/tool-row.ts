@@ -622,7 +622,7 @@ export class ToolRow {
         ["eraser", ICON_STYLE_ERASER, "styleEraser", "Eraser"],
       ]
       : [["rect", ICON_SHAPE_RECT, "shapeRect", "Rectangle"], ["circle", ICON_SHAPE_ELLIPSE, "shapeEllipse", "Ellipse"], ["arrow", ICON_SHAPE_ARROW, "shapeArrow", "Arrow"]];
-    const seg = this.segment("opt-seg");
+    const seg = this.segment(group === "pencil" ? "opt-seg opt-stack" : "opt-seg");
     for (const [style, icon, key, fb] of styles) {
       const b = document.createElement("button");
       b.type = "button";
@@ -722,7 +722,7 @@ export class ToolRow {
 
   private buildHighlightPanel(): void {
     const p = this.panelEl("highlight", "toolHighlight", "Highlighter");
-    const styleSeg = this.segment("opt-seg");
+    const styleSeg = this.segment("opt-seg opt-stack");
     const styles: [HighlightStyle, string, Key, string][] = [
       ["highlight", ICON_TOOL_HIGHLIGHT, "hlHighlight", "Highlight"],
       ["underline", ICON_HL_UNDERLINE, "hlUnderline", "Underline"],
