@@ -9,3 +9,15 @@ reason = "proc-macro-error is unmaintained, not vulnerable: a build-time macro o
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
 reason = "chrono is unmaintained, not vulnerable. It is only listed in Cargo.lock as an optional dependency of serde_with (pulled in by Tauri); EzReader does not enable it, so `cargo tree -i chrono --target all -e all` prints nothing and cargo-deny does not see it."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant is unmaintained, not vulnerable: zbus 6 merged it in. zbus 5 reaches EzReader only on Linux through tauri-plugin-single-instance 2.5.5, the latest stable release."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names is unmaintained, not vulnerable: zbus 6 merged it in. zbus 5 reaches EzReader only on Linux through tauri-plugin-single-instance 2.5.5, the latest stable release."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive is unmaintained, not vulnerable: zbus 6 merged it in. zbus 5 reaches EzReader only on Linux through tauri-plugin-single-instance 2.5.5, the latest stable release."
