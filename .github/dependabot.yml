@@ -17,6 +17,7 @@ updates:
     directories:
       - /src-tauri
       - /src-tauri/shell-ext
+      - /src-tauri/fuzz
     schedule:
       interval: weekly
     ignore:
