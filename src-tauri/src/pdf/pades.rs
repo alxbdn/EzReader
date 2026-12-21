@@ -25,6 +25,7 @@ pub type DigestSigner<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, String> + 'a;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAlgorithm {
     RsaSha256,
+    #[allow(dead_code)]
     EcdsaSha256,
 }
 
@@ -70,6 +71,7 @@ pub struct CertInfo {
     pub issuer_cn: String,
     pub issuer_der: Vec<u8>,
     pub serial_der: Vec<u8>,
+    #[allow(dead_code)]
     pub not_after: Option<String>,
     pub thumbprint: String,
     pub is_ec: bool,
@@ -1082,8 +1084,8 @@ impl BigUint {
     fn sub(&self, other: &Self) -> Self {
         let mut limbs = Vec::with_capacity(self.limbs.len());
         let mut borrow = 0i64;
-        for i in 0..self.limbs.len() {
-            let a = i64::from(self.limbs[i]);
+        for (i, &limb) in self.limbs.iter().enumerate() {
+            let a = i64::from(limb);
             let b = i64::from(*other.limbs.get(i).unwrap_or(&0));
             let mut diff = a - b - borrow;
             if diff < 0 {
