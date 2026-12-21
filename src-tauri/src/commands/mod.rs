@@ -10,5 +10,6 @@ pub mod print;
 pub mod quick_look;
 pub mod security;
 pub mod shell;
+pub mod sign;
 pub mod update;
 pub mod window;

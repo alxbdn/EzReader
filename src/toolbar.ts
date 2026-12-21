@@ -66,6 +66,7 @@ export type ToolbarEvent =
   | { type: "style-change"; style: ActiveToolState }
   | { type: "layer-change"; dir: "up" | "down" }
   | { type: "signature" }
+  | { type: "sign-certificate" }
   | { type: "signature-use"; id: string }
   | { type: "signature-delete"; id: string }
   | { type: "draft-apply" }

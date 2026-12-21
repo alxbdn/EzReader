@@ -767,7 +767,17 @@ export class ToolRow {
       if (c) this.state.signatureColor = c;
       this.changed();
     });
-    p.append(this.sigList, this.sigNew, this.sigCount, this.divider(), this.sigInk.el);
+    const certBtn = document.createElement("button");
+    certBtn.type = "button";
+    certBtn.className = "sig-new";
+    certBtn.dataset["action"] = "sign-certificate";
+    certBtn.innerHTML = ICON_LOCK;
+    const certLabel = document.createElement("span");
+    this.text(certLabel, "certSignBtn", "Certificate…");
+    certBtn.append(certLabel);
+    this.title(certBtn, "ttCertSign", "Sign this PDF with a digital certificate (PAdES)");
+    certBtn.addEventListener("click", () => this.emit({ type: "sign-certificate" }));
+    p.append(this.sigList, this.sigNew, this.sigCount, this.divider(), this.sigInk.el, this.divider(), certBtn);
   }
 
   private buildImagePanel(): void {
