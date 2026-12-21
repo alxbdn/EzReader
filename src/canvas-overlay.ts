@@ -1975,7 +1975,7 @@ export class CanvasOverlay implements SelectionOwner {
     return { width: r.width / this.scale, height: r.height / this.scale };
   }
 
-  applyRedactText(rects: { left: number; top: number; right: number; bottom: number }[]): void {
+  applyRedactText(rects: { left: number; top: number; right: number; bottom: number }[], text?: string): void {
     const pdfRects = rects
       .filter(r => r.right - r.left > 0.5 && r.bottom - r.top > 0.5)
       .map(r => {
@@ -2000,8 +2000,16 @@ export class CanvasOverlay implements SelectionOwner {
       this.redrawCommitted();
       return;
     }
+    const trimmed = text?.trim();
     this.session.change(() => {
-      for (const r of pdfRects) this.session.add({ kind: "redact", page: this.currentPage, ...r });
+      for (const r of pdfRects) {
+        this.session.add({
+          kind: "redact",
+          page: this.currentPage,
+          ...r,
+          ...(trimmed ? { text: trimmed } : {}),
+        });
+      }
     });
     this.redrawCommitted();
   }

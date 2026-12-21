@@ -7,6 +7,7 @@ pub mod fonts;
 pub mod forms;
 pub mod models;
 pub mod redact;
+pub mod redact_stream;
 pub mod straighten;
 pub mod sysfont;
 pub mod writer;

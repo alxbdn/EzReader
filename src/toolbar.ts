@@ -31,6 +31,7 @@ import {
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
 import { blockedWhileProtected } from "./read-only";
+import type { RedactPatternKind } from "./redact-patterns";
 
 export type AppMode = "read" | "annotate" | "edit";
 export type PointerMode = "hand" | "select";
@@ -88,6 +89,8 @@ export type ToolbarEvent =
   | { type: "redo" }
   | { type: "duplicate" }
   | { type: "find" }
+  | { type: "redact-find"; query: string }
+  | { type: "redact-pattern"; pattern: RedactPatternKind }
   | { type: "insert-image" }
   | { type: "insert-image-page" };
 

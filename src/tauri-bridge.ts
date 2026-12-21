@@ -80,6 +80,17 @@ export interface RedactedPage {
   view: [number, number, number, number];
 }
 
+export interface RedactMark {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shape?: string;
+  points?: [number, number][];
+  text?: string;
+}
+
 export interface StraightenedPage extends RedactedPage {
   map: Mat3;
   text: TextRun[];
@@ -170,7 +181,16 @@ export interface IpcCommands {
   cancel_compression: { args: undefined; result: void };
   estimate_compression: { args: { inputPath: string }; result: CompressEstimate };
   straighten_pages: { args: { inputPath: string; outputPath: string; pages: StraightenedPage[] }; result: void };
-  redact_pages: { args: { inputPath: string; outputPath: string; pages: RedactedPage[] }; result: void };
+  redact_pages: {
+    args: {
+      inputPath: string;
+      outputPath: string;
+      pages: RedactedPage[];
+      marks?: RedactMark[];
+      terms?: string[];
+    };
+    result: number[];
+  };
   watermark_pages: { args: { inputPath: string; outputPath: string; pages: RedactedPage[] }; result: void };
   open_image_dialog: { args: undefined; result: string | null };
   open_stamp_dialog: { args: undefined; result: string | null };
@@ -423,8 +443,20 @@ export async function straightenPages(inputPath: string, outputPath: string, pag
   return call("straighten_pages", { inputPath, outputPath, pages });
 }
 
-export async function redactPages(inputPath: string, outputPath: string, pages: RedactedPage[]): Promise<void> {
-  return call("redact_pages", { inputPath, outputPath, pages });
+export async function redactPages(
+  inputPath: string,
+  outputPath: string,
+  pages: RedactedPage[],
+  marks?: RedactMark[],
+  terms?: string[],
+): Promise<number[]> {
+  return call("redact_pages", {
+    inputPath,
+    outputPath,
+    pages,
+    ...(marks ? { marks } : {}),
+    ...(terms ? { terms } : {}),
+  });
 }
 
 export async function watermarkPages(inputPath: string, outputPath: string, pages: RedactedPage[]): Promise<void> {

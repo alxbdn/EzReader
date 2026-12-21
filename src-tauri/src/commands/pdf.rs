@@ -4,6 +4,7 @@ use crate::error::CmdResult;
 use crate::pdf::document::{self, DisplayCopy, PageAdjust, PageSlot, SplitRange};
 use crate::pdf::models::Annotation;
 use crate::pdf::redact::RedactedPage;
+use crate::pdf::redact_stream::RedactMark;
 use crate::pdf::straighten::StraightenedPage;
 use crate::pdf::writer::FormFieldValue;
 
@@ -37,9 +38,21 @@ pub fn open_for_display(file_path: String, working_path: String) -> CmdResult<Di
 }
 
 #[tauri::command(async)]
-pub fn redact_pages(input_path: String, output_path: String, pages: Vec<RedactedPage>) -> CmdResult<()> {
+pub fn redact_pages(
+    input_path: String,
+    output_path: String,
+    pages: Vec<RedactedPage>,
+    marks: Option<Vec<RedactMark>>,
+    terms: Option<Vec<String>>,
+) -> CmdResult<Vec<u32>> {
     crate::grants::check_all([&input_path, &output_path])?;
-    document::redact_pages(&input_path, &output_path, &pages)
+    document::redact_pages(
+        &input_path,
+        &output_path,
+        &pages,
+        marks.as_deref().unwrap_or(&[]),
+        terms.as_deref().unwrap_or(&[]),
+    )
 }
 
 #[tauri::command(async)]

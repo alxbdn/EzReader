@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
 use crate::pdf::writer::FormFieldValue;
-use crate::pdf::{annotation_layer, erase_text, flatten, fonts, models::Annotation, redact, straighten, writer};
+use crate::pdf::{
+    annotation_layer, erase_text, flatten, fonts, models::Annotation, redact, redact_stream, straighten, writer,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,8 +193,56 @@ fn transform_preserving_page_count(
     fsutil::save_document(&mut doc, output_path).map_err(PdfError::from)
 }
 
-pub fn redact_pages(input_path: &str, output_path: &str, pages: &[redact::RedactedPage]) -> CmdResult<()> {
-    transform_preserving_page_count(input_path, output_path, "Redaction", |doc| redact::redact_pages(doc, pages))
+pub fn redact_pages(
+    input_path: &str,
+    output_path: &str,
+    pages: &[redact::RedactedPage],
+    marks: &[redact_stream::RedactMark],
+    terms: &[String],
+) -> CmdResult<Vec<u32>> {
+    let mut doc = Document::load(input_path).map_err(|e| e.to_string())?;
+    let count = doc.get_pages().len();
+
+    let raster_pages: HashSet<u32> = pages.iter().map(|p| p.page).collect();
+    let vector_marks: Vec<redact_stream::RedactMark> =
+        marks.iter().filter(|m| !raster_pages.contains(&m.page)).cloned().collect();
+
+    if !vector_marks.is_empty() {
+        let fallback = redact_stream::redact_vector(&mut doc, &vector_marks, terms)?;
+        if !fallback.is_empty() {
+            return Ok(fallback);
+        }
+    }
+
+    let mut all_terms: Vec<String> = terms.to_vec();
+    for m in marks {
+        if let Some(t) = &m.text {
+            if !t.trim().is_empty() {
+                all_terms.push(t.clone());
+            }
+        }
+    }
+
+    if !pages.is_empty() {
+        redact::redact_pages(&mut doc, pages)?;
+        if !marks.is_empty() || !all_terms.is_empty() {
+            redact_stream::scrub_container_metadata(&mut doc, &all_terms);
+            doc.prune_objects();
+        }
+    }
+
+    if doc.get_pages().len() != count {
+        return Err(PdfError::new(ErrorCode::PageCountChanged, "Redaction aborted: page count changed"));
+    }
+
+    fsutil::save_document(&mut doc, output_path).map_err(PdfError::from)?;
+
+    if !all_terms.is_empty() {
+        let reloaded = Document::load(output_path).map_err(|e| e.to_string())?;
+        redact_stream::verify_scrubbed_metadata(&reloaded, &all_terms)?;
+    }
+
+    Ok(Vec::new())
 }
 
 pub fn watermark_pages(input_path: &str, output_path: &str, pages: &[redact::RedactedPage]) -> CmdResult<()> {
@@ -1932,8 +1982,31 @@ mod tests {
     fn redact_keeps_every_page() {
         let input = fixture("objstm-indirect-length.pdf");
         let out = tmp("redact-command.pdf");
-        redact_pages(&input, &out, &[black_jpeg(1)]).unwrap();
+        let fallback = redact_pages(&input, &out, &[black_jpeg(1)], &[], &[]).unwrap();
+        assert!(fallback.is_empty());
         assert_eq!(Document::load(&out).unwrap().get_pages().len(), 2);
+        let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn vector_redact_round_trip_preserves_unmarked_text_and_pages() {
+        let input = fixture("objstm-indirect-length.pdf");
+        let out = tmp("vector-redact-command.pdf");
+        let mark = redact_stream::RedactMark {
+            page: 1,
+            x: 0.0,
+            y: 0.0,
+            width: 300.0,
+            height: 800.0,
+            shape: Some("rect".into()),
+            points: None,
+            text: Some("Page 1".into()),
+        };
+        let fallback = redact_pages(&input, &out, &[], &[mark], &[]).unwrap();
+        assert!(fallback.is_empty());
+        let doc = Document::load(&out).unwrap();
+        assert_eq!(doc.get_pages().len(), 2);
+        assert!(doc.extract_text(&[2]).unwrap().contains("Page 2"));
         let _ = std::fs::remove_file(out);
     }
 
@@ -1955,7 +2028,7 @@ mod tests {
     fn engine_reports_a_missing_file() {
         let missing = tmp("does-not-exist.pdf");
         let out = tmp("never-written.pdf");
-        assert!(redact_pages(&missing, &out, &[]).is_err());
+        assert!(redact_pages(&missing, &out, &[], &[], &[]).is_err());
         assert!(straighten_pages(&missing, &out, &[]).is_err());
         assert!(!std::path::Path::new(&out).exists());
     }

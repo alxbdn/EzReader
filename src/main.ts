@@ -48,6 +48,12 @@ import { pictureKind, StampMakerModal } from "./stamp-maker-modal";
 import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
 import { setSelectionPillLabels, type PageTextItem } from "./canvas-overlay";
 import { colorName } from "./tool-row";
+import {
+  collectDocumentRedactions,
+  findLiteralMatches,
+  findPatternMatches,
+  type TextMatch,
+} from "./redact-patterns";
 import { fitWithin, isImagePath, openKind, type Picture } from "./pictures";
 import {
   openPagesDialog,
@@ -151,8 +157,26 @@ async function newTempPath(suffix: string): Promise<string> {
 const activeDoc = new ActiveDocument(
   {
     saveAnnotated: saveAnnotatedPdf,
-    redact: async (input, output, redactions) =>
-      redactPages(input, output, await renderRedactedPages(input, redactions)),
+    redact: async (input, output, redactions) => {
+      const marks = redactions.map((r) => ({
+        page: r.page,
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+        ...(r.shape ? { shape: r.shape } : {}),
+        ...(r.points ? { points: r.points } : {}),
+        ...(r.text ? { text: r.text } : {}),
+      }));
+      const terms = [...new Set(redactions.map((r) => r.text?.trim()).filter((t): t is string => !!t))];
+      const fallback = await redactPages(input, output, [], marks, terms);
+      if (fallback && fallback.length > 0) {
+        const need = new Set(fallback);
+        const rasterMarks = redactions.filter((r) => need.has(r.page));
+        const rendered = await renderRedactedPages(input, rasterMarks);
+        await redactPages(input, output, rendered, marks, terms);
+      }
+    },
     tempPath: newTempPath,
     encrypt: encryptPdf,
     openForDisplay,
@@ -437,6 +461,41 @@ const openCompress = setUpCompress({
   ui: feedback,
   backend: tauriBackend,
 });
+
+async function markDocumentRedactions(finder: (text: string) => TextMatch[]): Promise<void> {
+  if (!viewer.document || activeDoc.refuseIfProtected()) return;
+  const found = await collectDocumentRedactions(viewer.document, finder);
+  const existing = activeDoc.annotations.all().filter((a) => a.kind === "redact");
+  const isDup = (a: { page: number; x: number; y: number; width: number; height: number }) =>
+    existing.some(
+      (b) =>
+        b.page === a.page &&
+        Math.abs(b.x - a.x) < 2 &&
+        Math.abs(b.y - a.y) < 2 &&
+        Math.abs(b.width - a.width) < 2 &&
+        Math.abs(b.height - a.height) < 2,
+    );
+  const fresh = found.filter((m) => !isDup(m));
+  if (fresh.length === 0) {
+    showToast(msg("msgRedactNoMatches"));
+    return;
+  }
+  const touched = new Set<number>();
+  activeDoc.annotations.change(() => {
+    for (const ann of fresh) {
+      activeDoc.annotations.add(ann);
+      touched.add(ann.page);
+    }
+  });
+  for (const pv of viewer.pageViews) {
+    if (touched.has(pv.pageNum)) pv.builtOverlay?.redrawCommitted();
+  }
+  if (!touched.has(viewer.currentPage)) {
+    const first = Math.min(...touched);
+    viewer.goToPage(first);
+  }
+  showToast(fresh.length === 1 ? msg("msgRedactMarkedOne") : msg("msgRedactMarkedMany", { n: String(fresh.length) }));
+}
 
 const { openWatermark, openIdentify } = setUpCopyTracking({
   session: activeDoc,
@@ -1375,6 +1434,14 @@ toolbar.on(async (e) => {
       await openWatermark();
       break;
 
+    case "redact-find":
+      await markDocumentRedactions((text) => findLiteralMatches(text, e.query));
+      break;
+
+    case "redact-pattern":
+      await markDocumentRedactions((text) => findPatternMatches(text, e.pattern));
+      break;
+
     case "identify-copy":
       await openIdentify();
       break;
@@ -2050,6 +2117,7 @@ document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
   setTimeout(() => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const selectedText = sel.toString().trim();
     const rects: DOMRect[] = [];
     for (let i = 0; i < sel.rangeCount; i++) rects.push(...Array.from(sel.getRangeAt(i).getClientRects()));
     sel.removeAllRanges();
@@ -2080,7 +2148,7 @@ document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
       byPage.set(pv, list);
     }
     for (const [pv, list] of byPage) {
-      if (toolState.tool === "redact-text") pv.overlay.applyRedactText(list);
+      if (toolState.tool === "redact-text") pv.overlay.applyRedactText(list, selectedText);
       else pv.overlay.applyHighlight(list, toolState.highlightColor, toolState.highlightOpacity);
     }
   }, 0);

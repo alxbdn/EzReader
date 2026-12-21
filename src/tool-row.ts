@@ -58,6 +58,7 @@ import {
 import { tintedPng } from "./stamp-maker";
 import { scopePages, type PageScope, type ScopePages } from "./adjust-view";
 import { StampStore } from "./stamp-store";
+import type { RedactPatternKind } from "./redact-patterns";
 
 export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "sign"
   | "etext" | "image" | "redact" | "stamp" | "rotate";
@@ -174,6 +175,7 @@ export class ToolRow {
   private stampSizeWrap!: HTMLElement;
   private redactBtns = new Map<RedactKind, HTMLButtonElement>();
   private redactShapes!: HTMLElement;
+  private redactQuery!: HTMLInputElement;
   private summary!: HTMLButtonElement;
   private panelCollapsed = false;
   private sigList!: HTMLElement;
@@ -414,6 +416,7 @@ export class ToolRow {
     }
     for (const [s, key, fb] of this.sliders) s.setLabel(this.tr(key, fb));
     for (const [g, key, fb] of this.fontGroups) g.label = this.tr(key, fb);
+    if (this.redactQuery) this.redactQuery.placeholder = this.tr("redactFindPlaceholder", "Word or phrase…");
     this.renderSignatures();
     this.renderStamps();
     this.syncHint();
@@ -773,8 +776,58 @@ export class ToolRow {
       seg.append(b);
     }
     this.redactShapes = this.labelled("optShape", "Shape", seg);
-    p.append(this.labelled("toolRedact", "Redact", kindSeg), this.redactShapes,
-      this.lockNote("redactNote", "Permanent when saved: what is hidden is removed from the file."));
+
+    const findRow = document.createElement("div");
+    findRow.className = "redact-find-row";
+    this.redactQuery = document.createElement("input");
+    this.redactQuery.type = "search";
+    this.redactQuery.className = "opt-input";
+    this.redactQuery.placeholder = "Word or phrase…";
+    this.redactQuery.setAttribute("aria-label", "Find text to redact");
+    const runFind = () => {
+      const q = this.redactQuery.value.trim();
+      if (!q) return;
+      this.emit({ type: "redact-find", query: q });
+    };
+    this.redactQuery.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        runFind();
+      }
+    });
+    const markBtn = document.createElement("button");
+    markBtn.type = "button";
+    markBtn.className = "opt-browse redact-mark-btn";
+    this.text(markBtn, "redactMarkAll", "Mark all");
+    markBtn.addEventListener("click", runFind);
+    findRow.append(this.redactQuery, markBtn);
+
+    const patternWrap = document.createElement("div");
+    patternWrap.className = "redact-patterns";
+    const patterns: [RedactPatternKind, Key, string][] = [
+      ["email", "redactPatternEmail", "Email"],
+      ["phone", "redactPatternPhone", "Phone"],
+      ["iban", "redactPatternIban", "IBAN"],
+      ["card", "redactPatternCard", "Card"],
+      ["id", "redactPatternId", "ID / SSN"],
+    ];
+    for (const [kind, key, fb] of patterns) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "redact-pattern-btn";
+      b.dataset["pattern"] = kind;
+      this.text(b, key, fb);
+      b.addEventListener("click", () => this.emit({ type: "redact-pattern", pattern: kind }));
+      patternWrap.append(b);
+    }
+
+    p.append(
+      this.labelled("toolRedact", "Redact", kindSeg),
+      this.redactShapes,
+      this.labelled("redactFind", "Find & mark", findRow),
+      this.labelled("redactPatterns", "Auto-detect", patternWrap),
+      this.lockNote("redactNote", "Permanent when saved: what is hidden is removed from the file."),
+    );
   }
 
   private buildRotatePanel(): void {

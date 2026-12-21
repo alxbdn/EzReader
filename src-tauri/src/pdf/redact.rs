@@ -151,7 +151,7 @@ fn collect_widgets(doc: &Document, annots: &Object, out: &mut HashSet<ObjectId>)
     }
 }
 
-fn remove_form_fields(doc: &mut Document, mut dead: HashSet<ObjectId>) {
+pub(crate) fn remove_form_fields(doc: &mut Document, mut dead: HashSet<ObjectId>) {
     if dead.is_empty() {
         return;
     }
