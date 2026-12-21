@@ -586,6 +586,29 @@ fn window_sum(integral: &[u64], stride: usize, x0: usize, y0: usize, x1: usize, 
     integral[y1 * stride + x1] + integral[y0 * stride + x0] - integral[y0 * stride + x1] - integral[y1 * stride + x0]
 }
 
+fn paper_luma_floor(rgb: &RgbImage) -> u8 {
+    let mut hist = [0u32; 256];
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    if chunks.is_empty() {
+        return 125;
+    }
+    for &[r, g, b] in chunks {
+        hist[usize::from(luma_of(r, g, b))] += 1;
+    }
+    let target = (chunks.len() * 3) / 4;
+    let mut acc = 0usize;
+    let mut p75 = 255u8;
+    for (v, &c) in hist.iter().enumerate() {
+        acc += c as usize;
+        if acc >= target {
+            p75 = v as u8;
+            break;
+        }
+    }
+    (f64::from(p75) * 0.68).round().clamp(115.0, 175.0) as u8
+}
+
 fn build_paper_integrals(rgb: &RgbImage) -> ([Vec<u64>; 3], Vec<u64>) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let stride = w + 1;
@@ -594,6 +617,7 @@ fn build_paper_integrals(rgb: &RgbImage) -> ([Vec<u64>; 3], Vec<u64>) {
     let mut sum_g = vec![0u64; len];
     let mut sum_b = vec![0u64; len];
     let mut count = vec![0u64; len];
+    let floor = paper_luma_floor(rgb);
     let raw = rgb.as_raw();
     let (chunks, _) = raw.as_chunks::<3>();
     for y in 0..h {
@@ -604,7 +628,7 @@ fn build_paper_integrals(rgb: &RgbImage) -> ([Vec<u64>; 3], Vec<u64>) {
             let [r, g, b] = chunks[y * w + x];
             let luma = luma_of(r, g, b);
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            if luma >= 85 && sat < 50 {
+            if luma >= floor && sat < 50 {
                 rr += u64::from(r);
                 rg += u64::from(g);
                 rb += u64::from(b);
@@ -636,6 +660,56 @@ fn is_scanned_paper(rgb: &RgbImage) -> bool {
     off_white * 100 >= chunks.len() * 8
 }
 
+fn mark_near_ink(rgb: &RgbImage, rad: usize) -> Vec<u8> {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    let mut seed = vec![0u8; w * h];
+    for (dst, &[r, g, b]) in seed.iter_mut().zip(chunks.iter()) {
+        if luma_of(r, g, b) < 170 {
+            *dst = 1;
+        }
+    }
+    let mut horiz = vec![0u8; w * h];
+    for y in 0..h {
+        let row = y * w;
+        let mut dist = rad + 1;
+        for x in 0..w {
+            dist = if seed[row + x] != 0 { 0 } else { dist.saturating_add(1) };
+            if dist <= rad {
+                horiz[row + x] = 1;
+            }
+        }
+        dist = rad + 1;
+        for x in (0..w).rev() {
+            dist = if seed[row + x] != 0 { 0 } else { dist.saturating_add(1) };
+            if dist <= rad {
+                horiz[row + x] = 1;
+            }
+        }
+    }
+    let mut out = vec![0u8; w * h];
+    for x in 0..w {
+        let mut dist = rad + 1;
+        for y in 0..h {
+            let idx = y * w + x;
+            dist = if horiz[idx] != 0 { 0 } else { dist.saturating_add(1) };
+            if dist <= rad {
+                out[idx] = 1;
+            }
+        }
+        dist = rad + 1;
+        for y in (0..h).rev() {
+            let idx = y * w + x;
+            dist = if horiz[idx] != 0 { 0 } else { dist.saturating_add(1) };
+            if dist <= rad {
+                out[idx] = 1;
+            }
+        }
+    }
+    out
+}
+
 pub fn whiten_paper(rgb: &mut RgbImage) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     if w == 0 || h == 0 {
@@ -643,6 +717,7 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
     }
     let scanned = is_scanned_paper(rgb);
     let ([sum_r, sum_g, sum_b], count) = build_paper_integrals(rgb);
+    let near_ink = if scanned { mark_near_ink(rgb, 2) } else { Vec::new() };
     let stride = w + 1;
     let rad = (w.min(h) / 24).clamp(16, 56);
     let raw = rgb.as_mut();
@@ -671,20 +746,24 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
             let gr = (255.0 / bg_r.max(95.0)).min(2.6);
             let gg = (255.0 / bg_g.max(95.0)).min(2.6);
             let gb = (255.0 / bg_b.max(95.0)).min(2.6);
-            let px = &mut chunks[y * w + x];
+            let idx = y * w + x;
+            let px = &mut chunks[idx];
             let mut r = (f64::from(px[0]) * gr).clamp(0.0, 255.0);
             let mut g = (f64::from(px[1]) * gg).clamp(0.0, 255.0);
             let mut b = (f64::from(px[2]) * gb).clamp(0.0, 255.0);
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
             let sat = r.max(g).max(b) - r.min(g).min(b);
             if scanned {
-                if sat < 26.0 && luma >= 224.0 {
+                let white_clip = if near_ink[idx] != 0 { 242.0 } else { 224.0 };
+                if sat < 26.0 && luma >= white_clip {
                     r = 255.0;
                     g = 255.0;
                     b = 255.0;
-                } else if sat < 28.0 && luma < 224.0 {
-                    let t = ((luma - 55.0) / 169.0).clamp(0.0, 1.0);
-                    let target = t.powf(2.2) * 255.0;
+                } else if sat < 28.0 && luma < white_clip {
+                    let black_pt = if near_ink[idx] != 0 { 45.0 } else { 55.0 };
+                    let gamma = if near_ink[idx] != 0 { 2.4 } else { 2.2 };
+                    let t = ((luma - black_pt) / (white_clip - black_pt)).clamp(0.0, 1.0);
+                    let target = t.powf(gamma) * 255.0;
                     let k = target / luma.max(1.0);
                     r = (r * k).clamp(0.0, 255.0);
                     g = (g * k).clamp(0.0, 255.0);
@@ -752,6 +831,39 @@ fn close_stroke_pinholes(mask: &mut [u8], w: usize, h: usize) {
     }
 }
 
+fn grow_weak_strokes(mask: &mut [u8], weak: &[u8], w: usize, h: usize, passes: usize) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    for _ in 0..passes {
+        let prev = mask.to_vec();
+        let mut changed = false;
+        for y in 1..(h - 1) {
+            for x in 1..(w - 1) {
+                let idx = y * w + x;
+                if prev[idx] != 0 || weak[idx] == 0 {
+                    continue;
+                }
+                let touches = prev[(y - 1) * w + (x - 1)]
+                    | prev[(y - 1) * w + x]
+                    | prev[(y - 1) * w + (x + 1)]
+                    | prev[y * w + (x - 1)]
+                    | prev[y * w + (x + 1)]
+                    | prev[(y + 1) * w + (x - 1)]
+                    | prev[(y + 1) * w + x]
+                    | prev[(y + 1) * w + (x + 1)];
+                if touches != 0 {
+                    mask[idx] = 1;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec<u8> {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let (sum, sq) = build_luma_integrals(rgb);
@@ -760,6 +872,7 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
     let raw = rgb.as_raw();
     let (chunks, _) = raw.as_chunks::<3>();
     let mut mask = vec![0u8; w * h];
+    let mut weak = if neutral_only { Vec::new() } else { vec![0u8; w * h] };
     let max_luma = if neutral_only { 115.0 } else { 224.0 };
     let raw_luma: Vec<u8> =
         if neutral_only { Vec::new() } else { chunks.iter().map(|&[r, g, b]| luma_of(r, g, b)).collect() };
@@ -780,9 +893,13 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
             let std = var.sqrt();
             let [r, g, b] = chunks[y * w + x];
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            let (luma, thresh) = if neutral_only {
+            let idx = y * w + x;
+            if neutral_only {
                 let t = (mean * (1.0 + 0.22 * (std / 128.0 - 1.0))).clamp(38.0, 222.0);
-                (f64::from(luma_of(r, g, b)), t)
+                let luma = f64::from(luma_of(r, g, b));
+                if luma < t && luma < max_luma && sat < 28 {
+                    mask[idx] = 1;
+                }
             } else {
                 let bc = window_sum(&bright_cnt, stride, x0, y0, x1, y1);
                 let bg = if bc * 16 >= ((x1 - x0) * (y1 - y0)) as u64 && bc > 0 {
@@ -792,15 +909,19 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
                 };
                 let ref_luma = mean.max(bg);
                 let t = (ref_luma * (0.82 + 0.06 * (std / 128.0).min(1.0))).clamp(60.0, 224.0);
-                (f64::from(raw_luma[y * w + x]), t)
-            };
-            if luma < thresh && luma < max_luma && (!neutral_only || sat < 28) {
-                mask[y * w + x] = 1;
+                let t_weak = (ref_luma * 0.93).clamp(t + 8.0, 238.0);
+                let luma = f64::from(raw_luma[idx]);
+                if luma < t && luma < max_luma {
+                    mask[idx] = 1;
+                } else if luma < t_weak {
+                    weak[idx] = 1;
+                }
             }
         }
     }
 
     if !neutral_only {
+        grow_weak_strokes(&mut mask, &weak, w, h, 2);
         close_stroke_pinholes(&mut mask, w, h);
     }
     if despeckle {
@@ -1107,6 +1228,9 @@ mod tests {
                 img.put_pixel(x, y, Rgb([115, 115, 115]));
             }
         }
+        for x in 40..200 {
+            img.put_pixel(x, 124, Rgb([210, 210, 208]));
+        }
         for bar in 0..8 {
             let bx = 40 + bar * 12;
             for y in 160..210 {
@@ -1125,6 +1249,7 @@ mod tests {
         assert!(color_out.get_pixel(60, 35).0[0] >= 250);
         assert!(color_out.get_pixel(120, 270).0[0] >= 250);
         assert!(color_out.get_pixel(100, 122).0[0] <= 95);
+        assert!(color_out.get_pixel(100, 124).0[0] <= 200);
 
         let bw_opts = CleanScanOptions { mode: CleanScanMode::Bw, ..CleanScanOptions::default() };
         let bw_b64 = preview_clean_scan(&b64, &bw_opts).unwrap();
@@ -1133,6 +1258,7 @@ mod tests {
 
         assert_eq!(bw_out.get_pixel(60, 35).0[0], 255);
         assert_eq!(bw_out.get_pixel(100, 122).0[0], 0);
+        assert_eq!(bw_out.get_pixel(100, 124).0[0], 0);
         assert_eq!(bw_out.get_pixel(43, 185).0[0], 0);
     }
 }
