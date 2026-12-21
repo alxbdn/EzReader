@@ -8,8 +8,8 @@ use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
 use crate::pdf::writer::FormFieldValue;
 use crate::pdf::{
-    annotation_layer, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, redact, redact_stream,
-    straighten, writer,
+    annotation_layer, clean_scan, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, redact,
+    redact_stream, straighten, writer,
 };
 
 #[derive(Debug, Serialize)]
@@ -276,6 +276,17 @@ pub fn straighten_pages(input_path: &str, output_path: &str, pages: &[straighten
 
 pub fn embed_ocr_text(input_path: &str, output_path: &str, layers: &[ocr_layer::OcrPageLayer]) -> CmdResult<()> {
     transform_preserving_page_count(input_path, output_path, "OCR", |doc| ocr_layer::add_ocr_text_layers(doc, layers))
+}
+
+pub fn clean_scan_pages(
+    input_path: &str,
+    output_path: &str,
+    pages: &[clean_scan::CleanScanPageInput],
+    options: &clean_scan::CleanScanOptions,
+) -> CmdResult<()> {
+    transform_preserving_page_count(input_path, output_path, "Clean scan", |doc| {
+        clean_scan::clean_scan_pages(doc, pages, options)
+    })
 }
 
 pub fn adjust_pages(input_path: &str, output_path: &str, pages: &[PageAdjust]) -> CmdResult<()> {

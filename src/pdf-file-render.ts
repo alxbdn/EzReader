@@ -5,7 +5,7 @@ import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { RedactAnnotation } from "./models";
 import { readDots, type DotReading } from "./watermark";
-import type { RedactedPage, StraightenedPage } from "./tauri-bridge";
+import type { CleanScanPageInput, RedactedPage, StraightenedPage } from "./tauri-bridge";
 import { moveTextRuns, pageMap, reproject, warpToRect, type Point } from "./page-adjustment";
 
 const MAX_CANVAS_PIXELS = 40e6;
@@ -222,6 +222,29 @@ export function renderStraightenedPages(
 
       out.push({ ...bakedPage(pageNum, page, dst), map, text });
       src.width = src.height = dst.width = dst.height = 0;
+      page.cleanup();
+    }
+    return out;
+  });
+}
+
+export function renderPagesForCleanScan(
+  filePath: string,
+  pageNumbers: number[],
+  dpi = 200,
+): Promise<CleanScanPageInput[]> {
+  return withPdfFile(filePath, async (doc) => {
+    const out: CleanScanPageInput[] = [];
+    for (const pageNum of pageNumbers) {
+      if (!inRange(doc, pageNum)) continue;
+      const page = await doc.getPage(pageNum);
+      const scale = cappedScale(page, dpi);
+      const unit = page.getViewport({ scale: 1, rotation: 0 });
+      const flat = page.getViewport({ scale, rotation: 0 });
+      const canvas = await paintOnWhite(page, flat);
+      const imageBase64 = canvas.toDataURL("image/png").split(",")[1];
+      canvas.width = canvas.height = 0;
+      out.push({ page: pageNum, imageBase64, widthPt: unit.width, heightPt: unit.height });
       page.cleanup();
     }
     return out;

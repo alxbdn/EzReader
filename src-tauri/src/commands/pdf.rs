@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use crate::error::CmdResult;
+use crate::pdf::clean_scan::{self, CleanScanOptions, CleanScanPageInput};
 use crate::pdf::document::{self, DisplayCopy, PageAdjust, PageSlot, SplitRange};
 use crate::pdf::models::Annotation;
 use crate::pdf::ocr_layer::OcrPageLayer;
@@ -72,6 +73,22 @@ pub fn straighten_pages(input_path: String, output_path: String, pages: Vec<Stra
 pub fn embed_ocr_text(input_path: String, output_path: String, layers: Vec<OcrPageLayer>) -> CmdResult<()> {
     crate::grants::check_all([&input_path, &output_path])?;
     document::embed_ocr_text(&input_path, &output_path, &layers)
+}
+
+#[tauri::command(async)]
+pub fn preview_clean_scan(image_base64: String, options: CleanScanOptions) -> CmdResult<String> {
+    clean_scan::preview_clean_scan(&image_base64, &options).map_err(Into::into)
+}
+
+#[tauri::command(async)]
+pub fn clean_scan_pages(
+    input_path: String,
+    output_path: String,
+    pages: Vec<CleanScanPageInput>,
+    options: CleanScanOptions,
+) -> CmdResult<()> {
+    crate::grants::check_all([&input_path, &output_path])?;
+    document::clean_scan_pages(&input_path, &output_path, &pages, &options)
 }
 
 #[tauri::command(async)]

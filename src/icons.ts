@@ -118,6 +118,7 @@ export const ICON_SHAPE_POLY = lucide(`<path d="M4 7l9-3 7 8-5 8-9-2z"/><circle 
 
 export const ICON_CROP = lucide(`<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/>`);
 export const ICON_STRAIGHTEN = lucide(`<path d="M5 6 19 4l1 15-15 1z"/><circle cx="5" cy="6" r="2" fill="currentColor" stroke="none"/><circle cx="19" cy="4" r="2" fill="currentColor" stroke="none"/><circle cx="20" cy="19" r="2" fill="currentColor" stroke="none"/><circle cx="5" cy="20" r="2" fill="currentColor" stroke="none"/>`);
+export const ICON_CLEAN_SCAN = lucide(`<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M5 19l1-2.5L8.5 15.5 6 14.5 5 12l-1 2.5L1.5 15.5 4 16.5z"/><path d="M19 20l.8-2 2-.8-2-.8-.8-2-.8 2-2 .8 2 .8z"/>`);
 export const ICON_FLIP_V = lucide(`<path d="M3 12h18"/><path d="M7 8l5-5 5 5H7z"/><path d="M7 16l5 5 5-5H7z"/>`);
 export const ICON_ROTATE_PAGE = lucide(`<path d="M7 8l4.5 4.5L7 17l-4.5-4.5z"/><path d="M9 19.43A8 8 0 1 0 13 4.5"/><path d="m16 1.5-3 3 3 3"/>`);
 export const ICON_TURN_LEFT = lucide(`<path d="M4 13a8 8 0 1 0 8-8"/><path d="m15 2-3 3 3 3"/>`);

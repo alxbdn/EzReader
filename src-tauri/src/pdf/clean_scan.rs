@@ -1,0 +1,865 @@
+use std::io::{Cursor, Write};
+
+use base64::Engine;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, ImageFormat, Rgb, RgbImage};
+use lopdf::{dictionary, Document, Object, ObjectId, Stream};
+use serde::{Deserialize, Serialize};
+
+use crate::pdf::redact;
+use crate::pdf::writer;
+
+const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_IMAGE_SIDE: u32 = 8000;
+const BG_NAME: &str = "EzBg";
+const FG_NAME: &str = "EzFg";
+
+const STALE_PAGE_KEYS: [&[u8]; 7] =
+    [b"Thumb", b"PieceInfo", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Metadata"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CleanScanMode {
+    Color,
+    Gray,
+    Bw,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanScanOptions {
+    pub mode: CleanScanMode,
+    pub deskew: bool,
+    pub whiten: bool,
+    pub remove_borders: bool,
+    pub despeckle: bool,
+    #[serde(default = "default_quality")]
+    pub quality: u8,
+}
+
+fn default_quality() -> u8 {
+    75
+}
+
+impl Default for CleanScanOptions {
+    fn default() -> Self {
+        Self {
+            mode: CleanScanMode::Color,
+            deskew: true,
+            whiten: true,
+            remove_borders: true,
+            despeckle: true,
+            quality: default_quality(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanScanPageInput {
+    pub page: u32,
+    pub image_base64: String,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+enum EncodedLayer {
+    Mrc { bg_jpeg: Vec<u8>, bg_w: u32, bg_h: u32, fg_flate: Vec<u8>, fg_w: u32, fg_h: u32, ink_rgb: [f64; 3] },
+    GrayJpeg { jpeg: Vec<u8>, w: u32, h: u32 },
+    BwFlate { flate: Vec<u8>, w: u32, h: u32 },
+}
+
+struct PreparedPage {
+    page: u32,
+    width_pt: f64,
+    height_pt: f64,
+    layer: EncodedLayer,
+}
+
+pub fn preview_clean_scan(image_base64: &str, options: &CleanScanOptions) -> Result<String, String> {
+    let img = decode_base64_image(image_base64)?;
+    let cleaned = process_rgb(img.to_rgb8(), options);
+    let preview = match options.mode {
+        CleanScanMode::Color => render_mrc_preview(&cleaned, options),
+        CleanScanMode::Gray => {
+            let gray = rgb_to_gray(&cleaned);
+            DynamicImage::ImageLuma8(gray)
+        }
+        CleanScanMode::Bw => {
+            let mask = compute_text_mask(&cleaned, false, options.despeckle);
+            let mut out = GrayImage::new(cleaned.width(), cleaned.height());
+            for (dst, &ink) in out.as_mut().iter_mut().zip(mask.iter()) {
+                *dst = if ink != 0 { 0 } else { 255 };
+            }
+            DynamicImage::ImageLuma8(out)
+        }
+    };
+    let mut buf = Cursor::new(Vec::new());
+    preview.write_to(&mut buf, ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(buf.into_inner()))
+}
+
+pub fn clean_scan_pages(
+    doc: &mut Document,
+    pages: &[CleanScanPageInput],
+    options: &CleanScanOptions,
+) -> Result<(), String> {
+    if pages.is_empty() {
+        return Ok(());
+    }
+    let page_ids = doc.get_pages();
+    for p in pages {
+        if !page_ids.contains_key(&p.page) {
+            return Err(format!("page {} not found in document", p.page));
+        }
+    }
+
+    let prepared = prepare_pages_parallel(pages, options)?;
+    let meta = writer::load_meta(doc);
+
+    for item in prepared {
+        let page_id = page_ids[&item.page];
+        let (xobjects, ops) = embed_layer(doc, item.layer, item.width_pt, item.height_pt);
+        let content_id = doc.add_object(Stream::new(dictionary! {}, ops.into_bytes()));
+        let contents = redact::with_annotation_layer(doc, &meta, item.page, content_id);
+
+        let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
+        for key in STALE_PAGE_KEYS {
+            page.remove(key);
+        }
+        page.set("Contents", Object::Array(contents));
+        page.set("Resources", dictionary! { "XObject" => xobjects });
+        page.set("MediaBox", vec![0.0.into(), 0.0.into(), item.width_pt.into(), item.height_pt.into()]);
+    }
+
+    doc.prune_objects();
+    Ok(())
+}
+
+fn prepare_pages_parallel(
+    pages: &[CleanScanPageInput],
+    options: &CleanScanOptions,
+) -> Result<Vec<PreparedPage>, String> {
+    let workers = std::thread::available_parallelism().map(usize::from).unwrap_or(2).min(8).min(pages.len());
+    if workers <= 1 {
+        return pages.iter().map(|p| prepare_single_page(p, options)).collect();
+    }
+    let chunk_size = pages.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in pages.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                chunk.iter().map(|p| prepare_single_page(p, options)).collect::<Result<Vec<_>, String>>()
+            }));
+        }
+        let mut out = Vec::with_capacity(pages.len());
+        for h in handles {
+            let part = h.join().map_err(|_| String::from("clean scan worker failed"))??;
+            out.extend(part);
+        }
+        Ok(out)
+    })
+}
+
+fn prepare_single_page(input: &CleanScanPageInput, options: &CleanScanOptions) -> Result<PreparedPage, String> {
+    if !input.width_pt.is_finite() || !input.height_pt.is_finite() || input.width_pt <= 0.0 || input.height_pt <= 0.0 {
+        return Err(format!("invalid page dimensions on page {}", input.page));
+    }
+    let img = decode_base64_image(&input.image_base64)?;
+    let cleaned = process_rgb(img.to_rgb8(), options);
+    let layer = encode_layer(&cleaned, options)?;
+    Ok(PreparedPage { page: input.page, width_pt: input.width_pt, height_pt: input.height_pt, layer })
+}
+
+fn decode_base64_image(encoded: &str) -> Result<DynamicImage, String> {
+    let payload = encoded.split_once(',').map(|(_, b)| b).unwrap_or(encoded);
+    if payload.len() > MAX_ENCODED_BYTES {
+        return Err("image payload too large".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(payload).map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    if img.width() == 0 || img.height() == 0 || img.width() > MAX_IMAGE_SIDE || img.height() > MAX_IMAGE_SIDE {
+        return Err("image dimensions out of bounds".into());
+    }
+    Ok(img)
+}
+
+fn process_rgb(mut rgb: RgbImage, options: &CleanScanOptions) -> RgbImage {
+    if options.remove_borders {
+        remove_dark_borders(&mut rgb);
+    }
+    if options.deskew {
+        let angle = estimate_skew_angle(&rgb);
+        if angle.abs() >= 0.15 {
+            rgb = rotate_bilinear_white(&rgb, angle);
+        }
+    }
+    if options.whiten {
+        whiten_paper(&mut rgb);
+    }
+    rgb
+}
+
+fn encode_layer(rgb: &RgbImage, options: &CleanScanOptions) -> Result<EncodedLayer, String> {
+    let quality = options.quality.clamp(40, 95);
+    match options.mode {
+        CleanScanMode::Color => {
+            let (w, h) = rgb.dimensions();
+            let mask = compute_text_mask(rgb, true, options.despeckle);
+            let ink_rgb = average_ink_rgb(rgb, &mask);
+            let bg_full = inpaint_background(rgb, &mask);
+            let bg_w = (w / 2).max(1);
+            let bg_h = (h / 2).max(1);
+            let bg_small = DynamicImage::ImageRgb8(bg_full)
+                .resize_exact(bg_w, bg_h, image::imageops::FilterType::Triangle)
+                .to_rgb8();
+            let bg_jpeg = encode_rgb_jpeg(&bg_small, quality)?;
+            let packed = pack_1bit_mask(&mask, w, h, true);
+            let fg_flate = flate_compress(&packed)?;
+            Ok(EncodedLayer::Mrc { bg_jpeg, bg_w, bg_h, fg_flate, fg_w: w, fg_h: h, ink_rgb })
+        }
+        CleanScanMode::Gray => {
+            let gray = rgb_to_gray(rgb);
+            let jpeg = encode_gray_jpeg(&gray, quality)?;
+            Ok(EncodedLayer::GrayJpeg { jpeg, w: gray.width(), h: gray.height() })
+        }
+        CleanScanMode::Bw => {
+            let (w, h) = rgb.dimensions();
+            let mask = compute_text_mask(rgb, false, options.despeckle);
+            let packed = pack_1bit_mask(&mask, w, h, true);
+            let flate = flate_compress(&packed)?;
+            Ok(EncodedLayer::BwFlate { flate, w, h })
+        }
+    }
+}
+
+fn render_mrc_preview(rgb: &RgbImage, options: &CleanScanOptions) -> DynamicImage {
+    let (w, h) = rgb.dimensions();
+    let mask = compute_text_mask(rgb, true, options.despeckle);
+    let ink = average_ink_rgb(rgb, &mask);
+    let ir = (ink[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+    let ig = (ink[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+    let ib = (ink[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+    let bg_full = inpaint_background(rgb, &mask);
+    let bg_small = DynamicImage::ImageRgb8(bg_full).resize_exact(
+        (w / 2).max(1),
+        (h / 2).max(1),
+        image::imageops::FilterType::Triangle,
+    );
+    let mut comp = bg_small.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgb8();
+    for (idx, &is_ink) in mask.iter().enumerate() {
+        if is_ink != 0 {
+            let x = (idx as u32) % w;
+            let y = (idx as u32) / w;
+            comp.put_pixel(x, y, Rgb([ir, ig, ib]));
+        }
+    }
+    DynamicImage::ImageRgb8(comp)
+}
+
+fn embed_layer(doc: &mut Document, layer: EncodedLayer, w_pt: f64, h_pt: f64) -> (lopdf::Dictionary, String) {
+    let f = redact::fmt;
+    match layer {
+        EncodedLayer::Mrc { bg_jpeg, bg_w, bg_h, fg_flate, fg_w, fg_h, ink_rgb } => {
+            let bg_id = add_jpeg_xobject(doc, bg_jpeg, bg_w, bg_h, b"DeviceRGB");
+            let mut fg_stream = Stream::new(
+                dictionary! {
+                    "Type" => "XObject",
+                    "Subtype" => "Image",
+                    "Width" => i64::from(fg_w),
+                    "Height" => i64::from(fg_h),
+                    "ImageMask" => true,
+                    "BitsPerComponent" => 1,
+                    "Decode" => vec![0.into(), 1.into()],
+                    "Filter" => "FlateDecode",
+                },
+                fg_flate,
+            );
+            fg_stream.allows_compression = false;
+            let fg_id = doc.add_object(fg_stream);
+            let ops = format!(
+                "q {} 0 0 {} 0 0 cm /{BG_NAME} Do Q\nq {} {} {} rg {} 0 0 {} 0 0 cm /{FG_NAME} Do Q\n",
+                f(w_pt),
+                f(h_pt),
+                f(ink_rgb[0]),
+                f(ink_rgb[1]),
+                f(ink_rgb[2]),
+                f(w_pt),
+                f(h_pt),
+            );
+            (dictionary! { BG_NAME => bg_id, FG_NAME => fg_id }, ops)
+        }
+        EncodedLayer::GrayJpeg { jpeg, w, h } => {
+            let id = add_jpeg_xobject(doc, jpeg, w, h, b"DeviceGray");
+            let ops = format!("q {} 0 0 {} 0 0 cm /{BG_NAME} Do Q\n", f(w_pt), f(h_pt));
+            (dictionary! { BG_NAME => id }, ops)
+        }
+        EncodedLayer::BwFlate { flate, w, h } => {
+            let mut stream = Stream::new(
+                dictionary! {
+                    "Type" => "XObject",
+                    "Subtype" => "Image",
+                    "Width" => i64::from(w),
+                    "Height" => i64::from(h),
+                    "ColorSpace" => "DeviceGray",
+                    "BitsPerComponent" => 1,
+                    "Filter" => "FlateDecode",
+                },
+                flate,
+            );
+            stream.allows_compression = false;
+            let id = doc.add_object(stream);
+            let ops = format!("q {} 0 0 {} 0 0 cm /{BG_NAME} Do Q\n", f(w_pt), f(h_pt));
+            (dictionary! { BG_NAME => id }, ops)
+        }
+    }
+}
+
+fn add_jpeg_xobject(doc: &mut Document, jpeg: Vec<u8>, w: u32, h: u32, color_space: &[u8]) -> ObjectId {
+    let mut stream = Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => i64::from(w),
+            "Height" => i64::from(h),
+            "ColorSpace" => Object::Name(color_space.to_vec()),
+            "BitsPerComponent" => 8,
+            "Filter" => "DCTDecode",
+        },
+        jpeg,
+    );
+    stream.allows_compression = false;
+    doc.add_object(stream)
+}
+
+fn luma_of(r: u8, g: u8, b: u8) -> u8 {
+    ((77u32 * u32::from(r) + 150u32 * u32::from(g) + 29u32 * u32::from(b)) >> 8) as u8
+}
+
+fn rgb_to_gray(rgb: &RgbImage) -> GrayImage {
+    let (w, h) = rgb.dimensions();
+    let mut out = GrayImage::new(w, h);
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    for (dst, &[r, g, b]) in out.as_mut().iter_mut().zip(chunks.iter()) {
+        *dst = luma_of(r, g, b);
+    }
+    out
+}
+
+pub fn remove_dark_borders(rgb: &mut RgbImage) {
+    let (w, h) = rgb.dimensions();
+    if w < 32 || h < 32 {
+        return;
+    }
+    let max_y = (h / 12).max(2);
+    let max_x = (w / 12).max(2);
+
+    let row_mean = |img: &RgbImage, y: u32| -> u32 {
+        let mut sum = 0u64;
+        for x in 0..w {
+            let p = img.get_pixel(x, y).0;
+            sum += u64::from(luma_of(p[0], p[1], p[2]));
+        }
+        (sum / u64::from(w)) as u32
+    };
+    let col_mean = |img: &RgbImage, x: u32| -> u32 {
+        let mut sum = 0u64;
+        for y in 0..h {
+            let p = img.get_pixel(x, y).0;
+            sum += u64::from(luma_of(p[0], p[1], p[2]));
+        }
+        (sum / u64::from(h)) as u32
+    };
+
+    let mut top = 0u32;
+    if row_mean(rgb, 0) < 95 {
+        while top < max_y && row_mean(rgb, top) < 120 {
+            top += 1;
+        }
+        top = (top + 2).min(max_y);
+    }
+    let mut bottom = 0u32;
+    if row_mean(rgb, h - 1) < 95 {
+        while bottom < max_y && row_mean(rgb, h - 1 - bottom) < 120 {
+            bottom += 1;
+        }
+        bottom = (bottom + 2).min(max_y);
+    }
+    let mut left = 0u32;
+    if col_mean(rgb, 0) < 95 {
+        while left < max_x && col_mean(rgb, left) < 120 {
+            left += 1;
+        }
+        left = (left + 2).min(max_x);
+    }
+    let mut right = 0u32;
+    if col_mean(rgb, w - 1) < 95 {
+        while right < max_x && col_mean(rgb, w - 1 - right) < 120 {
+            right += 1;
+        }
+        right = (right + 2).min(max_x);
+    }
+
+    let white = Rgb([255, 255, 255]);
+    for y in 0..top {
+        for x in 0..w {
+            rgb.put_pixel(x, y, white);
+        }
+    }
+    for y in (h - bottom)..h {
+        for x in 0..w {
+            rgb.put_pixel(x, y, white);
+        }
+    }
+    for y in top..(h - bottom) {
+        for x in 0..left {
+            rgb.put_pixel(x, y, white);
+        }
+        for x in (w - right)..w {
+            rgb.put_pixel(x, y, white);
+        }
+    }
+}
+
+pub fn estimate_skew_angle(rgb: &RgbImage) -> f64 {
+    let (w, h) = rgb.dimensions();
+    if w < 32 || h < 32 {
+        return 0.0;
+    }
+    let max_dim = w.max(h);
+    let scale = if max_dim > 480 { 480.0 / f64::from(max_dim) } else { 1.0 };
+    let sw = ((f64::from(w) * scale).round() as u32).max(16);
+    let sh = ((f64::from(h) * scale).round() as u32).max(16);
+    let small =
+        DynamicImage::ImageRgb8(rgb.clone()).resize_exact(sw, sh, image::imageops::FilterType::Triangle).to_luma8();
+
+    let mut sum = 0u64;
+    for &p in small.as_raw() {
+        sum += u64::from(p);
+    }
+    let mean = (sum / (u64::from(sw) * u64::from(sh)).max(1)) as u8;
+    let thresh = mean.saturating_sub(28).clamp(40, 200);
+
+    let cx = f64::from(sw) * 0.5;
+    let cy = f64::from(sh) * 0.5;
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    let margin_x = sw / 20;
+    let margin_y = sh / 20;
+    for y in margin_y..(sh - margin_y) {
+        for x in margin_x..(sw - margin_x) {
+            if small.get_pixel(x, y).0[0] < thresh {
+                points.push((f64::from(x) - cx, f64::from(y) - cy));
+            }
+        }
+    }
+    if points.len() < 80 {
+        return 0.0;
+    }
+
+    let diag = (f64::from(sw).hypot(f64::from(sh))).ceil() as usize;
+    let mut bins = vec![0u32; diag + 4];
+    let offset = (diag as f64) * 0.5;
+
+    let mut score_angle = |deg: f64| -> f64 {
+        bins.fill(0);
+        let rad = deg.to_radians();
+        let (sin_a, cos_a) = rad.sin_cos();
+        for &(dx, dy) in &points {
+            let py = dy * cos_a - dx * sin_a + offset;
+            let idx = py.round() as isize;
+            if idx >= 0 && (idx as usize) < bins.len() {
+                bins[idx as usize] += 1;
+            }
+        }
+        bins.iter().map(|&c| f64::from(c) * f64::from(c)).sum()
+    };
+
+    let mut best_deg = 0.0f64;
+    let mut best_score = score_angle(0.0);
+    for step in -10..=10 {
+        let deg = f64::from(step) * 0.5;
+        let s = score_angle(deg);
+        if s > best_score {
+            best_score = s;
+            best_deg = deg;
+        }
+    }
+    let coarse = best_deg;
+    for step in -6..=6 {
+        let deg = (coarse + f64::from(step) * 0.1).clamp(-5.0, 5.0);
+        let s = score_angle(deg);
+        if s > best_score {
+            best_score = s;
+            best_deg = deg;
+        }
+    }
+    best_deg
+}
+
+pub fn rotate_bilinear_white(rgb: &RgbImage, angle_deg: f64) -> RgbImage {
+    let (w, h) = rgb.dimensions();
+    let mut out = RgbImage::from_pixel(w, h, Rgb([255, 255, 255]));
+    let rad = angle_deg.to_radians();
+    let (sin_a, cos_a) = rad.sin_cos();
+    let cx = f64::from(w) * 0.5;
+    let cy = f64::from(h) * 0.5;
+    let max_x = (w - 1) as f64;
+    let max_y = (h - 1) as f64;
+
+    for y in 0..h {
+        let dy = f64::from(y) - cy;
+        for x in 0..w {
+            let dx = f64::from(x) - cx;
+            let sx = cx + dx * cos_a - dy * sin_a;
+            let sy = cy + dx * sin_a + dy * cos_a;
+            if sx < 0.0 || sy < 0.0 || sx >= max_x || sy >= max_y {
+                continue;
+            }
+            let x0 = sx.floor() as u32;
+            let y0 = sy.floor() as u32;
+            let fx = sx - f64::from(x0);
+            let fy = sy - f64::from(y0);
+            let p00 = rgb.get_pixel(x0, y0).0;
+            let p10 = rgb.get_pixel(x0 + 1, y0).0;
+            let p01 = rgb.get_pixel(x0, y0 + 1).0;
+            let p11 = rgb.get_pixel(x0 + 1, y0 + 1).0;
+            let mut px = [255u8; 3];
+            for c in 0..3 {
+                let top = f64::from(p00[c]) * (1.0 - fx) + f64::from(p10[c]) * fx;
+                let bot = f64::from(p01[c]) * (1.0 - fx) + f64::from(p11[c]) * fx;
+                px[c] = (top * (1.0 - fy) + bot * fy).round().clamp(0.0, 255.0) as u8;
+            }
+            out.put_pixel(x, y, Rgb(px));
+        }
+    }
+    out
+}
+
+fn build_luma_integrals(rgb: &RgbImage) -> (Vec<u64>, Vec<u64>) {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let stride = w + 1;
+    let mut sum = vec![0u64; stride * (h + 1)];
+    let mut sq = vec![0u64; stride * (h + 1)];
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    for y in 0..h {
+        let mut row_s = 0u64;
+        let mut row_q = 0u64;
+        let prev = y * stride;
+        let curr = (y + 1) * stride;
+        for x in 0..w {
+            let [r, g, b] = chunks[y * w + x];
+            let l = u64::from(luma_of(r, g, b));
+            row_s += l;
+            row_q += l * l;
+            sum[curr + x + 1] = sum[prev + x + 1] + row_s;
+            sq[curr + x + 1] = sq[prev + x + 1] + row_q;
+        }
+    }
+    (sum, sq)
+}
+
+fn window_sum(integral: &[u64], stride: usize, x0: usize, y0: usize, x1: usize, y1: usize) -> u64 {
+    integral[y1 * stride + x1] + integral[y0 * stride + x0] - integral[y0 * stride + x1] - integral[y1 * stride + x0]
+}
+
+pub fn whiten_paper(rgb: &mut RgbImage) {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let (sum, _) = build_luma_integrals(rgb);
+    let stride = w + 1;
+    let rad = (w.min(h) / 28).clamp(12, 48);
+    let raw = rgb.as_mut();
+    let (chunks, _) = raw.as_chunks_mut::<3>();
+
+    for y in 0..h {
+        let y0 = y.saturating_sub(rad);
+        let y1 = (y + rad + 1).min(h);
+        for x in 0..w {
+            let x0 = x.saturating_sub(rad);
+            let x1 = (x + rad + 1).min(w);
+            let area = ((x1 - x0) * (y1 - y0)) as f64;
+            let mean = (window_sum(&sum, stride, x0, y0, x1, y1) as f64) / area;
+            let bg = mean.max(105.0);
+            let gain = (255.0 / bg).min(2.6);
+            let px = &mut chunks[y * w + x];
+            let mut r = (f64::from(px[0]) * gain).clamp(0.0, 255.0);
+            let mut g = (f64::from(px[1]) * gain).clamp(0.0, 255.0);
+            let mut b = (f64::from(px[2]) * gain).clamp(0.0, 255.0);
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let sat = r.max(g).max(b) - r.min(g).min(b);
+            if luma > 234.0 && sat < 24.0 {
+                r = 255.0;
+                g = 255.0;
+                b = 255.0;
+            } else if luma < 145.0 {
+                r *= 0.88;
+                g *= 0.88;
+                b *= 0.88;
+            }
+            px[0] = r.round() as u8;
+            px[1] = g.round() as u8;
+            px[2] = b.round() as u8;
+        }
+    }
+}
+
+fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec<u8> {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let (sum, sq) = build_luma_integrals(rgb);
+    let stride = w + 1;
+    let rad = (w.min(h) / 40).clamp(8, 28);
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    let mut mask = vec![0u8; w * h];
+
+    for y in 0..h {
+        let y0 = y.saturating_sub(rad);
+        let y1 = (y + rad + 1).min(h);
+        for x in 0..w {
+            let x0 = x.saturating_sub(rad);
+            let x1 = (x + rad + 1).min(w);
+            let area = ((x1 - x0) * (y1 - y0)) as f64;
+            let s = window_sum(&sum, stride, x0, y0, x1, y1) as f64;
+            let q = window_sum(&sq, stride, x0, y0, x1, y1) as f64;
+            let mean = s / area;
+            let var = (q / area - mean * mean).max(0.0);
+            let std = var.sqrt();
+            let thresh = (mean * (1.0 + 0.22 * (std / 128.0 - 1.0))).clamp(38.0, 222.0);
+            let [r, g, b] = chunks[y * w + x];
+            let luma = f64::from(luma_of(r, g, b));
+            let sat = r.max(g).max(b) - r.min(g).min(b);
+            if luma < thresh && luma < 208.0 && (!neutral_only || sat < 44) {
+                mask[y * w + x] = 1;
+            }
+        }
+    }
+
+    if despeckle {
+        despeckle_mask(&mut mask, w, h);
+    }
+    mask
+}
+
+fn despeckle_mask(mask: &mut [u8], w: usize, h: usize) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    let copy = mask.to_vec();
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let idx = y * w + x;
+            if copy[idx] == 0 {
+                continue;
+            }
+            let neighbors = copy[(y - 1) * w + (x - 1)]
+                + copy[(y - 1) * w + x]
+                + copy[(y - 1) * w + (x + 1)]
+                + copy[y * w + (x - 1)]
+                + copy[y * w + (x + 1)]
+                + copy[(y + 1) * w + (x - 1)]
+                + copy[(y + 1) * w + x]
+                + copy[(y + 1) * w + (x + 1)];
+            if neighbors < 2 {
+                mask[idx] = 0;
+            }
+        }
+    }
+}
+
+fn average_ink_rgb(rgb: &RgbImage, mask: &[u8]) -> [f64; 3] {
+    let raw = rgb.as_raw();
+    let (chunks, _) = raw.as_chunks::<3>();
+    let (mut sr, mut sg, mut sb, mut count) = (0u64, 0u64, 0u64, 0u64);
+    for (&m, &[r, g, b]) in mask.iter().zip(chunks.iter()) {
+        if m != 0 {
+            sr += u64::from(r);
+            sg += u64::from(g);
+            sb += u64::from(b);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return [0.08, 0.08, 0.08];
+    }
+    let c = count as f64 * 255.0;
+    [(sr as f64 / c).clamp(0.0, 0.35), (sg as f64 / c).clamp(0.0, 0.35), (sb as f64 / c).clamp(0.0, 0.35)]
+}
+
+fn inpaint_background(rgb: &RgbImage, mask: &[u8]) -> RgbImage {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let mut out = rgb.clone();
+    let white = Rgb([255, 255, 255]);
+    for y in 0..h {
+        for x in 0..w {
+            if mask[y * w + x] != 0 {
+                out.put_pixel(x as u32, y as u32, white);
+                if x + 1 < w {
+                    out.put_pixel((x + 1) as u32, y as u32, white);
+                }
+                if y + 1 < h {
+                    out.put_pixel(x as u32, (y + 1) as u32, white);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn pack_1bit_mask(mask: &[u8], w: u32, h: u32, zero_is_ink: bool) -> Vec<u8> {
+    let row_bytes = (w as usize).div_ceil(8);
+    let mut out = vec![if zero_is_ink { 0xFF } else { 0x00 }; row_bytes * (h as usize)];
+    for y in 0..(h as usize) {
+        let row_out = &mut out[y * row_bytes..(y + 1) * row_bytes];
+        let row_in = &mask[y * (w as usize)..(y + 1) * (w as usize)];
+        for (x, &ink) in row_in.iter().enumerate() {
+            let bit = if zero_is_ink { ink == 0 } else { ink != 0 };
+            let byte = &mut row_out[x / 8];
+            let shift = 7 - (x % 8);
+            if bit {
+                *byte |= 1 << shift;
+            } else {
+                *byte &= !(1 << shift);
+            }
+        }
+    }
+    out
+}
+
+fn flate_compress(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(data).map_err(|e| e.to_string())?;
+    enc.finish().map_err(|e| e.to_string())
+}
+
+fn encode_rgb_jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .write_image(img.as_raw(), img.width(), img.height(), ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+fn encode_gray_jpeg(img: &GrayImage, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .write_image(img.as_raw(), img.width(), img.height(), ExtendedColorType::L8)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synthetic_text_scan(w: u32, h: u32) -> RgbImage {
+        let mut img = RgbImage::from_pixel(w, h, Rgb([245, 240, 225]));
+        for line in 0..8 {
+            let y0 = 40 + line * 36;
+            for y in y0..(y0 + 8).min(h) {
+                for x in 36..(w - 36) {
+                    if (x / 12) % 5 != 0 {
+                        img.put_pixel(x, y, Rgb([24, 24, 24]));
+                    }
+                }
+            }
+        }
+        img
+    }
+
+    fn png_b64(img: &RgbImage) -> String {
+        let mut buf = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img.clone()).write_to(&mut buf, ImageFormat::Png).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(buf.into_inner())
+    }
+
+    fn one_page_doc() -> Document {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Contents" => content_id,
+            "Resources" => dictionary! {},
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog);
+        doc
+    }
+
+    #[test]
+    fn deskew_recovers_tilted_text_angle_within_half_degree() {
+        let straight = synthetic_text_scan(360, 360);
+        let tilted = rotate_bilinear_white(&straight, -3.0);
+        let estimated = estimate_skew_angle(&tilted);
+        assert!((estimated - 3.0).abs() <= 0.4, "expected ~3.0 deg skew estimate, got {estimated}");
+    }
+
+    #[test]
+    fn whiten_paper_brightens_shadowed_background_and_preserves_ink() {
+        let mut img = RgbImage::new(200, 200);
+        for y in 0..200 {
+            let bg = (135 + (y * 70) / 200) as u8;
+            for x in 0..200 {
+                img.put_pixel(x, y, Rgb([bg, bg.saturating_sub(6), bg.saturating_sub(18)]));
+            }
+        }
+        for y in 95..105 {
+            for x in 40..160 {
+                img.put_pixel(x, y, Rgb([20, 20, 20]));
+            }
+        }
+        whiten_paper(&mut img);
+        assert!(img.get_pixel(10, 10).0[0] >= 245);
+        assert!(img.get_pixel(100, 100).0[0] <= 50);
+    }
+
+    #[test]
+    fn clean_scan_writes_valid_mrc_gray_and_bw_pdf_layers() {
+        let scan = synthetic_text_scan(240, 320);
+        let b64 = png_b64(&scan);
+        let input = CleanScanPageInput { page: 1, image_base64: b64.clone(), width_pt: 595.0, height_pt: 842.0 };
+
+        for (mode, expect_mask, expect_1bit) in
+            [(CleanScanMode::Color, true, false), (CleanScanMode::Gray, false, false), (CleanScanMode::Bw, false, true)]
+        {
+            let mut doc = one_page_doc();
+            let opts = CleanScanOptions { mode, ..CleanScanOptions::default() };
+            clean_scan_pages(&mut doc, std::slice::from_ref(&input), &opts).unwrap();
+            let mut saved = Vec::new();
+            doc.save_to(&mut saved).unwrap();
+            let reloaded = Document::load_mem(&saved).unwrap();
+            assert_eq!(reloaded.get_pages().len(), 1);
+            let has_image_mask = reloaded.objects.values().any(|o| {
+                matches!(o, Object::Stream(s) if s.dict.get(b"ImageMask").ok().and_then(|v| v.as_bool().ok()) == Some(true))
+            });
+            let has_1bit_gray = reloaded.objects.values().any(|o| {
+                matches!(
+                    o,
+                    Object::Stream(s)
+                        if s.dict.get(b"BitsPerComponent").ok().and_then(|v| v.as_i64().ok()) == Some(1)
+                            && s.dict.get(b"ColorSpace").ok().and_then(|v| v.as_name().ok()) == Some(b"DeviceGray")
+                )
+            });
+            assert_eq!(has_image_mask, expect_mask);
+            assert_eq!(has_1bit_gray, expect_1bit);
+        }
+
+        let preview = preview_clean_scan(&b64, &CleanScanOptions::default()).unwrap();
+        assert!(!preview.is_empty());
+    }
+}
