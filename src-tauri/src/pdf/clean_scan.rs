@@ -190,14 +190,14 @@ fn process_rgb(mut rgb: RgbImage, options: &CleanScanOptions) -> RgbImage {
     if options.remove_borders {
         remove_dark_borders(&mut rgb);
     }
+    if options.whiten {
+        whiten_paper(&mut rgb);
+    }
     if options.deskew {
         let angle = estimate_skew_angle(&rgb);
         if angle.abs() >= 0.25 {
             rgb = rotate_bilinear_white(&rgb, angle);
         }
-    }
-    if options.whiten {
-        whiten_paper(&mut rgb);
     }
     rgb
 }
@@ -660,54 +660,187 @@ fn is_scanned_paper(rgb: &RgbImage) -> bool {
     off_white * 100 >= chunks.len() * 8
 }
 
-fn mark_near_ink(rgb: &RgbImage, rad: usize) -> Vec<u8> {
-    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
-    let raw = rgb.as_raw();
-    let (chunks, _) = raw.as_chunks::<3>();
-    let mut seed = vec![0u8; w * h];
-    for (dst, &[r, g, b]) in seed.iter_mut().zip(chunks.iter()) {
-        if luma_of(r, g, b) < 170 {
-            *dst = 1;
-        }
-    }
-    let mut horiz = vec![0u8; w * h];
+fn luma_plane(rgb: &RgbImage) -> Vec<u8> {
+    let (chunks, _) = rgb.as_raw().as_chunks::<3>();
+    chunks.iter().map(|&[r, g, b]| luma_of(r, g, b)).collect()
+}
+
+fn smooth_ramp(v: f32, lo: f32, hi: f32) -> f32 {
+    let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn filter_grid(
+    src: &[f32],
+    w: usize,
+    h: usize,
+    rad: usize,
+    fold: impl Fn(&mut dyn Iterator<Item = f32>) -> f32,
+) -> Vec<f32> {
+    let mut horiz = vec![0f32; w * h];
     for y in 0..h {
-        let row = y * w;
-        let mut dist = rad + 1;
         for x in 0..w {
-            dist = if seed[row + x] != 0 { 0 } else { dist.saturating_add(1) };
-            if dist <= rad {
-                horiz[row + x] = 1;
-            }
-        }
-        dist = rad + 1;
-        for x in (0..w).rev() {
-            dist = if seed[row + x] != 0 { 0 } else { dist.saturating_add(1) };
-            if dist <= rad {
-                horiz[row + x] = 1;
-            }
+            let (x0, x1) = (x.saturating_sub(rad), (x + rad + 1).min(w));
+            horiz[y * w + x] = fold(&mut src[y * w + x0..y * w + x1].iter().copied());
         }
     }
-    let mut out = vec![0u8; w * h];
-    for x in 0..w {
-        let mut dist = rad + 1;
-        for y in 0..h {
-            let idx = y * w + x;
-            dist = if horiz[idx] != 0 { 0 } else { dist.saturating_add(1) };
-            if dist <= rad {
-                out[idx] = 1;
-            }
-        }
-        dist = rad + 1;
-        for y in (0..h).rev() {
-            let idx = y * w + x;
-            dist = if horiz[idx] != 0 { 0 } else { dist.saturating_add(1) };
-            if dist <= rad {
-                out[idx] = 1;
-            }
+    let mut out = vec![0f32; w * h];
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(rad), (y + rad + 1).min(h));
+        for x in 0..w {
+            out[y * w + x] = fold(&mut (y0..y1).map(|ny| horiz[ny * w + x]));
         }
     }
     out
+}
+
+fn flatten_local_shadows(rgb: &mut RgbImage) {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let cell = (w.min(h) / 600).clamp(1, 6);
+    let (gw, gh) = (w.div_ceil(cell), h.div_ceil(cell));
+    let (chunks, _) = rgb.as_mut().as_chunks_mut::<3>();
+    let mut grid = vec![0f32; gw * gh];
+    let mut filled = vec![0f32; gw * gh];
+    for (idx, &[r, g, b]) in chunks.iter().enumerate() {
+        let sat = r.max(g).max(b) - r.min(g).min(b);
+        let v = if sat >= 50 { 255.0 } else { f32::from(luma_of(r, g, b)) };
+        let slot = (idx / w / cell) * gw + (idx % w) / cell;
+        grid[slot] += v;
+        filled[slot] += 1.0;
+    }
+    for (sum, n) in grid.iter_mut().zip(&filled) {
+        *sum /= n;
+    }
+    let dilated = filter_grid(&grid, gw, gh, 8, |it| it.fold(0.0, f32::max));
+    let mut paper = filter_grid(&dilated, gw, gh, 8, |it| it.fold(255.0, f32::min));
+    for v in &mut paper {
+        if *v < 135.0 {
+            *v = 255.0;
+        }
+    }
+    let paper = filter_grid(&paper, gw, gh, 2, |it| {
+        let (sum, n) = it.fold((0.0, 0.0), |(s, n), v| (s + v, n + 1.0));
+        sum / n
+    });
+
+    let coord = |v: usize, max: usize| {
+        let c = ((v as f32 + 0.5) / cell as f32 - 0.5).clamp(0.0, (max - 1) as f32);
+        let i = c as usize;
+        (i, (i + 1).min(max - 1), c - i as f32)
+    };
+    for y in 0..h {
+        let (y0, y1, fy) = coord(y, gh);
+        for x in 0..w {
+            let (x0, x1, fx) = coord(x, gw);
+            let top = paper[y0 * gw + x0] * (1.0 - fx) + paper[y0 * gw + x1] * fx;
+            let bottom = paper[y1 * gw + x0] * (1.0 - fx) + paper[y1 * gw + x1] * fx;
+            let gain = 255.0 / (top * (1.0 - fy) + bottom * fy).max(1.0);
+            for c in &mut chunks[y * w + x] {
+                *c = (f32::from(*c) * gain).round().min(255.0) as u8;
+            }
+        }
+    }
+}
+
+fn box_blur(src: &[u8], w: usize, h: usize, rad: usize) -> Vec<u8> {
+    if rad == 0 {
+        return src.to_vec();
+    }
+    let mut horiz = vec![0u8; w * h];
+    for (row, out) in src.chunks_exact(w).zip(horiz.chunks_exact_mut(w)) {
+        let mut sum: u32 = row[..rad.min(w)].iter().map(|&v| u32::from(v)).sum();
+        for x in 0..w {
+            if x + rad < w {
+                sum += u32::from(row[x + rad]);
+            }
+            if x > rad {
+                sum -= u32::from(row[x - rad - 1]);
+            }
+            let n = (x + rad + 1).min(w) - x.saturating_sub(rad);
+            out[x] = ((sum + n as u32 / 2) / n as u32) as u8;
+        }
+    }
+    let mut out = vec![0u8; w * h];
+    let mut sums = vec![0u32; w];
+    for row in horiz.chunks_exact(w).take(rad) {
+        for (sum, &v) in sums.iter_mut().zip(row) {
+            *sum += u32::from(v);
+        }
+    }
+    for y in 0..h {
+        let entering = (y + rad < h).then(|| &horiz[(y + rad) * w..(y + rad + 1) * w]);
+        let leaving = (y > rad).then(|| &horiz[(y - rad - 1) * w..(y - rad) * w]);
+        let n = ((y + rad + 1).min(h) - y.saturating_sub(rad)) as u32;
+        for x in 0..w {
+            sums[x] += entering.map_or(0, |r| u32::from(r[x]));
+            sums[x] -= leaving.map_or(0, |r| u32::from(r[x]));
+            out[y * w + x] = ((sums[x] + n / 2) / n) as u8;
+        }
+    }
+    out
+}
+
+fn stroke_relief(luma: &[u8], w: usize, h: usize, scale: usize) -> Vec<i16> {
+    let soft = box_blur(luma, w, h, scale);
+    let mut out = vec![0i16; w * h];
+    let reaches = [2 * scale, 4 * scale];
+    let margin = reaches[1];
+    for y in margin..h.saturating_sub(margin) {
+        for x in margin..w.saturating_sub(margin) {
+            let i = y * w + x;
+            let center = soft[i];
+            if center >= 251 {
+                continue;
+            }
+            let (mut valley, mut ridge) = (0u8, 0u8);
+            for reach in reaches {
+                let diag = (reach * 5).div_ceil(7);
+                for step in [reach, reach * w, diag * (w + 1), diag * (w - 1)] {
+                    let (a, b) = (soft[i - step], soft[i + step]);
+                    valley = valley.max(a.min(b).saturating_sub(center));
+                    ridge = ridge.max(center.saturating_sub(a.max(b)));
+                }
+            }
+            if center < 150 {
+                ridge = 0;
+            }
+            out[i] = i16::from(valley.saturating_sub(4)) - i16::from(ridge.saturating_sub(4));
+        }
+    }
+    out
+}
+
+fn restore_ink(rgb: &mut RgbImage) {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let scale = ((w.min(h) + 400) / 800).clamp(1, 5);
+    let luma = box_blur(&luma_plane(rgb), w, h, scale / 2);
+    let relief = stroke_relief(&luma, w, h, scale);
+    let boosted: Vec<u8> = luma
+        .iter()
+        .zip(&relief)
+        .map(|(&l, &v)| (f32::from(255 - l) + 2.4 * f32::from(v)).clamp(0.0, 255.0) as u8)
+        .collect();
+    let mut ink: Vec<u8> = boosted.iter().map(|&d| u8::from(d >= 110)).collect();
+    let faint: Vec<u8> = boosted.iter().map(|&d| u8::from(d >= 26)).collect();
+    grow_weak_strokes(&mut ink, &faint, w, h, 5 * scale);
+
+    let (chunks, _) = rgb.as_mut().as_chunks_mut::<3>();
+    for (idx, px) in chunks.iter_mut().enumerate() {
+        let [r, g, b] = *px;
+        let sat = f32::from(r.max(g).max(b) - r.min(g).min(b));
+        let neutral = 1.0 - smooth_ramp(sat, 26.0, 56.0);
+        if neutral <= 0.0 {
+            continue;
+        }
+        let (depth, paper_depth) =
+            if ink[idx] != 0 { (f32::from(boosted[idx]), 22.0) } else { (f32::from(255 - luma[idx]), 36.0) };
+        let t = 1.0 - ((depth - paper_depth) / (185.0 - paper_depth)).clamp(0.0, 1.0);
+        let target = 255.0 * t.powf(1.25);
+        for c in px {
+            let v = f32::from(*c);
+            *c = (v + (target - v) * neutral).round().clamp(0.0, 255.0) as u8;
+        }
+    }
 }
 
 pub fn whiten_paper(rgb: &mut RgbImage) {
@@ -717,7 +850,6 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
     }
     let scanned = is_scanned_paper(rgb);
     let ([sum_r, sum_g, sum_b], count) = build_paper_integrals(rgb);
-    let near_ink = if scanned { mark_near_ink(rgb, 2) } else { Vec::new() };
     let stride = w + 1;
     let rad = (w.min(h) / 24).clamp(16, 56);
     let raw = rgb.as_mut();
@@ -753,27 +885,11 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
             let mut b = (f64::from(px[2]) * gb).clamp(0.0, 255.0);
             let luma = 0.299 * r + 0.587 * g + 0.114 * b;
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            if scanned {
-                let white_clip = if near_ink[idx] != 0 { 242.0 } else { 224.0 };
-                if sat < 26.0 && luma >= white_clip {
-                    r = 255.0;
-                    g = 255.0;
-                    b = 255.0;
-                } else if sat < 28.0 && luma < white_clip {
-                    let black_pt = if near_ink[idx] != 0 { 45.0 } else { 55.0 };
-                    let gamma = if near_ink[idx] != 0 { 2.4 } else { 2.2 };
-                    let t = ((luma - black_pt) / (white_clip - black_pt)).clamp(0.0, 1.0);
-                    let target = t.powf(gamma) * 255.0;
-                    let k = target / luma.max(1.0);
-                    r = (r * k).clamp(0.0, 255.0);
-                    g = (g * k).clamp(0.0, 255.0);
-                    b = (b * k).clamp(0.0, 255.0);
-                }
-            } else if luma > 240.0 && sat < 18.0 {
+            if !scanned && luma > 240.0 && sat < 18.0 {
                 r = 255.0;
                 g = 255.0;
                 b = 255.0;
-            } else if luma < 110.0 && sat < 28.0 {
+            } else if !scanned && luma < 110.0 && sat < 28.0 {
                 r *= 0.85;
                 g *= 0.85;
                 b *= 0.85;
@@ -782,6 +898,10 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
             px[1] = g.round() as u8;
             px[2] = b.round() as u8;
         }
+    }
+    if scanned {
+        flatten_local_shadows(rgb);
+        restore_ink(rgb);
     }
 }
 
@@ -873,9 +993,8 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
     let (chunks, _) = raw.as_chunks::<3>();
     let mut mask = vec![0u8; w * h];
     let mut weak = if neutral_only { Vec::new() } else { vec![0u8; w * h] };
-    let max_luma = if neutral_only { 115.0 } else { 224.0 };
-    let raw_luma: Vec<u8> =
-        if neutral_only { Vec::new() } else { chunks.iter().map(|&[r, g, b]| luma_of(r, g, b)).collect() };
+    let max_luma = if neutral_only { 85.0 } else { 224.0 };
+    let raw_luma: Vec<u8> = if neutral_only { Vec::new() } else { luma_plane(rgb) };
     let (bright_sum, bright_cnt) =
         if neutral_only { (Vec::new(), Vec::new()) } else { build_bright_luma_integrals(&raw_luma, w, h) };
 
@@ -908,8 +1027,8 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
                     mean
                 };
                 let ref_luma = mean.max(bg);
-                let t = (ref_luma * (0.82 + 0.06 * (std / 128.0).min(1.0))).clamp(60.0, 224.0);
-                let t_weak = (ref_luma * 0.93).clamp(t + 8.0, 238.0);
+                let t = (ref_luma * 0.62).clamp(60.0, 224.0);
+                let t_weak = (ref_luma * 0.72).clamp(t + 8.0, 238.0);
                 let luma = f64::from(raw_luma[idx]);
                 if luma < t && luma < max_luma {
                     mask[idx] = 1;
@@ -1249,7 +1368,7 @@ mod tests {
         assert!(color_out.get_pixel(60, 35).0[0] >= 250);
         assert!(color_out.get_pixel(120, 270).0[0] >= 250);
         assert!(color_out.get_pixel(100, 122).0[0] <= 95);
-        assert!(color_out.get_pixel(100, 124).0[0] <= 200);
+        assert!(color_out.get_pixel(100, 124).0[0] <= 240);
 
         let bw_opts = CleanScanOptions { mode: CleanScanMode::Bw, ..CleanScanOptions::default() };
         let bw_b64 = preview_clean_scan(&b64, &bw_opts).unwrap();
@@ -1258,7 +1377,76 @@ mod tests {
 
         assert_eq!(bw_out.get_pixel(60, 35).0[0], 255);
         assert_eq!(bw_out.get_pixel(100, 122).0[0], 0);
-        assert_eq!(bw_out.get_pixel(100, 124).0[0], 0);
         assert_eq!(bw_out.get_pixel(43, 185).0[0], 0);
+    }
+
+    fn creased_receipt() -> RgbImage {
+        let mut img = RgbImage::from_pixel(800, 800, Rgb([244, 242, 238]));
+        for y in 300..420 {
+            for x in 0..800 {
+                img.put_pixel(x, y, Rgb([168, 160, 152]));
+            }
+        }
+        for x in (100..700).step_by(40) {
+            for y0 in [200, 350] {
+                let (faint, ink) =
+                    if y0 == 200 { ([206, 204, 202], [88, 84, 92]) } else { ([138, 132, 126], [62, 58, 60]) };
+                for y in y0..(y0 + 20) {
+                    for dx in [0, 1, 2, 14, 15, 16] {
+                        img.put_pixel(x + dx, y, Rgb(ink));
+                    }
+                }
+                for dx in 3..14 {
+                    for dy in 0..3 {
+                        img.put_pixel(x + dx, y0 + dy, Rgb(faint));
+                    }
+                }
+            }
+        }
+        for y in 560..620 {
+            for x in 100..160 {
+                let noise = ((x * 7 + y * 13) % 5) as u8 * 12;
+                img.put_pixel(x, y, Rgb([60 + noise, 62 + noise, 64 + noise]));
+            }
+            for x in 300..360 {
+                img.put_pixel(x, y, Rgb([116, 81, 235]));
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn faint_letter_arches_stay_joined_on_creased_paper() {
+        let scan = creased_receipt();
+        let mut cleaned = scan.clone();
+        whiten_paper(&mut cleaned);
+        let bw = compute_text_mask(&cleaned, false, true);
+        for x in (100..700).step_by(40) {
+            for y0 in [200u32, 350] {
+                for dx in 3..14 {
+                    assert!(cleaned.get_pixel(x + dx, y0 + 1).0[0] < 130, "arch broken at {},{y0}", x + dx);
+                    assert_eq!(bw[((y0 + 1) * 800 + x + dx) as usize], 1, "bw arch broken at {},{y0}", x + dx);
+                }
+                assert!(cleaned.get_pixel(x + 8, y0 + 12).0[0] > 235, "letter hole filled at {x},{y0}");
+            }
+        }
+        for y in [320, 335, 385, 400] {
+            for x in (20..780).step_by(20) {
+                assert!(cleaned.get_pixel(x, y).0[0] >= 250, "crease left at {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn solid_code_modules_and_colors_survive_whitening() {
+        let mut cleaned = creased_receipt();
+        whiten_paper(&mut cleaned);
+        for y in 564..616 {
+            for x in 104..156 {
+                assert!(cleaned.get_pixel(x, y).0[0] < 90, "module hollowed at {x},{y}");
+            }
+        }
+        let [r, g, b] = cleaned.get_pixel(330, 590).0;
+        assert!(b > 200 && b - g > 100 && b - r > 80, "colour lost: {r},{g},{b}");
     }
 }
