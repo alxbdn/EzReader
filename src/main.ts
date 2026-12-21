@@ -32,6 +32,7 @@ import { saveChangesDialog } from "./confirm-dialog";
 import { askWhatToClose } from "./close-choice";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch, type SearchMatch } from "./doc-search";
+import { PageBookmarkStore } from "./bookmarks";
 import { formatPageRange } from "./page-range";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
@@ -387,6 +388,7 @@ const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
 document.getElementById("page-sidebar")!.prepend(sideTabs.el);
 const docSearch          = new DocSearch();
+const pdfBookmarks       = new PageBookmarkStore("ezreader.pdf.marks:");
 docSearch.setFallback((page) => viewer.liveText.readWords(page));
 const appEl              = document.getElementById("app")!;
 const adjustView         = new AdjustView(appEl, applyAdjust, () => {
@@ -1039,7 +1041,21 @@ function showThumbnails(reload = false): void {
   pageSidebar.setCurrentPage(viewer.currentPage, !reload);
   docSearch.reset(viewer.document);
   void runSearch(toolbar.search.query, false);
+  pdfBookmarks.load(activeDoc.sourcePath ?? "", viewer.pageCount);
+  syncPdfBookmarks();
   void refreshDigitalSignatures();
+}
+
+function syncPdfBookmarks(): void {
+  const pages = pdfBookmarks.pages();
+  viewer.setBookmarks(pages);
+  pageSidebar.setBookmarks(pages);
+}
+
+function togglePdfBookmark(page = viewer.currentPage): void {
+  if (!viewer.isLoaded() || page < 1 || page > viewer.pageCount) return;
+  pdfBookmarks.toggle(page);
+  syncPdfBookmarks();
 }
 
 let sigCheckToken = 0;
@@ -1116,6 +1132,8 @@ function setWelcomeVisible(visible: boolean): void {
   if (visible) {
     sigCheckToken++;
     signatureBanner.setSignatures([]);
+    pdfBookmarks.clear();
+    syncPdfBookmarks();
   }
 }
 
@@ -1342,6 +1360,10 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
 
 pageSidebar.onGoTo((page, instant) => viewer.goToPage(page, instant ? "instant" : "smooth"));
 pageSidebar.onDestination((dest) => void viewer.goToDestination(dest));
+pageSidebar.onBookmarkRemove((page) => {
+  pdfBookmarks.remove(page);
+  syncPdfBookmarks();
+});
 
 pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
 toolbar.updateSidebar(pageSidebar.visible);
@@ -1915,6 +1937,11 @@ document.addEventListener("keydown", async (e) => {
     toolbar.dispatch(command);
     return;
   }
+  if (ctrl && !shift && !e.altKey && e.key.toLowerCase() === "b" && viewer.isLoaded()) {
+    e.preventDefault();
+    togglePdfBookmark(viewer.currentPage);
+    return;
+  }
   if (ctrl && !shift && !e.altKey && e.key.toLowerCase() === "c" && copyAnnotation()) {
     e.preventDefault();
     return;
@@ -2000,11 +2027,24 @@ async function moveTabToNewWindow(id: number): Promise<void> {
   await detachTab(id, window.screenX + 80, window.screenY + 80);
 }
 
+function bookmarkMenuLabel(marked: boolean): string {
+  const t = getTranslations(settingsModal.getSettings().language);
+  const raw = marked
+    ? (t.ttEpubBookmarkRemove ?? "Remove the bookmark (Ctrl+B)")
+    : (t.ttEpubBookmark ?? "Bookmark this page (Ctrl+B)");
+  return raw.replace(/\s*\([^)]*\)\s*$/, "");
+}
+
 function thumbMenu(page: number): ContextItem[] {
   const t = getTranslations(settingsModal.getSettings().language);
   const pages = pageSidebar.contextPages(page);
   const many = pages.length > 1;
   return [
+    ...(!many ? [{
+      label: bookmarkMenuLabel(pdfBookmarks.has(page)),
+      shortcut: "Ctrl+B",
+      run: () => togglePdfBookmark(page),
+    }, "sep" as const] : []),
     { label: t.sbRotateLeft ?? "Rotate left", run: () => pageSidebar.requestRotate(pages, -1) },
     { label: t.ctxRotateRight ?? "Rotate right", run: () => pageSidebar.requestRotate(pages, 1) },
     "sep",
@@ -2016,11 +2056,13 @@ function thumbMenu(page: number): ContextItem[] {
   ];
 }
 
-function pageMenu(withCopy: boolean): ContextItem[] {
+function pageMenu(withCopy: boolean, pageNum = viewer.currentPage): ContextItem[] {
   const t = getTranslations(settingsModal.getSettings().language);
   const hand = toolbar.pointerMode === "hand";
   return [
     ...(withCopy ? [{ label: t.ctxCopy ?? "Copy", shortcut: "Ctrl+C", run: () => void copySelectedText() }, "sep" as const] : []),
+    { label: bookmarkMenuLabel(pdfBookmarks.has(pageNum)), shortcut: "Ctrl+B", run: () => togglePdfBookmark(pageNum) },
+    "sep",
     { label: hand ? (t.ctxSelectText ?? "Select text") : (t.ctxHandTool ?? "Hand tool"),
       run: () => toolbar.setPointerMode(hand ? "select" : "hand") },
     "sep",
@@ -2065,7 +2107,9 @@ document.addEventListener("contextmenu", (e: MouseEvent) => {
   } else if (thumb && viewer.isLoaded() && !activeDoc.busy) {
     items = thumbMenu(Number(thumb.dataset["page"]));
   } else if (target?.closest("#viewer-scroll .page-wrapper") && viewer.isLoaded()) {
-    items = pageMenu(onSelectedText(e.clientX, e.clientY));
+    const wrapper = target.closest<HTMLElement>("#viewer-scroll .page-wrapper");
+    const pageNum = Number(wrapper?.dataset["page"]) || viewer.currentPage;
+    items = pageMenu(onSelectedText(e.clientX, e.clientY), pageNum);
   }
   ctxMenu.show(e.clientX, e.clientY, items);
 });

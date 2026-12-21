@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { PageBookmarkStore, renderBookmarkRows, syncPageRibbon } from "../bookmarks";
+import { PageSidebar } from "../page-sidebar";
+
+describe("Shared Bookmarks module (EPUB + PDF)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.body.innerHTML = "";
+    if (typeof IntersectionObserver === "undefined") {
+      globalThis.IntersectionObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+        takeRecords() { return []; }
+        root = null;
+        rootMargin = "";
+        scrollMargin = "";
+        thresholds = [];
+      };
+    }
+  });
+
+  it("persists, sorts, toggles, removes, and clamps page bookmarks per document", () => {
+    const store = new PageBookmarkStore("test.marks:");
+    store.load("/docs/a.pdf", 10);
+    expect(store.toggle(5)).toBe(true);
+    expect(store.toggle(2)).toBe(true);
+    expect(store.pages()).toEqual([2, 5]);
+    expect(store.has(2)).toBe(true);
+
+    const reloaded = new PageBookmarkStore("test.marks:");
+    expect(reloaded.load("/docs/a.pdf", 4)).toEqual([2]);
+
+    store.remove(2);
+    expect(store.toggle(5)).toBe(false);
+    expect(store.pages()).toEqual([]);
+  });
+
+  it("renders EPUB-style bookmark rows and page ribbons", () => {
+    const title = document.createElement("div");
+    const list = document.createElement("nav");
+    renderBookmarkRows(list, title, [], "Remove");
+    expect(title.hidden).toBe(true);
+    expect(list.hidden).toBe(true);
+
+    renderBookmarkRows(list, title, [
+      { id: 3, label: "Page 3", pageText: "3", active: true },
+    ], "Remove");
+    expect(title.hidden).toBe(false);
+    const row = list.querySelector<HTMLButtonElement>('[data-mark="3"]')!;
+    expect(row.classList.contains("current")).toBe(true);
+    expect(row.querySelector(".epub-mark-label")!.textContent).toBe("Page 3");
+
+    const wrapper = document.createElement("div");
+    syncPageRibbon(wrapper, true);
+    expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(1);
+    syncPageRibbon(wrapper, true);
+    expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(1);
+    syncPageRibbon(wrapper, false);
+    expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(0);
+  });
+
+  it("shows PDF bookmarks in PageSidebar outline view and supports jump and remove", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const sidebar = new PageSidebar(root);
+    const fakeDoc = { numPages: 3, getOutline: vi.fn(async () => null) } as never;
+    sidebar.load(fakeDoc, [{ width: 600, height: 800 }, { width: 600, height: 800 }, { width: 600, height: 800 }]);
+    sidebar.setCurrentPage(2, false);
+
+    const goTo = vi.fn();
+    const remove = vi.fn();
+    sidebar.onGoTo(goTo);
+    sidebar.onBookmarkRemove(remove);
+    sidebar.setBookmarks([2, 3]);
+
+    const row = root.querySelector<HTMLButtonElement>('.sb-marks [data-mark="3"]')!;
+    expect(row).not.toBeNull();
+    row.click();
+    expect(goTo).toHaveBeenCalledWith(3, false);
+
+    row.querySelector<HTMLElement>(".epub-mark-remove")!.click();
+    expect(remove).toHaveBeenCalledWith(3);
+  });
+});

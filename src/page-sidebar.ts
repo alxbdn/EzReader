@@ -1,4 +1,5 @@
 import { ICON_TURN_LEFT } from "./icons";
+import { renderBookmarkRows, syncPageRibbon } from "./bookmarks";
 import { slideIn } from "./motion";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
@@ -92,6 +93,11 @@ export class PageSidebar {
   private insertPdfHandlers: ((after: number) => void)[] = [];
   private visibilityHandlers: ((visible: boolean) => void)[] = [];
   private selectionHandlers: ((pages: number[]) => void)[] = [];
+  private bookmarkRemoveHandlers: ((page: number) => void)[] = [];
+  private bookmarkedPages: number[] = [];
+  private marksTitle!: HTMLElement;
+  private marksList!: HTMLElement;
+  private outlineBody!: HTMLElement;
   private addCard!: HTMLElement;
   private pageInput!: HTMLInputElement;
   private pageTotal!: HTMLElement;
@@ -177,6 +183,26 @@ export class PageSidebar {
     this.outlineList = document.createElement("div");
     this.outlineList.className = "page-sidebar-outline";
     this.outlineList.hidden = true;
+    this.marksTitle = document.createElement("div");
+    this.marksTitle.className = "epub-toc-title sb-marks-title";
+    this.marksTitle.hidden = true;
+    this.marksList = document.createElement("nav");
+    this.marksList.className = "epub-toc-list epub-marks sb-marks";
+    this.marksList.hidden = true;
+    this.marksList.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement;
+      const row = target.closest<HTMLElement>("[data-mark]");
+      if (!row) return;
+      const page = Number(row.dataset["mark"]);
+      if (target.closest(".epub-mark-remove")) {
+        for (const cb of this.bookmarkRemoveHandlers) cb(page);
+      } else {
+        for (const cb of this.goToHandlers) cb(page, false);
+      }
+    });
+    this.outlineBody = document.createElement("div");
+    this.outlineBody.className = "sb-outline-body";
+    this.outlineList.append(this.marksTitle, this.marksList, this.outlineBody);
 
     this.root.append(header, this.list, hint, this.outlineList);
 
@@ -206,6 +232,12 @@ export class PageSidebar {
   onInsertImages(cb: (after: number) => void): void { this.insertImagesHandlers.push(cb); }
   onVisibilityChange(cb: (visible: boolean) => void): void { this.visibilityHandlers.push(cb); }
   onSelectionChange(cb: (pages: number[]) => void): void { this.selectionHandlers.push(cb); }
+  onBookmarkRemove(cb: (page: number) => void): void { this.bookmarkRemoveHandlers.push(cb); }
+
+  setBookmarks(pages: number[]): void {
+    this.bookmarkedPages = [...pages].sort((a, b) => a - b);
+    this.syncBookmarksUI();
+  }
 
   requestInsertBlank(): void { if (this.canAct()) for (const cb of this.insertBlankHandlers) cb(this.insertionPoint()); }
   requestInsertPdf(): void { if (this.canAct()) for (const cb of this.insertPdfHandlers) cb(this.insertionPoint()); }
@@ -322,7 +354,9 @@ export class PageSidebar {
     this.renderingThumb = false;
     this.thumbs = [];
     this.list.replaceChildren();
-    this.outlineList.replaceChildren();
+    this.outlineBody.replaceChildren();
+    this.bookmarkedPages = [];
+    this.syncBookmarksUI();
     this.outlineLoadedFor = null;
     this.selected.clear();
     this.anchor = null;
@@ -347,6 +381,7 @@ export class PageSidebar {
     if (!this.holdInterval && !this.holdTimer) this.navTarget = page;
     this.updatePageInput();
     const t = this.thumbs[page - 1];
+    this.syncBookmarksUI();
     if (!t) return;
     t.card.classList.add("current");
     if (reveal && this._visible && !this.drag) {
@@ -364,6 +399,7 @@ export class PageSidebar {
     this.i18nText.forEach(([key, fb], el) => { el.textContent = this.t(key, fb); });
     this.i18nTitle.forEach(([key, fb], el) => { el.title = this.t(key, fb); });
     for (const thumb of this.thumbs) this.labelThumb(thumb);
+    this.syncBookmarksUI();
     this.updateHeader();
   }
 
@@ -507,10 +543,31 @@ export class PageSidebar {
     if (this.outlineMode) void this.ensureOutline();
   }
 
+  private syncBookmarksUI(): void {
+    const marked = new Set(this.bookmarkedPages);
+    for (const thumb of this.thumbs) {
+      const frame = thumb.card.querySelector<HTMLElement>(".page-sidebar-frame");
+      if (frame) syncPageRibbon(frame, marked.has(thumb.page), "epub-ribbon pdf-thumb-ribbon");
+    }
+    this.marksTitle.textContent = this.t("epubBookmarks", "Bookmarks");
+    const entries = this.bookmarkedPages.map((page) => ({
+      id: page,
+      label: fmt(this.t("epubPageN", "Page {n}"), { n: page }),
+      pageText: String(page),
+      active: page === this.current,
+    }));
+    renderBookmarkRows(
+      this.marksList,
+      this.marksTitle,
+      entries,
+      this.t("ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)"),
+    );
+  }
+
   private async ensureOutline(): Promise<void> {
     const doc = this.doc;
     if (!doc) {
-      this.outlineList.replaceChildren(this.buildOutlineEmpty());
+      this.outlineBody.replaceChildren(this.buildOutlineEmpty());
       return;
     }
     if (this.outlineLoadedFor === doc) return;
@@ -530,9 +587,9 @@ export class PageSidebar {
       if (doc !== this.doc) return;
     }
 
-    this.outlineList.replaceChildren();
+    this.outlineBody.replaceChildren();
     if (!items || items.length === 0) {
-      this.outlineList.appendChild(this.buildOutlineEmpty());
+      this.outlineBody.appendChild(this.buildOutlineEmpty());
       return;
     }
 
@@ -590,7 +647,7 @@ export class PageSidebar {
     const rootWrap = document.createElement("div");
     renderNodes(items, rootWrap, 0);
     frag.appendChild(rootWrap);
-    this.outlineList.appendChild(frag);
+    this.outlineBody.appendChild(frag);
   }
 
   private buildOutlineEmpty(): HTMLElement {

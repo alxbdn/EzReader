@@ -11,6 +11,7 @@ import { AnnotationSession } from "./annotation-session";
 import { CSS_UNITS, MIN_SCALE, MAX_SCALE } from "./models";
 import { openUrl } from "./tauri-bridge";
 import { LiveText, hasRealText, layoutOcr, renderOcrLayer } from "./live-text";
+import { syncPageRibbon } from "./bookmarks";
 
 const ENABLE_FORMS = 2;
 
@@ -834,6 +835,15 @@ export class PdfViewer {
     }, { once: true });
   }
 
+  private bookmarks = new Set<number>();
+
+  setBookmarks(pages: Iterable<number>): void {
+    this.bookmarks = new Set(pages);
+    for (const view of this.pageViews) {
+      syncPageRibbon(view.wrapper, this.bookmarks.has(view.pageNum));
+    }
+  }
+
   get currentPage(): number   { return this._currentPage; }
   get pageCount():   number   { return this._pageCount; }
   get scale():       number   { return this._scale; }
@@ -1057,6 +1067,7 @@ export class PdfViewer {
         const view = new PdfPageView(pageNum, this._tools, this._annotations, this.liveText, this.overlayEvents);
         const dim  = this.pageDimensions[pageNum - 1];
         if (dim) view.setPlaceholderSize(dim.width * this._scale, dim.height * this._scale);
+        syncPageRibbon(view.wrapper, this.bookmarks.has(pageNum));
         rowEl.appendChild(view.wrapper);
         this.pageViews.push(view);
       }
