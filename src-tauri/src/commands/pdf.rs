@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::error::CmdResult;
 use crate::pdf::document::{self, DisplayCopy, PageAdjust, PageSlot, SplitRange};
 use crate::pdf::models::Annotation;
+use crate::pdf::ocr_layer::OcrPageLayer;
 use crate::pdf::redact::RedactedPage;
 use crate::pdf::redact_stream::RedactMark;
 use crate::pdf::straighten::StraightenedPage;
@@ -65,6 +66,12 @@ pub fn watermark_pages(input_path: String, output_path: String, pages: Vec<Redac
 pub fn straighten_pages(input_path: String, output_path: String, pages: Vec<StraightenedPage>) -> CmdResult<()> {
     crate::grants::check_all([&input_path, &output_path])?;
     document::straighten_pages(&input_path, &output_path, &pages)
+}
+
+#[tauri::command(async)]
+pub fn embed_ocr_text(input_path: String, output_path: String, layers: Vec<OcrPageLayer>) -> CmdResult<()> {
+    crate::grants::check_all([&input_path, &output_path])?;
+    document::embed_ocr_text(&input_path, &output_path, &layers)
 }
 
 #[tauri::command(async)]

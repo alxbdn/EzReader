@@ -83,6 +83,7 @@ import {
   redactPages,
   watermarkPages,
   straightenPages,
+  embedOcrText,
   renameFile,
   openImageDialog,
   openImagesDialog,
@@ -325,6 +326,14 @@ const ocrModal = new OcrModal({
   },
   copy: (text) => navigator.clipboard.writeText(text),
   errText: (err) => messages.errText(err),
+  embedSearchable: async (layers) => {
+    if (!activeDoc.isOpen || activeDoc.refuseIfProtected()) return false;
+    return activeDoc.applyPageTransform(async (input) => {
+      const out = await newTempPath("ocr.pdf");
+      await embedOcrText(input, out, layers);
+      return out;
+    }, { kind: "adjust" });
+  },
 });
 const printModal         = new PrintModal();
 const sigStore           = new SignatureStore();
@@ -348,6 +357,7 @@ const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
 document.getElementById("page-sidebar")!.prepend(sideTabs.el);
 const docSearch          = new DocSearch();
+docSearch.setFallback((page) => viewer.liveText.readWords(page));
 const appEl              = document.getElementById("app")!;
 const adjustView         = new AdjustView(appEl, applyAdjust, () => {
   appEl.classList.remove("adjusting");

@@ -16,6 +16,7 @@ export interface OcrDeps {
   pickPicture(): Promise<{ dataUrl: string; name: string } | null>;
   copy(text: string): Promise<void>;
   errText(err: unknown): string;
+  embedSearchable?(layers: { page: number; words: OcrWord[] }[]): Promise<boolean>;
 }
 
 const LANG_KEY = "ezreader.ocrLanguage";
@@ -45,6 +46,7 @@ export class OcrModal extends Modal {
   private pageLabel: HTMLElement;
   private langSelect: HTMLSelectElement;
   private allBtn: HTMLButtonElement;
+  private embedBtn: HTMLButtonElement;
   private preview: HTMLElement;
   private img: HTMLImageElement;
   private boxes: HTMLElement;
@@ -85,7 +87,10 @@ export class OcrModal extends Modal {
     this.allBtn = this.el("button", "btn", "ocrAllPages", "All pages");
     this.allBtn.type = "button";
     this.allBtn.addEventListener("click", () => void this.readAll());
-    bar.append(this.nav, this.langSelect, this.el("span", "ocr-spacer"), picture, this.allBtn);
+    this.embedBtn = this.el("button", "btn", "ocrMakeSearchable", "Make searchable");
+    this.embedBtn.type = "button";
+    this.embedBtn.addEventListener("click", () => void this.makeSearchable());
+    bar.append(this.nav, this.langSelect, this.el("span", "ocr-spacer"), picture, this.allBtn, this.embedBtn);
 
     const panes = this.el("div", "ocr-panes");
     this.preview = this.el("div", "ocr-preview");
@@ -237,6 +242,41 @@ export class OcrModal extends Modal {
     }
   }
 
+  private async makeSearchable(): Promise<void> {
+    if (this.busy || this.source?.kind !== "pdf" || !this.d.embedSearchable) return;
+    const run = ++this.run;
+    this.busy = true;
+    this.refresh();
+    const layers: { page: number; words: OcrWord[] }[] = [];
+    try {
+      for (let n = 1; n <= this.pageCount; n++) {
+        this.setStatus(
+          this.tr("ocrReadingPage", "Reading page {n} of {total}…")
+            .replace("{n}", String(n))
+            .replace("{total}", String(this.pageCount)),
+        );
+        const r = await this.recognize(n);
+        if (run !== this.run) return;
+        const words = r.lines.flatMap((l) => l.words);
+        if (words.length > 0) layers.push({ page: n, words });
+      }
+      if (layers.length === 0) {
+        this.setStatus(this.tr("ocrNothing", "No text found on this page."));
+        return;
+      }
+      this.setStatus(this.tr("ocrEmbedding", "Saving searchable text layer…"));
+      const ok = await this.d.embedSearchable(layers);
+      if (run !== this.run) return;
+      if (ok) {
+        this.setStatus(this.tr("ocrEmbedded", "Searchable text layer added. Save the file to keep it."));
+      }
+    } catch (err) {
+      if (run === this.run) this.setStatus(this.d.errText(err), true);
+    } finally {
+      if (run === this.run) { this.busy = false; this.refresh(); }
+    }
+  }
+
   private async copyText(): Promise<void> {
     const text = this.textArea.value;
     if (!text.trim()) return;
@@ -258,10 +298,12 @@ export class OcrModal extends Modal {
     const pdf = this.source?.kind === "pdf";
     this.nav.hidden = !pdf;
     this.allBtn.hidden = !pdf || this.pageCount < 2;
+    this.embedBtn.hidden = !pdf || !this.d.embedSearchable;
     this.pageLabel.textContent = this.tr("ocrPageOf", "Page {n} / {total}").replace("{n}", String(this.page)).replace("{total}", String(this.pageCount));
     this.prevBtn.disabled = this.busy || this.page <= 1;
     this.nextBtn.disabled = this.busy || this.page >= this.pageCount;
     this.allBtn.disabled = this.busy;
+    this.embedBtn.disabled = this.busy;
     this.langSelect.disabled = this.busy;
     this.preview.classList.toggle("busy", this.busy);
     this.preview.hidden = !this.source;

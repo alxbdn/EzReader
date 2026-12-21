@@ -7,6 +7,7 @@ pub mod fonts;
 pub mod forms;
 pub mod iso_annots;
 pub mod models;
+pub mod ocr_layer;
 pub mod redact;
 pub mod redact_stream;
 pub mod straighten;

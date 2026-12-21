@@ -96,6 +96,19 @@ export interface StraightenedPage extends RedactedPage {
   text: TextRun[];
 }
 
+export interface OcrPageWord {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface OcrPageLayer {
+  page: number;
+  words: OcrPageWord[];
+}
+
 export interface PageAdjust {
   page: number;
   crop?: [number, number, number, number];
@@ -181,6 +194,7 @@ export interface IpcCommands {
   cancel_compression: { args: undefined; result: void };
   estimate_compression: { args: { inputPath: string }; result: CompressEstimate };
   straighten_pages: { args: { inputPath: string; outputPath: string; pages: StraightenedPage[] }; result: void };
+  embed_ocr_text: { args: { inputPath: string; outputPath: string; layers: OcrPageLayer[] }; result: void };
   redact_pages: {
     args: {
       inputPath: string;
@@ -441,6 +455,10 @@ export async function estimateCompression(inputPath: string): Promise<CompressEs
 
 export async function straightenPages(inputPath: string, outputPath: string, pages: StraightenedPage[]): Promise<void> {
   return call("straighten_pages", { inputPath, outputPath, pages });
+}
+
+export async function embedOcrText(inputPath: string, outputPath: string, layers: OcrPageLayer[]): Promise<void> {
+  return call("embed_ocr_text", { inputPath, outputPath, layers });
 }
 
 export async function redactPages(
