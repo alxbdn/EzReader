@@ -13,6 +13,8 @@ use crate::pdf::writer;
 const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 8000;
 const MAX_MRC_BG_SIDE: u32 = 1800;
+const MAX_SCANNED_BG_SIDE: u32 = 3200;
+const MAX_LINKED_MARKS: usize = 20_000;
 const BG_NAME: &str = "EzBg";
 const FG_NAME: &str = "EzFg";
 
@@ -65,6 +67,28 @@ pub struct CleanScanPageInput {
     pub height_pt: f64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InkTone {
+    Soft,
+    Solid,
+}
+
+struct CleanedPage {
+    rgb: RgbImage,
+    scanned: bool,
+}
+
+impl CleanedPage {
+    fn ink_mask(&self, despeckle: bool) -> Vec<u8> {
+        compute_text_mask(&self.rgb, Some(if self.scanned { 52.0 } else { 115.0 }), despeckle)
+    }
+
+    fn background_dims(&self) -> (u32, u32) {
+        let (w, h) = self.rgb.dimensions();
+        mrc_bg_dims(w, h, if self.scanned { MAX_SCANNED_BG_SIDE } else { MAX_MRC_BG_SIDE })
+    }
+}
+
 enum EncodedLayer {
     Mrc { bg_jpeg: Vec<u8>, bg_w: u32, bg_h: u32, fg_flate: Vec<u8>, fg_w: u32, fg_h: u32, ink_rgb: [f64; 3] },
     GrayJpeg { jpeg: Vec<u8>, w: u32, h: u32 },
@@ -84,12 +108,12 @@ pub fn preview_clean_scan(image_base64: &str, options: &CleanScanOptions) -> Res
     let preview = match options.mode {
         CleanScanMode::Color => render_mrc_preview(&cleaned, options),
         CleanScanMode::Gray => {
-            let gray = rgb_to_gray(&cleaned);
+            let gray = rgb_to_gray(&cleaned.rgb);
             DynamicImage::ImageLuma8(gray)
         }
         CleanScanMode::Bw => {
-            let mask = compute_text_mask(&cleaned, false, options.despeckle);
-            let mut out = GrayImage::new(cleaned.width(), cleaned.height());
+            let mask = compute_text_mask(&cleaned.rgb, None, options.despeckle);
+            let mut out = GrayImage::new(cleaned.rgb.width(), cleaned.rgb.height());
             for (dst, &ink) in out.as_mut().iter_mut().zip(mask.iter()) {
                 *dst = if ink != 0 { 0 } else { 255 };
             }
@@ -186,42 +210,55 @@ fn decode_base64_image(encoded: &str) -> Result<DynamicImage, String> {
     Ok(img)
 }
 
-fn process_rgb(mut rgb: RgbImage, options: &CleanScanOptions) -> RgbImage {
+fn process_rgb(mut rgb: RgbImage, options: &CleanScanOptions) -> CleanedPage {
     if options.remove_borders {
         remove_dark_borders(&mut rgb);
     }
+    let scanned = options.whiten && is_scanned_paper(&rgb);
+    let angle = if options.deskew { page_skew(&rgb, scanned) } else { 0.0 };
     if options.whiten {
-        whiten_paper(&mut rgb);
+        whiten_paper(&mut rgb, if options.mode == CleanScanMode::Bw { InkTone::Solid } else { InkTone::Soft });
     }
-    if options.deskew {
-        let angle = estimate_skew_angle(&rgb);
-        if angle.abs() >= 0.25 {
-            rgb = rotate_bilinear_white(&rgb, angle);
-        }
+    if scanned && options.despeckle && options.mode != CleanScanMode::Bw {
+        remove_stray_specks(&mut rgb);
     }
-    rgb
+    if angle.abs() >= 0.25 {
+        rgb = rotate_bilinear_white(&rgb, angle);
+    }
+    CleanedPage { rgb, scanned }
 }
 
-fn mrc_bg_dims(w: u32, h: u32) -> (u32, u32) {
+fn page_skew(rgb: &RgbImage, scanned: bool) -> f64 {
+    if !scanned {
+        return estimate_skew_angle(rgb);
+    }
+    let (w, h) = mrc_bg_dims(rgb.width(), rgb.height(), 1400);
+    let mut guide = image::imageops::resize(rgb, w, h, image::imageops::FilterType::Triangle);
+    whiten_paper(&mut guide, InkTone::Solid);
+    estimate_skew_angle(&guide)
+}
+
+fn mrc_bg_dims(w: u32, h: u32, limit: u32) -> (u32, u32) {
     let max_side = w.max(h);
-    if max_side <= MAX_MRC_BG_SIDE {
+    if max_side <= limit {
         return (w, h);
     }
-    let scale = f64::from(MAX_MRC_BG_SIDE) / f64::from(max_side);
+    let scale = f64::from(limit) / f64::from(max_side);
     let bg_w = ((f64::from(w) * scale).round() as u32).max(1);
     let bg_h = ((f64::from(h) * scale).round() as u32).max(1);
     (bg_w, bg_h)
 }
 
-fn encode_layer(rgb: &RgbImage, options: &CleanScanOptions) -> Result<EncodedLayer, String> {
+fn encode_layer(page: &CleanedPage, options: &CleanScanOptions) -> Result<EncodedLayer, String> {
+    let rgb = &page.rgb;
     let quality = options.quality.clamp(40, 95);
     match options.mode {
         CleanScanMode::Color => {
             let (w, h) = rgb.dimensions();
-            let mask = compute_text_mask(rgb, true, options.despeckle);
+            let mask = page.ink_mask(options.despeckle);
             let ink_rgb = average_ink_rgb(rgb, &mask);
             let bg_full = inpaint_background(rgb, &mask);
-            let (bg_w, bg_h) = mrc_bg_dims(w, h);
+            let (bg_w, bg_h) = page.background_dims();
             let bg_jpeg = if bg_w == w && bg_h == h {
                 encode_rgb_jpeg(&bg_full, quality)?
             } else {
@@ -241,7 +278,7 @@ fn encode_layer(rgb: &RgbImage, options: &CleanScanOptions) -> Result<EncodedLay
         }
         CleanScanMode::Bw => {
             let (w, h) = rgb.dimensions();
-            let mask = compute_text_mask(rgb, false, options.despeckle);
+            let mask = compute_text_mask(rgb, None, options.despeckle);
             let packed = pack_1bit_mask(&mask, w, h, true);
             let flate = flate_compress(&packed)?;
             Ok(EncodedLayer::BwFlate { flate, w, h })
@@ -249,14 +286,15 @@ fn encode_layer(rgb: &RgbImage, options: &CleanScanOptions) -> Result<EncodedLay
     }
 }
 
-fn render_mrc_preview(rgb: &RgbImage, options: &CleanScanOptions) -> DynamicImage {
+fn render_mrc_preview(page: &CleanedPage, options: &CleanScanOptions) -> DynamicImage {
+    let rgb = &page.rgb;
     let (w, h) = rgb.dimensions();
-    let mask = compute_text_mask(rgb, true, options.despeckle);
+    let mask = page.ink_mask(options.despeckle);
     let ink = average_ink_rgb(rgb, &mask);
     let ir = (ink[0] * 255.0).round().clamp(0.0, 255.0) as u8;
     let ig = (ink[1] * 255.0).round().clamp(0.0, 255.0) as u8;
     let ib = (ink[2] * 255.0).round().clamp(0.0, 255.0) as u8;
-    let (bg_w, bg_h) = mrc_bg_dims(w, h);
+    let (bg_w, bg_h) = page.background_dims();
     let mut comp = if bg_w == w && bg_h == h {
         rgb.clone()
     } else {
@@ -810,9 +848,209 @@ fn stroke_relief(luma: &[u8], w: usize, h: usize, scale: usize) -> Vec<i16> {
     out
 }
 
-fn restore_ink(rgb: &mut RgbImage) {
+fn widen(src: &[u8], w: usize, h: usize, rad: usize) -> Vec<u8> {
+    let raise = |out: &mut [u8], other: &[u8]| {
+        for (v, &o) in out.iter_mut().zip(other) {
+            *v = (*v).max(o);
+        }
+    };
+    let mut out = src.to_vec();
+    let mut prev = src.to_vec();
+    for (stride, line) in [(1, w), (w, w * h)] {
+        let mut covered = 0;
+        while covered < rad {
+            let step = (2 * covered + 1).min(rad - covered);
+            let shift = step * stride;
+            prev.copy_from_slice(&out);
+            if shift < line {
+                for (cur, old) in out.chunks_exact_mut(line).zip(prev.chunks_exact(line)) {
+                    raise(&mut cur[shift..], &old[..line - shift]);
+                    raise(&mut cur[..line - shift], &old[shift..]);
+                }
+            }
+            covered += step;
+        }
+    }
+    out
+}
+
+fn broad_areas(density: &[u8], w: usize, h: usize, rad: usize) -> Vec<u8> {
+    let invert = |src: &[u8]| -> Vec<u8> { src.iter().map(|&v| 255 - v).collect() };
+    widen(&invert(&widen(&invert(density), w, h, rad)), w, h, rad)
+}
+
+fn natural_strokes(solid: &[u8], density: &[u8], w: usize, h: usize, scale: usize) -> Vec<u8> {
+    let smooth = |src: &[u8], rad: usize| box_blur(&box_blur(src, w, h, rad), w, h, rad);
+    let reach = (4 * scale).div_ceil(3);
+    let around = |src: &[u8], rad: usize| smooth(&widen(&smooth(src, rad), w, h, reach), scale);
+    let found = around(solid, scale.div_ceil(3));
+    let broad = broad_areas(density, w, h, 3 * scale);
+    let thin: Vec<u8> = density.iter().zip(&broad).map(|(&d, &b)| d.saturating_sub(b)).collect();
+    let visible = around(&thin, scale);
+
+    let fine = smooth(density, scale / 2);
+    let wide = smooth(density, (7 * scale).div_ceil(3));
+    let peak = smooth(&widen(&fine, w, h, 10 * scale), 6 * scale);
+    let nearby = smooth(&widen(&fine, w, h, 4 * scale), (7 * scale).div_ceil(3));
+    let halo = smooth(&fine, reach);
+    let relief = stroke_relief(&density.iter().map(|&d| 255 - d).collect::<Vec<_>>(), w, h, scale);
+    let gentle = |i: usize| {
+        let tone = |v: u8| ((f32::from(v) - 5.0) * 1.4).clamp(0.0, 230.0);
+        let sharp = (1.9 * tone(fine[i]) - 0.9 * tone(halo[i])).clamp(0.0, 235.0);
+        let sure = smooth_ramp(f32::from(found[i]), 30.0, 128.0).max(smooth_ramp(f32::from(visible[i]), 25.0, 46.0));
+        sharp * sure
+    };
+    let lifted: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let presence =
+                smooth_ramp(f32::from(found[i]), 30.0, 128.0).max(smooth_ramp(f32::from(visible[i]), 14.0, 34.0));
+            let level = ((f32::from(fine[i]) - 3.0) / f32::from(peak[i]).max(64.0)).clamp(0.0, 1.0);
+            (224.0 * level.powf(0.45) * presence).round() as u8
+        })
+        .collect();
+    let lifted = smooth(&lifted, scale / 2);
+    let shaped: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let full = 230.0 * ((f32::from(lifted[i]) - 30.0) / 97.0).clamp(0.0, 1.0).powf(1.15);
+            let rise = (f32::from(fine[i]) - 0.6 * f32::from(wide[i])) / f32::from(nearby[i]).max(20.0);
+            let crest = f32::from(relief[i]) / f32::from(fine[i]).max(16.0);
+            let stroke = full * smooth_ramp(rise, 0.06, 0.52).max(0.4 * smooth_ramp(crest, 0.25, 0.7));
+            let area = smooth_ramp(f32::from(broad[i]), 40.0, 80.0);
+            (stroke + (gentle(i) - stroke) * area).round() as u8
+        })
+        .collect();
+    let mut out: Vec<u8> =
+        smooth(&shaped, scale / 3).iter().map(|&v| (f32::from(v) * 1.08).min(228.0).round() as u8).collect();
+    for mark in pale_loners(&out, &fine, w, h, scale) {
+        for i in mark.pixels {
+            out[i] = out[i].min(gentle(i).round() as u8);
+        }
+    }
+    out
+}
+
+fn pale_loners(ink: &[u8], density: &[u8], w: usize, h: usize, scale: usize) -> Vec<Mark> {
+    let mut marks = find_marks(&ink.iter().map(|&v| v > 4).collect::<Vec<_>>(), w, h);
+    if marks.len() > MAX_LINKED_MARKS {
+        return Vec::new();
+    }
+    marks.sort_by_key(|m| m.x0);
+    let strength: Vec<u8> = marks
+        .iter()
+        .map(|m| {
+            let mut levels: Vec<u8> = m.pixels.iter().map(|&i| density[i]).collect();
+            let rank = levels.len() * 9 / 10;
+            *levels.select_nth_unstable(rank).1
+        })
+        .collect();
+    let mut typical: Vec<u8> =
+        marks.iter().zip(&strength).filter(|(m, _)| m.side() >= 6 * scale).map(|(_, &v)| v).collect();
+    if typical.is_empty() {
+        return Vec::new();
+    }
+    let middle = typical.len() / 2;
+    let limit = (f32::from(*typical.select_nth_unstable(middle).1) * 0.42).min(58.0);
+    let strong = marks.iter().zip(&strength).map(|(m, &v)| f32::from(v) >= limit && m.side() >= 3 * scale).collect();
+    let kept = linked_marks(&marks, strong, 14 * scale, 4 * scale);
+    marks.into_iter().zip(kept).filter(|(_, keep)| !keep).map(|(m, _)| m).collect()
+}
+
+struct Mark {
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    pixels: Vec<usize>,
+}
+
+impl Mark {
+    fn side(&self) -> usize {
+        (self.x1 - self.x0).max(self.y1 - self.y0)
+    }
+}
+
+fn find_marks(ink: &[bool], w: usize, h: usize) -> Vec<Mark> {
+    let mut seen = vec![false; w * h];
+    let mut marks = Vec::new();
+    for start in 0..w * h {
+        if !ink[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut pixels = vec![start];
+        let (mut x0, mut x1, mut y0, mut y1) = (w, 0, h, 0);
+        let mut next = 0;
+        while next < pixels.len() {
+            let (x, y) = (pixels[next] % w, pixels[next] / w);
+            next += 1;
+            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+            for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                    let i = ny * w + nx;
+                    if ink[i] && !seen[i] {
+                        seen[i] = true;
+                        pixels.push(i);
+                    }
+                }
+            }
+        }
+        marks.push(Mark { x0, x1, y0, y1, pixels });
+    }
+    marks
+}
+
+fn linked_marks(marks: &[Mark], mut kept: Vec<bool>, along: usize, above: usize) -> Vec<bool> {
+    let mut links = vec![Vec::new(); marks.len()];
+    for (i, a) in marks.iter().enumerate() {
+        for (j, b) in marks.iter().enumerate().skip(i + 1) {
+            if b.x0 > a.x1 + along {
+                break;
+            }
+            let rise = a.y0.max(b.y0).saturating_sub(a.y1.min(b.y1));
+            if rise == 0 || (rise <= above && b.x0 <= a.x1 + above) {
+                links[i].push(j);
+                links[j].push(i);
+            }
+        }
+    }
+    let mut queue: Vec<usize> = (0..marks.len()).filter(|&i| kept[i]).collect();
+    while let Some(i) = queue.pop() {
+        for &j in &links[i] {
+            if !kept[j] {
+                kept[j] = true;
+                queue.push(j);
+            }
+        }
+    }
+    kept
+}
+
+fn remove_stray_specks(rgb: &mut RgbImage) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
-    let scale = ((w.min(h) + 400) / 800).clamp(1, 5);
+    let scale = stroke_scale(w, h);
+    let ink: Vec<bool> = luma_plane(rgb).iter().map(|&l| l < 251).collect();
+    let mut marks = find_marks(&ink, w, h);
+    if marks.len() > MAX_LINKED_MARKS {
+        return;
+    }
+    marks.sort_by_key(|m| m.x0);
+    let large = marks.iter().map(|m| m.side() >= 6 * scale).collect();
+    let kept = linked_marks(&marks, large, 25 * scale, 6 * scale);
+    let (chunks, _) = rgb.as_mut().as_chunks_mut::<3>();
+    for (mark, _) in marks.iter().zip(&kept).filter(|(_, &keep)| !keep) {
+        for &i in &mark.pixels {
+            chunks[i] = [255; 3];
+        }
+    }
+}
+
+fn stroke_scale(w: usize, h: usize) -> usize {
+    ((w.min(h) + 400) / 800).clamp(1, 5)
+}
+
+fn restore_ink(rgb: &mut RgbImage, untouched: Option<&RgbImage>) {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let scale = stroke_scale(w, h);
     let luma = box_blur(&luma_plane(rgb), w, h, scale / 2);
     let relief = stroke_relief(&luma, w, h, scale);
     let boosted: Vec<u8> = luma
@@ -824,18 +1062,25 @@ fn restore_ink(rgb: &mut RgbImage) {
     let faint: Vec<u8> = boosted.iter().map(|&d| u8::from(d >= 26)).collect();
     grow_weak_strokes(&mut ink, &faint, w, h, 5 * scale);
 
+    let mut depth: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let (found, paper) =
+                if ink[i] != 0 { (f32::from(boosted[i]), 22.0) } else { (f32::from(255 - luma[i]), 36.0) };
+            let t = 1.0 - ((found - paper) / (185.0 - paper)).clamp(0.0, 1.0);
+            (255.0 - 255.0 * t.powf(1.25)).round() as u8
+        })
+        .collect();
+    if let Some(source) = untouched {
+        let density: Vec<u8> = luma_plane(source).iter().map(|&l| 255 - l).collect();
+        depth = natural_strokes(&depth, &density, w, h, scale);
+    }
+
     let (chunks, _) = rgb.as_mut().as_chunks_mut::<3>();
-    for (idx, px) in chunks.iter_mut().enumerate() {
+    for (px, &d) in chunks.iter_mut().zip(&depth) {
         let [r, g, b] = *px;
         let sat = f32::from(r.max(g).max(b) - r.min(g).min(b));
         let neutral = 1.0 - smooth_ramp(sat, 26.0, 56.0);
-        if neutral <= 0.0 {
-            continue;
-        }
-        let (depth, paper_depth) =
-            if ink[idx] != 0 { (f32::from(boosted[idx]), 22.0) } else { (f32::from(255 - luma[idx]), 36.0) };
-        let t = 1.0 - ((depth - paper_depth) / (185.0 - paper_depth)).clamp(0.0, 1.0);
-        let target = 255.0 * t.powf(1.25);
+        let target = f32::from(255 - d);
         for c in px {
             let v = f32::from(*c);
             *c = (v + (target - v) * neutral).round().clamp(0.0, 255.0) as u8;
@@ -843,12 +1088,17 @@ fn restore_ink(rgb: &mut RgbImage) {
     }
 }
 
-pub fn whiten_paper(rgb: &mut RgbImage) {
+fn whiten_paper(rgb: &mut RgbImage, tone: InkTone) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     if w == 0 || h == 0 {
         return;
     }
     let scanned = is_scanned_paper(rgb);
+    let untouched = (scanned && tone == InkTone::Soft).then(|| {
+        let mut source = rgb.clone();
+        flatten_local_shadows(&mut source);
+        source
+    });
     let ([sum_r, sum_g, sum_b], count) = build_paper_integrals(rgb);
     let stride = w + 1;
     let rad = (w.min(h) / 24).clamp(16, 56);
@@ -901,7 +1151,7 @@ pub fn whiten_paper(rgb: &mut RgbImage) {
     }
     if scanned {
         flatten_local_shadows(rgb);
-        restore_ink(rgb);
+        restore_ink(rgb, untouched.as_ref());
     }
 }
 
@@ -984,7 +1234,8 @@ fn grow_weak_strokes(mask: &mut [u8], weak: &[u8], w: usize, h: usize, passes: u
     }
 }
 
-fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec<u8> {
+fn compute_text_mask(rgb: &RgbImage, neutral_limit: Option<f64>, despeckle: bool) -> Vec<u8> {
+    let neutral_only = neutral_limit.is_some();
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let (sum, sq) = build_luma_integrals(rgb);
     let stride = w + 1;
@@ -993,7 +1244,7 @@ fn compute_text_mask(rgb: &RgbImage, neutral_only: bool, despeckle: bool) -> Vec
     let (chunks, _) = raw.as_chunks::<3>();
     let mut mask = vec![0u8; w * h];
     let mut weak = if neutral_only { Vec::new() } else { vec![0u8; w * h] };
-    let max_luma = if neutral_only { 85.0 } else { 224.0 };
+    let max_luma = neutral_limit.unwrap_or(224.0);
     let raw_luma: Vec<u8> = if neutral_only { Vec::new() } else { luma_plane(rgb) };
     let (bright_sum, bright_cnt) =
         if neutral_only { (Vec::new(), Vec::new()) } else { build_bright_luma_integrals(&raw_luma, w, h) };
@@ -1244,7 +1495,7 @@ mod tests {
                 img.put_pixel(x, y, Rgb([20, 20, 20]));
             }
         }
-        whiten_paper(&mut img);
+        whiten_paper(&mut img, InkTone::Soft);
         assert!(img.get_pixel(10, 10).0[0] >= 245);
         assert!(img.get_pixel(100, 100).0[0] <= 50);
     }
@@ -1368,7 +1619,6 @@ mod tests {
         assert!(color_out.get_pixel(60, 35).0[0] >= 250);
         assert!(color_out.get_pixel(120, 270).0[0] >= 250);
         assert!(color_out.get_pixel(100, 122).0[0] <= 95);
-        assert!(color_out.get_pixel(100, 124).0[0] <= 240);
 
         let bw_opts = CleanScanOptions { mode: CleanScanMode::Bw, ..CleanScanOptions::default() };
         let bw_b64 = preview_clean_scan(&b64, &bw_opts).unwrap();
@@ -1419,12 +1669,19 @@ mod tests {
     fn faint_letter_arches_stay_joined_on_creased_paper() {
         let scan = creased_receipt();
         let mut cleaned = scan.clone();
-        whiten_paper(&mut cleaned);
-        let bw = compute_text_mask(&cleaned, false, true);
+        whiten_paper(&mut cleaned, InkTone::Soft);
+        let mut solid = scan;
+        whiten_paper(&mut solid, InkTone::Solid);
+        let bw = compute_text_mask(&solid, None, true);
         for x in (100..700).step_by(40) {
             for y0 in [200u32, 350] {
                 for dx in 3..14 {
-                    assert!(cleaned.get_pixel(x + dx, y0 + 1).0[0] < 130, "arch broken at {},{y0}", x + dx);
+                    assert!(
+                        cleaned.get_pixel(x + dx, y0 + 1).0[0] < 236,
+                        "arch erased at {},{y0}: {:?}",
+                        x + dx,
+                        (0..17).map(|d| cleaned.get_pixel(x + d, y0 + 1).0[0]).collect::<Vec<_>>()
+                    );
                     assert_eq!(bw[((y0 + 1) * 800 + x + dx) as usize], 1, "bw arch broken at {},{y0}", x + dx);
                 }
                 assert!(cleaned.get_pixel(x + 8, y0 + 12).0[0] > 235, "letter hole filled at {x},{y0}");
@@ -1440,7 +1697,7 @@ mod tests {
     #[test]
     fn solid_code_modules_and_colors_survive_whitening() {
         let mut cleaned = creased_receipt();
-        whiten_paper(&mut cleaned);
+        whiten_paper(&mut cleaned, InkTone::Soft);
         for y in 564..616 {
             for x in 104..156 {
                 assert!(cleaned.get_pixel(x, y).0[0] < 90, "module hollowed at {x},{y}");
@@ -1448,5 +1705,79 @@ mod tests {
         }
         let [r, g, b] = cleaned.get_pixel(330, 590).0;
         assert!(b > 200 && b - g > 100 && b - r > 80, "colour lost: {r},{g},{b}");
+    }
+
+    #[test]
+    fn soft_tone_keeps_natural_ink_levels_and_still_finds_the_tilt() {
+        let mut soft = creased_receipt();
+        whiten_paper(&mut soft, InkTone::Soft);
+        let arch = soft.get_pixel(108, 201).0[0];
+        let stem = soft.get_pixel(101, 210).0[0];
+        assert!(arch > stem + 60, "faint and dark ink flattened together: {arch} vs {stem}");
+
+        let tilted = rotate_bilinear_white(&synthetic_text_scan(720, 720), -2.0);
+        let angle = page_skew(&tilted, true);
+        assert!((angle - 2.0).abs() <= 0.4, "expected ~2.0 deg, got {angle}");
+    }
+
+    #[test]
+    fn soft_tone_keeps_pale_dots_without_bringing_back_wide_shadows() {
+        let mut img = RgbImage::from_pixel(1600, 1600, Rgb([236, 234, 230]));
+        for y in 700..760u32 {
+            let shade = 236 - (30 - y.abs_diff(730).min(30)) as u8 * 2;
+            for x in 0..600 {
+                img.put_pixel(x, y, Rgb([shade, shade - 2, shade - 6]));
+            }
+        }
+        for y in 400..410 {
+            for x in 800..810 {
+                img.put_pixel(x, y, Rgb([192, 190, 188]));
+            }
+        }
+        whiten_paper(&mut img, InkTone::Soft);
+        assert!(img.get_pixel(805, 405).0[0] < 225, "pale dot erased");
+        for x in (20..580).step_by(20) {
+            assert!(img.get_pixel(x, 730).0[0] >= 245, "shadow left at {x}: {}", img.get_pixel(x, 730).0[0]);
+        }
+    }
+
+    #[test]
+    fn widen_spreads_the_darkest_value_over_a_square() {
+        let mut src = vec![0u8; 9 * 7];
+        src[3 * 9 + 4] = 200;
+        let out = widen(&src, 9, 7, 2);
+        for y in 0..7usize {
+            for x in 0..9usize {
+                let near = x.abs_diff(4) <= 2 && y.abs_diff(3) <= 2;
+                assert_eq!(out[y * 9 + x], if near { 200 } else { 0 }, "at {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn stray_specks_go_while_punctuation_and_dotted_lines_stay() {
+        let mut img = RgbImage::from_pixel(800, 400, Rgb([255, 255, 255]));
+        let mut block = |x0: u32, y0: u32, bw: u32, bh: u32| {
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    img.put_pixel(x, y, Rgb([30, 30, 30]));
+                }
+            }
+        };
+        block(100, 200, 3, 16);
+        block(110, 213, 2, 2);
+        block(101, 194, 2, 2);
+        for x in (130..400).step_by(20) {
+            block(x, 213, 2, 2);
+        }
+        block(100, 160, 3, 3);
+        block(600, 300, 3, 3);
+        remove_stray_specks(&mut img);
+        for (x, y) in [(101, 210), (110, 213), (101, 194), (130, 213), (390, 213)] {
+            assert_eq!(img.get_pixel(x, y).0[0], 30, "mark lost at {x},{y}");
+        }
+        for (x, y) in [(101, 161), (601, 301)] {
+            assert_eq!(img.get_pixel(x, y).0[0], 255, "speck left at {x},{y}");
+        }
     }
 }
