@@ -1,13 +1,10 @@
 import {
   type ActiveToolState,
   type ToolKind,
-  type FontFamilyValue,
-  type RgbColor,
   CSS_UNITS,
   MIN_SCALE,
   MAX_SCALE,
 } from "./models";
-import { ToolRow, type SignatureChip, type StampChip, type ToolGroup } from "./tool-row";
 import { getTranslations, type Translations } from "./i18n";
 import { isMac } from "./platform";
 import { MacMenu } from "./mac-menu";
@@ -34,7 +31,6 @@ import {
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
 import { blockedWhileProtected } from "./read-only";
-import type { ScopePages } from "./adjust-view";
 
 export type AppMode = "read" | "annotate" | "edit";
 export type PointerMode = "hand" | "select";
@@ -125,8 +121,6 @@ export class Toolbar {
   private menuBarEl: HTMLElement;
   private contextEl: HTMLElement;
   readonly search: SearchPill;
-  private readonly tools: ToolRow;
-  private pending = false;
 
   private activeMenuId: string | null = null;
   private dropdowns = new Map<string, HTMLElement>();
@@ -167,7 +161,6 @@ export class Toolbar {
     this.menuBarEl = document.getElementById("menubar-row")!;
     this.contextEl = document.getElementById("context-toolbar")!;
     this.search = new SearchPill();
-    this.tools = new ToolRow((e) => this.emit(e), () => this.allowed());
     this.buildMenuBar();
     if (isMac && "__TAURI_INTERNALS__" in window) {
       document.body.classList.add("mac");
@@ -199,7 +192,6 @@ export class Toolbar {
     this.pages.applyTranslations(t);
     this.themeSwitch.applyTranslations(t);
     this.search.applyTranslations(t);
-    this.tools.applyTranslations(t);
     this.macMenu?.applyTranslations(t);
   }
 
@@ -226,7 +218,6 @@ export class Toolbar {
     document.body.classList.toggle("read-only", on);
     if (on && this.mode !== "read") {
       this.mode = "read";
-      this.tools.setMode("read");
       this.syncModeBtns();
       this.handlers.forEach((h) => h({ type: "mode-change", mode: "read" }));
     }
@@ -239,22 +230,16 @@ export class Toolbar {
   }
 
   private blocker: (() => void) | null = null;
+  private guards: (() => boolean)[] = [];
 
   setBlocker(shake: (() => void) | null): void { this.blocker = shake; }
 
+  addGuard(check: () => boolean): void { this.guards.push(check); }
+
   allowed(): boolean {
     if (this.blocker) { this.blocker(); return false; }
-    if (!this.pending) return true;
-    this.tools.shake();
-    return false;
+    return this.guards.every((check) => check());
   }
-
-  setPending(pending: boolean): void {
-    this.pending = pending;
-    this.tools.setPending(pending);
-  }
-
-  get isPending(): boolean { return this.pending; }
 
   get currentMode(): AppMode { return this.mode; }
   get pointerMode(): PointerMode { return this.pointer; }
@@ -337,32 +322,6 @@ export class Toolbar {
     for (const [btn, books] of this.docMenuEntries) btn.disabled = !(this.docLoaded || (books && this.bookOpen));
   }
 
-  getStyle(): ActiveToolState { return this.tools.getStyle(); }
-
-  showTextStyles(state: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & { fontFamily?: FontFamilyValue; fontName?: string | null; backgroundColor?: RgbColor | null }): void {
-    this.tools.showTextStyles(state);
-  }
-
-  hideTextStyles(): void { this.tools.hideTextStyles(); }
-
-  showShapeStyles(state: { color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
-    this.tools.showShapeStyles(state, panel);
-  }
-
-  hideShapeStyles(): void { this.tools.hideShapeStyles(); }
-
-  setSystemFonts(names: string[]): void { this.tools.setSystemFonts(names); }
-
-  showSignatureStyles(color: RgbColor): void { this.tools.showSignatureStyles(color); }
-  hideSignatureStyles(): void { this.tools.hideSignatureStyles(); }
-
-  showHighlightStyles(state: { color: RgbColor; opacity: number }): void { this.tools.showHighlightStyles(state); }
-  hideHighlightStyles(): void { this.tools.hideHighlightStyles(); }
-
-  get toolOptions(): HTMLElement { return this.tools.options; }
-
-  onToolOptions(h: (title: string | null, mode: AppMode, tool: ToolGroup | null) => void): void { this.tools.onSync = h; }
-
   setSaving(on: boolean): void {
     this.saveBtn.classList.toggle("saving", on);
   }
@@ -373,23 +332,6 @@ export class Toolbar {
     void this.saveBtn.offsetWidth;
     this.saveBtn.classList.add(cls);
     window.setTimeout(() => this.saveBtn.classList.remove(cls), 1200);
-  }
-
-  setActiveSignature(id: string | null): void { this.tools.setActiveSignature(id); }
-
-  setSignatures(list: SignatureChip[]): void { this.tools.setSignatures(list); }
-
-  setStamps(list: StampChip[]): void { this.tools.setStamps(list); }
-
-  setRotateSource(pages: () => ScopePages | null): void { this.tools.setRotateSource(pages); }
-
-  refreshRotate(): void { this.tools.refreshRotate(); }
-
-  useStamp(id: string): void { this.tools.useStamp(id); }
-
-  setPanelCollapsed(collapsed: boolean, expand: () => void): void {
-    this.tools.onExpand = expand;
-    this.tools.setPanelCollapsed(collapsed);
   }
 
   private sep(): HTMLElement {
@@ -682,7 +624,7 @@ export class Toolbar {
   private buildContextToolbar(): void {
     const main = document.createElement("div");
     main.className = "tb-row tb-main";
-    this.contextEl.append(main, this.tools.row);
+    this.contextEl.append(main);
 
     this.sidebarBtn = this.btn(ICON_SIDEBAR, "Show or hide the page thumbnails", "icon-btn panel-toggle");
     this.reg(this.sidebarBtn, undefined, "ttPageSidebar");
@@ -843,7 +785,7 @@ export class Toolbar {
     main.append(left, right);
     this.idleParts = [
       ...Array.from(left.children).filter((el) => el !== this.sidebarBtn) as HTMLElement[],
-      moreWrap, this.search.el, this.tools.row,
+      moreWrap, this.search.el,
     ];
     this.updateLayout(null, "vertical");
     this.syncModeBtns();
@@ -931,7 +873,6 @@ export class Toolbar {
     const adjusting = document.getElementById("app")?.classList.contains("adjusting") ?? false;
     if ((mode === this.mode && !adjusting) || this.refusedReadOnly({ type: "mode-change", mode }) || !this.allowed()) return;
     this.mode = mode;
-    this.tools.setMode(mode);
     this.syncModeBtns();
     this.emit({ type: "mode-change", mode });
   }
@@ -959,7 +900,4 @@ export class Toolbar {
       b.setAttribute("aria-pressed", String(on));
     }
   }
-
-  clearActiveTool(): void { this.tools.clearTool(); }
-
 }

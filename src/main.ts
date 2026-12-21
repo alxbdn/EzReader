@@ -1,6 +1,4 @@
-import { errorCode } from "./errors";
 import { createMessages } from "./messages";
-import { Protection } from "./protection";
 import { setUpCompress } from "./compress-flow";
 import { setUpExport } from "./export-flow";
 import { tauriBackend, type Feedback } from "./backend";
@@ -33,29 +31,24 @@ import { askWhatToClose } from "./close-choice";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch, type SearchMatch } from "./doc-search";
 import { formatPageRange } from "./page-range";
-import type { PageSlot } from "./tauri-bridge";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
-import { getTranslations, applyTranslationsToDOM, fmt, type Translations } from "./i18n";
+import { getTranslations, applyTranslationsToDOM, fmt } from "./i18n";
 import { SplitView } from "./split-view";
 import { DocWorkspace } from "./doc-workspace";
-import { DocumentSession, uniqueTempName, isMicrosoftPrintToPdf } from "./document-session";
-import { AnnotationSession } from "./annotation-session";
-import { PageEditor, type HistorySnapshot } from "./page-editor";
-import { AnnotationEditor, ToolSelection } from "./annotation-editor";
+import { ActiveDocument, uniqueTempName, isMicrosoftPrintToPdf, type ParkedDocument } from "./document-session";
+import { AnnotationWorkbench } from "./annotation-editor";
 import {
   type Annotation,
-  type FormFieldValue,
   type RgbColor,
   CSS_UNITS,
 } from "./models";
-import { StudioPanel, followTool } from "./studio-panel";
 import { StampStore } from "./stamp-store";
 import { pictureKind, StampMakerModal } from "./stamp-maker-modal";
 import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
 import { setSelectionPillLabels, type PageTextItem } from "./canvas-overlay";
 import { colorName } from "./tool-row";
-import { fitWithin, isImagePath, openKind, picturesDocument, type Picture } from "./pictures";
+import { fitWithin, isImagePath, openKind, type Picture } from "./pictures";
 import {
   openPagesDialog,
   openDocumentDialog,
@@ -109,8 +102,6 @@ import { AnnotationClipboard, copyable } from "./annotation-clipboard";
 import { isLinux, isMac, macShortcuts } from "./platform";
 import { SideTabs } from "./side-tabs";
 import { ContextMenu, type ContextItem } from "./context-menu";
-import type { SessionSnapshot } from "./document-session";
-import type { AnnotationSnapshot } from "./annotation-session";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
@@ -121,58 +112,126 @@ import { InfoPanel } from "./info-panel";
 import { SmoothWheelScroller, normalizeWheelDelta } from "./wheel-scroll";
 import { tempDir, basename } from "@tauri-apps/api/path";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ViewZoom, type FitMode } from "./view-zoom";
+import { ViewZoom } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
 import type { Spread } from "./view-controls";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, printHtmlPages, finishBookPdf } from "./tauri-bridge";
+import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf } from "./tauri-bridge";
 import { bookToPdf } from "./epub-pdf";
-import { SAFE_PDF } from "./pdf-options";
 import { setInflateFallback } from "./epub-zip";
 import { formatDate } from "./date-format";
 
 const appWindow = getCurrentWindow();
 let unlistenClose: (() => void) | null = null;
-
-const formValues = new Map<string, string>();
-
 let guardRegistering = false;
 
+const viewerScroll = document.getElementById("viewer-scroll")!;
 const viewer = new PdfViewer();
 viewer.liveText.setRecognizer((data) => ocrImage(data, ocrLanguage()));
-const tools = new ToolSelection();
-const toolState = tools.state;
-const toolbar   = new Toolbar();
-let shownPath: string | null = null;
-const docs = new DocWorkspace<ParkedDoc>({
-  isOpen: () => session.isOpen,
-  title: () => session.displayName,
-  isDirty: () => session.isDirty,
-  canLeave: () => !pageEditor.busy && toolbar.allowed(),
-  canOpen: () => toolbar.allowed(),
-  fileOf: (p) => {
-    const s = p ? p.session : null;
-    if (s) return s.unsavedCopy ? null : s.sourcePath;
-    return session.isUnsavedCopy ? null : session.sourcePath;
+const toolbar = new Toolbar();
+const passwordModal = new PasswordModal();
+const settingsModal = new SettingsModal();
+const messages = createMessages(() => settingsModal.getSettings().language);
+const { msg, errText } = messages;
+
+const feedback: Feedback = {
+  notify: (text, isError) => showToast(text, isError),
+  ask: (text, title) => ask(text, title === undefined ? { kind: "warning" } : { title, kind: "warning" }),
+};
+
+let tempPrefix: Promise<[string, string]> | null = null;
+
+async function newTempPath(suffix: string): Promise<string> {
+  tempPrefix ??= Promise.all([tempDir(), tempTag()]);
+  const [dir, tag] = await tempPrefix;
+  return uniqueTempName(dir, tag, suffix);
+}
+
+const activeDoc = new ActiveDocument(
+  {
+    saveAnnotated: saveAnnotatedPdf,
+    redact: async (input, output, redactions) =>
+      redactPages(input, output, await renderRedactedPages(input, redactions)),
+    tempPath: newTempPath,
+    encrypt: encryptPdf,
+    openForDisplay,
+    decrypt: decryptPdf,
+    renameFile,
+    savePdfDialog,
+    picturesToNewPdf,
+    rearrangePages,
+    pageCountOf: getPageCount,
+    readPicture,
+    askUnsaved: saveChangesDialog,
+    passwords: passwordModal,
+    messages,
+    ui: feedback,
   },
-  park: parkShown,
-  show: showParked,
-  clear: () => session.restore(null),
-  close: closeDocument,
-  settleUnsaved: () => settleUnsaved("msgSaveBeforeClose"),
-  previewActive: async () => {
-    if (!session.isOpen) return null;
-    annotations.apply();
-    if (session.isProtected || !session.hasPendingEdits()) return null;
-    return session.materialize();
+  {
+    toolbar,
+    isLoaded: () => viewer.isLoaded(),
+    pageCount: () => viewer.pageCount,
+    currentPage: () => viewer.currentPage,
+    goToPage: (page, instant) => {
+      if (instant) viewer.goToPage(page, "instant");
+      else viewer.goToPage(page);
+    },
+    loadViewer: async (displayPath, reload) => {
+      if (reload) await viewer.reload(displayPath);
+      else await viewer.load(displayPath);
+      showThumbnails(reload);
+      setWelcomeVisible(false);
+      toolbar.setLoaded(true);
+      workbench.setLoaded(true);
+      toolbar.updateZoom(viewer.scale);
+    },
+    closeViewer: async () => {
+      if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
+      searchMatches = [];
+      searchIndex = -1;
+      docSearch.reset(null);
+      pageSidebar.clear();
+      await viewer.close();
+      toolbar.setLoaded(false);
+      workbench.setLoaded(false);
+      setWelcomeVisible(true);
+    },
+    dropSelection: () => workbench.dropSelection(),
+    cancelPlacement: () => { signaturePlacement.cancel(); },
+    syncOverlays: () => syncAllPageOverlays(),
+    captureView: () => ({
+      scale: viewer.scale,
+      fitMode: zoom.fitMode,
+      page: viewer.currentPage,
+      scrollTop: viewerScroll.scrollTop,
+      scrollLeft: viewerScroll.scrollLeft,
+    }),
+    restoreView: async (snapshot) => {
+      await zoom.restore(snapshot.fitMode, snapshot.scale);
+      viewerScroll.scrollTop = snapshot.scrollTop;
+      viewerScroll.scrollLeft = snapshot.scrollLeft;
+    },
+    afterOpen: () => showOpenedDocument(),
+    refreshInfo: async () => {
+      if (infoPanel.isOpen) await showInfo();
+    },
+    setPageSelection: (pages) => pageSidebar.setSelection(pages),
+    setSidebarBusy: (busy) => pageSidebar.setBusy(busy),
+    onDirtyChange: (dirty, displayName) => {
+      toolbar.setDocTitle(displayName, dirty);
+      docs.sync();
+      void registerCloseGuard();
+    },
   },
-}, {
+);
+
+const docs = new DocWorkspace<ParkedDocument>(activeDoc.asWorkspaceSource(), {
   render: (tabs, activeId, pair, companionId) => {
     sideTabs.render(tabs, activeId, pair);
     split.render(activeId, companionId);
   },
-  dirtyChanged: () => setDirty(session.isDirty),
+  dirtyChanged: () => activeDoc.setDirty(activeDoc.isDirty),
 }, samePath);
 
 const menubarRow = document.getElementById("menubar-row")!;
@@ -197,68 +256,27 @@ const sideTabs = new SideTabs({
   },
 });
 
-const split = new SplitView(document.getElementById("viewer-scroll")!, {
-  source: (id) => {
-    const parked = docs.list.find((t) => t.id === id)?.parked;
-    if (!parked) return null;
-    const preview = docs.companionPreview(id);
-    return preview
-      ? { path: preview, password: null, page: parked.page }
-      : { path: parked.shownPath, password: parked.session.lock, page: parked.page };
-  },
+const split = new SplitView(viewerScroll, {
+  source: (id) => activeDoc.companionSource(docs.list.find((t) => t.id === id)?.parked, docs.companionPreview(id)),
   title: (id) => docs.titleOf(id),
   activate: (id) => void docs.swapPanes(id),
   rename: (stem) => toolbar.dispatch({ type: "rename", stem }),
-  canRename: () => session.isOpen && sideTabs.canRename,
+  canRename: () => activeDoc.isOpen && sideTabs.canRename,
 }, (el) => new PdfViewer(el));
 
-const annotations: AnnotationSession = new AnnotationSession({
-  gateEnabled: () => false,
-  isDirty: (): boolean => session.isDirty,
-});
-annotations.onChange(() => { setDirty(true); pageEditor.clearRedo(); });
-
-const editor = new AnnotationEditor(tools, annotations, {
+const workbench = new AnnotationWorkbench(activeDoc.annotations, {
   redraw: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.builtOverlay?.redrawCommitted(),
   fitTextWidth: (ann) => viewer.pageViews.find((p) => p.pageNum === ann.page)?.overlay.fitCoverWidth(ann) ?? ann.width,
-}, {
-  showText: (ann) => toolbar.showTextStyles(ann),
-  showShape: (ann, panel) => toolbar.showShapeStyles(ann, panel),
-  showHighlight: (ann) => toolbar.showHighlightStyles(ann),
-  showSignature: (color) => toolbar.showSignatureStyles(color),
-  hide: (panel) => {
-    if (panel === "text") toolbar.hideTextStyles();
-    else if (panel === "shape") toolbar.hideShapeStyles();
-    else if (panel === "highlight") toolbar.hideHighlightStyles();
-    else toolbar.hideSignatureStyles();
+  canSwitch: () => toolbar.allowed(),
+  onEvent: (e) => toolbar.dispatch(e),
+  onPickAnnotation: (ann) => pickAnnotation(ann),
+  onStyleSync: () => {
+    for (const pv of viewer.pageViews) pv.builtOverlay?.refreshStyle();
   },
 });
-annotations.onPendingChange((pending) => toolbar.setPending(pending));
-const pageEditor = new PageEditor({
-  ready: () => session.isOpen && viewer.isLoaded(),
-  refused: () => refuseIfProtected() || !toolbar.allowed(),
-  pageCount: () => viewer.pageCount,
-  currentPage: () => viewer.currentPage,
-  sourceName: async () => (session.sourcePath ? basename(session.sourcePath) : null),
-  current: async () => ({ path: await session.materialize(), page: viewer.currentPage, dirty: session.isDirty }),
-  show: async (path) => {
-    const workingCopy = await showInViewer(path, true);
-    session.replacedWorkingCopy(workingCopy ?? path);
-    dropStaleSelection();
-  },
-  setDirty: (dirty) => setDirty(dirty),
-  goToPage: (page) => { if (page !== viewer.currentPage) viewer.goToPage(Math.min(page, viewer.pageCount), "instant"); },
-  setSelection: (pages) => pageSidebar.setSelection(pages),
-  setBusy: (busy) => pageSidebar.setBusy(busy),
-  rearrange: async (input, slots, name) => {
-    const out = await newTempPath(`pages-${name}`);
-    await rearrangePages(input, out, slots);
-    return out;
-  },
-  pageCountOf: getPageCount,
-  readPicture,
-  failed: (kind, err) => showToast(msg(kind === "adjust" ? "msgAdjustFailed" : "msgPagesFailed", { err: errText(err) }), true),
-});
+const tools = workbench.tools;
+const toolState = workbench.state;
+toolbar.addGuard(() => workbench.allowSwitch());
 const compressModal      = new CompressModal();
 const watermarkModal     = new WatermarkModal();
 const identifyModal      = new IdentifyModal();
@@ -266,7 +284,7 @@ const exportModal        = new ExportModal();
 const ocrModal = new OcrModal({
   pageCount: () => (viewer.isLoaded() ? viewer.pageCount : 0),
   currentPage: () => viewer.currentPage,
-  materialize: () => session.materialize({ annotations: false }),
+  materialize: () => activeDoc.materialize({ annotations: false }),
   renderPage: async (path, n) => {
     let data = "";
     await viewer.renderFilePages(path, [n], 300, "image/png", async (d) => { data = d; });
@@ -284,26 +302,24 @@ const ocrModal = new OcrModal({
   copy: (text) => navigator.clipboard.writeText(text),
   errText: (err) => messages.errText(err),
 });
-const passwordModal      = new PasswordModal();
 const printModal         = new PrintModal();
 const sigStore           = new SignatureStore();
 const sigModal           = new SignatureModal(sigStore);
 const signaturePlacement = new SignaturePlacement({
-  scrollEl: document.getElementById("viewer-scroll")!,
+  scrollEl: viewerScroll,
   overlayOf: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.overlay ?? null,
   started: () => {
     updateHandMode();
     showToast(msg("msgPlaceSignature"));
   },
   ended: () => {
-    toolbar.setActiveSignature(null);
+    workbench.setActiveSignature(null);
     updateHandMode();
   },
   placed: () => {
-    if (toolState.tool !== "select") toolbar.clearActiveTool();
+    if (toolState.tool !== "select") workbench.clearActiveTool();
   },
 });
-const settingsModal      = new SettingsModal();
 const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
 document.getElementById("page-sidebar")!.prepend(sideTabs.el);
@@ -314,19 +330,7 @@ const adjustView         = new AdjustView(appEl, applyAdjust, () => {
   toolbar.setBlocker(null);
 });
 document.getElementById("viewer-area")!.after(adjustView.el);
-
-const studio = new StudioPanel(toolbar.toolOptions, {
-  list: () => annotations.all(),
-  selected: () => tools.selected,
-  pick: (ann) => pickAnnotation(ann),
-  remove: (ann) => removeAnnotation(ann),
-  reorder: (ann, index) => {
-    if (annotations.moveTo(ann, index)) viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay?.redrawCommitted();
-  },
-});
-document.getElementById("viewer-area")!.append(studio.el);
-studio.onCollapse = (collapsed) => toolbar.setPanelCollapsed(collapsed, () => studio.setCollapsed(false));
-toolbar.setPanelCollapsed(studio.isCollapsed, () => studio.setCollapsed(false));
+workbench.mount(document.getElementById("context-toolbar")!, document.getElementById("viewer-area")!);
 
 const stampStore = new StampStore();
 const stampMaker = new StampMakerModal(async () => {
@@ -343,7 +347,7 @@ const stampMaker = new StampMakerModal(async () => {
   }
 });
 function refreshStamps(): void {
-  toolbar.setStamps(stampStore.getAll());
+  workbench.setStamps(stampStore.getAll());
 }
 refreshStamps();
 stampMaker.onCreate((s) => {
@@ -356,28 +360,18 @@ stampMaker.onCreate((s) => {
   }
   stampMaker.close();
   refreshStamps();
-  toolbar.useStamp(stamp.id);
+  workbench.useStamp(stamp.id);
   showToast(msg("msgStampAdded"));
 });
 let installedFonts: string[] = [];
 void listSystemFonts().then((names) => {
   installedFonts = names ?? [];
-  toolbar.setSystemFonts(installedFonts);
+  workbench.setSystemFonts(installedFonts);
 }).catch(() => {});
-let studioTool: string | null = null;
-toolbar.onToolOptions((title, mode, tool) => {
-  studio.setOptions(title);
-  studio.setShown(mode !== "read");
-  const collapse = followTool(studioTool, tool, mode === "read");
-  studioTool = mode === "read" ? null : tool;
-  if (collapse !== null) studio.setCollapsed(collapse);
-});
-annotations.onContentChange(() => studio.refresh());
-tools.onSelect((ann) => studio.setSelected(ann));
 
 function pickAnnotation(ann: Annotation): void {
-  if (!annotations.has(ann)) return;
-  if (toolState.tool !== "select") toolbar.clearActiveTool();
+  if (!activeDoc.annotations.has(ann)) return;
+  if (toolState.tool !== "select") workbench.clearActiveTool();
   if (ann.page !== viewer.currentPage) viewer.goToPage(ann.page, "instant");
   let tries = 60;
   const attempt = (): void => {
@@ -391,13 +385,6 @@ function pickAnnotation(ann: Annotation): void {
   attempt();
 }
 
-function removeAnnotation(ann: Annotation): void {
-  if (!annotations.has(ann)) return;
-  editor.removed(ann);
-  annotations.remove(ann);
-  viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay?.redrawCommitted();
-}
-
 const clipboard = new AnnotationClipboard();
 
 function typingInField(): boolean {
@@ -407,7 +394,7 @@ function typingInField(): boolean {
 
 function copyableSelection(): Annotation | null {
   const ann = tools.selected;
-  if (!ann || !annotations.has(ann) || !copyable(ann) || typingInField()) return null;
+  if (!ann || !activeDoc.annotations.has(ann) || !copyable(ann) || typingInField()) return null;
   return window.getSelection()?.isCollapsed === false ? null : ann;
 }
 
@@ -419,13 +406,13 @@ function copyAnnotation(): boolean {
 }
 
 function pasteAnnotation(): void {
-  if (refuseIfProtected() || !toolbar.allowed()) return;
+  if (activeDoc.refuseIfProtected() || !toolbar.allowed()) return;
   toolbar.setMode("annotate");
   if (toolbar.currentMode !== "annotate") return;
   const pv = viewer.pageViews.find((p) => p.pageNum === viewer.currentPage);
   const next = pv ? clipboard.next(pv.pageNum) : null;
   if (!pv || !next) return;
-  if (toolState.tool !== "select") toolbar.clearActiveTool();
+  if (toolState.tool !== "select") workbench.clearActiveTool();
   pv.overlay.placeCopy(next.ann, next.steps);
 }
 
@@ -442,59 +429,20 @@ document.addEventListener("copy", (e) => {
   e.clipboardData.setData("text/plain", clipboard.copy(ann));
 });
 
-let tempPrefix: Promise<[string, string]> | null = null;
-
-async function newTempPath(suffix: string): Promise<string> {
-  tempPrefix ??= Promise.all([tempDir(), tempTag()]);
-  const [dir, tag] = await tempPrefix;
-  return uniqueTempName(dir, tag, suffix);
-}
-
-const session = new DocumentSession(
-  {
-    annotations: () => annotations.all(),
-    formFields:  () => [...formValues.entries()].map(([name, value]): FormFieldValue => ({ name, value })),
-  },
-  {
-    saveAnnotated: saveAnnotatedPdf,
-    redact: async (input, output, redactions) =>
-      redactPages(input, output, await renderRedactedPages(input, redactions)),
-    tempPath: newTempPath,
-    encrypt: encryptPdf,
-  },
-);
-
-const messages = createMessages(() => settingsModal.getSettings().language);
-const { msg, errText } = messages;
-
-const protection = new Protection({
-  session,
-  toolbar,
-  passwords: passwordModal,
-  msg,
-  notify: (text, isError) => showToast(text, isError),
-  setDirty: (dirty) => setDirty(dirty),
-});
-
-const feedback: Feedback = {
-  notify: (text, isError) => showToast(text, isError),
-  ask: (text, title) => ask(text, title === undefined ? { kind: "warning" } : { title, kind: "warning" }),
-};
-
 const openCompress = setUpCompress({
-  session,
+  session: activeDoc,
   modal: compressModal,
-  refuse: () => protection.refuse(),
+  refuse: () => activeDoc.refuseIfProtected(),
   messages,
   ui: feedback,
   backend: tauriBackend,
 });
 
 const { openWatermark, openIdentify } = setUpCopyTracking({
-  session,
+  session: activeDoc,
   watermarkModal,
   identifyModal,
-  refuse: () => protection.refuse(),
+  refuse: () => activeDoc.refuseIfProtected(),
   messages,
   ui: feedback,
   backend: tauriBackend,
@@ -515,10 +463,10 @@ const { openWatermark, openIdentify } = setUpCopyTracking({
 });
 
 const exportFlow = setUpExport({
-  session,
+  session: activeDoc,
   viewer,
   modal: exportModal,
-  pendingRename: () => session.pendingName,
+  pendingRename: () => activeDoc.pendingName,
   messages,
   ui: feedback,
   backend: tauriBackend,
@@ -662,16 +610,10 @@ async function showOpenedDocument(): Promise<void> {
 
 viewer.onResizeCb = () => zoom.refit();
 
-function onFormChange(name: string, val: string): void {
-  if (refuseIfProtected()) return;
-  formValues.set(name, val);
-  setDirty(true);
-}
-
-viewer.setup(tools, annotations, formValues, onFormChange);
+viewer.setup(tools, activeDoc.annotations, activeDoc.formValues, (name, val) => activeDoc.setFormValue(name, val));
 
 viewer.overlayEvents.onPick((ann, ov) => {
-  if (toolState.tool !== "select") toolbar.clearActiveTool();
+  if (toolState.tool !== "select") workbench.clearActiveTool();
   ov.select(ann);
 });
 
@@ -688,10 +630,10 @@ viewer.onRenderActivity((busy) => pageSidebar.setViewerBusy(busy));
 document.getElementById("viewer-scroll")!.addEventListener("focused-page-changed", (e: Event) => {
   const { page } = (e as CustomEvent<{ page: number }>).detail;
   pageSidebar.setCurrentPage(page);
-  toolbar.refreshRotate();
+  workbench.refreshRotate();
 });
 
-pageSidebar.onSelectionChange(() => toolbar.refreshRotate());
+pageSidebar.onSelectionChange(() => workbench.refreshRotate());
 
 const infoPanel = new InfoPanel(document.getElementById("app")!);
 infoPanel.onClose = () => toolbar.setInfoOpen(false);
@@ -700,10 +642,10 @@ async function showInfo(): Promise<void> {
   const doc = viewer.document;
   if (!doc) return;
   const s = settingsModal.getSettings();
-  const name = session.displayName ?? "";
+  const name = activeDoc.displayName ?? "";
   toolbar.setInfoOpen(true);
-  const path = session.sourcePath;
-  const fonts = async () => (path ? await listPdfFonts(path, session.filePassword) : []);
+  const path = activeDoc.sourcePath;
+  const fonts = async () => (path ? await listPdfFonts(path, activeDoc.filePassword) : []);
   await infoPanel.show(doc, name, getTranslations(s.language), s.language, fonts);
 }
 
@@ -732,7 +674,7 @@ const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
       toolbar.setDocTitle(title, false);
       document.title = `${title} – EzReader`;
     } else {
-      setDirty(session.isDirty);
+      activeDoc.setDirty(activeDoc.isDirty);
     }
   },
   closeRequested: () => closeEpub(),
@@ -780,20 +722,7 @@ async function convertEpubToPdf(): Promise<void> {
   convertingEpub = true;
   epubReader.setConverting(true);
   try {
-    await bookToPdf(book, {
-      printPages: printHtmlPages,
-      pageCount: getPageCount,
-      pageTexts: pdfPageTexts,
-      merge: async (parts) => {
-        if (parts.length === 1) return parts[0]!.path;
-        const merged = await newTempPath("book.pdf");
-        const slots: PageSlot[] = parts.flatMap((p, i) => Array.from({ length: p.pages }, (_, k): PageSlot =>
-          i === 0 ? { kind: "original", page: k + 1, rotation: 0 } : { kind: "imported", path: p.path, page: k + 1, rotation: 0 }));
-        await rearrangePages(parts[0]!.path, merged, slots);
-        return merged;
-      },
-      finish: (input, marks, title, author) => finishBookPdf(input, out, marks, title, author),
-    }, (done, total) => showToast(msg("msgEpubPdfProgress", { done, total })));
+    await bookToPdf(book, out, exportBookPdf, (done, total) => showToast(msg("msgEpubPdfProgress", { done, total })));
     showToast(msg("msgEpubPdfDone", { name: fileNameOf(out) }));
   } catch (err) {
     showToast(msg("msgEpubPdfFailed", { err: errText(err) }), true);
@@ -803,29 +732,13 @@ async function convertEpubToPdf(): Promise<void> {
   }
 }
 
-async function pdfPageTexts(path: string): Promise<string[]> {
-  const doc = await (await pdfjsLib()).getDocument({ ...SAFE_PDF, url: convertFileSrc(path) + `?t=${Date.now()}` }).promise;
-  try {
-    const out: string[] = [];
-    for (let n = 1; n <= doc.numPages; n++) {
-      const page = await doc.getPage(n);
-      const content = await page.getTextContent();
-      out.push(content.items.map((it) => ("str" in it ? it.str : "")).join(" "));
-      page.cleanup();
-    }
-    return out;
-  } finally {
-    void doc.loadingTask.destroy();
-  }
-}
-
 function closeEpub(): void {
   epubReader.close();
-  if (!session.isOpen) setWelcomeVisible(true);
+  if (!activeDoc.isOpen) setWelcomeVisible(true);
 }
 
 async function openEpub(path: string): Promise<void> {
-  if (session.isOpen || docs.count > 0 || epubReader.isOpen) {
+  if (activeDoc.isOpen || docs.count > 0 || epubReader.isOpen) {
     try {
       await openInNewWindow(path);
     } catch (err) {
@@ -848,7 +761,7 @@ function applyLanguage(language: string): void {
   const t = getTranslations(language);
   epubReader.applyTranslations(t);
   toolbar.applyTranslations(t);
-  studio.applyTranslations(t);
+  workbench.applyTranslations(t);
   compressModal.applyTranslations(t);
   watermarkModal.applyTranslations(t);
   identifyModal.applyTranslations(t);
@@ -917,7 +830,7 @@ settingsModal.onChange(s => {
         for (const p of startup.extraFiles ?? []) await openExternally(p);
       } finally {
         clearTimeout(slow);
-        if (!session.isOpen && !epubReader.isOpen) setWelcomeVisible(true);
+        if (!activeDoc.isOpen && !epubReader.isOpen) setWelcomeVisible(true);
         reveal();
       }
     }
@@ -932,7 +845,7 @@ async function openStartupFile(startup: StartupArgs): Promise<void> {
     autoFitWindow = false;
     document.getElementById("toolbar-container")!.style.display = "none";
     document.getElementById("status-bar")!.style.display = "none";
-    await loadPdf(file);
+    await activeDoc.openPdf(file);
     document.getElementById("app")!.classList.remove("booting");
     const all = Array.from({ length: viewer.pageCount }, (_, i) => i + 1);
     await printPages(await renderForPrint(all));
@@ -953,44 +866,14 @@ function showToast(msg: string, isError = false): void {
   setTimeout(() => toast.classList.add("hidden"), 3000);
 }
 
-function setDirty(val: boolean): void {
-  session.markDirty(val);
-  toolbar.setDocTitle(session.displayName, val);
-  docs.sync();
-  void registerCloseGuard();
-}
-
-function dropStaleSelection(): void {
-  editor.drop();
-}
-
-async function undoRedo(redo: boolean): Promise<void> {
-  if (redo ? annotations.redo() : annotations.undo()) {
-    dropStaleSelection();
-    syncAllPageOverlays();
-    setDirty(true);
-    return;
-  }
-  await pageEditor.step(redo);
-}
-
-function discardDraft(): void {
-  const dirty = annotations.discard();
-  if (dirty === null) return;
-  dropStaleSelection();
-  syncAllPageOverlays();
-  setDirty(dirty || session.pendingName !== null);
-}
-
 let closeGuardBusy = false;
-let savingBeforeLeaving = false;
 
 async function registerCloseGuard(): Promise<void> {
   if (unlistenClose || guardRegistering) return;
   guardRegistering = true;
   try {
     unlistenClose = await appWindow.onCloseRequested(async (event) => {
-      if (savingBeforeLeaving) { event.preventDefault(); return; }
+      if (activeDoc.isSettlingUnsaved) { event.preventDefault(); return; }
       if (closeGuardBusy) { event.preventDefault(); return; }
       event.preventDefault();
       closeGuardBusy = true;
@@ -1010,7 +893,7 @@ async function registerCloseGuard(): Promise<void> {
         }
         const ok = await docs.settleAll();
         if (ok) {
-          setDirty(false);
+          activeDoc.setDirty(false);
           await appWindow.destroy();
         }
       } finally {
@@ -1036,68 +919,6 @@ function syncAllPageOverlays(): void {
       pv.viewport.height / viewer.scale,
       pv.viewport
     );
-  }
-}
-
-async function settleUnsaved(key: "msgSaveBeforeClose" | "msgSaveBeforeOpen"): Promise<boolean> {
-  if (!session.isDirty) return true;
-  const answer = await saveChangesDialog({
-    title: msg("msgUnsavedTitle"),
-    text: msg(key, { name: session.displayName ?? "" }),
-    yes: msg("msgYes"), no: msg("msgNo"), cancel: msg("msgCancel"),
-  });
-  if (answer === "cancel") return false;
-  if (answer === "discard") return true;
-  savingBeforeLeaving = true;
-  try {
-    await saveFile(false);
-  } finally {
-    savingBeforeLeaving = false;
-  }
-  return !session.isDirty;
-}
-
-function syncProtection(): void {
-  protection.sync();
-}
-
-function refuseIfProtected(): boolean {
-  return protection.refuse();
-}
-
-async function openProtected(fp: string, password?: string | null): Promise<void> {
-  const name = fileNameOf(fp);
-  let plain: string | null = null;
-  let used = "";
-  let failure: unknown = null;
-  const tryOpen = async (pw: string): Promise<boolean> => {
-    const tmp = await newTempPath(`unlocked-${name}`);
-    try {
-      await decryptPdf(fp, tmp, pw);
-    } catch (err) {
-      if (errorCode(err) === "wrong-password") return false;
-      failure = err;
-      return true;
-    }
-    plain = tmp;
-    used = pw;
-    return true;
-  };
-  if (!(password && await tryOpen(password)) && !await passwordModal.askToOpen(name, tryOpen)) return;
-  if (failure !== null || plain === null) {
-    if (failure !== null) showToast(msg("msgOpenProtectedFailed", { err: errText(failure) }), true);
-    return;
-  }
-  try {
-    const workingCopy = await showInViewer(plain);
-    pageEditor.clear();
-    session.opened(fp, workingCopy ?? plain, used);
-    syncProtection();
-    setDirty(false);
-    await showOpenedDocument();
-    if (infoPanel.isOpen) await showInfo();
-  } catch (err) {
-    showToast(msg("msgOpenProtectedFailed", { err: errText(err) }), true);
   }
 }
 
@@ -1164,48 +985,6 @@ function setWelcomeVisible(visible: boolean): void {
   if (el) el.classList.toggle("hidden", !visible);
 }
 
-async function showInViewer(path: string, reload = false): Promise<string | null> {
-  annotations.clear();
-  formValues.clear();
-
-  const working = await newTempPath(`display-${fileNameOf(path)}`);
-  const shown = await openForDisplay(path, working);
-  annotations.load(shown.annotations);
-  const workingCopy = shown.workingCopy ? working : null;
-
-  if (reload) await viewer.reload(workingCopy ?? path);
-  else await viewer.load(workingCopy ?? path);
-  shownPath = workingCopy ?? path;
-  showThumbnails(reload);
-
-  setWelcomeVisible(false);
-  toolbar.setLoaded(true);
-  toolbar.updateZoom(viewer.scale);
-  return workingCopy;
-}
-
-async function loadPdf(path: string, password?: string | null): Promise<void> {
-  session.forgetName();
-  annotations.apply();
-  if (password) { await openProtected(path, password); return; }
-  try {
-    const workingCopy = await showInViewer(path);
-    pageEditor.clear();
-    session.opened(path, workingCopy);
-    syncProtection();
-    setDirty(false);
-    await showOpenedDocument();
-    if (infoPanel.isOpen) await showInfo();
-  } catch (err: unknown) {
-    const why = String(err);
-    if (why.includes("PasswordException") || why.includes("password")) {
-      await openProtected(path);
-    } else {
-      showToast(msg("msgOpenFailed", { err: why }), true);
-    }
-  }
-}
-
 async function openFile(): Promise<void> {
   const path = await openDocumentDialog();
   if (!path) return;
@@ -1232,7 +1011,7 @@ async function openPath(path: string): Promise<void> {
   if (openKind(path) === "pictures") { await openPictures([path]); return; }
   const open = docs.showing(path);
   if (open) { await docs.switchTo(open.id); return; }
-  await docs.inNewTab(() => loadPdf(path), fileNameOf(path));
+  await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
 }
 
 async function openExternally(path: string): Promise<void> {
@@ -1244,36 +1023,7 @@ async function openExternally(path: string): Promise<void> {
 }
 
 async function openPictures(paths: string[]): Promise<void> {
-  await docs.inNewTab(() => picturesToTab(paths));
-}
-
-async function picturesToTab(paths: string[]): Promise<void> {
-  const { name, suggested } = picturesDocument(paths);
-  let pdf: string;
-  try {
-    pdf = await picturesToNewPdf(paths, name);
-  } catch (err) {
-    showToast(msg("msgImageFailed", { err: errText(err) }), true);
-    return;
-  }
-  await loadPdf(pdf);
-  if (session.sourcePath === pdf) {
-    session.markUnsavedCopy(suggested);
-    setDirty(true);
-  }
-}
-
-interface ParkedDoc {
-  session: SessionSnapshot;
-  annotations: AnnotationSnapshot;
-  history: HistorySnapshot;
-  forms: [string, string][];
-  shownPath: string;
-  scale: number;
-  fitMode: FitMode;
-  page: number;
-  scrollTop: number;
-  scrollLeft: number;
+  await docs.inNewTab(() => activeDoc.openPictures(paths));
 }
 
 function tabCloseLabel(t: { tabClose?: string }): string | undefined {
@@ -1287,81 +1037,16 @@ function samePath(a: string, b: string): boolean {
     : norm(a) === norm(b);
 }
 
-function parkShown(): ParkedDoc | null {
-  if (!shownPath || !viewer.isLoaded()) return null;
-  annotations.apply();
-  dropStaleSelection();
-  signaturePlacement.cancel();
-  return {
-    session: session.snapshot(),
-    annotations: annotations.snapshot(),
-    history: pageEditor.snapshot(),
-    forms: [...formValues.entries()],
-    shownPath,
-    scale: viewer.scale,
-    fitMode: zoom.fitMode,
-    page: viewer.currentPage,
-    scrollTop: viewerScroll.scrollTop,
-    scrollLeft: viewerScroll.scrollLeft,
-  };
-}
-
-async function showParked(p: ParkedDoc): Promise<boolean> {
-  session.restore(p.session);
-  annotations.restoreParked(p.annotations);
-  pageEditor.restore(p.history);
-  formValues.clear();
-  for (const [name, value] of p.forms) formValues.set(name, value);
-  dropStaleSelection();
-  shownPath = p.shownPath;
-  try {
-    await viewer.load(p.shownPath);
-  } catch (err) {
-    showToast(msg("msgOpenFailed", { err: String(err) }), true);
-    return false;
-  }
-  showThumbnails();
-  setWelcomeVisible(false);
-  toolbar.setLoaded(true);
-  await zoom.restore(p.fitMode, p.scale);
-  viewerScroll.scrollTop = p.scrollTop;
-  viewerScroll.scrollLeft = p.scrollLeft;
-  syncProtection();
-  setDirty(session.isDirty);
-  if (infoPanel.isOpen) await showInfo();
-  return true;
-}
-
-async function closeDocument(): Promise<void> {
-  annotations.clear();
-  pageEditor.clear();
-  formValues.clear();
-  session.restore(null);
-  shownPath = null;
-  dropStaleSelection();
-  signaturePlacement.cancel();
-  if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-  searchMatches = [];
-  searchIndex = -1;
-  docSearch.reset(null);
-  pageSidebar.clear();
-  await viewer.close();
-  toolbar.setLoaded(false);
-  setWelcomeVisible(true);
-  syncProtection();
-  setDirty(false);
-}
-
 async function detachTab(id: number, x: number, y: number): Promise<void> {
   await docs.settled();
   const tab = docs.active;
-  if (!tab || tab.id !== id || !session.isOpen || pageEditor.busy || !toolbar.allowed()) {
+  if (!tab || tab.id !== id || !activeDoc.isOpen || activeDoc.busy || !toolbar.allowed()) {
     void tabDragEnd().catch(() => {});
     return;
   }
   let result: "merged" | "window" | "stayed";
   try {
-    const { args, name } = await transferOfActive();
+    const { args, name } = await activeDoc.toTransfer();
     result = await moveTab(x, y, args, name, docs.count > 1);
   } catch (err) {
     void tabDragEnd().catch(() => {});
@@ -1369,7 +1054,7 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
     return;
   }
   if (result === "stayed") return;
-  session.markDirty(false);
+  activeDoc.markClean();
   tab.dirty = false;
   if (docs.count > 1) {
     await docs.dropActive();
@@ -1379,24 +1064,6 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
   }
 }
 
-async function transferOfActive(): Promise<{ args: StartupArgs; name: string | null }> {
-  const page = viewer.currentPage;
-  annotations.apply();
-  const base = { shouldPrint: false, page };
-  if (session.isProtected) {
-    return { args: { ...base, filePath: session.sourcePath, password: session.filePassword }, name: null };
-  }
-  const unsaved = session.isUnsavedCopy;
-  if (!session.isDirty && !unsaved) {
-    return { args: { ...base, filePath: session.sourcePath }, name: null };
-  }
-  const file = await session.materialize();
-  return {
-    args: { ...base, filePath: file, unsaved, dirty: session.isDirty, savePath: unsaved ? null : session.saveTarget },
-    name: unsaved ? session.displayName : null,
-  };
-}
-
 async function openTransferred(t: StartupArgs): Promise<void> {
   const file = t.filePath;
   if (!file) return;
@@ -1404,14 +1071,7 @@ async function openTransferred(t: StartupArgs): Promise<void> {
     const open = docs.showing(file);
     if (open) { await docs.switchTo(open.id); return; }
   }
-  await docs.inNewTab(async () => {
-    await loadPdf(file, t.password ?? null);
-    if (!session.isOpen) return;
-    if (t.unsaved) session.markUnsavedCopy();
-    else if (t.savePath) session.adoptSavePath(t.savePath);
-    setDirty(!!(t.dirty || t.unsaved));
-    if (t.page && t.page > 1) viewer.goToPage(Math.min(t.page, viewer.pageCount), "instant");
-  }, fileNameOf(file));
+  await docs.inNewTab(() => activeDoc.openTransferred(t), fileNameOf(file));
 }
 
 void (async () => {
@@ -1425,64 +1085,6 @@ void (async () => {
   }
 })();
 
-async function saveFile(forceDialog: boolean): Promise<void> {
-  const current = session.saveTarget;
-  if (!current || refuseIfProtected()) return;
-  let target = current;
-  const { dialog, renameTo } = session.planSave(forceDialog);
-  if (dialog !== null) {
-    const picked = await savePdfDialog(dialog);
-    if (!picked) return;
-    target = picked;
-  }
-  const redacting = session.hasRedactions();
-  if (redacting) {
-    const ok = await ask(msg("msgRedactConfirm"), { title: msg("msgRedactTitle"), kind: "warning" });
-    if (!ok) return;
-  }
-  toolbar.setSaving(true);
-  try {
-    await session.saveTo(target);
-    if (dialog !== null) session.savedAs();
-    if (renameTo) {
-      const page = viewer.currentPage;
-      try {
-        await renameFile(target, renameTo);
-      } catch (err) {
-        session.renameFailed();
-        setDirty(false);
-        const code = errorCode(err);
-        showToast(code === "exists" ? msg("msgRenameExists")
-          : code === "invalid-name" ? msg("msgRenameInvalid")
-          : msg("msgRenameFailed", { err: errText(err) }), true);
-        toolbar.flashSave("ok");
-        return;
-      }
-      const password = session.filePassword;
-      session.saved(renameTo);
-      await loadPdf(renameTo, password);
-      viewer.goToPage(page, "instant");
-      showToast(msg("msgRenamed", { name: fileNameOf(renameTo) }));
-      toolbar.flashSave("ok");
-      return;
-    }
-    setDirty(false);
-    if (redacting) {
-      const page = viewer.currentPage;
-      await loadPdf(target, session.filePassword);
-      viewer.goToPage(page);
-    }
-    syncProtection();
-    showToast(msg(session.isProtected ? "msgSavedProtected" : "msgSaved"));
-    toolbar.flashSave("ok");
-  } catch (err: unknown) {
-    showToast(msg("msgSaveFailed", { err: errText(err) }), true);
-    toolbar.flashSave("error");
-  } finally {
-    toolbar.setSaving(false);
-  }
-}
-
 function docStem(): string {
   return exportFlow.docStem();
 }
@@ -1491,11 +1093,6 @@ function openExport(): void {
   exportFlow.open();
 }
 
-async function editPassword(): Promise<void> {
-  await protection.edit();
-}
-
-const viewerScroll = document.getElementById("viewer-scroll")!;
 let panStart: { x: number; y: number; left: number; top: number; id: number } | null = null;
 
 function handActive(): boolean {
@@ -1530,10 +1127,10 @@ viewerScroll.addEventListener("pointerup", endPan);
 viewerScroll.addEventListener("pointercancel", endPan);
 
 async function renderForPrint(pages: number[]): Promise<string[]> {
-  if (!session.hasPendingEdits()) {
+  if (!activeDoc.hasPendingEdits()) {
     return viewer.renderPagesForPrint(pages, 200);
   }
-  return viewer.renderFileForPrint(await session.materialize(), pages, 200);
+  return viewer.renderFileForPrint(await activeDoc.materialize(), pages, 200);
 }
 
 function openAdjust(kind: "crop" | "straighten"): void {
@@ -1546,11 +1143,11 @@ function openAdjust(kind: "crop" | "straighten"): void {
 }
 
 async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
-  const source = session.sourcePath;
+  const source = activeDoc.sourcePath;
   const doc = viewer.document;
   if (!source || !doc) return false;
   if (settings.length === 0) return true;
-  const done = await pageEditor.apply(async (input) => {
+  const done = await activeDoc.applyPageTransform(async (input) => {
     const { crops, warps } = await buildPageAdjustments(doc, settings);
     const name = await basename(source);
     let out = input;
@@ -1584,43 +1181,43 @@ pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
 toolbar.updateSidebar(pageSidebar.visible);
 
 pageSidebar.onDelete(async (pages) => {
-  const outcome = await pageEditor.deletePages(pages);
+  const outcome = await activeDoc.deletePages(pages);
   if (outcome === "cannot-delete-all") showToast(msg("msgCannotDeleteAll"), true);
   else if (outcome === "done") showToast(msg("msgPagesDeleted", { n: pages.length }));
 });
 
 pageSidebar.onRotate(async (pages, quarterTurns) => {
-  await pageEditor.rotatePages(pages, quarterTurns);
+  await activeDoc.rotatePages(pages, quarterTurns);
 });
 
 pageSidebar.onMove(async (pages, insertAt) => {
-  await pageEditor.movePages(pages, insertAt);
+  await activeDoc.movePages(pages, insertAt);
 });
 
 pageSidebar.onInsertBlank(async (after) => {
   const ref = viewer.pageDimensions[Math.max(0, after - 1)] ?? { width: 595.28, height: 841.89 };
-  if (await pageEditor.insertBlank(after, ref.width, ref.height)) showToast(msg("msgPagesUpdated"));
+  if (await activeDoc.insertBlank(after, ref.width, ref.height)) showToast(msg("msgPagesUpdated"));
 });
 
 pageSidebar.onInsertImages(async (after) => {
   const paths = await openImagesDialog();
-  if (await pageEditor.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
+  if (await activeDoc.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
 });
 
 pageSidebar.onInsertPdf(async (after) => {
   const paths = await openPagesDialog();
-  if (await pageEditor.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
+  if (await activeDoc.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
 });
 
 pageSidebar.onExport(async (pages) => {
-  const source = session.sourcePath;
-  if (!source || !viewer.isLoaded() || refuseIfProtected()) return;
+  const source = activeDoc.sourcePath;
+  if (!source || !viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
   const name = (await basename(source)).replace(/\.pdf$/i, "");
   const out  = await savePdfDialog(`${name} (pages).pdf`);
   if (!out) return;
-  await pageEditor.runBusy(async () => {
+  await activeDoc.runBusy(async () => {
     try {
-      await extractPdfPages(await session.materialize(), out, pages);
+      await extractPdfPages(await activeDoc.materialize(), out, pages);
       showToast(msg("msgPagesExported", { n: pages.length }));
     } catch (err) {
       showToast(msg("msgExportFailed", { err: errText(err) }), true);
@@ -1635,10 +1232,10 @@ function pagesDocName(pages: number[]): string {
 }
 
 pageSidebar.onDragOut(async (pages, x, y) => {
-  if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
-  await pageEditor.runBusy(async () => {
+  if (!activeDoc.isOpen || !viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
+  await activeDoc.runBusy(async () => {
     try {
-      await openPagesInNewWindow(await session.materialize(), pages, pagesDocName(pages), x, y);
+      await openPagesInNewWindow(await activeDoc.materialize(), pages, pagesDocName(pages), x, y);
     } catch (err) {
       showToast(msg("msgNewWindowFailed", { err: errText(err) }), true);
     }
@@ -1648,10 +1245,10 @@ pageSidebar.onDragOut(async (pages, x, y) => {
 pageSidebar.onTabZone((over) => setTitleBarDropTarget(over));
 
 pageSidebar.onDragToTab(async (pages) => {
-  if (!session.isOpen || !viewer.isLoaded() || refuseIfProtected()) return;
-  const file = await pageEditor.runBusy(async () => {
+  if (!activeDoc.isOpen || !viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
+  const file = await activeDoc.runBusy(async () => {
     try {
-      return await extractPagesToTemp(await session.materialize(), pages, pagesDocName(pages));
+      return await extractPagesToTemp(await activeDoc.materialize(), pages, pagesDocName(pages));
     } catch (err) {
       showToast(msg("msgOpenFailed", { err: errText(err) }), true);
       return null;
@@ -1661,7 +1258,7 @@ pageSidebar.onDragToTab(async (pages) => {
 });
 
 splitModal.onConfirm(async (req) => {
-  const source = session.sourcePath;
+  const source = activeDoc.sourcePath;
   if (!source) return;
   const t = getTranslations(settingsModal.getSettings().language);
   try {
@@ -1669,7 +1266,7 @@ splitModal.onConfirm(async (req) => {
     if (!dir) return;
     const fullName = await basename(source);
     const stem = fullName.replace(/\.pdf$/i, "");
-    const created = await splitPdf(await session.materialize(), dir, stem, req.ranges);
+    const created = await splitPdf(await activeDoc.materialize(), dir, stem, req.ranges);
     const tmpl = t.splitDoneToast ?? "Split into {n} file(s) in {dir}";
     showToast(tmpl.replace("{n}", String(created.length)).replace("{dir}", dir));
   } catch (err) {
@@ -1679,14 +1276,14 @@ splitModal.onConfirm(async (req) => {
 });
 
 printModal.onConfirm(async (settings) => {
-  const source = session.sourcePath;
+  const source = activeDoc.sourcePath;
   if (!viewer.isLoaded() || !source) return;
   try {
     if (isMicrosoftPrintToPdf(settings.printerName)) {
-      if (refuseIfProtected()) return;
+      if (activeDoc.refuseIfProtected()) return;
       const out = await savePdfDialog(source);
       if (!out) return;
-      await extractPdfPages(await session.materialize(), out, settings.pageRange);
+      await extractPdfPages(await activeDoc.materialize(), out, settings.pageRange);
       showToast(msg("msgPdfSaved"));
     } else {
       const pages = await renderForPrint(settings.pageRange);
@@ -1748,7 +1345,7 @@ document.getElementById("welcome-open-btn")?.addEventListener("click", async () 
   await openFile();
 });
 
-toolbar.setRotateSource(() => viewer.isLoaded()
+workbench.setRotateSource(() => viewer.isLoaded()
   ? { current: viewer.currentPage, selection: pageSidebar.selection, total: viewer.pageCount }
   : null);
 
@@ -1763,11 +1360,11 @@ toolbar.on(async (e) => {
       break;
 
     case "save":
-      await saveFile(false);
+      await activeDoc.save(false);
       break;
 
     case "save-as":
-      await saveFile(true);
+      await activeDoc.save(true);
       break;
 
     case "compress":
@@ -1786,7 +1383,7 @@ toolbar.on(async (e) => {
       if (viewer.isLoaded()) {
         const selected = pageSidebar.selection;
         const pages = e.pages ?? (selected.length > 0 ? selected : [viewer.currentPage]);
-        await pageEditor.rotatePages(pages, e.quarterTurns);
+        await activeDoc.rotatePages(pages, e.quarterTurns);
       }
       break;
 
@@ -1801,7 +1398,7 @@ toolbar.on(async (e) => {
       break;
 
     case "split":
-      if (viewer.isLoaded() && session.isOpen) {
+      if (viewer.isLoaded() && activeDoc.isOpen) {
         splitModal.open(viewer.pageCount);
       }
       break;
@@ -1856,7 +1453,7 @@ toolbar.on(async (e) => {
       break;
 
     case "password":
-      await editPassword();
+      await activeDoc.editPassword();
       break;
 
     case "theme":
@@ -1868,12 +1465,11 @@ toolbar.on(async (e) => {
       break;
 
     case "rename":
-      if (!session.isOpen) break;
-      if (!session.rename(e.stem)) { showToast(msg("msgRenameInvalid"), true); break; }
-      setDirty(session.needsSave);
+      activeDoc.rename(e.stem);
       break;
 
     case "mode-change":
+      workbench.setMode(e.mode);
       document.body.dataset["mode"] = e.mode;
       break;
 
@@ -1898,22 +1494,17 @@ toolbar.on(async (e) => {
       break;
 
     case "tool-change":
-      tools.setTool(e.tool);
       document.getElementById("viewer-scroll")!.classList.toggle("etext-mode", e.tool === "etext");
       updateHandMode();
       for (const pv of viewer.pageViews) pv.builtOverlay?.setTool(e.tool);
-      editor.release();
       if (e.tool !== "signature") signaturePlacement.cancel();
       break;
 
     case "style-change":
-      tools.setStyle(e.style);
-      for (const pv of viewer.pageViews) pv.builtOverlay?.refreshStyle();
-      editor.restyle(e.style);
       break;
 
     case "layer-change":
-      editor.reorder(e.dir);
+      workbench.reorderSelected(e.dir);
       break;
 
     case "signature":
@@ -1956,7 +1547,7 @@ toolbar.on(async (e) => {
         sigStore.touch(sig.id);
         signaturePlacement.start(sig.imageDataUrl.split(",")[1] ?? sig.imageDataUrl, sig.vector);
         refreshSignatures();
-        toolbar.setActiveSignature(sig.id);
+        workbench.setActiveSignature(sig.id);
       }
       break;
     }
@@ -1975,11 +1566,11 @@ toolbar.on(async (e) => {
       break;
 
     case "draft-apply":
-      annotations.apply();
+      activeDoc.annotations.apply();
       break;
 
     case "draft-discard":
-      discardDraft();
+      activeDoc.discardDraft();
       break;
 
     case "print":
@@ -1991,11 +1582,11 @@ toolbar.on(async (e) => {
       break;
 
     case "undo":
-      await undoRedo(false);
+      await activeDoc.undoRedo(false);
       break;
 
     case "redo":
-      await undoRedo(true);
+      await activeDoc.undoRedo(true);
       break;
 
     case "duplicate":
@@ -2151,7 +1742,7 @@ document.addEventListener("keydown", async (e) => {
 });
 
 function refreshSignatures(): void {
-  toolbar.setSignatures(sigStore.getAll().map((s) => ({ id: s.id, dataUrl: s.imageDataUrl })));
+  workbench.setSignatures(sigStore.getAll().map((s) => ({ id: s.id, dataUrl: s.imageDataUrl })));
 }
 refreshSignatures();
 
@@ -2193,7 +1784,7 @@ function tabMenu(id: number): ContextItem[] {
     { label: t.ctxNewWindow ?? "Open in a new window", disabled: docs.count < 2 || !toolbar.allowed(),
       run: () => void moveTabToNewWindow(id) },
     "sep",
-    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: !active || !session.isOpen || !sideTabs.canRename,
+    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: !active || !activeDoc.isOpen || !sideTabs.canRename,
       run: () => sideTabs.startRename(id) },
     "sep",
     { label: t.ctxCloseTab ?? "Close", shortcut: active ? "Ctrl+W" : undefined, run: () => void docs.close(id) },
@@ -2270,7 +1861,7 @@ document.addEventListener("contextmenu", (e: MouseEvent) => {
     items = zoomMenu();
   } else if (tab) {
     items = tabMenu(Number(tab.dataset["tab"]));
-  } else if (thumb && viewer.isLoaded() && !pageEditor.busy) {
+  } else if (thumb && viewer.isLoaded() && !activeDoc.busy) {
     items = thumbMenu(Number(thumb.dataset["page"]));
   } else if (target?.closest("#viewer-scroll .page-wrapper") && viewer.isLoaded()) {
     items = pageMenu(onSelectedText(e.clientX, e.clientY));
@@ -2291,7 +1882,7 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   const typing = !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable);
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ".") {
-    if (studio.toggle()) e.preventDefault();
+    if (workbench.togglePanel()) e.preventDefault();
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.code === "Backslash" || e.key === "\\" || e.key === "|")) {
@@ -2299,18 +1890,18 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
     void docs.toggleSideBySide();
     return;
   }
-  if (e.key === "Enter" && toolbar.isPending) {
+  if (e.key === "Enter" && workbench.isPending) {
     e.preventDefault();
-    annotations.apply();
+    activeDoc.annotations.apply();
     return;
   }
   if (e.key !== "Escape") return;
   if (signaturePlacement.cancel()) {
     showToast(msg("msgSignatureCancelled"));
-  } else if (toolbar.isPending) {
-    discardDraft();
+  } else if (workbench.isPending) {
+    activeDoc.discardDraft();
   } else if (toolState.tool !== "select") {
-    toolbar.clearActiveTool();
+    workbench.clearActiveTool();
   } else if (fullscreen) {
     await toggleFullscreen(false);
   }
@@ -2373,11 +1964,10 @@ document.getElementById("viewer-scroll")!.addEventListener("click", (e: MouseEve
   const style = {
     color: inkAround(wrapper, box, background), fontSize: Math.max(4, Math.round(fontSize * 2) / 2),
     bold: font.bold, italic: font.italic, underline: false,
-    fontFamily: font.fontFamily, fontName: font.fontName, backgroundColor: null,
+    fontFamily: font.fontFamily, fontName: font.fontName,
   };
-  tools.setStyle({ ...style, textBackground: null });
+  workbench.adoptTextStyle(style);
   for (const p of viewer.pageViews) p.builtOverlay?.refreshStyle();
-  toolbar.showTextStyles(style);
   pv.overlay.replaceText(item);
 });
 
@@ -2396,7 +1986,7 @@ async function placePicture(source: string | Picture, pv: PdfPageView, x: number
   const page = pv.overlay.pageSizePt;
   const size = fitWithin(pic.width * 0.75, pic.height * 0.75, page.width * 0.6, page.height * 0.6);
   pv.overlay.placeImage(x, y, pic.data, size.width, size.height);
-  if (toolState.tool !== "select") toolbar.clearActiveTool();
+  if (toolState.tool !== "select") workbench.clearActiveTool();
 }
 
 async function placeInView(source: string | Picture): Promise<void> {
@@ -2414,7 +2004,7 @@ async function browsePicture(): Promise<void> {
 }
 
 async function insertPicture(source?: Picture): Promise<void> {
-  if (!viewer.isLoaded() || refuseIfProtected()) return;
+  if (!viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
   toolbar.setMode("annotate");
   if (toolbar.currentMode !== "annotate") return;
   if (source) await placeInView(source);
@@ -2554,8 +2144,8 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   if (gap !== null && viewer.isLoaded()) {
     if (!toolbar.allowed()) return;
     if (images.length > 0) {
-      if (await pageEditor.insertFiles(gap, images)) showToast(msg("msgPagesUpdated"));
-    } else if (await pageEditor.insertFiles(gap, [pdfs[0]])) {
+      if (await activeDoc.insertFiles(gap, images)) showToast(msg("msgPagesUpdated"));
+    } else if (await activeDoc.insertFiles(gap, [pdfs[0]])) {
       showToast(msg("msgPagesUpdated"));
     }
     return;

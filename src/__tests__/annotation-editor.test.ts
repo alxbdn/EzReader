@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { AnnotationEditor, ToolSelection, type SelectionOwner } from "../annotation-editor";
+import { AnnotationEditor, AnnotationWorkbench, ToolSelection, type SelectionOwner } from "../annotation-editor";
 import { AnnotationSession } from "../annotation-session";
 import {
   defaultToolState,
@@ -265,5 +266,54 @@ describe("ToolSelection and AnnotationEditor", () => {
     expect(log).toEqual(["hide text"]);
     expect(editor.editing).toBeNull();
     expect(tools.selected).toBeNull();
+  });
+});
+
+describe("AnnotationWorkbench", () => {
+  it("shares one ActiveToolState between tool controls, studio panel, and selected annotation restyling", () => {
+    document.body.innerHTML = `<div id="bar"></div><div id="area"></div>`;
+    const redrawn: number[] = [];
+    const session = new AnnotationSession();
+    const workbench = new AnnotationWorkbench(session, {
+      redraw: (p) => redrawn.push(p),
+      fitTextWidth: (ann) => ann.fontSize * 8,
+    });
+    workbench.mount(document.getElementById("bar")!, document.getElementById("area")!);
+    workbench.setLoaded(true);
+    workbench.setMode("annotate");
+
+    const text = makeText(1, true);
+    session.add(text);
+    workbench.tools.select(text);
+    expect(workbench.studioEl.querySelector(".studio-title")!.textContent).toBe("Text");
+
+    const sizeSelect = workbench.studioEl.querySelector<HTMLSelectElement>(".opt-size")!;
+    sizeSelect.value = "24";
+    sizeSelect.dispatchEvent(new Event("change"));
+
+    expect(workbench.state.fontSize).toBe(24);
+    expect(text.fontSize).toBe(24);
+    expect(text.width).toBe(192);
+    expect(redrawn).toEqual([1]);
+
+    workbench.adoptTextStyle({
+      color: { r: 12, g: 34, b: 56 },
+      fontSize: 16,
+      bold: true,
+      italic: false,
+      underline: false,
+      fontFamily: "times",
+    });
+    expect(workbench.state).toMatchObject({
+      color: { r: 12, g: 34, b: 56 },
+      fontSize: 16,
+      bold: true,
+      fontFamily: "times",
+      textBackground: null,
+    });
+
+    workbench.removeAnnotation(text);
+    expect(workbench.selected).toBeNull();
+    expect(session.has(text)).toBe(false);
   });
 });

@@ -1,44 +1,27 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { findPage, planBookmarks, printableHtml } from "../epub-pdf";
-import type { BookInfo, Chapter } from "../epub-book";
+import { bookToPdf, printableHtml } from "../epub-pdf";
+import type { Book, BookInfo, Chapter } from "../epub-book";
+import type { BookPdfExportArgs } from "../tauri-bridge";
 
 const info: BookInfo = {
   title: "Livre",
   author: "A",
   language: "fr",
-  spine: ["c0.xhtml", "c1.xhtml", "c2.xhtml"],
+  spine: ["c0.xhtml", "c1.xhtml"],
   toc: [
     { label: "Premier", path: "c0.xhtml", fragment: "", depth: 0 },
     { label: "La forêt profonde", path: "c0.xhtml", fragment: "s2", depth: 1 },
-    { label: "Introuvable", path: "c0.xhtml", fragment: "s3", depth: 1 },
-    { label: "Dernier", path: "c2.xhtml", fragment: "", depth: 0 },
+    { label: "Second", path: "c1.xhtml", fragment: "", depth: 0 },
   ],
 };
 
 describe("EPUB to PDF", () => {
-  it("finds a section title across line breaks and punctuation", () => {
-    const pages = ["Premier\nIl était une fois", "texte", "LA FORÊT\nprofonde. Le chemin"];
-    expect(findPage(pages, "La forêt profonde")).toBe(2);
-    expect(findPage(pages, "La forêt profonde", 3)).toBe(-1);
-    expect(findPage(pages, "ab")).toBe(-1);
-  });
-
-  it("points chapters to their first page and sections to the page of their title", async () => {
-    const texts: Record<number, string[]> = { 0: ["Premier", "…", "La forêt profonde"] };
-    const marks = await planBookmarks(info, [1, 4, 9], async (ch) => texts[ch] ?? []);
-    expect(marks).toEqual([
-      { title: "Premier", page: 1, depth: 0 },
-      { title: "La forêt profonde", page: 3, depth: 1 },
-      { title: "Introuvable", page: 3, depth: 1 },
-      { title: "Dernier", page: 9, depth: 0 },
-    ]);
-  });
-
   it("makes a standalone page with nothing active and no links", () => {
     const body = new DOMParser().parseFromString(
       `<body><h1>Un</h1><p><a href="#" data-ez-target="c1.xhtml#x">lien</a><img src="data:image/png;base64,AA=="/></p></body>`,
-      "text/html").body;
+      "text/html",
+    ).body;
     const chapter: Chapter = { path: "c0.xhtml", language: "fr", bodyClass: "chap", styles: ["h1 { color: red }"], body };
     const html = printableHtml(chapter, "Livre");
     expect(html.startsWith("<!doctype html>")).toBe(true);
@@ -49,5 +32,38 @@ describe("EPUB to PDF", () => {
     expect(html).toContain(`<a>lien</a>`);
     expect(html).toContain(`src="data:image/png;base64,AA=="`);
     expect(html.indexOf("default-src")).toBeLessThan(html.indexOf("<style>"));
+  });
+
+  it("prepares every spine chapter and dispatches one export request with progress", async () => {
+    const book: Book = {
+      info,
+      async chapter(index) {
+        const body = new DOMParser().parseFromString(`<body><h1>Ch ${index + 1}</h1></body>`, "text/html").body;
+        return { path: info.spine[index]!, language: "fr", bodyClass: "", styles: [], body };
+      },
+    };
+    let captured: BookPdfExportArgs | null = null;
+    const seen: [number, number][] = [];
+    await bookToPdf(
+      book,
+      "/out/livre.pdf",
+      async (req, done) => {
+        captured = req;
+        done(1);
+        done(2);
+      },
+      (done, total) => seen.push([done, total]),
+    );
+    expect(seen).toEqual([[0, 2], [1, 2], [2, 2]]);
+    expect(captured).toMatchObject({
+      output: "/out/livre.pdf",
+      title: "Livre",
+      author: "A",
+      spine: ["c0.xhtml", "c1.xhtml"],
+      toc: info.toc,
+    });
+    expect(captured!.chapters).toHaveLength(2);
+    expect(captured!.chapters[0]).toContain("<h1>Ch 1</h1>");
+    expect(captured!.chapters[1]).toContain("<h1>Ch 2</h1>");
   });
 });

@@ -1,5 +1,6 @@
-import { DataUrls, type BookInfo, type Chapter, type Book } from "./epub-book";
-import { BASE_CSS } from "./epub-reader";
+import { DataUrls, type Chapter, type Book } from "./epub-book";
+import { BASE_CSS } from "./epub-pages";
+import type { BookPdfExportArgs } from "./tauri-bridge";
 
 export const PRINT_CSS = `
 html { font-size: 11pt !important; background: #fff !important; color: #000 !important; }
@@ -12,6 +13,8 @@ a { color: inherit; text-decoration: none; }
 `;
 
 const PRINT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
+
+export type BookPdfExporter = (request: BookPdfExportArgs, done: (n: number) => void) => Promise<void>;
 
 export function printableHtml(chapter: Chapter, title: string): string {
   const doc = document.implementation.createHTMLDocument(title);
@@ -38,72 +41,21 @@ export function printableHtml(chapter: Chapter, title: string): string {
   return `<!doctype html>\n${doc.documentElement.outerHTML}`;
 }
 
-function squash(s: string): string {
-  return s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "");
-}
-
-export function findPage(texts: string[], label: string, from = 0): number {
-  const needle = squash(label);
-  if (needle.length < 3) return -1;
-  for (let i = Math.max(0, from); i < texts.length; i++) {
-    if (squash(texts[i]!).includes(needle)) return i;
-  }
-  return -1;
-}
-
-export interface Bookmark { title: string; page: number; depth: number }
-
-export async function planBookmarks(
-  info: BookInfo,
-  starts: number[],
-  pageTexts: (chapter: number) => Promise<string[]>,
-): Promise<Bookmark[]> {
-  const out: Bookmark[] = [];
-  const reached = new Map<number, number>();
-  const seen = new Set<number>();
-  for (const entry of info.toc) {
-    const ch = info.spine.indexOf(entry.path);
-    if (ch < 0 || starts[ch] === undefined) continue;
-    let offset = 0;
-    if (entry.fragment && seen.has(ch)) {
-      const at = findPage(await pageTexts(ch), entry.label, reached.get(ch) ?? 0);
-      if (at >= 0) offset = at;
-      else offset = reached.get(ch) ?? 0;
-    }
-    seen.add(ch);
-    reached.set(ch, offset);
-    out.push({ title: entry.label, page: starts[ch]! + offset, depth: entry.depth });
-  }
-  return out;
-}
-
-export interface BookPdfDeps {
-  printPages(html: string[], done: (n: number) => void): Promise<string[]>;
-  pageCount(path: string): Promise<number>;
-  pageTexts(path: string): Promise<string[]>;
-  merge(parts: { path: string; pages: number }[]): Promise<string>;
-  finish(input: string, bookmarks: Bookmark[], title: string, author: string): Promise<void>;
-}
-
-export async function bookToPdf(book: Book, deps: BookPdfDeps, progress: (done: number, total: number) => void): Promise<void> {
+export async function bookToPdf(
+  book: Book,
+  output: string,
+  exportPdf: BookPdfExporter,
+  progress: (done: number, total: number) => void,
+): Promise<void> {
   const { info } = book;
   const urls = new DataUrls();
   const total = info.spine.length;
-  const html: string[] = [];
-  for (let i = 0; i < total; i++) html.push(printableHtml(await book.chapter(i, urls), info.title));
+  const chapters: string[] = [];
+  for (let i = 0; i < total; i++) chapters.push(printableHtml(await book.chapter(i, urls), info.title));
   await urls.revokeAll();
   progress(0, total);
-  const parts = await deps.printPages(html, (n) => progress(n, total));
-  const counts = await Promise.all(parts.map((p) => deps.pageCount(p)));
-  const starts: number[] = [];
-  let next = 1;
-  for (const c of counts) { starts.push(next); next += c; }
-  const texts = new Map<number, Promise<string[]>>();
-  const bookmarks = await planBookmarks(info, starts, (ch) => {
-    let t = texts.get(ch);
-    if (!t) { t = deps.pageTexts(parts[ch]!); texts.set(ch, t); }
-    return t;
-  });
-  const whole = await deps.merge(parts.map((path, i) => ({ path, pages: counts[i]! })));
-  await deps.finish(whole, bookmarks, info.title, info.author);
+  await exportPdf(
+    { output, title: info.title, author: info.author, spine: info.spine, toc: info.toc, chapters },
+    (n) => progress(n, total),
+  );
 }

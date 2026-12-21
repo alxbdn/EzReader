@@ -1,22 +1,25 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { Toolbar, type ToolbarEvent } from "../toolbar";
+import { AnnotationWorkbench } from "../annotation-editor";
+import { AnnotationSession } from "../annotation-session";
+import type { ToolbarEvent } from "../toolbar";
 import { defaultRotateScope } from "../tool-row";
 
 function mount(where = { current: 2, selection: [] as number[], total: 5 }) {
-  document.body.innerHTML = `<div id="menubar-row"></div><div id="context-toolbar"></div>`;
-  const toolbar = new Toolbar();
+  document.body.innerHTML = `<div id="bar"></div><div id="area"></div>`;
   const events: ToolbarEvent[] = [];
-  const titles: (string | null)[] = [];
-  toolbar.on((e) => events.push(e));
-  toolbar.onToolOptions((title) => titles.push(title));
-  toolbar.setRotateSource(() => where);
-  document.body.append(toolbar.toolOptions);
-  document.querySelector<HTMLButtonElement>('.mode-btn[data-mode="edit"]')!.click();
+  const workbench = new AnnotationWorkbench(new AnnotationSession(), {
+    redraw: () => {},
+    onEvent: (e) => events.push(e),
+  });
+  workbench.setRotateSource(() => where);
+  workbench.mount(document.getElementById("bar")!, document.getElementById("area")!);
+  workbench.setLoaded(true);
+  workbench.setMode("edit");
   document.querySelector<HTMLButtonElement>('[data-group="rotate"]')!.click();
   const q = (sel: string) => document.querySelector<HTMLButtonElement>(sel)!;
   const turns = () => events.filter((e): e is Extract<ToolbarEvent, { type: "rotate" }> => e.type === "rotate");
-  return { toolbar, events, titles, q, turns, where };
+  return { workbench, events, q, turns, where };
 }
 
 describe("defaultRotateScope", () => {
@@ -28,12 +31,14 @@ describe("defaultRotateScope", () => {
 });
 
 describe("Rotate tool", () => {
-  it("is a tool of the Edit row that shows its options in the side panel", () => {
-    const { q, titles } = mount();
+  it("is a tool of the Edit row that opens its options in the studio panel and folds when cleared", () => {
+    const { q, workbench } = mount();
     expect(q('[data-group="rotate"]').classList.contains("active")).toBe(true);
-    expect(titles.at(-1)).toBe("Rotate");
+    expect(workbench.studioEl.querySelector(".studio-title")!.textContent).toBe("Rotate");
+    expect(workbench.isPanelCollapsed).toBe(false);
     q('[data-group="rotate"]').click();
-    expect(titles.at(-1)).toBeNull();
+    expect(workbench.studioEl.querySelector(".studio-title")!.textContent).toBe("Options");
+    expect(workbench.isPanelCollapsed).toBe(true);
   });
 
   it("turns the shown page left or right", () => {
@@ -61,9 +66,9 @@ describe("Rotate tool", () => {
   });
 
   it("follows the selection while it is open", () => {
-    const { q, toolbar, where } = mount();
+    const { q, workbench, where } = mount();
     where.selection = [3];
-    toolbar.refreshRotate();
+    workbench.refreshRotate();
     expect(q("[data-scope=selection]").hidden).toBe(false);
     expect(q("[data-scope=selection]").textContent).toContain("1");
   });

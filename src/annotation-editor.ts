@@ -3,6 +3,7 @@ import {
   type ActiveToolState,
   type Annotation,
   type CircleAnnotation,
+  type FontFamilyValue,
   type HighlightAnnotation,
   type InkAnnotation,
   type RectAnnotation,
@@ -12,7 +13,12 @@ import {
   type ToolKind,
 } from "./models";
 import type { AnnotationSession } from "./annotation-session";
+import type { Translations } from "./i18n";
+import type { AppMode, ToolbarEvent } from "./toolbar";
+import type { ScopePages } from "./adjust-view";
 import { SIGNATURE_INK } from "./signature-ink";
+import { StudioPanel, followTool } from "./studio-panel";
+import { ToolRow, type SignatureChip, type StampChip } from "./tool-row";
 
 export type ShapeAnnotation = RectAnnotation | CircleAnnotation | InkAnnotation;
 
@@ -211,5 +217,160 @@ export class AnnotationEditor {
     } else if (ann.kind === "signature") {
       this.panels.showSignature((ann as SignatureAnnotation).color ?? SIGNATURE_INK);
     }
+  }
+}
+
+export interface AnnotationWorkbenchDeps extends EditorView {
+  canSwitch?: () => boolean;
+  onEvent?: (e: ToolbarEvent) => void;
+  onPickAnnotation?: (ann: Annotation) => void;
+  onStyleSync?: () => void;
+}
+
+export class AnnotationWorkbench {
+  readonly tools = new ToolSelection();
+  private readonly row: ToolRow;
+  private readonly editor: AnnotationEditor;
+  private readonly studio: StudioPanel;
+  private pending = false;
+  private studioTool: string | null = null;
+
+  constructor(
+    private readonly session: AnnotationSession,
+    private readonly deps: AnnotationWorkbenchDeps,
+  ) {
+    this.row = new ToolRow(
+      (e) => this.handleRowEvent(e),
+      () => (this.deps.canSwitch ? this.deps.canSwitch() : this.allowSwitch()),
+      this.tools.state,
+    );
+    this.editor = new AnnotationEditor(this.tools, this.session, this.deps, {
+      showText: (ann) => this.row.showTextStyles(ann),
+      showShape: (ann, panel) => this.row.showShapeStyles(ann, panel),
+      showHighlight: (ann) => this.row.showHighlightStyles(ann),
+      showSignature: (color) => this.row.showSignatureStyles(color),
+      hide: (panel) => {
+        if (panel === "text") this.row.hideTextStyles();
+        else if (panel === "shape") this.row.hideShapeStyles();
+        else if (panel === "highlight") this.row.hideHighlightStyles();
+        else this.row.hideSignatureStyles();
+      },
+    });
+    this.studio = new StudioPanel(this.row.options, {
+      list: () => this.session.all(),
+      selected: () => this.tools.selected,
+      pick: (ann) => this.deps.onPickAnnotation?.(ann),
+      remove: (ann) => this.removeAnnotation(ann),
+      reorder: (ann, index) => {
+        if (this.session.moveTo(ann, index)) this.deps.redraw(ann.page);
+      },
+    });
+
+    this.studio.onCollapse = (collapsed) => this.row.setPanelCollapsed(collapsed);
+    this.row.onExpand = () => this.studio.setCollapsed(false);
+    this.row.setPanelCollapsed(this.studio.isCollapsed);
+    this.row.onSync = (title, mode, group) => {
+      this.studio.setOptions(title);
+      this.studio.setShown(mode !== "read");
+      const collapse = followTool(this.studioTool, group, mode === "read");
+      this.studioTool = mode === "read" ? null : group;
+      if (collapse !== null) this.studio.setCollapsed(collapse);
+    };
+    this.session.onContentChange(() => this.studio.refresh());
+    this.session.onPendingChange((pending) => {
+      this.pending = pending;
+      this.row.setPending(pending);
+    });
+    this.tools.onSelect((ann) => this.studio.setSelected(ann));
+    this.setLoaded(false);
+  }
+
+  get state(): ActiveToolState { return this.tools.state; }
+  get tool(): ToolKind { return this.tools.tool; }
+  get selected(): Annotation | null { return this.tools.selected; }
+  get isPending(): boolean { return this.pending; }
+  get toolRowEl(): HTMLElement { return this.row.row; }
+  get studioEl(): HTMLElement { return this.studio.el; }
+  get isPanelCollapsed(): boolean { return this.studio.isCollapsed; }
+
+  mount(toolbarContainer: HTMLElement, studioContainer: HTMLElement): void {
+    toolbarContainer.append(this.row.row);
+    studioContainer.append(this.studio.el);
+  }
+
+  allowSwitch(): boolean {
+    if (!this.pending) return true;
+    this.row.shake();
+    return false;
+  }
+
+  setMode(mode: AppMode): void {
+    this.row.setMode(mode);
+  }
+
+  setLoaded(loaded: boolean): void {
+    this.row.row.inert = !loaded;
+  }
+
+  clearActiveTool(): void {
+    this.row.clearTool();
+  }
+
+  dropSelection(): void {
+    this.editor.drop();
+  }
+
+  reorderSelected(dir: "up" | "down"): void {
+    this.editor.reorder(dir);
+  }
+
+  removeAnnotation(ann: Annotation): void {
+    if (!this.session.has(ann)) return;
+    this.editor.removed(ann);
+    this.session.remove(ann);
+    this.deps.redraw(ann.page);
+  }
+
+  adoptTextStyle(
+    style: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & {
+      fontFamily?: FontFamilyValue;
+      fontName?: string | null;
+      alignment?: ActiveToolState["alignment"];
+    },
+  ): void {
+    this.row.showTextStyles({ ...style, backgroundColor: null });
+  }
+
+  togglePanel(): boolean {
+    return this.studio.toggle();
+  }
+
+  applyTranslations(t: Translations): void {
+    this.row.applyTranslations(t);
+    this.studio.applyTranslations(t);
+  }
+
+  setSystemFonts(names: string[]): void { this.row.setSystemFonts(names); }
+  setSignatures(list: SignatureChip[]): void { this.row.setSignatures(list); }
+  setActiveSignature(id: string | null): void { this.row.setActiveSignature(id); }
+  setStamps(list: StampChip[]): void { this.row.setStamps(list); }
+  useStamp(id: string): void { this.row.useStamp(id); }
+  setRotateSource(pages: () => ScopePages | null): void { this.row.setRotateSource(pages); }
+  refreshRotate(): void { this.row.refreshRotate(); }
+
+  private handleRowEvent(e: ToolbarEvent): void {
+    if (e.type === "tool-change") {
+      this.tools.setTool(e.tool);
+      this.editor.release();
+      this.deps.onEvent?.(e);
+      return;
+    }
+    if (e.type === "style-change") {
+      this.deps.onStyleSync?.();
+      this.editor.restyle(this.tools.state);
+      this.deps.onEvent?.(e);
+      return;
+    }
+    this.deps.onEvent?.(e);
   }
 }

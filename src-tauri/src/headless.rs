@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::pdf::document::PageSlot;
 use crate::webview_print::{self, NoPrinter, PagePrinter, PrintLayout, WebviewPrintConfig, WebviewPrinter};
 
 pub(crate) const USAGE: &str = "Usage: ezreader --headless --print-to-pdf[=<output.pdf>] <input>...
@@ -217,35 +216,7 @@ pub(crate) fn render(request: &HeadlessRequest, printer: &mut dyn PagePrinter) -
         }
     }
     flush_pictures(&mut pictures, &mut parts)?;
-    join(&parts.files, &request.output)
-}
-
-fn join(files: &[PathBuf], output: &Path) -> Result<(), String> {
-    let output_text = output.to_string_lossy().into_owned();
-    match files {
-        [] => Err("nothing to print".into()),
-        [only] => {
-            lopdf::Document::load(only).map_err(|e| format!("{}: {e}", only.display()))?;
-            crate::fsutil::copy_atomic(only, output)
-        }
-        [first, ..] => {
-            let mut slots = Vec::new();
-            for (i, file) in files.iter().enumerate() {
-                let doc = lopdf::Document::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
-                let count = doc.get_pages().len() as u32;
-                let path = file.to_string_lossy().into_owned();
-                slots.extend((1..=count).map(|page| {
-                    if i == 0 {
-                        PageSlot::Original { page, rotation: 0 }
-                    } else {
-                        PageSlot::Imported { path: path.clone(), page, rotation: 0 }
-                    }
-                }));
-            }
-            let first_text = first.to_string_lossy().into_owned();
-            crate::pdf::document::rearrange_pages(&first_text, &output_text, &slots).map_err(|e| e.to_string())
-        }
-    }
+    crate::pdf::document::join_pdfs(&parts.files, &request.output)
 }
 
 fn report(message: &str) {
