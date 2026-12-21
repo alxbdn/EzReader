@@ -231,7 +231,7 @@ export function renderStraightenedPages(
 export function renderPagesForCleanScan(
   filePath: string,
   pageNumbers: number[],
-  dpi = 200,
+  dpi = 300,
 ): Promise<CleanScanPageInput[]> {
   return withPdfFile(filePath, async (doc) => {
     const out: CleanScanPageInput[] = [];

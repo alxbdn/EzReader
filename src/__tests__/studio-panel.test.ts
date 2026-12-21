@@ -4,7 +4,7 @@ import { StudioPanel, describeAnnotation, followTool } from "../studio-panel";
 import { AnnotationSession } from "../annotation-session";
 import { ToolSelection } from "../annotation-editor";
 import { ColorRow, hsvToRgb, parseHex, rgbToHsv } from "../color-row";
-import { brushOf, BRUSHES } from "../tool-row";
+import { brushOf, BRUSHES, ToolRow } from "../tool-row";
 import type { Annotation, InkAnnotation, RectAnnotation, TextAnnotation } from "../models";
 
 const black = { r: 0, g: 0, b: 0 };
@@ -227,5 +227,24 @@ describe("custom colour picker", () => {
       const [h, s, v] = rgbToHsv(c);
       expect(hsvToRgb(h, s, v)).toEqual(c);
     }
+  });
+});
+
+describe("ToolRow stacked style segments", () => {
+  it("stacks the three pencil and highlighter style buttons in a column while leaving shapes horizontal", () => {
+    const row = new ToolRow(() => {}, () => true);
+    const panelByTitle = (name: string) =>
+      [...row.options.querySelectorAll<HTMLElement>(".opt-panel")].find((p) => p.querySelector(".opt-title")?.textContent === name)!;
+
+    const pencilSeg = panelByTitle("Pencil").querySelector<HTMLElement>(".opt-seg")!;
+    expect(pencilSeg.classList.contains("opt-stack")).toBe(true);
+    expect([...pencilSeg.querySelectorAll(".opt-style")].map((b) => b.textContent)).toEqual(["Freeform", "Straight", "Eraser"]);
+
+    const hlSeg = panelByTitle("Highlighter").querySelector<HTMLElement>(".opt-seg")!;
+    expect(hlSeg.classList.contains("opt-stack")).toBe(true);
+    expect([...hlSeg.querySelectorAll(".opt-style")].map((b) => b.textContent)).toEqual(["Highlight", "Underline", "Strikeout"]);
+
+    const shapesSeg = panelByTitle("Shapes").querySelector<HTMLElement>(".opt-seg")!;
+    expect(shapesSeg.classList.contains("opt-stack")).toBe(false);
   });
 });
