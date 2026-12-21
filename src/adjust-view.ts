@@ -12,7 +12,7 @@ export const DEFAULT_CLEAN_OPTIONS: CleanScanOptions = {
   whiten: true,
   removeBorders: true,
   despeckle: true,
-  quality: 75,
+  quality: 85,
 };
 
 export interface CropRect { l: number; t: number; r: number; b: number }
@@ -137,12 +137,12 @@ export class AdjustView {
 
     const seg = document.createElement("div");
     seg.className = "toolbar-segment adj-seg";
-    for (const [kind, icon, key, fb] of [
+    for (const [kind, icon, key, fb, titleKey, titleFb] of [
       ["crop", ICON_CROP, "toolCrop", "Crop"],
       ["straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"],
-      ["clean", ICON_CLEAN_SCAN, "toolCleanScan", "Clean scan"],
-    ] as [AdjustKind, string, Key, string][]) {
-      const b = this.button("tool-btn", icon, key, fb);
+      ["clean", ICON_CLEAN_SCAN, "toolCleanScan", "Clean scan", "ttCleanScan", "Make scanned pages clean, straight, and sharp."],
+    ] as [AdjustKind, string, Key, string, Key?, string?][]) {
+      const b = this.button("tool-btn", icon, key, fb, titleKey, titleFb);
       b.addEventListener("click", () => this.setMode(kind));
       this.modeBtns.set(kind, b);
       seg.append(b);
@@ -166,26 +166,26 @@ export class AdjustView {
     cleanDiv.className = "opt-divider";
     const cleanSeg = document.createElement("div");
     cleanSeg.className = "toolbar-segment adj-seg";
-    for (const [mode, key, fb] of [
-      ["color", "cleanModeColor", "Color (MRC)"],
-      ["gray", "cleanModeGray", "Grayscale"],
-      ["bw", "cleanModeBw", "Black & white"],
-    ] as [CleanScanMode, Key, string][]) {
-      const b = this.button("tool-btn", "", key, fb);
+    for (const [mode, key, fb, titleKey, titleFb] of [
+      ["color", "cleanModeColor", "Color (MRC)", "ttCleanModeColor", "Keep colors and sharp text in a smaller file."],
+      ["gray", "cleanModeGray", "Grayscale", "ttCleanModeGray", "Change the page to shades of gray."],
+      ["bw", "cleanModeBw", "Black & white", "ttCleanModeBw", "Change the page to black and white only."],
+    ] as [CleanScanMode, Key, string, Key, string][]) {
+      const b = this.button("tool-btn", "", key, fb, titleKey, titleFb);
       b.dataset["cleanMode"] = mode;
       b.addEventListener("click", () => this.setCleanMode(mode));
       this.cleanModeBtns.set(mode, b);
       cleanSeg.append(b);
     }
     this.cleanTools.append(cleanDiv, cleanSeg);
-    for (const [opt, key, fb] of [
-      ["deskew", "cleanDeskew", "Auto-deskew"],
-      ["whiten", "cleanWhiten", "Whiten paper"],
-      ["removeBorders", "cleanBorders", "Remove borders"],
-      ["despeckle", "cleanDespeckle", "Despeckle"],
-      ["runOcr", "cleanRunOcr", "Run OCR after"],
-    ] as ["deskew" | "whiten" | "removeBorders" | "despeckle" | "runOcr", Key, string][]) {
-      const b = this.button("btn adj-btn", "", key, fb);
+    for (const [opt, key, fb, titleKey, titleFb] of [
+      ["deskew", "cleanDeskew", "Auto-deskew", "ttCleanDeskew", "Rotate tilted pages so text lines are straight."],
+      ["whiten", "cleanWhiten", "Whiten paper", "ttCleanWhiten", "Make dark or yellow paper white and remove shadows."],
+      ["removeBorders", "cleanBorders", "Remove borders", "ttCleanBorders", "Remove dark scanner edges around the page."],
+      ["despeckle", "cleanDespeckle", "Despeckle", "ttCleanDespeckle", "Remove small dust dots from the scan."],
+      ["runOcr", "cleanRunOcr", "Run OCR after", "ttCleanRunOcr", "Add searchable text to the cleaned pages."],
+    ] as ["deskew" | "whiten" | "removeBorders" | "despeckle" | "runOcr", Key, string, Key, string][]) {
+      const b = this.button("btn adj-btn", "", key, fb, titleKey, titleFb);
       b.dataset["cleanOpt"] = opt;
       b.addEventListener("click", () => this.toggleCleanOpt(opt));
       this.cleanOptBtns.set(opt, b);
