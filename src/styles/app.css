@@ -3941,6 +3941,35 @@ body.fullscreen .window-controls { display: none; }
 }
 .opt-lock svg { flex: none; width: 14px; height: 14px; margin-top: 1px; color: var(--foreground); }
 
+.redact-find-row { display: flex; gap: 6px; align-items: center; }
+.opt-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+}
+.opt-input:focus { outline: none; border-color: var(--foreground); }
+.redact-mark-btn { flex: none; font-size: 12px; white-space: nowrap; }
+.redact-patterns { display: flex; flex-wrap: wrap; gap: 6px; }
+.redact-pattern-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.redact-pattern-btn:hover { background: var(--accent); }
+
 .stamp-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .stamp-chip { position: relative; }
 .stamp-chip-use, .stamp-new {

@@ -198,6 +198,7 @@ export interface RedactAnnotation extends BaseAnnotation {
   height: number;
   shape?: RedactShape;
   points?: [number, number][];
+  text?: string;
 }
 
 export type Annotation =
