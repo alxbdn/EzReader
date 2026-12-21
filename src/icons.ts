@@ -91,6 +91,9 @@ export const ICON_TOOL_HIGHLIGHT = lucide(`<path d="m9 11-6 6v3h9l3-3"/><path d=
 export const ICON_TOOL_SIGN = lucide(`<path d="M3 17c3-1 4-9 6-9s1 8 3 8 2-4 4-4 1 3 5 3"/><path d="M3 21h18"/>`);
 export const ICON_STYLE_FREEFORM = lucide(`<path d="M3 17c2-6 4-9 6-9s2 8 5 8 4-7 7-9"/>`);
 export const ICON_STYLE_STRAIGHT = lucide(`<path d="M4 20 20 4"/>`);
+export const ICON_STYLE_ERASER = lucide(`<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>`);
+export const ICON_HL_UNDERLINE = lucide(`<path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/>`);
+export const ICON_HL_STRIKEOUT = lucide(`<path d="M16 4H9a3 3 0 0 0-2.83 4"/><path d="M14 12a4 4 0 0 1 0 8H6"/><line x1="4" x2="20" y1="12" y2="12"/>`);
 export const ICON_SHAPE_RECT = lucide(`<rect x="3" y="5" width="18" height="14" rx="1.5"/>`);
 export const ICON_SHAPE_ELLIPSE = lucide(`<ellipse cx="12" cy="12" rx="9" ry="7"/>`);
 export const ICON_SHAPE_ARROW = lucide(`<path d="M5 19 19 5"/><path d="M10 5h9v9"/>`);

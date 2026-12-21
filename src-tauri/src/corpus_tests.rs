@@ -91,7 +91,11 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
         pages,
         "{name}: page count"
     );
-    assert!(read_annotations(&s(&input)).unwrap().is_empty(), "{name}: no EzReader annotations yet");
+    if name == "foreign-annotations.pdf" {
+        assert!(!read_annotations(&s(&input)).unwrap().is_empty(), "{name}: imports foreign ISO annotations");
+    } else {
+        assert!(read_annotations(&s(&input)).unwrap().is_empty(), "{name}: no EzReader annotations yet");
+    }
     let display = out.join(format!("{stem}.display.pdf"));
     strip_annotation_streams(&s(&input), &s(&display)).unwrap();
 
@@ -131,12 +135,42 @@ fn check_saved(name: &str, before: &Path, after: &Path, pages: u32, annotation_c
     for ((n, a), (_, b)) in old.get_pages().into_iter().zip(new.get_pages()) {
         let size = |d: &Document, id| d.get_dictionary(id).ok().and_then(|p| p.get(b"MediaBox").ok().cloned());
         assert_eq!(format!("{:?}", size(&old, a)), format!("{:?}", size(&new, b)), "{name}: page {n} size");
-        let annots = |d: &Document, id| match d.get_dictionary(id).ok().and_then(|p| p.get(b"Annots").ok()) {
-            Some(Object::Array(a)) => a.len(),
-            Some(Object::Reference(r)) => d.get_object(*r).and_then(Object::as_array).map_or(0, Vec::len),
-            _ => 0,
+        let preserved_annots = |d: &Document, id| {
+            let list = match d.get_dictionary(id).ok().and_then(|p| p.get(b"Annots").ok()) {
+                Some(Object::Array(a)) => a.as_slice(),
+                Some(Object::Reference(r)) => {
+                    d.get_object(*r).and_then(Object::as_array).map_or(&[][..], Vec::as_slice)
+                }
+                _ => &[],
+            };
+            list.iter()
+                .filter(|entry| {
+                    let dict = match entry {
+                        Object::Reference(r) => d.get_dictionary(*r).ok(),
+                        Object::Dictionary(dict) => Some(dict),
+                        _ => None,
+                    };
+                    let Some(dict) = dict else { return true };
+                    if dict.get(b"NM").ok().and_then(|o| o.as_str().ok()).is_some_and(|s| s.starts_with(b"EzAnnot-")) {
+                        return false;
+                    }
+                    let subtype = dict.get(b"Subtype").and_then(Object::as_name).unwrap_or(b"");
+                    !matches!(
+                        subtype,
+                        b"Highlight"
+                            | b"Underline"
+                            | b"StrikeOut"
+                            | b"Square"
+                            | b"Circle"
+                            | b"Ink"
+                            | b"Line"
+                            | b"Text"
+                            | b"FreeText"
+                    )
+                })
+                .count()
         };
-        assert!(annots(&new, b) >= annots(&old, a), "{name}: page {n} lost its links or annotations");
+        assert!(preserved_annots(&new, b) >= preserved_annots(&old, a), "{name}: page {n} lost its links or widgets");
     }
     if name.starts_with("encrypted-") && name != "encrypted-owner-only.pdf" {
         assert!(new.trailer.get(b"Encrypt").is_err(), "{name}: still marked encrypted after unlocking");

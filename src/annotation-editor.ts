@@ -170,6 +170,8 @@ export class AnnotationEditor {
       this.session.beginEdit(ann);
       ann.color = { ...style.highlightColor };
       ann.opacity = style.highlightOpacity;
+      if (style.highlightStyle === "highlight") delete ann.style;
+      else ann.style = style.highlightStyle;
       this.view.redraw(ann.page);
       this.session.edited();
       return;

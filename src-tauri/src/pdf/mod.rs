@@ -5,6 +5,7 @@ pub mod erase_text;
 pub mod flatten;
 pub mod fonts;
 pub mod forms;
+pub mod iso_annots;
 pub mod models;
 pub mod redact;
 pub mod redact_stream;

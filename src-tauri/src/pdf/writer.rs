@@ -5,8 +5,9 @@ use image::ImageReader;
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 
 use super::models::{
-    Annotation, CircleAnnotation, FontFamily, HighlightAnnotation, InkAnnotation, InkVector, NoteAnnotation,
-    RectAnnotation, RgbColor, SignatureAnnotation, StampAnnotation, StampMark, TextAlignment, TextAnnotation,
+    Annotation, CircleAnnotation, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation, InkVector,
+    NoteAnnotation, RectAnnotation, RgbColor, SignatureAnnotation, StampAnnotation, StampMark, TextAlignment,
+    TextAnnotation,
 };
 
 use super::sysfont;
@@ -24,6 +25,19 @@ pub struct Alpha {
 impl Alpha {
     pub fn name(&self) -> String {
         format!("EzA{}{}", self.pct, if self.multiply { "M" } else { "" })
+    }
+
+    pub(crate) fn extgstate_dict(&self) -> lopdf::Dictionary {
+        let o = self.pct as f64 / 100.0;
+        let mut gs = dictionary! {
+            "Type" => Object::Name(b"ExtGState".to_vec()),
+            "CA" => Object::Real(o),
+            "ca" => Object::Real(o),
+        };
+        if self.multiply {
+            gs.set("BM", Object::Name(b"Multiply".to_vec()));
+        }
+        gs
     }
 }
 
@@ -142,6 +156,52 @@ pub fn write_circle(buf: &mut Vec<u8>, ann: &CircleAnnotation) -> Option<Alpha> 
     a
 }
 
+fn ink_ribbon_polygon(
+    pts: &[(f64, f64)],
+    base_width: f64,
+    pressures: Option<&[f64]>,
+    calligraphy: bool,
+) -> Vec<(f64, f64)> {
+    let n = pts.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let nib_cos = (35.0_f64.to_radians()).cos();
+    let nib_sin = (35.0_f64.to_radians()).sin();
+    let mut left = Vec::with_capacity(n);
+    let mut right = Vec::with_capacity(n);
+    for i in 0..n {
+        let p = pressures
+            .and_then(|arr| arr.get(i).copied())
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.15, 1.0))
+            .unwrap_or(0.65);
+        let half = (base_width * (0.35 + 1.15 * p) * 0.5).max(0.35);
+        let (ox, oy) = if calligraphy {
+            (nib_cos * half, nib_sin * half)
+        } else {
+            let (dx, dy) = if i == 0 {
+                (pts[1].0 - pts[0].0, pts[1].1 - pts[0].1)
+            } else if i == n - 1 {
+                (pts[n - 1].0 - pts[n - 2].0, pts[n - 1].1 - pts[n - 2].1)
+            } else {
+                (pts[i + 1].0 - pts[i - 1].0, pts[i + 1].1 - pts[i - 1].1)
+            };
+            let len = dx.hypot(dy);
+            if len > 1e-6 {
+                (-dy / len * half, dx / len * half)
+            } else {
+                (0.0, half)
+            }
+        };
+        left.push((pts[i].0 + ox, pts[i].1 + oy));
+        right.push((pts[i].0 - ox, pts[i].1 - oy));
+    }
+    right.reverse();
+    left.extend(right);
+    left
+}
+
 pub fn write_ink(buf: &mut Vec<u8>, ann: &InkAnnotation) -> Option<Alpha> {
     let mut pts: Vec<(f64, f64)> = ann
         .points
@@ -153,6 +213,19 @@ pub fn write_ink(buf: &mut Vec<u8>, ann: &InkAnnotation) -> Option<Alpha> {
         return None;
     }
     let a = alpha(ann.opacity, false);
+    if !ann.arrow && (ann.calligraphy || ann.pressures.as_ref().is_some_and(|p| p.len() == pts.len())) {
+        let poly = ink_ribbon_polygon(&pts, ann.stroke_width.max(0.5), ann.pressures.as_deref(), ann.calligraphy);
+        if poly.len() >= 3 {
+            let mut ops = format!("q\n{}{}", gs_op(a), rgb_fill(&ann.color));
+            ops.push_str(&format!("{:.4} {:.4} m\n", poly[0].0, poly[0].1));
+            for (x, y) in &poly[1..] {
+                ops.push_str(&format!("{:.4} {:.4} l\n", x, y));
+            }
+            ops.push_str("h\nf\nQ\n");
+            buf.extend_from_slice(ops.as_bytes());
+            return a;
+        }
+    }
     let mut ops = format!("q\n{}{}{:.4} w\n1 J\n1 j\n", gs_op(a), rgb_stroke(&ann.color), ann.stroke_width,);
 
     let mut head = String::new();
@@ -205,14 +278,31 @@ pub fn write_highlight(buf: &mut Vec<u8>, ann: &HighlightAnnotation) -> Option<A
     if ann.rects.is_empty() {
         return None;
     }
-    let a = alpha(Some(ann.opacity), true);
-    let mut ops = format!("q\n{}{}", gs_op(a), rgb_fill(&ann.color));
-    for r in &ann.rects {
-        ops.push_str(&format!("{:.4} {:.4} {:.4} {:.4} re\n", r.x, r.y, r.width, r.height));
+    match ann.style {
+        HighlightStyle::Highlight => {
+            let a = alpha(Some(ann.opacity), true);
+            let mut ops = format!("q\n{}{}", gs_op(a), rgb_fill(&ann.color));
+            for r in &ann.rects {
+                ops.push_str(&format!("{:.4} {:.4} {:.4} {:.4} re\n", r.x, r.y, r.width, r.height));
+            }
+            ops.push_str("f\nQ\n");
+            buf.extend_from_slice(ops.as_bytes());
+            a
+        }
+        HighlightStyle::Underline | HighlightStyle::Strikeout => {
+            let a = alpha(Some(ann.opacity), false);
+            let mut ops = format!("q\n{}{}1 J\n", gs_op(a), rgb_stroke(&ann.color));
+            for r in &ann.rects {
+                let lw = (r.height * 0.1).clamp(0.9, 2.5);
+                let y =
+                    if ann.style == HighlightStyle::Underline { r.y + r.height * 0.12 } else { r.y + r.height * 0.48 };
+                ops.push_str(&format!("{lw:.4} w\n{:.4} {y:.4} m\n{:.4} {y:.4} l\nS\n", r.x, r.x + r.width));
+            }
+            ops.push_str("Q\n");
+            buf.extend_from_slice(ops.as_bytes());
+            a
+        }
     }
-    ops.push_str("f\nQ\n");
-    buf.extend_from_slice(ops.as_bytes());
-    a
 }
 
 const NOTE_FONT_SIZE: f64 = 10.0;
@@ -1334,6 +1424,8 @@ mod tests {
             fill_color: None,
             opacity: None,
             arrow: false,
+            pressures: None,
+            calligraphy: false,
         };
         let mut buf = Vec::new();
         assert!(write_ink(&mut buf, &ann).is_none());
@@ -1357,6 +1449,8 @@ mod tests {
             fill_color: None,
             opacity: None,
             arrow: true,
+            pressures: None,
+            calligraphy: false,
         };
         let mut buf = Vec::new();
         write_ink(&mut buf, &ann);
@@ -1376,6 +1470,7 @@ mod tests {
             rects: vec![PdfRect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }],
             color: red(),
             opacity: 0.45,
+            style: HighlightStyle::Highlight,
         };
         let mut buf = Vec::new();
         let a = write_highlight(&mut buf, &ann).unwrap();

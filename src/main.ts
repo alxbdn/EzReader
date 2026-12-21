@@ -2149,7 +2149,7 @@ document.getElementById("viewer-scroll")!.addEventListener("mouseup", () => {
     }
     for (const [pv, list] of byPage) {
       if (toolState.tool === "redact-text") pv.overlay.applyRedactText(list, selectedText);
-      else pv.overlay.applyHighlight(list, toolState.highlightColor, toolState.highlightOpacity);
+      else pv.overlay.applyHighlight(list, toolState.highlightColor, toolState.highlightOpacity, toolState.highlightStyle);
     }
   }, 0);
 });
