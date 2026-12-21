@@ -49,14 +49,14 @@ pub fn load_os_identity(thumbprint: &str) -> Result<SigningIdentity, String> {
     }
 }
 
-pub fn load_p12_identity(p12_bytes: &[u8], password: &str) -> Result<SigningIdentity, String> {
+pub fn load_p12_identity(p12_bytes: &[u8], passphrase: Option<&str>) -> Result<SigningIdentity, String> {
     #[cfg(windows)]
     {
-        windows_store::load_identity_from_p12(p12_bytes, password)
+        windows_store::load_identity_from_p12(p12_bytes, passphrase)
     }
     #[cfg(not(windows))]
     {
-        unix_p12::load_identity_from_p12(p12_bytes, password)
+        unix_p12::load_identity_from_p12(p12_bytes, passphrase)
     }
 }
 
@@ -251,7 +251,7 @@ mod windows_store {
         }
     }
 
-    pub fn load_identity_from_p12(p12_bytes: &[u8], password: &str) -> Result<SigningIdentity, String> {
+    pub fn load_identity_from_p12(p12_bytes: &[u8], passphrase: Option<&str>) -> Result<SigningIdentity, String> {
         let crypt32 = Dll::load("crypt32.dll").ok_or("could not load crypt32.dll")?;
         unsafe {
             let pfx_import: FnPfxImportCertStore =
@@ -266,8 +266,9 @@ mod windows_store {
 
             let mut buf = p12_bytes.to_vec();
             let mut blob = CryptDataBlob { cb_data: buf.len() as u32, pb_data: buf.as_mut_ptr() };
-            let pw = wide(password);
-            let store = pfx_import(&mut blob, pw.as_ptr(), PKCS12_NO_PERSIST_KEY);
+            let pw_buf = passphrase.map(wide);
+            let pw_ptr = pw_buf.as_ref().map_or(null(), |v| v.as_ptr());
+            let store = pfx_import(&mut blob, pw_ptr, PKCS12_NO_PERSIST_KEY);
             if store.is_null() {
                 return Err("could not open certificate file: wrong password or invalid PKCS#12".into());
             }
@@ -472,11 +473,11 @@ mod unix_p12 {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    pub fn load_identity_from_p12(p12_bytes: &[u8], password: &str) -> Result<SigningIdentity, String> {
+    pub fn load_identity_from_p12(p12_bytes: &[u8], passphrase: Option<&str>) -> Result<SigningIdentity, String> {
         let cert_pem =
-            run_openssl(p12_bytes, password, &["pkcs12", "-clcerts", "-nokeys", "-passin", "env:EZ_P12_PASS"])?;
+            run_openssl(p12_bytes, passphrase, &["pkcs12", "-clcerts", "-nokeys", "-passin", "env:EZ_P12_PASS"])?;
         let key_pem =
-            run_openssl(p12_bytes, password, &["pkcs12", "-nocerts", "-nodes", "-passin", "env:EZ_P12_PASS"])?;
+            run_openssl(p12_bytes, passphrase, &["pkcs12", "-nocerts", "-nodes", "-passin", "env:EZ_P12_PASS"])?;
         let cert_der = decode_first_pem(&cert_pem, "CERTIFICATE")?;
         let key_der =
             decode_first_pem(&key_pem, "PRIVATE KEY").or_else(|_| decode_first_pem(&key_pem, "RSA PRIVATE KEY"))?;
@@ -491,15 +492,15 @@ mod unix_p12 {
         Ok(SigningIdentity { cert_der, chain_der: Vec::new(), algo: KeyAlgorithm::RsaSha256, signer: Box::new(signer) })
     }
 
-    fn run_openssl(stdin_bytes: &[u8], password: &str, args: &[&str]) -> Result<String, String> {
-        let mut child = Command::new("openssl")
-            .args(args)
-            .env("EZ_P12_PASS", password)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("could not launch openssl to read PKCS#12 file: {e}"))?;
+    fn run_openssl(stdin_bytes: &[u8], passphrase: Option<&str>, args: &[&str]) -> Result<String, String> {
+        let mut cmd = Command::new("openssl");
+        cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(secret) = passphrase {
+            cmd.env("EZ_P12_PASS", secret);
+        } else {
+            cmd.env("EZ_P12_PASS", std::ffi::OsString::new());
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("could not launch openssl to read PKCS#12 file: {e}"))?;
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(stdin_bytes);
         }

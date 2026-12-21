@@ -55,7 +55,7 @@ pub fn sign_pdf_with_certificate(
 
     let identity = if let Some(p12) = request.p12_path.as_deref().filter(|s| !s.is_empty()) {
         let p12_bytes = std::fs::read(p12).map_err(|e| format!("could not read certificate file: {e}"))?;
-        cert_store::load_p12_identity(&p12_bytes, request.password.as_deref().unwrap_or(""))?
+        cert_store::load_p12_identity(&p12_bytes, request.password.as_deref())?
     } else if let Some(thumb) = request.thumbprint.as_deref().filter(|s| !s.is_empty()) {
         cert_store::load_os_identity(thumb)?
     } else {
