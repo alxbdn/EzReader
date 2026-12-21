@@ -9,6 +9,8 @@ import type { CleanScanPageInput, RedactedPage, StraightenedPage } from "./tauri
 import { moveTextRuns, pageMap, reproject, warpToRect, type Point } from "./page-adjustment";
 
 const MAX_CANVAS_PIXELS = 40e6;
+const MAX_CLEAN_SCAN_PIXELS = 12e6;
+const MAX_CLEAN_SCAN_SIDE = 7990;
 
 export async function withPdfFile<T>(filePath: string, use: (doc: PDFDocumentProxy) => Promise<T>): Promise<T> {
   const doc = await (await pdfjsLib()).getDocument({ ...SAFE_PDF, url: convertFileSrc(filePath) + `?t=${Date.now()}` }).promise;
@@ -22,6 +24,11 @@ export async function withPdfFile<T>(filePath: string, use: (doc: PDFDocumentPro
 export function cappedScale(page: PDFPageProxy, dpi: number): number {
   const unit = page.getViewport({ scale: 1, rotation: 0 });
   return Math.min(dpi / 72, Math.sqrt(MAX_CANVAS_PIXELS / (unit.width * unit.height)));
+}
+
+export function cleanScanScale(page: PDFPageProxy, dpi: number): number {
+  const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
+  return Math.min(dpi / 72, Math.sqrt(MAX_CLEAN_SCAN_PIXELS / (width * height)), MAX_CLEAN_SCAN_SIDE / Math.max(width, height));
 }
 
 async function paintOnWhite(page: PDFPageProxy, viewport: PageViewport, settings?: CanvasRenderingContext2DSettings): Promise<HTMLCanvasElement> {
@@ -238,7 +245,7 @@ export function renderPagesForCleanScan(
     for (const pageNum of pageNumbers) {
       if (!inRange(doc, pageNum)) continue;
       const page = await doc.getPage(pageNum);
-      const scale = cappedScale(page, dpi);
+      const scale = cleanScanScale(page, dpi);
       const unit = page.getViewport({ scale: 1, rotation: 0 });
       const flat = page.getViewport({ scale, rotation: 0 });
       const canvas = await paintOnWhite(page, flat);
