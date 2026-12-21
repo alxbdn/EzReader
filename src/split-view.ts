@@ -27,6 +27,7 @@ export interface SplitViewHost {
   activate(id: number): void;
   rename(stem: string): void;
   canRename(): boolean;
+  compare?(activeId: number, companionId: number): void;
 }
 
 export interface SplitViewLabels {
@@ -35,6 +36,8 @@ export interface SplitViewLabels {
   dropTitle: string;
   dropHint: string;
   rename: string;
+  syncScroll: string;
+  compare: string;
 }
 
 export class SplitView {
@@ -43,12 +46,20 @@ export class SplitView {
   private readonly dropEl: HTMLElement;
   private readonly mainPill: HTMLElement;
   private readonly companionPill: HTMLElement;
+  private readonly splitBar: HTMLElement;
+  private readonly syncBtn: HTMLButtonElement;
+  private readonly compareBtn: HTMLButtonElement;
+  private syncScrollEnabled = false;
+  private syncingScroll = false;
+  private companionDown: { x: number; y: number } | null = null;
   private labels: SplitViewLabels = {
     editing: "editing",
     clickToEdit: "click to edit",
     dropTitle: "Open side by side",
     dropHint: "Release to show {name} next to {other}",
     rename: "Double-click to rename (F2)",
+    syncScroll: "Sync scroll",
+    compare: "Compare",
   };
   private viewer: CompanionViewer | null = null;
   private shown: { id: number; path: string } | null = null;
@@ -71,11 +82,42 @@ export class SplitView {
     this.mainEl.after(this.divider, this.companionEl);
     this.mainPill = this.pill("main");
     this.companionPill = this.pill("companion");
+    this.splitBar = document.createElement("div");
+    this.splitBar.className = "split-actions";
+    this.splitBar.hidden = true;
+    this.syncBtn = document.createElement("button");
+    this.syncBtn.type = "button";
+    this.syncBtn.className = "split-action-btn";
+    this.syncBtn.dataset["splitAction"] = "sync";
+    this.syncBtn.setAttribute("aria-pressed", "false");
+    this.syncBtn.textContent = this.labels.syncScroll;
+    this.syncBtn.addEventListener("click", () => this.toggleSyncScroll());
+    this.compareBtn = document.createElement("button");
+    this.compareBtn.type = "button";
+    this.compareBtn.className = "split-action-btn";
+    this.compareBtn.dataset["splitAction"] = "diff";
+    this.compareBtn.textContent = this.labels.compare;
+    this.compareBtn.addEventListener("click", () => {
+      if (this.activeId !== null && this.companionId !== null) this.host.compare?.(this.activeId, this.companionId);
+    });
+    this.splitBar.append(this.syncBtn, this.compareBtn);
     this.dropEl = document.createElement("div");
     this.dropEl.className = "split-drop";
     this.dropEl.hidden = true;
-    document.body.append(this.mainPill, this.companionPill, this.dropEl);
-    this.companionEl.addEventListener("pointerdown", (e) => { if (e.target !== this.companionEl) this.activateCompanion(); }, true);
+    document.body.append(this.mainPill, this.companionPill, this.splitBar, this.dropEl);
+    this.companionEl.addEventListener("pointerdown", (e) => {
+      if (e.target === this.companionEl) { this.companionDown = null; return; }
+      this.companionDown = { x: e.clientX, y: e.clientY };
+    }, true);
+    this.companionEl.addEventListener("pointerup", (e) => {
+      const start = this.companionDown;
+      this.companionDown = null;
+      if (!start) return;
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+      const sel = window.getSelection()?.toString() ?? "";
+      if (sel.length > 0) return;
+      this.activateCompanion();
+    }, true);
     this.companionPill.addEventListener("click", () => this.activateCompanion());
     this.mainPill.addEventListener("click", () => this.startRename());
     for (const [pane, pill] of [[this.mainEl, this.mainPill], [this.companionEl, this.companionPill]] as const) {
@@ -86,10 +128,34 @@ export class SplitView {
     new ResizeObserver(place).observe(this.mainEl);
     new ResizeObserver(place).observe(this.companionEl);
     window.addEventListener("resize", place);
-    this.mainEl.addEventListener("scroll", place, { passive: true });
+    this.mainEl.addEventListener("scroll", () => {
+      place();
+      this.mirrorScroll(this.mainEl, this.companionEl);
+    }, { passive: true });
+    this.companionEl.addEventListener("scroll", () => {
+      this.mirrorScroll(this.companionEl, this.mainEl);
+    }, { passive: true });
   }
 
   get isShown(): boolean { return !this.companionEl.hidden; }
+  get isSyncScroll(): boolean { return this.syncScrollEnabled; }
+
+  toggleSyncScroll(force?: boolean): void {
+    this.syncScrollEnabled = force ?? !this.syncScrollEnabled;
+    this.syncBtn.classList.toggle("active", this.syncScrollEnabled);
+    this.syncBtn.setAttribute("aria-pressed", String(this.syncScrollEnabled));
+  }
+
+  private mirrorScroll(src: HTMLElement, dst: HTMLElement): void {
+    if (!this.syncScrollEnabled || this.syncingScroll || !this.isShown) return;
+    const srcMax = src.scrollHeight - src.clientHeight;
+    const dstMax = dst.scrollHeight - dst.clientHeight;
+    if (srcMax <= 0 || dstMax <= 0) return;
+    const ratio = src.scrollTop / srcMax;
+    this.syncingScroll = true;
+    dst.scrollTop = Math.round(ratio * dstMax);
+    requestAnimationFrame(() => { this.syncingScroll = false; });
+  }
 
   applyTranslations(labels: Partial<SplitViewLabels>): void {
     this.labels = { ...this.labels, ...Object.fromEntries(Object.entries(labels).filter(([, v]) => v)) };
@@ -155,6 +221,7 @@ export class SplitView {
     this.companionEl.hidden = false;
     this.mainPill.hidden = false;
     this.companionPill.hidden = false;
+    this.splitBar.hidden = false;
     document.body.classList.add("split-view");
     requestAnimationFrame(() => this.place());
   }
@@ -167,6 +234,7 @@ export class SplitView {
     this.companionEl.hidden = true;
     this.mainPill.hidden = true;
     this.companionPill.hidden = true;
+    this.splitBar.hidden = true;
     document.body.classList.remove("split-view");
     this.shown = null;
     this.loading++;
@@ -199,6 +267,9 @@ export class SplitView {
   }
 
   private updatePills(): void {
+    this.syncBtn.textContent = this.labels.syncScroll;
+    this.compareBtn.textContent = this.labels.compare;
+    this.compareBtn.hidden = !this.host.compare;
     const partner = this.companionId;
     if (this.activeId === null || partner === null) return;
     if (!this.renaming) this.fillPill(this.mainPill, ICON_PEN, this.host.title(this.activeId), this.labels.editing);
@@ -220,6 +291,9 @@ export class SplitView {
       pill.style.top = `${r.top + 8}px`;
       pill.style.maxWidth = `${Math.max(120, r.width - 32)}px`;
     }
+    const divRect = this.divider.getBoundingClientRect();
+    this.splitBar.style.left = `${divRect.left + divRect.width / 2}px`;
+    this.splitBar.style.bottom = `14px`;
   }
 
   private startRename(): void {

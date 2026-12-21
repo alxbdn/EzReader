@@ -172,6 +172,7 @@ pub fn run() {
             commands::dialog::open_stamp_dialog,
             commands::dialog::open_images_dialog,
             commands::files::rename_file,
+            commands::files::file_identity,
             commands::files::load_picture,
             commands::files::load_svg,
             commands::files::inflate_raw,

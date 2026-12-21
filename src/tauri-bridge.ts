@@ -203,6 +203,7 @@ export interface IpcCommands {
   pictures_to_new_pdf: { args: { imagePaths: string[]; name: string }; result: string };
   save_pdf_dialog: { args: { currentPath: string }; result: string | null };
   rename_file: { args: { from: string; to: string }; result: void };
+  file_identity: { args: { path: string }; result: string | null };
   list_system_fonts: { args: Record<string, never>; result: string[] };
   list_pdf_fonts: { args: { filePath: string; password: string | null }; result: string[] };
   get_page_count: { args: { filePath: string }; result: number };
@@ -356,6 +357,10 @@ export async function savePdfDialog(currentPath: string): Promise<string | null>
 
 export async function renameFile(from: string, to: string): Promise<void> {
   return call("rename_file", { from, to });
+}
+
+export async function fileIdentity(path: string): Promise<string | null> {
+  return call("file_identity", { path });
 }
 
 export async function listSystemFonts(): Promise<string[]> {

@@ -39,6 +39,7 @@ export class DocWorkspace<P> {
   private shownTabId: number | null = null;
   private previousTabId: number | null = null;
   private readonly previews = new Map<number, string>();
+  private readonly identities = new Map<number, string>();
 
   constructor(
     private readonly doc: ShownDocument<P>,
@@ -96,6 +97,9 @@ export class DocWorkspace<P> {
     for (const id of this.previews.keys()) {
       if (!this.items.some((t) => t.id === id)) this.previews.delete(id);
     }
+    for (const id of this.identities.keys()) {
+      if (!this.items.some((t) => t.id === id)) this.identities.delete(id);
+    }
     if (this.pairIds && !this.pairIds.every((id) => this.items.some((t) => t.id === id))) {
       this.pairIds = null;
     }
@@ -122,6 +126,18 @@ export class DocWorkspace<P> {
       const file = this.doc.fileOf(t.parked);
       return !!file && this.samePath(file, path);
     }) ?? null;
+  }
+
+  setIdentity(id: number, identity: string | null): void {
+    if (identity) this.identities.set(id, identity);
+    else this.identities.delete(id);
+  }
+
+  showingIdentity(identity: string): DocTab<P> | null {
+    for (const tab of this.items) {
+      if (this.identities.get(tab.id) === identity) return tab;
+    }
+    return null;
   }
 
   splitPartnerFor(id: number): number | null {
