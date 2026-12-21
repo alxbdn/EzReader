@@ -3914,6 +3914,22 @@ body.fullscreen .window-controls { display: none; }
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
   animation: epub-ribbon-in 0.16s ease-out;
 }
+.pdf-ribbon {
+  right: 18px;
+  width: 16px;
+  height: 24px;
+  pointer-events: none;
+  z-index: 6;
+}
+.pdf-thumb-ribbon {
+  right: 8px;
+  width: 10px;
+  height: 15px;
+  pointer-events: none;
+  z-index: 3;
+}
+.sb-marks-title { padding: 8px 10px 4px; }
+.sb-marks { padding: 0 6px 8px; }
 @keyframes epub-ribbon-in {
   from { transform: translateY(-30%); opacity: 0; }
   to   { transform: none; opacity: 1; }

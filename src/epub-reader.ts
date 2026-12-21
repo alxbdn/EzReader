@@ -2,6 +2,7 @@ import { ResourceUrls, type Book, type Chapter } from "./epub-book";
 import { openBook } from "./books";
 import type { Translations } from "./i18n";
 import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
+import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
@@ -607,34 +608,23 @@ export class EpubReader {
   }
 
   private renderMarks(): void {
-    this.marksList.replaceChildren();
     const pages = [...this.paginated.markedPages].sort((a, b) => a - b);
-    this.marksTitle.hidden = this.marksList.hidden = pages.length === 0;
     const visible = new Set(this.paginated.visiblePages);
-    for (const page of pages) {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "epub-toc-entry epub-mark-row";
-      if (visible.has(page)) row.classList.add("current");
-      row.dataset["mark"] = String(page);
-      const icon = document.createElement("span");
-      icon.className = "epub-mark-icon";
-      icon.innerHTML = ICON_BOOKMARK;
-      const label = document.createElement("span");
-      label.className = "epub-mark-label";
+    const entries = pages.map((page) => {
       const entry = this.paginated.toc[this.paginated.tocIndexAt(page)];
-      label.textContent = entry?.label ?? fill(text(this.t, "epubPageN", "Page {n}"), { n: page + 1 });
-      const num = document.createElement("span");
-      num.className = "epub-mark-page";
-      num.textContent = String(page + 1);
-      const remove = document.createElement("span");
-      remove.className = "epub-mark-remove";
-      remove.innerHTML = ICON_CLOSE;
-      remove.title = text(this.t, "ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)");
-      row.title = label.textContent;
-      row.append(icon, label, num, remove);
-      this.marksList.append(row);
-    }
+      return {
+        id: page,
+        label: entry?.label ?? fill(text(this.t, "epubPageN", "Page {n}"), { n: page + 1 }),
+        pageText: String(page + 1),
+        active: visible.has(page),
+      };
+    });
+    renderBookmarkRows(
+      this.marksList,
+      this.marksTitle,
+      entries,
+      text(this.t, "ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)"),
+    );
     this.toc_.classList.toggle("empty", this.paginated.toc.length === 0 && pages.length === 0);
   }
 
