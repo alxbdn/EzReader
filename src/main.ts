@@ -10,11 +10,11 @@ import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
 import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
-import { documentFingerprint, readWatermarkDots, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
+import { documentFingerprint, readWatermarkDots, renderPagePreview, renderPagesForCleanScan, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
 import { IdentifyModal } from "./identify-modal";
 import { setUpCopyTracking } from "./copy-tracking";
-import { AdjustView, type PageSetting } from "./adjust-view";
+import { AdjustView, DEFAULT_CLEAN_OPTIONS, type PageSetting } from "./adjust-view";
 import { Toolbar } from "./toolbar";
 import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
@@ -84,6 +84,7 @@ import {
   watermarkPages,
   straightenPages,
   embedOcrText,
+  cleanScanPages,
   renameFile,
   openImageDialog,
   openImagesDialog,
@@ -1202,7 +1203,7 @@ async function renderForPrint(pages: number[]): Promise<string[]> {
   return viewer.renderFileForPrint(await activeDoc.materialize(), pages, 200);
 }
 
-function openAdjust(kind: "crop" | "straighten"): void {
+function openAdjust(kind: "crop" | "straighten" | "clean"): void {
   const doc = viewer.document;
   if (!doc || adjustView.isOpen) return;
   signaturePlacement.cancel();
@@ -1218,6 +1219,7 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
   if (settings.length === 0) return true;
   const done = await activeDoc.applyPageTransform(async (input) => {
     const { crops, warps } = await buildPageAdjustments(doc, settings);
+    const cleans = settings.filter((s) => s.mode === "clean");
     const name = await basename(source);
     let out = input;
     if (crops.length > 0) {
@@ -1232,6 +1234,30 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
       const tmp = await newTempPath(`straighten-${name}`);
       await straightenPages(out, tmp, pictures);
       out = tmp;
+    }
+    if (cleans.length > 0) {
+      const bare = await newTempPath(`clean-src-${name}`);
+      await stripAnnotationStreams(out, bare);
+      const inputs = await renderPagesForCleanScan(bare, cleans.map((c) => c.page));
+      const tmp = await newTempPath(`clean-${name}`);
+      await cleanScanPages(out, tmp, inputs, cleans[0].clean ?? DEFAULT_CLEAN_OPTIONS);
+      out = tmp;
+      if (cleans.some((c) => c.runOcr)) {
+        const ocrInputs = await renderPagesForCleanScan(out, cleans.map((c) => c.page), 200);
+        const layers = [];
+        for (const item of ocrInputs) {
+          try {
+            const res = await ocrImage(item.imageBase64, "");
+            const words = res.lines.flatMap((line) => line.words);
+            if (words.length > 0) layers.push({ page: item.page, words });
+          } catch {}
+        }
+        if (layers.length > 0) {
+          const ocrTmp = await newTempPath(`clean-ocr-${name}`);
+          await embedOcrText(out, ocrTmp, layers);
+          out = ocrTmp;
+        }
+      }
     }
     return out;
   }, { kind: "adjust", guarded: false });

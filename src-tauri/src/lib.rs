@@ -190,6 +190,8 @@ pub fn run() {
             commands::pdf::export_flattened_pages,
             commands::pdf::straighten_pages,
             commands::pdf::embed_ocr_text,
+            commands::pdf::preview_clean_scan,
+            commands::pdf::clean_scan_pages,
             commands::pdf::split_pdf,
             commands::pdf::redact_pages,
             commands::pdf::watermark_pages,

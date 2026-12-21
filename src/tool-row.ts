@@ -51,6 +51,7 @@ import {
   ICON_SHAPE_POLY,
   ICON_CROP,
   ICON_STRAIGHTEN,
+  ICON_CLEAN_SCAN,
   ICON_ROTATE_PAGE,
   ICON_TURN_LEFT,
   ICON_TURN_RIGHT,
@@ -244,6 +245,7 @@ export class ToolRow {
     pageSeg.append(
       this.pageButton("crop", ICON_CROP, "toolCrop", "Crop"),
       this.pageButton("straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"),
+      this.pageButton("clean", ICON_CLEAN_SCAN, "toolCleanScan", "Clean scan"),
       this.groupButton("rotate", ICON_ROTATE_PAGE, "toolRotate", "Rotate"),
     );
     const sep = document.createElement("span");
@@ -1286,7 +1288,7 @@ export class ToolRow {
     return b;
   }
 
-  private pageButton(kind: "crop" | "straighten", icon: string, key: Key, fb: string): HTMLButtonElement {
+  private pageButton(kind: "crop" | "straighten" | "clean", icon: string, key: Key, fb: string): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tool-btn";

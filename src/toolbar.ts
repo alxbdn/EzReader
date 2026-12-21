@@ -72,7 +72,7 @@ export type ToolbarEvent =
   | { type: "image-browse" }
   | { type: "stamp-create" }
   | { type: "stamp-delete"; id: string }
-  | { type: "adjust"; kind: "crop" | "straighten" }
+  | { type: "adjust"; kind: "crop" | "straighten" | "clean" }
   | { type: "draft-discard" }
   | { type: "pages" }
   | { type: "toggle-sidebar" }
