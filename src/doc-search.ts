@@ -1,15 +1,23 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { matchOffsets } from "./pdf-viewer";
+import { hasRealText } from "./live-text";
 
 export interface SearchMatch {
   page: number;
   index: number;
 }
 
+export type ScannedPageFallback = (page: PDFPageProxy) => Promise<string[] | null>;
+
 export class DocSearch {
   private doc: PDFDocumentProxy | null = null;
   private texts: (string[] | undefined)[] = [];
   private generation = 0;
+  private fallback: ScannedPageFallback | null = null;
+
+  setFallback(fn: ScannedPageFallback | null): void {
+    this.fallback = fn;
+  }
 
   reset(doc: PDFDocumentProxy | null): void {
     this.doc = doc;
@@ -28,8 +36,16 @@ export class DocSearch {
       let items = this.texts[p - 1];
       if (!items) {
         try {
-          const content = await (await doc.getPage(p)).getTextContent();
-          items = content.items.flatMap((it) => ("str" in it && it.str ? [it.str] : []));
+          const page = await doc.getPage(p);
+          const content = await page.getTextContent();
+          if (hasRealText(content.items)) {
+            items = content.items.flatMap((it) => ("str" in it && it.str ? [it.str] : []));
+          } else if (this.fallback) {
+            const ocr = await this.fallback(page);
+            items = ocr && ocr.length > 0 ? ocr : content.items.flatMap((it) => ("str" in it && it.str ? [it.str] : []));
+          } else {
+            items = content.items.flatMap((it) => ("str" in it && it.str ? [it.str] : []));
+          }
         } catch {
           items = [];
         }

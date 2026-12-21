@@ -92,6 +92,7 @@ export type Recognizer = (data: string, language: string) => Promise<OcrResult>;
 
 export class LiveText {
   private cache = new Map<string, Promise<OcrResult | null>>();
+  private resolved = new Map<number, OcrResult>();
   private queue: { key: string; run: () => Promise<OcrResult | null>; resolve: (r: OcrResult | null) => void; wanted: () => boolean }[] = [];
   private busy = false;
   private unavailable = false;
@@ -104,8 +105,23 @@ export class LiveText {
   reset(): void {
     this.doc++;
     this.cache.clear();
+    this.resolved.clear();
     for (const q of this.queue) q.resolve(null);
     this.queue = [];
+  }
+
+  cachedWords(pageNumber: number): string[] | null {
+    const r = this.resolved.get(pageNumber);
+    if (!r) return null;
+    return r.lines.flatMap((l) => l.words.map((w) => w.text));
+  }
+
+  async readWords(page: PDFPageProxy, rotation = 0): Promise<string[] | null> {
+    const cached = this.cachedWords(page.pageNumber);
+    if (cached) return cached;
+    const r = await this.read(page, rotation, () => true);
+    if (!r) return null;
+    return r.lines.flatMap((l) => l.words.map((w) => w.text));
   }
 
   read(page: PDFPageProxy, rotation: number, wanted: () => boolean): Promise<OcrResult | null> {
@@ -139,6 +155,10 @@ export class LiveText {
         } catch (err) {
           if (String((err as { code?: unknown })?.code ?? err).includes("ocr-language")) this.unavailable = true;
           else this.cache.delete(job.key);
+        }
+        if (doc === this.doc && result) {
+          const pageNum = Number(job.key.split(":")[1]);
+          if (Number.isFinite(pageNum)) this.resolved.set(pageNum, result);
         }
         job.resolve(doc === this.doc ? result : null);
       }
