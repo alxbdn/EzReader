@@ -53,6 +53,8 @@ export interface CircleAnnotation extends BaseAnnotation {
   opacity?: number;
 }
 
+export type HighlightStyle = "highlight" | "underline" | "strikeout";
+
 export interface InkAnnotation extends BaseAnnotation {
   kind: "ink";
   width: number;
@@ -63,6 +65,8 @@ export interface InkAnnotation extends BaseAnnotation {
   fillColor?: RgbColor | null;
   opacity?: number;
   arrow?: boolean;
+  pressures?: number[];
+  calligraphy?: boolean;
 }
 
 export interface HighlightAnnotation extends BaseAnnotation {
@@ -72,6 +76,7 @@ export interface HighlightAnnotation extends BaseAnnotation {
   rects: { x: number; y: number; width: number; height: number }[];
   color: RgbColor;
   opacity: number;
+  style?: HighlightStyle;
 }
 
 export interface NoteAnnotation extends BaseAnnotation {
@@ -225,11 +230,11 @@ export interface FormFieldValue {
 }
 
 export type ToolKind =
-  | "select" | "rect" | "circle" | "arrow" | "ink" | "line" | "highlight" | "note"
+  | "select" | "rect" | "circle" | "arrow" | "ink" | "line" | "eraser" | "highlight" | "note"
   | "text" | "signature" | "redact"
   | "etext" | "image" | "redact-text" | "stamp";
 
-export const DRAW_TOOLS: readonly ToolKind[] = ["rect", "circle", "arrow", "ink", "line", "note", "text", "redact", "stamp"];
+export const DRAW_TOOLS: readonly ToolKind[] = ["rect", "circle", "arrow", "ink", "line", "eraser", "note", "text", "redact", "stamp"];
 
 export interface ActiveToolState {
   tool: ToolKind;
@@ -248,6 +253,8 @@ export interface ActiveToolState {
   textBackground: RgbColor | null;
   highlightColor: RgbColor;
   highlightOpacity: number;
+  highlightStyle: HighlightStyle;
+  calligraphy: boolean;
   noteColor: RgbColor;
   redactShape: RedactShape;
   stampMark: StampMark;
@@ -307,6 +314,8 @@ export function defaultToolState(): ActiveToolState {
     textBackground: null,
     highlightColor: { r: 254, g: 240, b: 138 },
     highlightOpacity: 0.55,
+    highlightStyle: "highlight",
+    calligraphy: false,
     noteColor: { r: 253, g: 224, b: 71 },
     redactShape: "rect",
     stampMark: "check",

@@ -101,6 +101,23 @@ pub struct TextCover {
     pub color: RgbColor,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum HighlightStyle {
+    #[default]
+    Highlight,
+    Underline,
+    Strikeout,
+}
+
+fn is_default_highlight_style(s: &HighlightStyle) -> bool {
+    *s == HighlightStyle::Highlight
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct InkAnnotation {
@@ -118,6 +135,10 @@ pub struct InkAnnotation {
     pub opacity: Option<f64>,
     #[serde(default)]
     pub arrow: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressures: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub calligraphy: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -139,6 +160,8 @@ pub struct HighlightAnnotation {
     pub rects: Vec<PdfRect>,
     pub color: RgbColor,
     pub opacity: f64,
+    #[serde(default, skip_serializing_if = "is_default_highlight_style")]
+    pub style: HighlightStyle,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

@@ -8,7 +8,8 @@ use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
 use crate::pdf::writer::FormFieldValue;
 use crate::pdf::{
-    annotation_layer, erase_text, flatten, fonts, models::Annotation, redact, redact_stream, straighten, writer,
+    annotation_layer, erase_text, flatten, fonts, iso_annots, models::Annotation, redact, redact_stream, straighten,
+    writer,
 };
 
 #[derive(Debug, Serialize)]
@@ -75,9 +76,10 @@ pub fn save_annotated(
     form_fields: Vec<FormFieldValue>,
 ) -> CmdResult<()> {
     if annotations.is_empty() && form_fields.is_empty() {
-        let prev_meta_empty =
-            load_stored(input_path).map(|stored| stored.is_none_or(|s| s.meta.is_empty())).unwrap_or(true);
-        if prev_meta_empty {
+        let prev_empty = load_stored(input_path)
+            .map(|stored| stored.is_none_or(|s| s.meta.is_empty() && !s.has_editable_iso))
+            .unwrap_or(true);
+        if prev_empty {
             fsutil::copy_atomic(input_path, output_path)?;
             return Ok(());
         }
@@ -93,30 +95,41 @@ pub fn save_annotated(
     }
 
     let pages = inc.get_prev_documents().get_pages();
+    let prev_iso_pages = iso_annots::pages_with_editable_iso_annots(inc.get_prev_documents());
+    let mut touched_pages: HashSet<u32> = by_page.keys().copied().collect();
+    touched_pages.extend(prev_iso_pages);
+
     let mut layers: HashMap<u32, ObjectId> = HashMap::new();
 
-    for (&page_num, anns) in &by_page {
+    for page_num in touched_pages {
         let page_id = pages.get(&page_num).copied().ok_or_else(|| format!("page {page_num} not found in document"))?;
+        let anns = by_page.get(&page_num).map(Vec::as_slice).unwrap_or(&[]);
+        let (iso, layer_anns): (Vec<Annotation>, Vec<Annotation>) =
+            anns.iter().cloned().partition(iso_annots::is_iso_annotation);
 
         let existing = meta.layer(page_num);
 
+        let kept = iso_annots::preserved_annots_for_page(inc.get_prev_documents(), page_id);
         inc.opt_clone_object_to_new_document(page_id).map_err(|e| e.to_string())?;
-        inline_page_resources(&mut inc, page_id)?;
-        if let Some(sid) = existing {
-            inc.opt_clone_object_to_new_document(sid).map_err(|e| e.to_string())?;
-        }
+        iso_annots::write_iso_annotations_for_page(&mut inc.new_document, page_id, page_num, kept, &iso)?;
 
-        let contents = inc.new_document.get_page_contents(page_id);
-        let isolation = writer::content_isolation(inc.get_prev_documents(), &contents, existing);
-        if let Some(sid) =
-            writer::write_annotations_for_page(&mut inc.new_document, page_id, anns, existing, isolation)?
-        {
-            layers.insert(page_num, sid);
+        if !layer_anns.is_empty() {
+            inline_page_resources(&mut inc, page_id)?;
+            if let Some(sid) = existing {
+                inc.opt_clone_object_to_new_document(sid).map_err(|e| e.to_string())?;
+            }
+            let contents = inc.new_document.get_page_contents(page_id);
+            let isolation = writer::content_isolation(inc.get_prev_documents(), &contents, existing);
+            if let Some(sid) =
+                writer::write_annotations_for_page(&mut inc.new_document, page_id, &layer_anns, existing, isolation)?
+            {
+                layers.insert(page_num, sid);
+            }
         }
     }
 
     let unused: Vec<ObjectId> =
-        meta.layers().filter(|(page, _)| !by_page.contains_key(page)).map(|(_, sid)| sid).collect();
+        meta.layers().filter(|(page, _)| !layers.contains_key(page)).map(|(_, sid)| sid).collect();
     annotation_layer::blank_layers(&mut inc, unused)?;
 
     let covers = replaced_text_areas(&annotations);
@@ -169,13 +182,19 @@ pub fn open_for_display(file_path: &str, working_path: &str) -> CmdResult<Displa
     let Some(mut stored) = load_stored(file_path)? else {
         return Ok(DisplayCopy { annotations: Vec::new(), working_copy: false });
     };
-    let annotations = std::mem::take(&mut stored.meta.annotations);
+    let mut annotations = std::mem::take(&mut stored.meta.annotations);
+    annotations.extend(std::mem::take(&mut stored.foreign_iso));
     let working_copy = write_without_layer(stored, working_path)?;
     Ok(DisplayCopy { annotations, working_copy })
 }
 
 pub fn read_annotations(file_path: &str) -> CmdResult<Vec<Annotation>> {
-    Ok(load_stored(file_path)?.map(|s| s.meta.annotations).unwrap_or_default())
+    let Some(mut stored) = load_stored(file_path)? else {
+        return Ok(Vec::new());
+    };
+    let mut annotations = std::mem::take(&mut stored.meta.annotations);
+    annotations.extend(stored.foreign_iso);
+    Ok(annotations)
 }
 
 fn transform_preserving_page_count(
@@ -818,25 +837,41 @@ struct Stored {
     bytes: Vec<u8>,
     doc: Document,
     meta: writer::AnnotationMeta,
+    foreign_iso: Vec<Annotation>,
+    has_editable_iso: bool,
 }
 
 fn load_stored(path: &str) -> Result<Option<Stored>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if !writer::may_hold_meta(&bytes) {
+    let maybe_meta = writer::may_hold_meta(&bytes);
+    let maybe_iso = iso_annots::may_hold_iso_annots(&bytes);
+    if !maybe_meta && !maybe_iso {
         return Ok(None);
     }
     let doc = Document::load_mem(&bytes).map_err(|e| e.to_string())?;
-    let meta = writer::load_meta(&doc);
-    Ok(Some(Stored { bytes, doc, meta }))
+    let meta = if maybe_meta { writer::load_meta(&doc) } else { writer::AnnotationMeta::default() };
+    let foreign_iso = if maybe_iso { iso_annots::read_iso_annotations(&doc, true) } else { Vec::new() };
+    let has_editable_iso = maybe_iso && iso_annots::has_editable_iso_annots(&doc);
+    if meta.is_empty() && foreign_iso.is_empty() && !has_editable_iso {
+        return Ok(None);
+    }
+    Ok(Some(Stored { bytes, doc, meta, foreign_iso, has_editable_iso }))
 }
 
 fn write_without_layer(stored: Stored, output_path: &str) -> CmdResult<bool> {
-    if !stored.meta.has_layers() {
+    if !stored.meta.has_layers() && !stored.has_editable_iso {
         return Ok(false);
     }
     let layers: Vec<ObjectId> = stored.meta.layers().map(|(_, sid)| sid).collect();
+    let had_layers = !layers.is_empty();
     let mut inc = fsutil::incremental_from(stored.bytes, stored.doc)?;
-    annotation_layer::blank_layers(&mut inc, layers)?;
+    if had_layers {
+        annotation_layer::blank_layers(&mut inc, layers)?;
+    }
+    let stripped_iso = if stored.has_editable_iso { iso_annots::strip_editable_iso_annots(&mut inc)? } else { false };
+    if !had_layers && !stripped_iso {
+        return Ok(false);
+    }
     fsutil::save_incremental(&mut inc, output_path)?;
     Ok(true)
 }
@@ -1388,7 +1423,16 @@ mod tests {
     fn adjust_crops_and_mirrors_without_touching_the_annotation_layer() {
         let annotated = tmp("adjust-in.pdf");
         let out = tmp("adjust-out.pdf");
-        save_annotated(&fixture("objstm-indirect-length.pdf"), &annotated, vec![rect(1, 200.0)], vec![]).unwrap();
+        let stamp = Annotation::Stamp(crate::pdf::models::StampAnnotation {
+            page: 1,
+            x: 200.0,
+            y: 200.0,
+            width: 30.0,
+            height: 30.0,
+            mark: crate::pdf::models::StampMark::Check,
+            color: crate::pdf::models::RgbColor { r: 0, g: 0, b: 0 },
+        });
+        save_annotated(&fixture("objstm-indirect-length.pdf"), &annotated, vec![stamp], vec![]).unwrap();
         let layer = writer::load_meta(&Document::load(&annotated).unwrap()).layer(1).unwrap();
 
         adjust_pages(
@@ -1932,7 +1976,9 @@ mod tests {
         assert_eq!(doc.get_pages().len(), 1);
         assert!(doc.extract_text(&[1]).unwrap().contains("Page 1"));
         let content = String::from_utf8_lossy(&doc.get_page_content(doc.get_pages()[&1])).into_owned();
-        assert!(content.contains(" re"), "the rectangle is still drawn: {content}");
+        assert!(content.contains("EzFlat0 Do"), "the flattened appearance is drawn: {content}");
+        let page_dict = doc.get_dictionary(doc.get_pages()[&1]).unwrap();
+        assert!(page_dict.get(b"Annots").is_err(), "no editable /Annots remain after flattening");
         for p in [annotated, out] {
             std::fs::remove_file(p).ok();
         }

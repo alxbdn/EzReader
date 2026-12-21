@@ -10,6 +10,7 @@ import {
   SYSTEM_FONTS,
   type ActiveToolState,
   type FontFamilyValue,
+  type HighlightStyle,
   rgbToHex,
   type RedactShape,
   type RgbColor,
@@ -27,6 +28,9 @@ import {
   ICON_TOOL_SIGN,
   ICON_STYLE_FREEFORM,
   ICON_STYLE_STRAIGHT,
+  ICON_STYLE_ERASER,
+  ICON_HL_UNDERLINE,
+  ICON_HL_STRIKEOUT,
   ICON_SHAPE_RECT,
   ICON_SHAPE_ELLIPSE,
   ICON_SHAPE_ARROW,
@@ -64,7 +68,7 @@ export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "s
   | "etext" | "image" | "redact" | "stamp" | "rotate";
 type RedactKind = "text" | "area";
 type StampColorMode = "original" | "recolor";
-type PencilStyle = "ink" | "line";
+type PencilStyle = "ink" | "line" | "eraser";
 type ShapeStyle = "rect" | "circle" | "arrow";
 type Key = keyof Translations;
 
@@ -162,6 +166,7 @@ export class ToolRow {
   private noteColor!: ColorRow;
   private hlColor!: ColorRow;
   private hlOpacity!: SliderRow;
+  private hlStyleBtns = new Map<HighlightStyle, HTMLButtonElement>();
   private textTitle!: HTMLElement;
   private textBgWrap!: HTMLElement;
   private stampColor!: ColorRow;
@@ -362,9 +367,10 @@ export class ToolRow {
 
   hideSignatureStyles(): void { this.hideSelectionPanel("sign"); }
 
-  showHighlightStyles(st: { color: RgbColor; opacity: number }): void {
+  showHighlightStyles(st: { color: RgbColor; opacity: number; style?: HighlightStyle }): void {
     this.state.highlightColor = { ...st.color };
     this.state.highlightOpacity = st.opacity;
+    this.state.highlightStyle = st.style ?? "highlight";
     this.selectionPanel = "highlight";
     this.panel = "highlight";
     this.syncAll();
@@ -608,7 +614,11 @@ export class ToolRow {
   private buildStrokePanel(group: "pencil" | "shapes"): void {
     const p = this.panelEl(group, group === "pencil" ? "toolPencil" : "toolShapes", group === "pencil" ? "Pencil" : "Shapes");
     const styles: [string, string, Key, string][] = group === "pencil"
-      ? [["ink", ICON_STYLE_FREEFORM, "styleFreeform", "Freeform"], ["line", ICON_STYLE_STRAIGHT, "styleStraight", "Straight"]]
+      ? [
+        ["ink", ICON_STYLE_FREEFORM, "styleFreeform", "Freeform"],
+        ["line", ICON_STYLE_STRAIGHT, "styleStraight", "Straight"],
+        ["eraser", ICON_STYLE_ERASER, "styleEraser", "Eraser"],
+      ]
       : [["rect", ICON_SHAPE_RECT, "shapeRect", "Rectangle"], ["circle", ICON_SHAPE_ELLIPSE, "shapeEllipse", "Ellipse"], ["arrow", ICON_SHAPE_ARROW, "shapeArrow", "Arrow"]];
     const seg = this.segment("opt-seg");
     for (const [style, icon, key, fb] of styles) {
@@ -689,6 +699,7 @@ export class ToolRow {
       btn.addEventListener("click", () => {
         this.state.strokeWidth = b.width;
         this.state.opacity = b.opacity;
+        this.state.calligraphy = b.id === "calligraphy";
         this.changed();
       });
       this.brushBtns.set(b.id, btn);
@@ -709,12 +720,34 @@ export class ToolRow {
 
   private buildHighlightPanel(): void {
     const p = this.panelEl("highlight", "toolHighlight", "Highlighter");
+    const styleSeg = this.segment("opt-seg");
+    const styles: [HighlightStyle, string, Key, string][] = [
+      ["highlight", ICON_TOOL_HIGHLIGHT, "hlHighlight", "Highlight"],
+      ["underline", ICON_HL_UNDERLINE, "hlUnderline", "Underline"],
+      ["strikeout", ICON_HL_STRIKEOUT, "hlStrikeout", "Strikeout"],
+    ];
+    for (const [style, icon, key, fb] of styles) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "opt-btn opt-style";
+      b.dataset["hlStyle"] = style;
+      b.innerHTML = icon;
+      const label = document.createElement("span");
+      this.text(label, key, fb);
+      b.append(label);
+      b.addEventListener("click", () => {
+        this.state.highlightStyle = style;
+        this.changed();
+      });
+      this.hlStyleBtns.set(style, b);
+      styleSeg.append(b);
+    }
     this.hlColor = this.colorRow(ICON_OPT_COLOR, "optColor", HIGHLIGHT_COLORS, null, (c) => {
       if (c) this.state.highlightColor = c;
       this.changed();
     });
     this.hlOpacity = this.slider(10, 100, " %", "optOpacity", "Opacity", (v) => { this.state.highlightOpacity = v / 100; this.changed(); });
-    p.append(this.hlColor.el, this.divider(), this.hlOpacity.el);
+    p.append(styleSeg, this.divider(), this.hlColor.el, this.divider(), this.hlOpacity.el);
   }
 
   private buildSignPanel(): void {
@@ -1081,6 +1114,11 @@ export class ToolRow {
     this.noteColor.set(st.noteColor);
     this.hlColor.set(st.highlightColor);
     this.hlOpacity.set(st.highlightOpacity * 100);
+    for (const [style, b] of this.hlStyleBtns) {
+      const on = style === st.highlightStyle;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
     for (const [k, b] of this.styleBtns) {
       const [g, style] = k.split(":");
       const current = g === "pencil" ? this.pencilStyle : g === "shapes" ? this.shapeStyle : st.redactShape;
@@ -1121,7 +1159,9 @@ export class ToolRow {
   private syncHint(): void {
     const hints: Record<ToolGroup, [Key, string]> = {
       text: ["hintText", "Click on the page to type. Enter places the text, Shift+Enter starts a new line."],
-      pencil: ["hintPencil", "Draw on the page."],
+      pencil: this.pencilStyle === "eraser"
+        ? ["hintEraser", "Drag across a stroke to erase it."]
+        : ["hintPencil", "Draw on the page."],
       shapes: ["hintShapes", "Drag on the page to draw."],
       note: ["hintNote", "Click to stick a note, or drag to set its size. Double-click a note to write in it."],
       highlight: ["hintHighlight", "Select text to highlight it. Select it again to remove the highlight."],
