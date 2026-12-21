@@ -72,4 +72,30 @@ describe("Clean Scan Studio", () => {
     expect(applied[1].clean?.mode).toBe("bw");
     expect(applied[1].runOcr).toBe(true);
   });
+
+  it("explains every Clean Scan mode and option via hover tooltips and translates them", async () => {
+    const { getTranslations } = await import("../i18n");
+    const host = document.createElement("div");
+    const view = new AdjustView(host, async () => true, () => {});
+    view.applyTranslations(getTranslations("en"));
+
+    const expected: [string, string][] = [
+      ['[data-clean-mode="color"]', "Keep colors and sharp text in a smaller file."],
+      ['[data-clean-mode="gray"]', "Change the page to shades of gray."],
+      ['[data-clean-mode="bw"]', "Change the page to black and white only."],
+      ['[data-clean-opt="deskew"]', "Rotate tilted pages so text lines are straight."],
+      ['[data-clean-opt="whiten"]', "Make dark or yellow paper white and remove shadows."],
+      ['[data-clean-opt="removeBorders"]', "Remove dark scanner edges around the page."],
+      ['[data-clean-opt="despeckle"]', "Remove small dust dots from the scan."],
+      ['[data-clean-opt="runOcr"]', "Add searchable text to the cleaned pages."],
+    ];
+    for (const [selector, tip] of expected) {
+      const btn = host.querySelector<HTMLButtonElement>(selector)!;
+      expect(btn.title).toBe(tip);
+    }
+
+    view.applyTranslations(getTranslations("fr"));
+    expect(host.querySelector<HTMLButtonElement>('[data-clean-mode="color"]')!.title).toContain("couleurs");
+    expect(host.querySelector<HTMLButtonElement>('[data-clean-opt="despeckle"]')!.title).toContain("poussière");
+  });
 });
