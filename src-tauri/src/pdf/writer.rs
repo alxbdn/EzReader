@@ -367,7 +367,7 @@ fn font_name(family: FontFamily, bold: bool, italic: bool) -> &'static str {
     }
 }
 
-fn font_key(family: FontFamily, bold: bool, italic: bool) -> &'static str {
+pub fn font_key(family: FontFamily, bold: bool, italic: bool) -> &'static str {
     match (family, bold, italic) {
         (FontFamily::Helvetica, true, true) => "HelvBO",
         (FontFamily::Helvetica, true, false) => "HelvB",
@@ -443,7 +443,7 @@ pub fn write_text(buf: &mut Vec<u8>, ann: &TextAnnotation) -> (&'static str, &'s
     (fkey, fname)
 }
 
-pub enum TextFace<'a> {
+enum TextFace<'a> {
     Standard(FontFamily),
     Embedded(&'a sysfont::EmbeddedFont),
 }
@@ -464,7 +464,7 @@ impl TextFace<'_> {
     }
 }
 
-pub fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: &TextFace) {
+fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: &TextFace) {
     let line_h = ann.font_size * 1.2;
     let measure = |s: &str| face.width(s, ann.font_size);
     let lines = wrap_text_by(&ann.content, ann.width, &measure);
@@ -876,14 +876,24 @@ pub fn write_stamp(buf: &mut Vec<u8>, ann: &StampAnnotation) {
     buf.extend_from_slice(ops.as_bytes());
 }
 
-fn add_font_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, base_font: &str) -> Result<(), String> {
-    let font_obj = dictionary! {
-        "Type" => Object::Name(b"Font".to_vec()),
-        "Subtype" => Object::Name(b"Type1".to_vec()),
-        "BaseFont" => Object::Name(base_font.as_bytes().to_vec()),
-    };
-    let font_id = doc.add_object(Object::Dictionary(font_obj));
-    page::add_resource(doc, page_id, "Font", fkey, font_id)
+pub fn standard_font(doc: &mut Document, base_font: &str) -> ObjectId {
+    doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => base_font })
+}
+
+pub fn write_text_in_its_font(
+    doc: &mut Document,
+    buf: &mut Vec<u8>,
+    ann: &TextAnnotation,
+    fkey: &str,
+) -> Result<Option<ObjectId>, String> {
+    let font = ann
+        .font_name
+        .as_deref()
+        .and_then(|name| sysfont::find(name, ann.bold, ann.italic))
+        .and_then(|data| sysfont::EmbeddedFont::new(data, &ann.content));
+    let Some(font) = font else { return Ok(None) };
+    write_text_in(buf, ann, fkey, &TextFace::Embedded(&font));
+    font.write(doc).map(Some)
 }
 
 fn add_extgstate_to_page(doc: &mut Document, page_id: ObjectId, a: Alpha) -> Result<(), String> {
@@ -994,7 +1004,7 @@ pub fn write_annotations_for_page(
 ) -> Result<Option<ObjectId>, String> {
     let mut ops: Vec<u8> = Vec::new();
     let mut fonts_needed: HashMap<&'static str, &'static str> = HashMap::new();
-    let mut embedded: Vec<(String, sysfont::EmbeddedFont)> = Vec::new();
+    let mut embedded: Vec<(String, ObjectId)> = Vec::new();
     let mut xobjects: Vec<(String, ObjectId)> = Vec::new();
     let mut alphas: Vec<Alpha> = Vec::new();
 
@@ -1010,15 +1020,9 @@ pub fn write_annotations_for_page(
                 None
             }
             Annotation::Text(t) => {
-                let font = t
-                    .font_name
-                    .as_deref()
-                    .and_then(|name| sysfont::find(name, t.bold, t.italic))
-                    .and_then(|data| sysfont::EmbeddedFont::new(data, &t.content));
-                if let Some(font) = font {
-                    let fkey = format!("EzF{}_{}", page_id.0, embedded.len());
-                    write_text_in(&mut ops, t, &fkey, &TextFace::Embedded(&font));
-                    embedded.push((fkey, font));
+                let fkey = format!("EzF{}_{}", page_id.0, embedded.len());
+                if let Some(font_id) = write_text_in_its_font(doc, &mut ops, t, &fkey)? {
+                    embedded.push((fkey, font_id));
                 } else {
                     let (fkey, fname) = write_text(&mut ops, t);
                     fonts_needed.insert(fkey, fname);
@@ -1063,11 +1067,11 @@ pub fn write_annotations_for_page(
     let ops = [b"Q\n".repeat(isolation.restores), ops].concat();
 
     for (fkey, fname) in &fonts_needed {
-        add_font_to_page(doc, page_id, fkey, fname)?;
-    }
-    for (fkey, font) in &embedded {
-        let font_id = font.write(doc)?;
+        let font_id = standard_font(doc, fname);
         page::add_resource(doc, page_id, "Font", fkey, font_id)?;
+    }
+    for (fkey, font_id) in embedded {
+        page::add_resource(doc, page_id, "Font", &fkey, font_id)?;
     }
 
     for (name, xobj_id) in xobjects {
