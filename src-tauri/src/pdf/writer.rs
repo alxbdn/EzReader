@@ -10,7 +10,7 @@ use super::models::{
     TextAnnotation,
 };
 
-use super::sysfont;
+use super::{page, sysfont};
 
 #[cfg(test)]
 use super::annotation_layer::catalog_id;
@@ -883,65 +883,7 @@ fn add_font_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, base_font
         "BaseFont" => Object::Name(base_font.as_bytes().to_vec()),
     };
     let font_id = doc.add_object(Object::Dictionary(font_obj));
-    add_font_ref_to_page(doc, page_id, fkey, font_id)
-}
-
-fn add_font_ref_to_page(doc: &mut Document, page_id: ObjectId, fkey: &str, font_id: ObjectId) -> Result<(), String> {
-    let page = doc.get_object_mut(page_id).map_err(|e| e.to_string())?;
-    let page_dict = match page {
-        Object::Dictionary(d) => d,
-        _ => return Err("page is not a dictionary".into()),
-    };
-
-    if !page_dict.has(b"Resources") {
-        page_dict.set("Resources", Object::Dictionary(lopdf::Dictionary::new()));
-    }
-
-    let resources = page_dict.get_mut(b"Resources").map_err(|e| e.to_string())?;
-    let res_dict = match resources {
-        Object::Dictionary(d) => d,
-        _ => return Err("Resources is not an inline dict (inherited); cannot modify".into()),
-    };
-
-    if !res_dict.has(b"Font") {
-        res_dict.set("Font", Object::Dictionary(lopdf::Dictionary::new()));
-    }
-
-    let font_dict = res_dict.get_mut(b"Font").map_err(|e| e.to_string())?;
-    if let Object::Dictionary(d) = font_dict {
-        d.set(fkey.as_bytes().to_vec(), Object::Reference(font_id));
-    }
-
-    Ok(())
-}
-
-fn add_xobject_to_page(doc: &mut Document, page_id: ObjectId, name: &str, xobj_id: ObjectId) -> Result<(), String> {
-    let page = doc.get_object_mut(page_id).map_err(|e| e.to_string())?;
-    let page_dict = match page {
-        Object::Dictionary(d) => d,
-        _ => return Err("page is not a dictionary".into()),
-    };
-
-    if !page_dict.has(b"Resources") {
-        page_dict.set("Resources", Object::Dictionary(lopdf::Dictionary::new()));
-    }
-
-    let resources = page_dict.get_mut(b"Resources").map_err(|e| e.to_string())?;
-    let res_dict = match resources {
-        Object::Dictionary(d) => d,
-        _ => return Err("Resources is not an inline dict".into()),
-    };
-
-    if !res_dict.has(b"XObject") {
-        res_dict.set("XObject", Object::Dictionary(lopdf::Dictionary::new()));
-    }
-
-    let xobj_dict = res_dict.get_mut(b"XObject").map_err(|e| e.to_string())?;
-    if let Object::Dictionary(d) = xobj_dict {
-        d.set(name.as_bytes().to_vec(), Object::Reference(xobj_id));
-    }
-
-    Ok(())
+    page::add_resource(doc, page_id, "Font", fkey, font_id)
 }
 
 fn add_extgstate_to_page(doc: &mut Document, page_id: ObjectId, a: Alpha) -> Result<(), String> {
@@ -955,43 +897,14 @@ fn add_extgstate_to_page(doc: &mut Document, page_id: ObjectId, a: Alpha) -> Res
         gs.set("BM", Object::Name(b"Multiply".to_vec()));
     }
     let gs_id = doc.add_object(Object::Dictionary(gs));
-
-    let page = doc.get_object_mut(page_id).map_err(|e| e.to_string())?;
-    let page_dict = match page {
-        Object::Dictionary(d) => d,
-        _ => return Err("page is not a dictionary".into()),
-    };
-    if !page_dict.has(b"Resources") {
-        page_dict.set("Resources", Object::Dictionary(lopdf::Dictionary::new()));
-    }
-    let res_dict = match page_dict.get_mut(b"Resources").map_err(|e| e.to_string())? {
-        Object::Dictionary(d) => d,
-        _ => return Err("Resources is not an inline dict".into()),
-    };
-    if !res_dict.has(b"ExtGState") {
-        res_dict.set("ExtGState", Object::Dictionary(lopdf::Dictionary::new()));
-    }
-    if let Object::Dictionary(d) = res_dict.get_mut(b"ExtGState").map_err(|e| e.to_string())? {
-        d.set(a.name().into_bytes(), Object::Reference(gs_id));
-    }
-    Ok(())
+    page::add_resource(doc, page_id, "ExtGState", &a.name(), gs_id)
 }
 
 fn append_content_stream(doc: &mut Document, page_id: ObjectId, new_ops: Vec<u8>) -> Result<ObjectId, String> {
     let new_stream = Stream::new(dictionary! {}, new_ops);
     let new_id = doc.add_object(Object::Stream(new_stream));
 
-    let existing: Vec<Object> = {
-        let page = doc.get_object(page_id).map_err(|e| e.to_string())?;
-        let dict = page.as_dict().map_err(|e| e.to_string())?;
-        match dict.get(b"Contents") {
-            Ok(Object::Reference(id)) => vec![Object::Reference(*id)],
-            Ok(Object::Array(arr)) => arr.clone(),
-            _ => vec![],
-        }
-    };
-
-    let mut refs = existing;
+    let mut refs = page::contents(doc, page_id);
     refs.push(Object::Reference(new_id));
 
     let page = doc.get_object_mut(page_id).map_err(|e| e.to_string())?;
@@ -1154,11 +1067,11 @@ pub fn write_annotations_for_page(
     }
     for (fkey, font) in &embedded {
         let font_id = font.write(doc)?;
-        add_font_ref_to_page(doc, page_id, fkey, font_id)?;
+        page::add_resource(doc, page_id, "Font", fkey, font_id)?;
     }
 
     for (name, xobj_id) in xobjects {
-        add_xobject_to_page(doc, page_id, &name, xobj_id)?;
+        page::add_resource(doc, page_id, "XObject", &name, xobj_id)?;
     }
 
     for a in alphas {

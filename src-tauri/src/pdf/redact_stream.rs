@@ -746,9 +746,7 @@ impl<'a> PageWalker<'a> {
 }
 
 fn page_media_area(doc: &Document, page_id: ObjectId) -> f64 {
-    page::attribute(doc, page_id, b"MediaBox")
-        .and_then(|value| page::rect(doc, value))
-        .map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0) * (y1 - y0))
+    page::media_box(doc, page_id).map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0) * (y1 - y0))
 }
 
 fn drop_replacement_text(dict: &mut Dictionary) {

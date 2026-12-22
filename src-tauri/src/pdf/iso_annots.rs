@@ -6,7 +6,7 @@ use super::models::{
     Annotation, CircleAnnotation, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation, NoteAnnotation,
     PdfRect, RectAnnotation, RgbColor, TextAlignment, TextAnnotation,
 };
-use super::writer;
+use super::{page, writer};
 
 const EZ_ANNOT_PREFIX: &[u8] = b"EzAnnot-";
 const FLAG_HIDDEN: i64 = 1 << 1;
@@ -32,14 +32,6 @@ pub fn is_iso_annotation(ann: &Annotation) -> bool {
     }
 }
 
-fn deref_dict<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a Dictionary> {
-    match o {
-        Object::Reference(id) => doc.get_object(*id).ok()?.as_dict().ok(),
-        Object::Dictionary(d) => Some(d),
-        _ => None,
-    }
-}
-
 fn page_annots(doc: &Document, page_id: ObjectId) -> Vec<Object> {
     let Ok(page) = doc.get_dictionary(page_id) else { return Vec::new() };
     match page.get(b"Annots") {
@@ -54,7 +46,7 @@ fn is_ez_owned(dict: &Dictionary) -> bool {
 }
 
 fn is_editable_entry(doc: &Document, entry: &Object) -> bool {
-    let Some(dict) = deref_dict(doc, entry) else { return false };
+    let Some(dict) = page::as_dict(doc, entry) else { return false };
     if is_ez_owned(dict) {
         return true;
     }
@@ -107,28 +99,7 @@ pub fn strip_editable_iso_annots(inc: &mut IncrementalDocument) -> Result<bool, 
 }
 
 fn numbers(doc: &Document, o: &Object) -> Option<Vec<f64>> {
-    let arr = match o {
-        Object::Reference(id) => doc.get_object(*id).ok()?.as_array().ok()?,
-        Object::Array(a) => a,
-        _ => return None,
-    };
-    arr.iter().map(num_of).collect()
-}
-
-fn num_of(o: &Object) -> Option<f64> {
-    match o {
-        Object::Real(f) => Some(*f),
-        Object::Integer(i) => Some(*i as f64),
-        _ => None,
-    }
-}
-
-fn rect_of(doc: &Document, dict: &Dictionary) -> Option<[f64; 4]> {
-    let v = numbers(doc, dict.get(b"Rect").ok()?)?;
-    if v.len() != 4 || !v.iter().all(|n| n.is_finite()) {
-        return None;
-    }
-    Some([v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])])
+    page::resolve(doc, o)?.as_array().ok()?.iter().map(page::number).collect()
 }
 
 fn color_of(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<RgbColor> {
@@ -151,8 +122,8 @@ fn color_of(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<RgbColor> {
 
 fn stroke_width_of(doc: &Document, dict: &Dictionary) -> f64 {
     if let Ok(bs) = dict.get(b"BS") {
-        if let Some(d) = deref_dict(doc, bs) {
-            if let Some(w) = d.get(b"W").ok().and_then(num_of) {
+        if let Some(d) = page::as_dict(doc, bs) {
+            if let Some(w) = d.get(b"W").ok().and_then(page::number) {
                 return w.max(0.0);
             }
         }
@@ -168,7 +139,7 @@ fn stroke_width_of(doc: &Document, dict: &Dictionary) -> f64 {
 }
 
 fn opacity_of(dict: &Dictionary) -> Option<f64> {
-    dict.get(b"CA").ok().and_then(num_of).filter(|v| v.is_finite()).map(|v| v.clamp(0.05, 1.0))
+    dict.get(b"CA").ok().and_then(page::number).filter(|v| v.is_finite()).map(|v| v.clamp(0.05, 1.0))
 }
 
 fn decode_pdf_text(bytes: &[u8]) -> String {
@@ -272,7 +243,7 @@ fn parse_annot(doc: &Document, page: u32, dict: &Dictionary) -> Option<Annotatio
         return None;
     }
     let subtype = dict.get(b"Subtype").and_then(Object::as_name).ok()?;
-    let rect = rect_of(doc, dict)?;
+    let rect = page::rect(doc, dict.get(b"Rect").ok()?).filter(|r| r.iter().all(|n| n.is_finite()))?;
     let (x, y, w, h) = (rect[0], rect[1], (rect[2] - rect[0]).max(1.0), (rect[3] - rect[1]).max(1.0));
 
     match subtype {
@@ -465,7 +436,7 @@ pub fn read_iso_annotations(doc: &Document, skip_ez_owned: bool) -> Vec<Annotati
     let mut out = Vec::new();
     for (page_num, page_id) in doc.get_pages() {
         for entry in page_annots(doc, page_id) {
-            let Some(dict) = deref_dict(doc, &entry) else { continue };
+            let Some(dict) = page::resolve(doc, &entry).and_then(|o| o.as_dict().ok()) else { continue };
             if skip_ez_owned && is_ez_owned(dict) {
                 continue;
             }
@@ -821,14 +792,14 @@ mod tests {
 
         let subtypes: Vec<String> = entries
             .iter()
-            .filter_map(|e| deref_dict(&doc, e))
+            .filter_map(|e| page::as_dict(&doc, e))
             .filter_map(|d| d.get(b"Subtype").ok()?.as_name().ok())
             .map(|n| String::from_utf8_lossy(n).into_owned())
             .collect();
         assert_eq!(subtypes, vec!["Link", "Underline", "Square", "Ink", "Text"]);
 
         for entry in &entries[1..] {
-            let dict = deref_dict(&doc, entry).unwrap();
+            let dict = page::as_dict(&doc, entry).unwrap();
             assert_eq!(dict.get(b"F").unwrap().as_i64().unwrap(), FLAG_PRINT);
             let ap = dict.get(b"AP").unwrap().as_dict().unwrap();
             let form_id = ap.get(b"N").unwrap().as_reference().unwrap();

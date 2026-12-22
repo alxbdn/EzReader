@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use image::{DynamicImage, ExtendedColorType, ImageEncoder};
 use lopdf::{Document, Object, ObjectId};
 
+use super::page;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageSettings {
     pub dpi: f64,
@@ -31,31 +33,13 @@ fn single_filter(dict: &lopdf::Dictionary) -> Option<Vec<u8>> {
 }
 
 fn longest_page_side(doc: &Document) -> f64 {
-    let mut longest: f64 = 0.0;
-    for page_id in doc.get_pages().into_values() {
-        let mut node = Some(page_id);
-        let mut depth = 0;
-        while let Some(id) = node {
-            let Ok(dict) = doc.get_dictionary(id) else { break };
-            if let Ok(arr) = dict.get(b"MediaBox").and_then(Object::as_array) {
-                let v: Vec<f64> = arr.iter().filter_map(|o| o.as_float().ok().map(f64::from)).collect();
-                if v.len() == 4 {
-                    longest = longest.max((v[2] - v[0]).abs()).max((v[3] - v[1]).abs());
-                }
-                break;
-            }
-            node = dict.get(b"Parent").and_then(Object::as_reference).ok();
-            depth += 1;
-            if depth > 32 {
-                break;
-            }
-        }
-    }
-    if longest > 0.0 {
-        longest
-    } else {
-        842.0
-    }
+    doc.get_pages()
+        .into_values()
+        .filter_map(|page_id| page::media_box(doc, page_id))
+        .map(|[x0, y0, x1, y1]| (x1 - x0).max(y1 - y0))
+        .fold(None, |longest: Option<f64>, side| Some(longest.map_or(side, |l| l.max(side))))
+        .filter(|side| *side > 0.0)
+        .unwrap_or(842.0)
 }
 
 fn mask_ids(doc: &Document) -> HashSet<ObjectId> {

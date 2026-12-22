@@ -30,7 +30,7 @@ fn flatten_page(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
     let mut ops = String::new();
     let mut forms: Vec<(String, ObjectId)> = Vec::new();
     for entry in annots {
-        let Some(annot) = deref_dict(doc, &entry) else { continue };
+        let Some(annot) = page::as_dict(doc, &entry) else { continue };
         let subtype = annot.get(b"Subtype").and_then(Object::as_name).unwrap_or(b"");
         if KEPT.contains(&subtype) {
             kept.push(entry);
@@ -59,7 +59,7 @@ fn flatten_page(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
         }
         let mut resources = page::resources(doc, page_id);
         let mut xobjects = match resources.get(b"XObject") {
-            Ok(o) => deref_dict(doc, o).cloned().unwrap_or_default(),
+            Ok(o) => page::as_dict(doc, o).cloned().unwrap_or_default(),
             Err(_) => Dictionary::new(),
         };
         for (name, id) in &forms {
@@ -70,7 +70,7 @@ fn flatten_page(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
         let before = doc.add_object(Stream::new(dictionary! {}, b"q\n".to_vec()));
         let after = doc.add_object(Stream::new(dictionary! {}, format!("Q\n{ops}").into_bytes()));
         let mut contents = vec![Object::Reference(before)];
-        contents.extend(content_entries(doc, page_id));
+        contents.extend(page::contents(doc, page_id));
         contents.push(Object::Reference(after));
 
         let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
@@ -85,14 +85,6 @@ fn flatten_page(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
         page.set("Annots", Object::Array(kept));
     }
     Ok(())
-}
-
-fn deref_dict<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a Dictionary> {
-    match o {
-        Object::Reference(id) => doc.get_object(*id).ok()?.as_dict().ok(),
-        Object::Dictionary(d) => Some(d),
-        _ => None,
-    }
 }
 
 fn annotation_list(doc: &Document, page_id: ObjectId) -> Vec<Object> {
@@ -122,7 +114,7 @@ fn rect_of(doc: &Document, annot: &Dictionary) -> Option<[f64; 4]> {
 }
 
 fn appearance(doc: &Document, annot: &Dictionary) -> Option<ObjectId> {
-    let ap = deref_dict(doc, annot.get(b"AP").ok()?)?;
+    let ap = page::as_dict(doc, annot.get(b"AP").ok()?)?;
     match ap.get(b"N").ok()? {
         Object::Reference(id) => match doc.get_object(*id).ok()? {
             Object::Stream(_) => Some(*id),
@@ -163,18 +155,6 @@ fn placement(doc: &Document, form_id: ObjectId, rect: [f64; 4]) -> Option<[f64; 
     let sx = (rect[2] - rect[0]) / bw;
     let sy = (rect[3] - rect[1]) / bh;
     Some([sx, 0.0, 0.0, sy, rect[0] - sx * bx0, rect[1] - sy * by0])
-}
-
-fn content_entries(doc: &Document, page_id: ObjectId) -> Vec<Object> {
-    let Ok(page) = doc.get_dictionary(page_id) else { return Vec::new() };
-    match page.get(b"Contents") {
-        Ok(Object::Reference(id)) => match doc.get_object(*id) {
-            Ok(Object::Array(a)) => a.clone(),
-            _ => vec![Object::Reference(*id)],
-        },
-        Ok(Object::Array(a)) => a.clone(),
-        _ => Vec::new(),
-    }
 }
 
 fn num(v: f64) -> String {
