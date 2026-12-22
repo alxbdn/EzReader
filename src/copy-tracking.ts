@@ -4,7 +4,7 @@ import { pageFileName } from "./export-modal";
 import { fileNameOf } from "./file-paths";
 import type { IdentifyModal } from "./identify-modal";
 import type { Messages } from "./messages";
-import type { RedactedPage } from "./tauri-bridge";
+import type { PagePicture } from "./tauri-bridge";
 import { copyScore, drawWatermark, watermarkSeed, type DotReading, type WatermarkSeed } from "./watermark";
 import type { PagePreview, SeedSource, WatermarkModal, WatermarkRequest } from "./watermark-modal";
 
@@ -152,7 +152,7 @@ export interface CopyTrackingPdfPort {
     dpi: number,
     onProgress: (done: number, total: number) => void,
     pages: number[],
-  ): Promise<RedactedPage[]>;
+  ): Promise<PagePicture[]>;
   renderWatermarkedImages(
     input: string,
     draw: (ctx: CanvasRenderingContext2D, page: number) => void,
@@ -161,7 +161,7 @@ export interface CopyTrackingPdfPort {
     onProgress: (done: number, total: number) => void,
     pages: number[],
   ): Promise<void>;
-  watermarkPages(input: string, output: string, pages: RedactedPage[]): Promise<void>;
+  watermarkPages(input: string, output: string, pages: PagePicture[]): Promise<void>;
   fingerprint(input: string): Promise<string>;
   readDots(input: string, pages: number[]): Promise<DotReading[]>;
 }

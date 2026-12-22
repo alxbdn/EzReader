@@ -7,7 +7,7 @@ use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, ImageForma
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use serde::{Deserialize, Serialize};
 
-use crate::pdf::redact;
+use crate::pdf::page_picture::{fill, fmt, replace_page, PageContent};
 use crate::pdf::writer;
 
 const MAX_ENCODED_BYTES: usize = 32 * 1024 * 1024;
@@ -17,9 +17,6 @@ const MAX_SCANNED_BG_SIDE: u32 = 3200;
 const MAX_LINKED_MARKS: usize = 20_000;
 const BG_NAME: &str = "EzBg";
 const FG_NAME: &str = "EzFg";
-
-const STALE_PAGE_KEYS: [&[u8]; 7] =
-    [b"Thumb", b"PieceInfo", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Metadata"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -63,8 +60,7 @@ impl Default for CleanScanOptions {
 pub struct CleanScanPageInput {
     pub page: u32,
     pub image_base64: String,
-    pub width_pt: f64,
-    pub height_pt: f64,
+    pub view: [f64; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,8 +93,7 @@ enum EncodedLayer {
 
 struct PreparedPage {
     page: u32,
-    width_pt: f64,
-    height_pt: f64,
+    view: [f64; 4],
     layer: EncodedLayer,
 }
 
@@ -145,17 +140,14 @@ pub fn clean_scan_pages(
 
     for item in prepared {
         let page_id = page_ids[&item.page];
-        let (xobjects, ops) = embed_layer(doc, item.layer, item.width_pt, item.height_pt);
-        let content_id = doc.add_object(Stream::new(dictionary! {}, ops.into_bytes()));
-        let contents = redact::with_annotation_layer(doc, &meta, item.page, content_id);
-
-        let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
-        for key in STALE_PAGE_KEYS {
-            page.remove(key);
-        }
-        page.set("Contents", Object::Array(contents));
-        page.set("Resources", dictionary! { "XObject" => xobjects });
-        page.set("MediaBox", vec![0.0.into(), 0.0.into(), item.width_pt.into(), item.height_pt.into()]);
+        let (xobjects, ops) = embed_layer(doc, item.layer, item.view);
+        let content = PageContent {
+            ops,
+            resources: dictionary! { "XObject" => xobjects },
+            view: item.view,
+            annotation_layer: meta.layer(item.page),
+        };
+        replace_page(doc, page_id, content)?;
     }
 
     doc.prune_objects();
@@ -188,13 +180,14 @@ fn prepare_pages_parallel(
 }
 
 fn prepare_single_page(input: &CleanScanPageInput, options: &CleanScanOptions) -> Result<PreparedPage, String> {
-    if !input.width_pt.is_finite() || !input.height_pt.is_finite() || input.width_pt <= 0.0 || input.height_pt <= 0.0 {
+    let [x0, y0, x1, y1] = input.view;
+    if !input.view.iter().all(|v| v.is_finite()) || x1 <= x0 || y1 <= y0 {
         return Err(format!("invalid page dimensions on page {}", input.page));
     }
     let img = decode_base64_image(&input.image_base64)?;
     let cleaned = process_rgb(img.to_rgb8(), options);
     let layer = encode_layer(&cleaned, options)?;
-    Ok(PreparedPage { page: input.page, width_pt: input.width_pt, height_pt: input.height_pt, layer })
+    Ok(PreparedPage { page: input.page, view: input.view, layer })
 }
 
 fn decode_base64_image(encoded: &str) -> Result<DynamicImage, String> {
@@ -313,8 +306,7 @@ fn render_mrc_preview(page: &CleanedPage, options: &CleanScanOptions) -> Dynamic
     DynamicImage::ImageRgb8(comp)
 }
 
-fn embed_layer(doc: &mut Document, layer: EncodedLayer, w_pt: f64, h_pt: f64) -> (lopdf::Dictionary, String) {
-    let f = redact::fmt;
+fn embed_layer(doc: &mut Document, layer: EncodedLayer, view: [f64; 4]) -> (lopdf::Dictionary, String) {
     match layer {
         EncodedLayer::Mrc { bg_jpeg, bg_w, bg_h, fg_flate, fg_w, fg_h, ink_rgb } => {
             let bg_id = add_jpeg_xobject(doc, bg_jpeg, bg_w, bg_h, b"DeviceRGB");
@@ -333,22 +325,13 @@ fn embed_layer(doc: &mut Document, layer: EncodedLayer, w_pt: f64, h_pt: f64) ->
             );
             fg_stream.allows_compression = false;
             let fg_id = doc.add_object(fg_stream);
-            let ops = format!(
-                "q {} 0 0 {} 0 0 cm /{BG_NAME} Do Q\nq {} {} {} rg {} 0 0 {} 0 0 cm /{FG_NAME} Do Q\n",
-                f(w_pt),
-                f(h_pt),
-                f(ink_rgb[0]),
-                f(ink_rgb[1]),
-                f(ink_rgb[2]),
-                f(w_pt),
-                f(h_pt),
-            );
+            let [r, g, b] = ink_rgb.map(fmt);
+            let ops = format!("{}{r} {g} {b} rg\n{}", fill(view, BG_NAME), fill(view, FG_NAME));
             (dictionary! { BG_NAME => bg_id, FG_NAME => fg_id }, ops)
         }
         EncodedLayer::GrayJpeg { jpeg, w, h } => {
             let id = add_jpeg_xobject(doc, jpeg, w, h, b"DeviceGray");
-            let ops = format!("q {} 0 0 {} 0 0 cm /{BG_NAME} Do Q\n", f(w_pt), f(h_pt));
-            (dictionary! { BG_NAME => id }, ops)
+            (dictionary! { BG_NAME => id }, fill(view, BG_NAME))
         }
         EncodedLayer::BwFlate { flate, w, h } => {
             let mut stream = Stream::new(
@@ -365,8 +348,7 @@ fn embed_layer(doc: &mut Document, layer: EncodedLayer, w_pt: f64, h_pt: f64) ->
             );
             stream.allows_compression = false;
             let id = doc.add_object(stream);
-            let ops = format!("q {} 0 0 {} 0 0 cm /{BG_NAME} Do Q\n", f(w_pt), f(h_pt));
-            (dictionary! { BG_NAME => id }, ops)
+            (dictionary! { BG_NAME => id }, fill(view, BG_NAME))
         }
     }
 }
@@ -1427,6 +1409,7 @@ fn encode_gray_jpeg(img: &GrayImage, quality: u8) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pdf::page;
 
     fn synthetic_text_scan(w: u32, h: u32) -> RgbImage {
         let mut img = RgbImage::from_pixel(w, h, Rgb([245, 240, 225]));
@@ -1501,10 +1484,29 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_does_not_start_at_zero_keeps_its_place() {
+        let view = [100.0, 50.0, 400.0, 450.0];
+        for mode in [CleanScanMode::Color, CleanScanMode::Gray, CleanScanMode::Bw] {
+            let mut doc = one_page_doc();
+            let page_id = doc.get_pages()[&1];
+            let page = doc.get_dictionary_mut(page_id).unwrap();
+            page.set("MediaBox", vec![Object::Integer(-20), 0.into(), 700.into(), 900.into()]);
+            page.set("CropBox", view.map(Object::Real).to_vec());
+            let input = CleanScanPageInput { page: 1, image_base64: png_b64(&synthetic_text_scan(240, 320)), view };
+            clean_scan_pages(&mut doc, &[input], &CleanScanOptions { mode, ..CleanScanOptions::default() }).unwrap();
+
+            assert_eq!(page::shown_box(&doc, page_id), view);
+            let content = String::from_utf8(doc.get_page_content(page_id)).unwrap();
+            assert!(content.contains("300 0 0 400 100 50 cm /EzBg Do"), "{content}");
+            assert_eq!(content.contains("300 0 0 400 100 50 cm /EzFg Do"), mode == CleanScanMode::Color);
+        }
+    }
+
+    #[test]
     fn clean_scan_writes_valid_mrc_gray_and_bw_pdf_layers() {
         let scan = synthetic_text_scan(240, 320);
         let b64 = png_b64(&scan);
-        let input = CleanScanPageInput { page: 1, image_base64: b64.clone(), width_pt: 595.0, height_pt: 842.0 };
+        let input = CleanScanPageInput { page: 1, image_base64: b64.clone(), view: [0.0, 0.0, 595.0, 842.0] };
 
         for (mode, expect_mask, expect_1bit) in
             [(CleanScanMode::Color, true, false), (CleanScanMode::Gray, false, false), (CleanScanMode::Bw, false, true)]

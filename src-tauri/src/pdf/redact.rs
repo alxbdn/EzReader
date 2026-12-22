@@ -1,32 +1,15 @@
 use std::collections::HashSet;
-use std::io::Cursor;
 
-use base64::Engine;
-use lopdf::{dictionary, Document, Object, ObjectId, Stream};
-use serde::Deserialize;
+use lopdf::{dictionary, Document, Object, ObjectId};
 
+use crate::pdf::page_picture::{add_picture, replace_page, PageContent, PagePicture, PICTURE_NAME};
 use crate::pdf::{undrawn, writer};
 
-#[derive(Debug, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct RedactedPage {
-    pub page: u32,
-    pub jpeg_base64: String,
-    pub width_px: u32,
-    pub height_px: u32,
-    pub view: [f64; 4],
-}
-
-const IMAGE_NAME: &str = "EzRedacted";
-
-const DROPPED_PAGE_KEYS: [&[u8]; 9] =
-    [b"Annots", b"Thumb", b"PieceInfo", b"StructParents", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Metadata"];
-
-pub fn redact_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(), String> {
+pub fn redact_pages(doc: &mut Document, pages: &[PagePicture]) -> Result<(), String> {
     replace_pages(doc, pages, true)
 }
 
-pub fn watermark_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(), String> {
+pub fn watermark_pages(doc: &mut Document, pages: &[PagePicture]) -> Result<(), String> {
     if pages.is_empty() {
         return Err("no page to watermark".into());
     }
@@ -39,7 +22,7 @@ pub fn watermark_pages(doc: &mut Document, pages: &[RedactedPage]) -> Result<(),
     replace_pages(doc, pages, false)
 }
 
-fn replace_pages(doc: &mut Document, pages: &[RedactedPage], keep_layer: bool) -> Result<(), String> {
+fn replace_pages(doc: &mut Document, pages: &[PagePicture], keep_layer: bool) -> Result<(), String> {
     if pages.is_empty() {
         return Ok(());
     }
@@ -52,26 +35,21 @@ fn replace_pages(doc: &mut Document, pages: &[RedactedPage], keep_layer: bool) -
         let page_id = *page_ids.get(&rp.page).ok_or_else(|| format!("page {} not found in document", rp.page))?;
 
         let (img_id, ops) = add_picture(doc, rp)?;
-        let content_id = doc.add_object(Stream::new(dictionary! {}, ops.into_bytes()));
-        let contents = if keep_layer {
-            with_annotation_layer(doc, &meta, rp.page, content_id)
-        } else {
-            vec![Object::Reference(content_id)]
-        };
-        let [x0, y0, x1, y1] = rp.view;
-
         let annots = doc.get_dictionary(page_id).ok().and_then(|d| d.get(b"Annots").ok().cloned());
         if let Some(annots) = annots {
             collect_widgets(doc, &annots, &mut dead_widgets);
         }
 
-        let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
-        for key in DROPPED_PAGE_KEYS {
-            page.remove(key);
-        }
-        page.set("Contents", Object::Array(contents));
-        page.set("Resources", dictionary! { "XObject" => dictionary! { IMAGE_NAME => img_id } });
-        page.set("MediaBox", vec![x0.into(), y0.into(), x1.into(), y1.into()]);
+        let page = doc.get_dictionary_mut(page_id).map_err(|e| e.to_string())?;
+        page.remove(b"Annots");
+        page.remove(b"StructParents");
+        let content = PageContent {
+            ops,
+            resources: dictionary! { "XObject" => dictionary! { PICTURE_NAME => img_id } },
+            view: rp.view,
+            annotation_layer: meta.layer(rp.page).filter(|_| keep_layer),
+        };
+        replace_page(doc, page_id, content)?;
     }
 
     remove_form_fields(doc, dead_widgets);
@@ -79,59 +57,6 @@ fn replace_pages(doc: &mut Document, pages: &[RedactedPage], keep_layer: bool) -
     undrawn::remove_undrawn(doc, &listed);
     doc.prune_objects();
     Ok(())
-}
-
-pub(crate) fn add_picture(doc: &mut Document, rp: &RedactedPage) -> Result<(ObjectId, String), String> {
-    let jpeg = base64::engine::general_purpose::STANDARD
-        .decode(&rp.jpeg_base64)
-        .map_err(|e| format!("page {}: invalid image data: {e}", rp.page))?;
-    let (w, h) = image::ImageReader::with_format(Cursor::new(&jpeg), image::ImageFormat::Jpeg)
-        .into_dimensions()
-        .map_err(|e| format!("page {}: invalid JPEG: {e}", rp.page))?;
-    if w != rp.width_px || h != rp.height_px {
-        return Err(format!("page {}: image size mismatch", rp.page));
-    }
-
-    let mut img = Stream::new(
-        dictionary! {
-            "Type" => "XObject",
-            "Subtype" => "Image",
-            "Width" => i64::from(w),
-            "Height" => i64::from(h),
-            "ColorSpace" => "DeviceRGB",
-            "BitsPerComponent" => 8,
-            "Filter" => "DCTDecode",
-        },
-        jpeg,
-    );
-    img.allows_compression = false;
-    let img_id = doc.add_object(img);
-
-    let [x0, y0, x1, y1] = rp.view;
-    let ops = format!("q {} 0 0 {} {} {} cm /{IMAGE_NAME} Do Q\n", fmt(x1 - x0), fmt(y1 - y0), fmt(x0), fmt(y0));
-    Ok((img_id, ops))
-}
-
-pub(crate) fn with_annotation_layer(
-    doc: &Document,
-    meta: &writer::AnnotationMeta,
-    page: u32,
-    content_id: ObjectId,
-) -> Vec<Object> {
-    let mut contents = vec![Object::Reference(content_id)];
-    if let Some(sid) = meta.layer(page) {
-        if doc.get_object(sid).is_ok() {
-            contents.push(Object::Reference(sid));
-        }
-    }
-    contents
-}
-
-pub(crate) const PICTURE_NAME: &str = IMAGE_NAME;
-
-pub(crate) fn fmt(v: f64) -> String {
-    let s = format!("{v:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn collect_widgets(doc: &Document, annots: &Object, out: &mut HashSet<ObjectId>) {
@@ -221,6 +146,9 @@ fn drop_structure_tree(doc: &mut Document) {
 mod tests {
     use super::*;
     use crate::test_util::{fixture, tmp};
+    use base64::Engine;
+    use lopdf::Stream;
+    use std::io::Cursor;
 
     fn tiny_jpeg(w: u32, h: u32) -> String {
         let img = image::RgbImage::from_pixel(w, h, image::Rgb([0, 0, 0]));
@@ -229,8 +157,8 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(buf)
     }
 
-    fn page(n: u32) -> RedactedPage {
-        RedactedPage {
+    fn page(n: u32) -> PagePicture {
+        PagePicture {
             page: n,
             jpeg_base64: tiny_jpeg(8, 10),
             width_px: 8,
@@ -291,7 +219,7 @@ mod tests {
         assert_eq!(reloaded.get_pages().len(), 1);
         let pid = reloaded.get_pages()[&1];
         let res = reloaded.get_dictionary(pid).unwrap().get(b"Resources").unwrap();
-        assert!(res.as_dict().unwrap().get(b"XObject").unwrap().as_dict().unwrap().has(IMAGE_NAME.as_bytes()));
+        assert!(res.as_dict().unwrap().get(b"XObject").unwrap().as_dict().unwrap().has(PICTURE_NAME.as_bytes()));
         std::fs::remove_file(&out).ok();
     }
 

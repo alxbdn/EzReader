@@ -2,11 +2,10 @@ use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use serde::Deserialize;
 
 use crate::pdf::page;
-use crate::pdf::redact;
+use crate::pdf::page_picture::{fmt, invisible_font, GLYPH_WIDTH};
 use crate::pdf::writer;
 
 const FONT_NAME: &str = "EzOcr";
-const GLYPH_WIDTH: f64 = 500.0;
 const OCR_MARKER: &[u8] = b"/EzOcr ";
 
 #[derive(Debug, Deserialize, Clone)]
@@ -39,7 +38,6 @@ fn view_to_pdf(box_pt: [f64; 4], rot: i64, u: f64, v: f64) -> (f64, f64) {
 
 fn ocr_ops(words: &[OcrPageWord], box_pt: [f64; 4], rot: i64) -> String {
     let mut ops = String::from("q\n");
-    let f = redact::fmt;
     for (idx, word) in words.iter().enumerate() {
         let trimmed = word.text.trim();
         if trimmed.is_empty()
@@ -73,70 +71,17 @@ fn ocr_ops(words: &[OcrPageWord], box_pt: [f64; 4], rot: i64) -> String {
         let hex: String = units.iter().map(|u| format!("{u:04X}")).collect();
         ops.push_str(&format!(
             "BT 3 Tr /{FONT_NAME} 1 Tf {} {} {} {} {} {} Tm {} Tz <{hex}> Tj ET\n",
-            f(cos * height),
-            f(sin * height),
-            f(-sin * height),
-            f(cos * height),
-            f(x0),
-            f(y0),
-            f(tz),
+            fmt(cos * height),
+            fmt(sin * height),
+            fmt(-sin * height),
+            fmt(cos * height),
+            fmt(x0),
+            fmt(y0),
+            fmt(tz),
         ));
     }
     ops.push_str("Q\n");
     ops
-}
-
-fn add_unicode_font(doc: &mut Document) -> ObjectId {
-    let mut cmap = String::from(
-        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
-         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
-    );
-    for chunk in (0u16..=0xFF).collect::<Vec<_>>().chunks(100) {
-        cmap.push_str(&format!("{} beginbfrange\n", chunk.len()));
-        for hi in chunk {
-            cmap.push_str(&format!("<{hi:02X}00> <{hi:02X}FF> <{hi:02X}00>\n"));
-        }
-        cmap.push_str("endbfrange\n");
-    }
-    cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
-    let mut cmap_stream = Stream::new(dictionary! {}, cmap.into_bytes());
-    let _ = cmap_stream.compress();
-    let to_unicode = doc.add_object(cmap_stream);
-
-    let descriptor = doc.add_object(dictionary! {
-        "Type" => "FontDescriptor",
-        "FontName" => "GlyphLessFont",
-        "Flags" => 5,
-        "FontBBox" => vec![0.into(), 0.into(), (GLYPH_WIDTH as i64).into(), 1000.into()],
-        "ItalicAngle" => 0,
-        "Ascent" => 1000,
-        "Descent" => 0,
-        "CapHeight" => 1000,
-        "StemV" => 80,
-    });
-    let cid_font = doc.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "CIDFontType2",
-        "BaseFont" => "GlyphLessFont",
-        "CIDSystemInfo" => dictionary! {
-            "Registry" => Object::string_literal("Adobe"),
-            "Ordering" => Object::string_literal("Identity"),
-            "Supplement" => 0,
-        },
-        "FontDescriptor" => descriptor,
-        "DW" => GLYPH_WIDTH as i64,
-        "CIDToGIDMap" => "Identity",
-    });
-    doc.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type0",
-        "BaseFont" => "GlyphLessFont",
-        "Encoding" => "Identity-H",
-        "DescendantFonts" => vec![cid_font.into()],
-        "ToUnicode" => to_unicode,
-    })
 }
 
 fn is_prior_ocr_stream(doc: &Document, id: ObjectId) -> bool {
@@ -151,7 +96,7 @@ pub fn add_ocr_text_layers(doc: &mut Document, layers: &[OcrPageLayer]) -> Resul
     }
     let page_ids = doc.get_pages();
     let meta = writer::load_meta(doc);
-    let font_id = add_unicode_font(doc);
+    let font_id = invisible_font(doc);
 
     for layer in layers {
         let Some(&page_id) = page_ids.get(&layer.page) else {

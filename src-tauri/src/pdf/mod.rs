@@ -12,6 +12,7 @@ pub mod models;
 pub mod ocr_layer;
 pub mod pades;
 pub mod page;
+pub mod page_picture;
 pub mod redact;
 pub mod redact_stream;
 pub mod straighten;

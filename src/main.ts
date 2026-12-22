@@ -21,6 +21,7 @@ import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
 import { ExportModal } from "./export-modal";
 import { OcrModal, savedLanguage as ocrLanguage } from "./ocr-modal";
+import { readPages } from "./ocr-pages";
 import { PasswordModal } from "./password-modal";
 import { PrintModal } from "./print-modal";
 import { SignatureModal } from "./signature-modal";
@@ -349,11 +350,7 @@ const ocrModal = new OcrModal({
   pageCount: () => (viewer.isLoaded() ? viewer.pageCount : 0),
   currentPage: () => viewer.currentPage,
   materialize: () => activeDoc.materialize({ annotations: false }),
-  renderPage: async (path, n) => {
-    let data = "";
-    await viewer.renderFilePages(path, [n], 300, "image/png", async (d) => { data = d; });
-    return data;
-  },
+  renderPage: ocrPicture,
   languages: ocrLanguages,
   recognize: ocrImage,
   pickPicture: async () => {
@@ -1245,11 +1242,18 @@ function openAdjust(kind: "crop" | "straighten" | "clean"): void {
   adjustView.open(doc, { current: viewer.currentPage, selection: pageSidebar.selection, total: doc.numPages }, kind);
 }
 
+async function ocrPicture(path: string, page: number): Promise<string> {
+  let picture = "";
+  await viewer.renderFilePages(path, [page], 300, "image/png", async (data) => { picture = data; });
+  return picture;
+}
+
 async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
   const source = activeDoc.sourcePath;
   const doc = viewer.document;
   if (!source || !doc) return false;
   if (settings.length === 0) return true;
+  let ocrFailure: unknown = null;
   const done = await activeDoc.applyPageTransform(async (input) => {
     const { crops, warps } = await buildPageAdjustments(doc, settings);
     const cleans = settings.filter((s) => s.mode === "clean");
@@ -1276,19 +1280,15 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
       await cleanScanPages(out, tmp, inputs, cleans[0].clean ?? DEFAULT_CLEAN_OPTIONS);
       out = tmp;
       if (cleans.some((c) => c.runOcr)) {
-        const ocrInputs = await renderPagesForCleanScan(out, cleans.map((c) => c.page), 200);
-        const layers = [];
-        for (const item of ocrInputs) {
-          try {
-            const res = await ocrImage(item.imageBase64, "");
-            const words = res.lines.flatMap((line) => line.words);
-            if (words.length > 0) layers.push({ page: item.page, words });
-          } catch {}
-        }
-        if (layers.length > 0) {
-          const ocrTmp = await newTempPath(`clean-ocr-${name}`);
-          await embedOcrText(out, ocrTmp, layers);
-          out = ocrTmp;
+        const cleaned = out;
+        const read = await readPages(cleans.map((c) => c.page), {
+          picture: (page) => ocrPicture(cleaned, page),
+          recognize: (picture) => ocrImage(picture, ocrLanguage()),
+        });
+        ocrFailure = read.failure;
+        if (read.layers.length > 0) {
+          out = await newTempPath(`clean-ocr-${name}`);
+          await embedOcrText(cleaned, out, read.layers);
         }
       }
     }
@@ -1298,7 +1298,8 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
   const pages = settings.map((s) => s.page);
   viewer.goToPage(pages[0], "instant");
   pageSidebar.setSelection(pages);
-  showToast(pages.length === 1 ? msg("msgPageAdjusted") : msg("msgPagesAdjusted", { n: pages.length }));
+  if (ocrFailure) showToast(errText(ocrFailure), true);
+  else showToast(pages.length === 1 ? msg("msgPageAdjusted") : msg("msgPagesAdjusted", { n: pages.length }));
   return true;
 }
 

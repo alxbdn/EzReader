@@ -8,8 +8,8 @@ use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
 use crate::pdf::writer::FormFieldValue;
 use crate::pdf::{
-    annotation_layer, clean_scan, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, page, redact,
-    redact_stream, straighten, writer,
+    annotation_layer, clean_scan, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, page,
+    page_picture, redact, redact_stream, straighten, writer,
 };
 
 #[derive(Debug, Serialize)]
@@ -215,7 +215,7 @@ fn transform_preserving_page_count(
 pub fn redact_pages(
     input_path: &str,
     output_path: &str,
-    pages: &[redact::RedactedPage],
+    pages: &[page_picture::PagePicture],
     marks: &[redact_stream::RedactMark],
     terms: &[String],
 ) -> CmdResult<Vec<u32>> {
@@ -264,7 +264,7 @@ pub fn redact_pages(
     Ok(Vec::new())
 }
 
-pub fn watermark_pages(input_path: &str, output_path: &str, pages: &[redact::RedactedPage]) -> CmdResult<()> {
+pub fn watermark_pages(input_path: &str, output_path: &str, pages: &[page_picture::PagePicture]) -> CmdResult<()> {
     transform_preserving_page_count(input_path, output_path, "Watermark", |doc| redact::watermark_pages(doc, pages))
 }
 
@@ -2051,14 +2051,14 @@ mod tests {
         std::fs::remove_file(out).ok();
     }
 
-    fn black_jpeg(page: u32) -> redact::RedactedPage {
+    fn black_jpeg(page: u32) -> page_picture::PagePicture {
         use base64::Engine;
         let img = image::RgbImage::from_pixel(20, 30, image::Rgb([0, 0, 0]));
         let mut buf = Vec::new();
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg)
             .unwrap();
-        redact::RedactedPage {
+        page_picture::PagePicture {
             page,
             jpeg_base64: base64::engine::general_purpose::STANDARD.encode(buf),
             width_px: 20,
