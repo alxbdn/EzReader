@@ -24,6 +24,7 @@ flowchart LR
 - `pdf-viewer.ts` drives [PDF.js](https://mozilla.github.io/pdf.js/) to render pages, the text layer and form fields. PDF.js runs with document scripts off (`pdf-options.ts`).
 - `document-session.ts` (`ActiveDocument` and `DocumentSession`) owns the open PDF lifecycle behind `DocumentHost` and `DocumentViewPort` (file state, working copies, save/rename/redaction/encryption, `annotation-session.ts`, `page-editor.ts`, `protection.ts`, page bookmarks, and tab parking/transfer for `doc-workspace.ts`).
 - `derived-files.ts` (`DerivedFiles`) writes every new file made from the open PDF (page export, split, print to PDF, signed copy, pages for a new tab or window) with the same checks, busy state and messages.
+- `annotation-geometry.ts` answers where an annotation is on the shown page, what is under the pointer and how a handle resizes it, at every page rotation. `canvas-overlay.ts` draws and handles the pointer.
 - `pdf-search.ts` (`PdfSearch`) owns the find bar state of the open PDF (query, matches, current match) on top of `doc-search.ts`.
 - `annotation-editor.ts` (`AnnotationWorkbench`) unifies tool selection, style state, `tool-row.ts`, and `studio-panel.ts` over `AnnotationSession`; `epub-pages.ts` (`PaginatedBook`) owns book typesetting, pagination, TOC resolution, navigation, bookmarks, and search for `epub-reader.ts`.
 - `web-page-reader.ts` (`WebPageReader`) shows an HTML file in its own layout. It and `epub-reader.ts` are the two `BookReader`s (`books.ts`) that `main.ts` drives, and both search with `text-matches.ts`.

@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { drag, pageBox, settle } from "./helpers";
 
-type Saved = { kind: string; page: number; color?: { r: number; g: number; b: number }; opacity?: number; strokeWidth?: number; content?: string; bold?: boolean; fontFamily?: string; points?: [number, number][]; x: number; y: number };
+type Saved = { kind: string; page: number; color?: { r: number; g: number; b: number }; opacity?: number; strokeWidth?: number; content?: string; bold?: boolean; fontFamily?: string; points?: [number, number][]; x: number; y: number; width?: number };
 
 async function saved(page: Page): Promise<Saved[]> {
   await page.evaluate(() => {
@@ -188,6 +188,31 @@ test.describe("annotation editing", () => {
     expect((await saved(page)).find((a) => a.kind === "text")!.content).toBe("Final wording");
     await page.keyboard.press("Control+z");
     expect((await saved(page)).find((a) => a.kind === "text")!.content).toBe("Draft");
+  });
+
+  test("make a text box longer on a turned page", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    await page.locator("#viewer-scroll .page-wrapper").nth(2).evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await settle(page, 500);
+    const box = await pageBox(page, 2);
+    await page.click("[data-group=text]");
+    await page.mouse.click(box.x + 200, box.y + 120);
+    await settle(page, 300);
+    await page.keyboard.type("Turned page");
+    await page.mouse.click(box.x + 400, box.y + 300);
+    await page.keyboard.press("Escape");
+    const text = async () => (await saved(page)).find((a) => a.kind === "text")!;
+    const before = await text();
+    const scale = box.height / 419.5276;
+    const at = (a: Saved): [number, number] => [box.x + (a.y + 2) * scale, box.y + (a.x + a.width! / 2) * scale];
+    await page.mouse.click(...at(before));
+    await settle(page, 200);
+    const end: [number, number] = [at(before)[0], box.y + (before.x + before.width!) * scale + 3];
+    await drag(page, end, [end[0], end[1] + 40]);
+    const after = await text();
+    expect(after.x).toBeCloseTo(before.x, 1);
+    expect(after.width! - before.width!).toBeGreaterThan(20);
   });
 
   test("pick and delete annotations from the list", async ({ page }) => {
