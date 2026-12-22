@@ -34,9 +34,9 @@ flowchart LR
 
 ## Back end (`src-tauri/src/`)
 
-- `commands/` exposes the Tauri commands, grouped by area: `pdf.rs` (save annotations, rearrange, extract, split, straighten, redact, adjust), `security.rs` (password protection), `compress.rs`, `convert.rs` (Word, Excel, RTF, HTML, text, XML), `ocr.rs`, `book_pdf.rs` (`export_book_pdf`: prints EPUB chapters via `PagePrinter`, extracts heading pages, joins chapters, and writes PDF outlines in one transaction), `files.rs`, `dialog.rs`, `shell.rs` (printing, links, default PDF app), `update.rs`, `window.rs`.
+- `commands/` exposes the Tauri commands, grouped by area: `pdf.rs` (save annotations, rearrange, extract, split, straighten, clean scan, redact, adjust), `security.rs` (password protection), `sign.rs` (certificate signatures and their check), `print.rs`, `compress.rs`, `convert.rs` (Word, Excel, RTF, HTML, text, XML), `ocr.rs`, `book_pdf.rs` (`export_book_pdf`: prints EPUB chapters via `PagePrinter`, extracts heading pages, joins chapters, and writes PDF outlines in one transaction), `files.rs`, `dialog.rs`, `shell.rs` (links), `default_reader.rs` (default PDF app), `quick_look.rs`, `update.rs`, `window.rs`.
 - `grants.rs` is the security gate: every command that touches a file checks the path against the files and folders the user opened or picked.
-- `pdf/` holds the PDF engines on top of [lopdf](https://github.com/J-F-Liu/lopdf): document editing, multi-PDF joining, and book outline assembly (`document.rs`), writing annotations, flattening, forms, redaction, compression, straightening; `webview_print.rs` owns offscreen HTML-to-PDF printing behind `PagePrinter`.
+- `pdf/` holds the PDF engines on top of [lopdf](https://github.com/J-F-Liu/lopdf): document editing, multi-PDF joining, and book outline assembly (`document.rs`), writing annotations, flattening, forms, redaction, compression, straightening, scan cleaning (`clean_scan.rs`), searchable text over scans (`ocr_layer.rs`), certificate signatures (`pades.rs`, `cert_store.rs`); `webview_print.rs` owns offscreen HTML-to-PDF printing behind `PagePrinter`.
 - `convert/` exports text and tables to office formats; `ocr.rs` and `rapid_ocr.rs` recognize text in scans (Windows and macOS system OCR, built-in models on Linux).
 - `tempfiles.rs` manages temporary working copies and removes them at exit or after a crash.
 - `error.rs` returns coded errors (`ErrorCode`) that the interface translates.
@@ -55,7 +55,7 @@ The same crate builds `ezreader-quicklook.exe`, the quick-look helper. Once turn
 
 ## Build and release
 
-- `npm run tauri build` produces the app for the current platform; GitHub Actions builds Windows (installer, MSIX), Linux (`.deb`, portable) and the macOS universal `.dmg` for each release and attaches them all to the same GitHub release; the Homebrew tap (alxbdn/homebrew-ezreader) copies the `.dmg` from it and updates the cask.
+- `npm run tauri build` produces the app for the current platform; GitHub Actions builds Windows (installer, MSIX), Linux (`.deb`, AppImage, Flatpak, portable) and the macOS universal `.dmg` for each release and attaches them all to the same GitHub release; the Homebrew tap (alxbdn/homebrew-ezreader) copies the `.dmg` from it and updates the cask.
 - Releases come only from the *Bump & Release* and *Release* workflows. See [SECURITY.md](.github/SECURITY.md#how-ezreader-is-checked) and [GOVERNANCE.md](.github/GOVERNANCE.md#releases).
 
 ## Tests
