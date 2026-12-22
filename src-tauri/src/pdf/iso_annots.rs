@@ -461,7 +461,7 @@ fn build_appearance(
     bbox: [f64; 4],
     ops: Vec<u8>,
     alpha: Option<writer::Alpha>,
-    font: Option<(&'static str, &'static str)>,
+    font: Option<(String, ObjectId)>,
 ) -> ObjectId {
     let mut resources = Dictionary::new();
     if let Some(a) = alpha {
@@ -470,15 +470,8 @@ fn build_appearance(
         gs_map.set(a.name().into_bytes(), Object::Reference(gs_id));
         resources.set("ExtGState", Object::Dictionary(gs_map));
     }
-    if let Some((fkey, fname)) = font {
-        let font_id = doc.add_object(Object::Dictionary(dictionary! {
-            "Type" => Object::Name(b"Font".to_vec()),
-            "Subtype" => Object::Name(b"Type1".to_vec()),
-            "BaseFont" => Object::Name(fname.as_bytes().to_vec()),
-        }));
-        let mut font_map = Dictionary::new();
-        font_map.set(fkey.as_bytes().to_vec(), Object::Reference(font_id));
-        resources.set("Font", Object::Dictionary(font_map));
+    if let Some((fkey, font_id)) = font {
+        resources.set("Font", dictionary! { fkey => font_id });
     }
     let dict = dictionary! {
         "Type" => Object::Name(b"XObject".to_vec()),
@@ -502,7 +495,7 @@ fn build_iso_annot(
     page_num: u32,
     idx: usize,
     ann: &Annotation,
-) -> Option<ObjectId> {
+) -> Result<Option<ObjectId>, String> {
     let nm = format!("EzAnnot-{page_num}-{idx}");
     let mut ops = Vec::new();
     let mut dict = Dictionary::new();
@@ -511,10 +504,10 @@ fn build_iso_annot(
     dict.set("F", Object::Integer(FLAG_PRINT));
     dict.set("NM", Object::String(nm.into_bytes(), StringFormat::Literal));
 
-    let (bbox, alpha, font): ([f64; 4], Option<writer::Alpha>, Option<(&'static str, &'static str)>) = match ann {
+    let (bbox, alpha, font): ([f64; 4], Option<writer::Alpha>, Option<(String, ObjectId)>) = match ann {
         Annotation::Highlight(h) => {
             if h.rects.is_empty() {
-                return None;
+                return Ok(None);
             }
             let subtype = match h.style {
                 HighlightStyle::Highlight => b"Highlight".as_slice(),
@@ -579,7 +572,7 @@ fn build_iso_annot(
         }
         Annotation::Ink(ink) => {
             if ink.points.len() < 2 {
-                return None;
+                return Ok(None);
             }
             let pts: Vec<(f64, f64)> = ink
                 .points
@@ -588,7 +581,7 @@ fn build_iso_annot(
                 .map(|p| (ink.x + p[0] * ink.width, ink.y + p[1] * ink.height))
                 .collect();
             if pts.len() < 2 {
-                return None;
+                return Ok(None);
             }
             dict.set("C", color_array(&ink.color));
             if let Some(op) = ink.opacity {
@@ -636,7 +629,8 @@ fn build_iso_annot(
             dict.set("Contents", encode_pdf_text(&n.content));
             let bbox = [n.x - 1.0, n.y - 1.0, n.x + n.width + 1.0, n.y + n.height + 1.0];
             dict.set("Rect", rect_array([n.x, n.y, n.x + n.width, n.y + n.height]));
-            let font = writer::write_note(&mut ops, n);
+            let (fkey, fname) = writer::write_note(&mut ops, n);
+            let font = (fkey.to_string(), writer::standard_font(doc, fname));
             (bbox, None, Some(font))
         }
         Annotation::Text(t) if t.cover.is_none() => {
@@ -651,10 +645,16 @@ fn build_iso_annot(
                 TextAlignment::Right => 2,
             };
             dict.set("Q", Object::Integer(q));
-            let font = writer::write_text(&mut ops, t);
+            let font = match writer::write_text_in_its_font(doc, &mut ops, t, "EzF")? {
+                Some(font_id) => ("EzF".to_string(), font_id),
+                None => {
+                    let (fkey, fname) = writer::write_text(&mut ops, t);
+                    (fkey.to_string(), writer::standard_font(doc, fname))
+                }
+            };
             let da = format!(
                 "/{} {:.2} Tf {:.3} {:.3} {:.3} rg",
-                font.0,
+                writer::font_key(t.font_family, t.bold, t.italic),
                 t.font_size,
                 t.color.r_f(),
                 t.color.g_f(),
@@ -667,15 +667,15 @@ fn build_iso_annot(
             dict.set("Rect", rect_array(bbox));
             (bbox, None, Some(font))
         }
-        _ => return None,
+        _ => return Ok(None),
     };
 
     if ops.is_empty() {
-        return None;
+        return Ok(None);
     }
     let form_id = build_appearance(doc, bbox, ops, alpha, font);
     dict.set("AP", dictionary! { "N" => Object::Reference(form_id) });
-    Some(doc.add_object(Object::Dictionary(dict)))
+    Ok(Some(doc.add_object(Object::Dictionary(dict))))
 }
 
 pub fn preserved_annots_for_page(doc: &Document, page_id: ObjectId) -> Vec<Object> {
@@ -690,7 +690,7 @@ pub fn write_iso_annotations_for_page(
     annotations: &[Annotation],
 ) -> Result<(), String> {
     for (idx, ann) in annotations.iter().enumerate() {
-        if let Some(id) = build_iso_annot(doc, page_id, page_num, idx, ann) {
+        if let Some(id) = build_iso_annot(doc, page_id, page_num, idx, ann)? {
             kept.push(Object::Reference(id));
         }
     }
@@ -707,6 +707,7 @@ pub fn write_iso_annotations_for_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pdf::sysfont;
 
     fn blank_doc() -> (Document, ObjectId) {
         let mut doc = Document::with_version("1.7");
@@ -847,5 +848,46 @@ mod tests {
             &foreign_only[1],
             Annotation::Text(t) if t.content == "Acrobat note" && t.font_family == FontFamily::Times && (t.font_size - 16.0).abs() < 0.01
         ));
+    }
+
+    #[test]
+    fn a_text_note_keeps_the_font_chosen_for_it() {
+        let Some(family) = sysfont::FAMILIES.into_iter().find(|name| sysfont::find(name, false, false).is_some())
+        else {
+            return;
+        };
+        let note = |font_name: &str| {
+            Annotation::Text(TextAnnotation {
+                page: 1,
+                x: 50.0,
+                y: 500.0,
+                width: 120.0,
+                content: "Été".into(),
+                color: RgbColor { r: 0, g: 0, b: 0 },
+                font_size: 12.0,
+                bold: false,
+                italic: false,
+                underline: false,
+                alignment: TextAlignment::Left,
+                font_family: FontFamily::Helvetica,
+                font_name: Some(font_name.into()),
+                background_color: None,
+                cover: None,
+            })
+        };
+        for (font_name, subtype) in [(family, b"Type0".as_slice()), ("No Such Font", b"Type1")] {
+            let (mut doc, page_id) = blank_doc();
+            write_iso_annotations_for_page(&mut doc, page_id, 1, Vec::new(), &[note(font_name)]).unwrap();
+            let entries = page_annots(&doc, page_id);
+            let annot = page::as_dict(&doc, &entries[0]).unwrap();
+            assert!(annot.get(b"DA").unwrap().as_str().unwrap().starts_with(b"/Helv 12.00 Tf"));
+            let look = annot.get(b"AP").unwrap().as_dict().unwrap().get(b"N").unwrap().as_reference().unwrap();
+            let look = &doc.get_object(look).unwrap().as_stream().unwrap().dict;
+            let resources = page::dictionary(&doc, look, b"Resources").unwrap();
+            let fonts = page::dictionary(&doc, resources, b"Font").unwrap();
+            let (_, font) = fonts.iter().next().unwrap();
+            let font = page::as_dict(&doc, font).unwrap();
+            assert_eq!(font.get(b"Subtype").unwrap().as_name().unwrap(), subtype, "{font_name}");
+        }
     }
 }
