@@ -77,7 +77,8 @@ test.describe("opening screen", () => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await settle(page, 150);
     const fits = () => welcome.evaluate((el) => {
-      const canvas = el.querySelector("canvas")!.getBoundingClientRect();
+      const dots = el.querySelector(".welcome-dots")!;
+      const canvas = { height: dots.scrollHeight, width: dots.scrollWidth };
       const box = el.getBoundingClientRect();
       return canvas.height <= box.height && canvas.width <= box.width;
     });

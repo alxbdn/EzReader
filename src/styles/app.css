@@ -1793,9 +1793,13 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
 
 .welcome-dots {
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0;
+  overflow: hidden;
   pointer-events: none;
+}
+
+.welcome-dots canvas {
+  position: absolute;
 }
 
 #welcome-screen .welcome-inner {
