@@ -1,4 +1,5 @@
 import { ICON_BOOKMARK, ICON_CLOSE } from "./icons";
+import type { PageSlot } from "./tauri-bridge";
 
 export interface BookmarkEntry {
   id: number;
@@ -54,24 +55,35 @@ export function syncPageRibbon(host: HTMLElement, marked: boolean, cls = "epub-r
   }
 }
 
+export interface BookmarkSnapshot {
+  docKey: string;
+  order: readonly number[];
+  savedOrder: readonly number[];
+  marks: readonly number[];
+}
+
+const sameOrder = (a: readonly number[], b: readonly number[]): boolean =>
+  a.length === b.length && a.every((id, i) => id === b[i]);
+
 export class PageBookmarkStore {
   private docKey = "";
+  private order: readonly number[] = [];
+  private savedOrder: readonly number[] = [];
   private marks = new Set<number>();
 
   constructor(private readonly prefix = "ezreader.pdf.marks:") {}
 
   load(docKey: string, pageCount: number): number[] {
+    this.clear();
     this.docKey = docKey;
-    this.marks.clear();
+    this.order = this.savedOrder = Array.from({ length: pageCount }, (_, i) => i + 1);
     if (!docKey) return [];
     try {
       const raw = JSON.parse(localStorage.getItem(this.prefix + docKey) ?? "[]") as unknown;
       if (Array.isArray(raw)) {
         for (const item of raw) {
-          const n = Number(item);
-          if (Number.isInteger(n) && n >= 1 && (pageCount <= 0 || n <= pageCount)) {
-            this.marks.add(n);
-          }
+          const page = Number(item);
+          if (Number.isInteger(page) && page >= 1 && page <= pageCount) this.marks.add(page);
         }
       }
     } catch {}
@@ -80,33 +92,73 @@ export class PageBookmarkStore {
 
   clear(): void {
     this.docKey = "";
+    this.order = this.savedOrder = [];
     this.marks.clear();
   }
 
+  snapshot(): BookmarkSnapshot {
+    return { docKey: this.docKey, order: this.order, savedOrder: this.savedOrder, marks: [...this.marks] };
+  }
+
+  restore(s: BookmarkSnapshot): void {
+    this.docKey = s.docKey;
+    this.order = s.order;
+    this.savedOrder = s.savedOrder;
+    this.marks = new Set(s.marks);
+  }
+
+  get pageOrder(): readonly number[] { return this.order; }
+
+  restoreOrder(order: readonly number[]): void {
+    this.order = order;
+    this.save();
+  }
+
+  follow(slots: readonly PageSlot[]): void {
+    let next = Math.max(0, ...this.order, ...this.savedOrder, ...this.marks);
+    this.order = slots.map((slot) => (slot.kind === "original" ? this.order[slot.page - 1] : undefined) ?? ++next);
+  }
+
+  detachFromFile(): void {
+    this.docKey = "";
+  }
+
+  savedTo(docKey: string): void {
+    this.docKey = docKey;
+    this.savedOrder = this.order;
+    this.save();
+  }
+
+  renamedTo(docKey: string): void {
+    try { localStorage.removeItem(this.prefix + this.docKey); } catch {}
+    this.savedTo(docKey);
+  }
+
   has(page: number): boolean {
-    return this.marks.has(page);
+    const id = this.order[page - 1];
+    return id !== undefined && this.marks.has(id);
   }
 
   toggle(page: number): boolean {
-    if (page < 1) return false;
-    const added = !this.marks.has(page);
-    if (added) this.marks.add(page);
-    else this.marks.delete(page);
+    const id = this.order[page - 1];
+    if (id === undefined) return false;
+    const added = !this.marks.has(id);
+    if (added) this.marks.add(id);
+    else this.marks.delete(id);
     this.save();
     return added;
   }
 
   remove(page: number): void {
-    if (!this.marks.delete(page)) return;
-    this.save();
+    if (this.has(page)) this.toggle(page);
   }
 
   pages(): number[] {
-    return [...this.marks].sort((a, b) => a - b);
+    return this.order.flatMap((id, i) => (this.marks.has(id) ? [i + 1] : []));
   }
 
   private save(): void {
-    if (!this.docKey) return;
+    if (!this.docKey || !sameOrder(this.order, this.savedOrder)) return;
     try {
       const list = this.pages();
       if (list.length === 0) localStorage.removeItem(this.prefix + this.docKey);

@@ -31,8 +31,8 @@ import { SettingsModal, applyPageBrightness } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
 import { askWhatToClose } from "./close-choice";
 import { PageSidebar } from "./page-sidebar";
-import { DocSearch, type SearchMatch } from "./doc-search";
-import { PageBookmarkStore } from "./bookmarks";
+import { DocSearch } from "./doc-search";
+import { PdfSearch } from "./pdf-search";
 import { formatPageRange } from "./page-range";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
@@ -222,9 +222,7 @@ const activeDoc = new ActiveDocument(
     },
     closeViewer: async () => {
       if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-      searchMatches = [];
-      searchIndex = -1;
-      docSearch.reset(null);
+      pdfSearch.clear();
       pageSidebar.clear();
       await viewer.close();
       toolbar.setLoaded(false);
@@ -256,6 +254,16 @@ const activeDoc = new ActiveDocument(
       toolbar.setDocTitle(displayName, dirty);
       docs.sync();
       void registerCloseGuard();
+    },
+    onSourceChange: (path) => void signatureBanner.follow(path, inspectPdfSignatures),
+    showBookmarks: (pages) => {
+      viewer.setBookmarks(pages);
+      pageSidebar.setBookmarks(pages);
+    },
+    confirmBreakingSignatures: async () => {
+      if (!signatureBanner.hasSignatures) return true;
+      const t = getTranslations(settingsModal.getSettings().language);
+      return feedback.ask(t.sigInvalidateConfirm ?? "This PDF has a digital signature. Saving changes will invalidate existing signatures. Continue?");
     },
   },
 );
@@ -389,7 +397,16 @@ const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
 document.getElementById("page-sidebar")!.prepend(sideTabs.el);
 const docSearch          = new DocSearch();
-const pdfBookmarks       = new PageBookmarkStore("ezreader.pdf.marks:");
+const pdfSearch          = new PdfSearch(docSearch, {
+  currentPage: () => viewer.currentPage,
+  highlight: (query, match, scroll) => viewer.setSearch(query, match?.page, match?.index, scroll),
+  showHits: (hits) => pageSidebar.setHits(hits),
+  setStatus: (text, nothingFound) => toolbar.search.setStatus(text, nothingFound),
+  text: (key) => {
+    const t = getTranslations(settingsModal.getSettings().language);
+    return key === "searching" ? t.sbSearching ?? "Searching…" : t.sbSearchNone ?? "No results";
+  },
+});
 docSearch.setFallback((page) => viewer.liveText.readWords(page));
 const appEl              = document.getElementById("app")!;
 const adjustView         = new AdjustView(appEl, applyAdjust, () => {
@@ -1040,102 +1057,19 @@ function showThumbnails(reload = false): void {
   if (!viewer.document) return;
   pageSidebar.load(viewer.document, viewer.pageDimensions);
   pageSidebar.setCurrentPage(viewer.currentPage, !reload);
-  docSearch.reset(viewer.document);
-  void runSearch(toolbar.search.query, false);
-  pdfBookmarks.load(activeDoc.sourcePath ?? "", viewer.pageCount);
-  syncPdfBookmarks();
-  void refreshDigitalSignatures();
-}
-
-function syncPdfBookmarks(): void {
-  const pages = pdfBookmarks.pages();
-  viewer.setBookmarks(pages);
-  pageSidebar.setBookmarks(pages);
+  void pdfSearch.load(viewer.document, toolbar.search.query);
 }
 
 function togglePdfBookmark(page = viewer.currentPage): void {
-  if (!viewer.isLoaded() || page < 1 || page > viewer.pageCount) return;
-  pdfBookmarks.toggle(page);
-  syncPdfBookmarks();
+  if (viewer.isLoaded()) activeDoc.toggleBookmark(page);
 }
 
-let sigCheckToken = 0;
-async function refreshDigitalSignatures(): Promise<void> {
-  const token = ++sigCheckToken;
-  const path = activeDoc.sourcePath;
-  if (!path || !viewer.isLoaded()) {
-    signatureBanner.setSignatures([]);
-    return;
-  }
-  try {
-    const sigs = await inspectPdfSignatures(path);
-    if (token !== sigCheckToken) return;
-    signatureBanner.setSignatures(sigs);
-  } catch {
-    if (token !== sigCheckToken) return;
-    signatureBanner.setSignatures([]);
-  }
-}
-
-let searchMatches: SearchMatch[] = [];
-let searchIndex = -1;
-
-function searchText(key: "sbSearchNone" | "sbSearching", fallback: string): string {
-  return getTranslations(settingsModal.getSettings().language)[key] ?? fallback;
-}
-
-async function runSearch(query: string, jump = true): Promise<void> {
-  if (!query) {
-    docSearch.reset(viewer.document);
-    searchMatches = [];
-    searchIndex = -1;
-    viewer.setSearch("");
-    pageSidebar.setHits(new Map());
-    toolbar.search.setStatus("");
-    return;
-  }
-  toolbar.search.setStatus(searchText("sbSearching", "Searching…"));
-  const found = await docSearch.find(query, (done, total) =>
-    toolbar.search.setStatus(`${Math.round((done / total) * 100)}%`));
-  if (!found) return;
-  searchMatches = found;
-  const hits = new Map<number, number>();
-  for (const m of found) hits.set(m.page, (hits.get(m.page) ?? 0) + 1);
-  pageSidebar.setHits(hits);
-  if (found.length === 0) {
-    searchIndex = -1;
-    viewer.setSearch(query);
-    toolbar.search.setStatus(searchText("sbSearchNone", "No results"), true);
-    return;
-  }
-  const from = found.findIndex((m) => m.page >= viewer.currentPage);
-  searchIndex = from === -1 ? 0 : from;
-  showSearchMatch(jump);
-}
-
-function showSearchMatch(scroll: boolean): void {
-  const m = searchMatches[searchIndex];
-  if (!m) return;
-  viewer.setSearch(toolbar.search.query, m.page, m.index, scroll);
-  toolbar.search.setStatus(`${searchIndex + 1} / ${searchMatches.length}`);
-}
-
-toolbar.search.onSearch((query) => void runSearch(query));
-toolbar.search.onStep((dir) => {
-  if (searchMatches.length === 0) return;
-  searchIndex = (searchIndex + dir + searchMatches.length) % searchMatches.length;
-  showSearchMatch(true);
-});
+toolbar.search.onSearch((query) => void pdfSearch.search(query));
+toolbar.search.onStep((dir) => pdfSearch.step(dir));
 
 function setWelcomeVisible(visible: boolean): void {
   const el = document.getElementById("welcome-screen");
   if (el) el.classList.toggle("hidden", !visible);
-  if (visible) {
-    sigCheckToken++;
-    signatureBanner.setSignatures([]);
-    pdfBookmarks.clear();
-    syncPdfBookmarks();
-  }
 }
 
 async function openFile(): Promise<void> {
@@ -1361,10 +1295,7 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
 
 pageSidebar.onGoTo((page, instant) => viewer.goToPage(page, instant ? "instant" : "smooth"));
 pageSidebar.onDestination((dest) => void viewer.goToDestination(dest));
-pageSidebar.onBookmarkRemove((page) => {
-  pdfBookmarks.remove(page);
-  syncPdfBookmarks();
-});
+pageSidebar.onBookmarkRemove((page) => activeDoc.removeBookmark(page));
 
 pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
 toolbar.updateSidebar(pageSidebar.visible);
@@ -1549,13 +1480,7 @@ toolbar.on(async (e) => {
       break;
 
     case "save":
-      if (signatureBanner.hasSignatures) {
-        const t = getTranslations(settingsModal.getSettings().language);
-        const warn = t.sigInvalidateConfirm ?? "This PDF has a digital signature. Saving changes will invalidate existing signatures. Continue?";
-        if (!window.confirm(warn)) break;
-      }
       await activeDoc.save(false);
-      void refreshDigitalSignatures();
       break;
 
     case "save-as":
@@ -2042,7 +1967,7 @@ function thumbMenu(page: number): ContextItem[] {
   const many = pages.length > 1;
   return [
     ...(!many ? [{
-      label: bookmarkMenuLabel(pdfBookmarks.has(page)),
+      label: bookmarkMenuLabel(activeDoc.isBookmarked(page)),
       shortcut: "Ctrl+B",
       run: () => togglePdfBookmark(page),
     }, "sep" as const] : []),
@@ -2062,7 +1987,7 @@ function pageMenu(withCopy: boolean, pageNum = viewer.currentPage): ContextItem[
   const hand = toolbar.pointerMode === "hand";
   return [
     ...(withCopy ? [{ label: t.ctxCopy ?? "Copy", shortcut: "Ctrl+C", run: () => void copySelectedText() }, "sep" as const] : []),
-    { label: bookmarkMenuLabel(pdfBookmarks.has(pageNum)), shortcut: "Ctrl+B", run: () => togglePdfBookmark(pageNum) },
+    { label: bookmarkMenuLabel(activeDoc.isBookmarked(pageNum)), shortcut: "Ctrl+B", run: () => togglePdfBookmark(pageNum) },
     "sep",
     { label: hand ? (t.ctxSelectText ?? "Select text") : (t.ctxHandTool ?? "Hand tool"),
       run: () => toolbar.setPointerMode(hand ? "select" : "hand") },

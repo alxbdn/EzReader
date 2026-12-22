@@ -22,7 +22,8 @@ flowchart LR
 
 - Plain TypeScript (strict mode), no framework, bundled by Vite.
 - `pdf-viewer.ts` drives [PDF.js](https://mozilla.github.io/pdf.js/) to render pages, the text layer and form fields. PDF.js runs with document scripts off (`pdf-options.ts`).
-- `document-session.ts` (`ActiveDocument` and `DocumentSession`) owns the open PDF lifecycle behind `DocumentHost` and `DocumentViewPort` (file state, working copies, save/rename/redaction/encryption, `annotation-session.ts`, `page-editor.ts`, `protection.ts`, and tab parking/transfer for `doc-workspace.ts`).
+- `document-session.ts` (`ActiveDocument` and `DocumentSession`) owns the open PDF lifecycle behind `DocumentHost` and `DocumentViewPort` (file state, working copies, save/rename/redaction/encryption, `annotation-session.ts`, `page-editor.ts`, `protection.ts`, page bookmarks, and tab parking/transfer for `doc-workspace.ts`).
+- `pdf-search.ts` (`PdfSearch`) owns the find bar state of the open PDF (query, matches, current match) on top of `doc-search.ts`.
 - `annotation-editor.ts` (`AnnotationWorkbench`) unifies tool selection, style state, `tool-row.ts`, and `studio-panel.ts` over `AnnotationSession`; `epub-pages.ts` (`PaginatedBook`) owns book typesetting, pagination, TOC resolution, navigation, bookmarks, and search for `epub-reader.ts`.
 - Chrome, panels, and dialogs are one module each: `toolbar.ts`, `page-sidebar.ts`, `side-tabs.ts`, `split-view.ts`, and the `*-modal.ts` dialogs.
 - `tauri-bridge.ts` defines the typed IPC command contract (`IpcCommands`); `backend.ts` defines the higher-level ports (`Backend`, `SettingsHost`) and wires them to Tauri commands so the interface can be tested without Tauri.
