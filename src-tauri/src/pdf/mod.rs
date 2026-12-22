@@ -16,5 +16,6 @@ pub mod redact;
 pub mod redact_stream;
 pub mod straighten;
 pub mod sysfont;
+pub mod text_cursor;
 pub mod undrawn;
 pub mod writer;

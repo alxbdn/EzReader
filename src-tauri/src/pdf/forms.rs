@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
+use super::page;
+
 #[derive(serde::Deserialize, Clone)]
 pub struct FormFieldValue {
     pub name: String,
@@ -292,17 +294,9 @@ fn choice_display(doc: &Document, id: ObjectId, value: &str) -> String {
     value.to_string()
 }
 
-fn num(o: &Object) -> Option<f64> {
-    match o {
-        Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(*r),
-        _ => None,
-    }
-}
-
 fn color_op(o: Option<&Object>, fill: bool) -> Option<String> {
     let arr = o?.as_array().ok()?;
-    let c: Vec<f64> = arr.iter().filter_map(num).collect();
+    let c: Vec<f64> = arr.iter().filter_map(page::number).collect();
     let (g, rgb, k) = if fill { ("g", "rg", "k") } else { ("G", "RG", "K") };
     match c.len() {
         1 => Some(format!("{:.3} {g}\n", c[0])),
@@ -347,7 +341,7 @@ fn parse_da(da: &str) -> (f64, String) {
 
 fn text_appearance(doc: &Document, widget: ObjectId, field: &Field, text: &[u8]) -> Option<(f64, f64, Vec<u8>)> {
     let dict = doc.get_object(widget).and_then(Object::as_dict).ok()?;
-    let rect: Vec<f64> = dict.get(b"Rect").ok()?.as_array().ok()?.iter().filter_map(num).collect();
+    let rect: Vec<f64> = dict.get(b"Rect").ok()?.as_array().ok()?.iter().filter_map(page::number).collect();
     if rect.len() != 4 {
         return None;
     }
@@ -356,7 +350,7 @@ fn text_appearance(doc: &Document, widget: ObjectId, field: &Field, text: &[u8])
         return None;
     }
     let mk = dict.get(b"MK").ok().and_then(|o| o.as_dict().ok());
-    if mk.and_then(|m| m.get(b"R").ok()).and_then(num).is_some_and(|r| r.rem_euclid(360.0) != 0.0) {
+    if mk.and_then(|m| m.get(b"R").ok()).and_then(page::number).is_some_and(|r| r.rem_euclid(360.0) != 0.0) {
         return None;
     }
     let da = dict.get(b"DA").ok().and_then(text_of).or_else(|| field.da.clone()).unwrap_or_default();
@@ -369,7 +363,7 @@ fn text_appearance(doc: &Document, widget: ObjectId, field: &Field, text: &[u8])
         .ok()
         .and_then(|o| o.as_dict().ok())
         .and_then(|bs| bs.get(b"W").ok())
-        .and_then(num)
+        .and_then(page::number)
         .unwrap_or(if border_color.is_some() { 1.0 } else { 0.0 });
 
     let masked: Vec<u8>;
