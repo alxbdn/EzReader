@@ -1,6 +1,7 @@
-use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use serde::Deserialize;
 
+use crate::pdf::page;
 use crate::pdf::redact;
 use crate::pdf::writer;
 
@@ -23,43 +24,6 @@ pub struct OcrPageWord {
 pub struct OcrPageLayer {
     pub page: u32,
     pub words: Vec<OcrPageWord>,
-}
-
-fn page_box_and_rotation(doc: &Document, page_id: ObjectId) -> ([f64; 4], i64) {
-    let mut node = Some(page_id);
-    let mut crop: Option<[f64; 4]> = None;
-    let mut media: Option<[f64; 4]> = None;
-    let mut rotate: Option<i64> = None;
-    for _ in 0..32 {
-        let Some(id) = node else { break };
-        let Ok(dict) = doc.get_dictionary(id) else { break };
-        let read_box = |key: &[u8]| -> Option<[f64; 4]> {
-            let arr = match dict.get(key).ok()? {
-                Object::Array(a) => a,
-                Object::Reference(r) => doc.get_object(*r).ok()?.as_array().ok()?,
-                _ => return None,
-            };
-            let v: Vec<f64> = arr.iter().filter_map(|o| o.as_float().ok().map(f64::from)).collect();
-            (v.len() == 4).then(|| [v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])])
-        };
-        if crop.is_none() {
-            crop = read_box(b"CropBox");
-        }
-        if media.is_none() {
-            media = read_box(b"MediaBox");
-        }
-        if rotate.is_none() {
-            rotate = dict.get(b"Rotate").and_then(Object::as_i64).ok();
-        }
-        node = dict.get(b"Parent").and_then(Object::as_reference).ok();
-    }
-    let m = media.unwrap_or([0.0, 0.0, 612.0, 792.0]);
-    let b = crop
-        .map(|[x0, y0, x1, y1]| [x0.max(m[0]), y0.max(m[1]), x1.min(m[2]), y1.min(m[3])])
-        .filter(|b| b[2] > b[0] && b[3] > b[1])
-        .unwrap_or(m);
-    let rot = rotate.unwrap_or(0).rem_euclid(360);
-    (b, rot)
 }
 
 fn view_to_pdf(box_pt: [f64; 4], rot: i64, u: f64, v: f64) -> (f64, f64) {
@@ -181,24 +145,6 @@ fn is_prior_ocr_stream(doc: &Document, id: ObjectId) -> bool {
     memchr::memmem::find(&bytes, OCR_MARKER).is_some()
 }
 
-fn attach_font_resource(doc: &mut Document, page_id: ObjectId, font_id: ObjectId) -> Result<(), String> {
-    let mut res = match doc.get_dictionary(page_id).and_then(|p| p.get(b"Resources")) {
-        Ok(Object::Dictionary(d)) => d.clone(),
-        Ok(Object::Reference(id)) => doc.get_dictionary(*id).cloned().unwrap_or_default(),
-        _ => Dictionary::new(),
-    };
-    let mut fonts = match res.get(b"Font") {
-        Ok(Object::Dictionary(d)) => d.clone(),
-        Ok(Object::Reference(id)) => doc.get_dictionary(*id).cloned().unwrap_or_default(),
-        _ => Dictionary::new(),
-    };
-    fonts.set(FONT_NAME.as_bytes().to_vec(), Object::Reference(font_id));
-    res.set("Font", Object::Dictionary(fonts));
-    let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
-    page.set("Resources", Object::Dictionary(res));
-    Ok(())
-}
-
 pub fn add_ocr_text_layers(doc: &mut Document, layers: &[OcrPageLayer]) -> Result<(), String> {
     if layers.is_empty() {
         return Ok(());
@@ -211,8 +157,7 @@ pub fn add_ocr_text_layers(doc: &mut Document, layers: &[OcrPageLayer]) -> Resul
         let Some(&page_id) = page_ids.get(&layer.page) else {
             return Err(format!("page {} not found in document", layer.page));
         };
-        let (box_pt, rot) = page_box_and_rotation(doc, page_id);
-        let ops = ocr_ops(&layer.words, box_pt, rot);
+        let ops = ocr_ops(&layer.words, page::shown_box(doc, page_id), page::rotation(doc, page_id));
         if !ops.contains(" Tj ") {
             continue;
         }
@@ -241,7 +186,7 @@ pub fn add_ocr_text_layers(doc: &mut Document, layers: &[OcrPageLayer]) -> Resul
 
         let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
         page.set("Contents", Object::Array(refs));
-        attach_font_resource(doc, page_id, font_id)?;
+        page::add_resource(doc, page_id, "Font", FONT_NAME, font_id)?;
     }
 
     doc.prune_objects();

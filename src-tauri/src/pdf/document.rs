@@ -8,7 +8,7 @@ use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
 use crate::pdf::writer::FormFieldValue;
 use crate::pdf::{
-    annotation_layer, clean_scan, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, redact,
+    annotation_layer, clean_scan, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, page, redact,
     redact_stream, straighten, writer,
 };
 
@@ -114,7 +114,7 @@ pub fn save_annotated(
         iso_annots::write_iso_annotations_for_page(&mut inc.new_document, page_id, page_num, kept, &iso)?;
 
         if !layer_anns.is_empty() {
-            inline_page_resources(&mut inc, page_id)?;
+            bring_shared_page_parts(&mut inc, page_id)?;
             if let Some(sid) = existing {
                 inc.opt_clone_object_to_new_document(sid).map_err(|e| e.to_string())?;
             }
@@ -298,12 +298,9 @@ pub fn adjust_pages(input_path: &str, output_path: &str, pages: &[PageAdjust]) -
         let &page_id = prev_pages.get(&adj.page).ok_or_else(|| format!("Page {} does not exist", adj.page))?;
         let inherited = inherited_attributes(inc.get_prev_documents(), page_id);
         let prev = inc.get_prev_documents();
-        let media = page_box(prev, page_id, &inherited, b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
-        let shown = page_box(prev, page_id, &inherited, b"CropBox")
-            .map(|[x0, y0, x1, y1]| [x0.max(media[0]), y0.max(media[1]), x1.min(media[2]), y1.min(media[3])])
-            .filter(|b| b[2] > b[0] && b[3] > b[1])
-            .unwrap_or(media);
-        let contents = content_refs(prev, page_id);
+        let shown = page::shown_box(prev, page_id);
+        let media = page::media_box(prev, page_id).unwrap_or(shown);
+        let contents = page::contents(prev, page_id);
         let ann_stream = meta.layer(adj.page);
 
         inc.opt_clone_object_to_new_document(page_id).map_err(|e| e.to_string())?;
@@ -764,44 +761,12 @@ fn replaced_text_areas(annotations: &[Annotation]) -> HashMap<u32, Vec<erase_tex
     out
 }
 
-fn inline_page_resources(inc: &mut IncrementalDocument, page_id: ObjectId) -> Result<(), String> {
-    let resources_ref: Option<ObjectId> = {
-        let dict = inc.new_document.get_object(page_id).and_then(Object::as_dict).map_err(|e| e.to_string())?;
-        match dict.get(b"Resources") {
-            Ok(Object::Reference(id)) => Some(*id),
-            _ => None,
-        }
-    };
-    if let Some(res_id) = resources_ref {
-        let clone = inc.get_prev_documents().get_object(res_id).map_err(|e| e.to_string())?.clone();
-        let page = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
-        page.set(b"Resources", clone);
-    }
-
-    let (font_ref, xobj_ref): (Option<ObjectId>, Option<ObjectId>) = {
-        let dict = inc.new_document.get_object(page_id).and_then(Object::as_dict).map_err(|e| e.to_string())?;
-        let res = match dict.get(b"Resources") {
-            Ok(Object::Dictionary(d)) => d,
-            _ => return Ok(()),
-        };
-        let f = match res.get(b"Font") {
-            Ok(Object::Reference(id)) => Some(*id),
-            _ => None,
-        };
-        let x = match res.get(b"XObject") {
-            Ok(Object::Reference(id)) => Some(*id),
-            _ => None,
-        };
-        (f, x)
-    };
-    for (key, maybe_ref) in [(&b"Font"[..], font_ref), (&b"XObject"[..], xobj_ref)] {
-        let Some(sub_id) = maybe_ref else { continue };
-        let clone = inc.get_prev_documents().get_object(sub_id).map_err(|e| e.to_string())?.clone();
-        let page = inc.new_document.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
-        if let Ok(Object::Dictionary(res)) = page.get_mut(b"Resources") {
-            res.set(key.to_vec(), clone);
-        }
-    }
+fn bring_shared_page_parts(inc: &mut IncrementalDocument, page_id: ObjectId) -> Result<(), String> {
+    let resources = page::own_resources(inc.get_prev_documents(), page_id);
+    let contents = page::contents(inc.get_prev_documents(), page_id);
+    let page = inc.new_document.get_dictionary_mut(page_id).map_err(|e| e.to_string())?;
+    page.set("Resources", resources);
+    page.set("Contents", contents);
     Ok(())
 }
 
@@ -889,45 +854,6 @@ fn write_without_layer(stored: Stored, output_path: &str) -> CmdResult<bool> {
     }
     fsutil::save_incremental(&mut inc, output_path)?;
     Ok(true)
-}
-
-fn page_box(doc: &Document, page_id: ObjectId, inherited: &[(&[u8], Object)], key: &[u8]) -> Option<[f64; 4]> {
-    let page = doc.get_object(page_id).and_then(Object::as_dict).ok()?;
-    let obj =
-        page.get(key).ok().cloned().or_else(|| inherited.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))?;
-    let arr = match obj {
-        Object::Reference(id) => doc.get_object(id).ok()?.as_array().ok()?.clone(),
-        Object::Array(a) => a,
-        _ => return None,
-    };
-    let num = |o: &Object| -> Option<f64> {
-        let o = match o {
-            Object::Reference(id) => doc.get_object(*id).ok()?,
-            other => other,
-        };
-        match o {
-            Object::Integer(i) => Some(*i as f64),
-            Object::Real(r) => Some(*r),
-            _ => None,
-        }
-    };
-    if arr.len() != 4 {
-        return None;
-    }
-    let v: Vec<f64> = arr.iter().map(num).collect::<Option<_>>()?;
-    Some([v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])])
-}
-
-fn content_refs(doc: &Document, page_id: ObjectId) -> Vec<Object> {
-    let Ok(page) = doc.get_object(page_id).and_then(Object::as_dict) else { return Vec::new() };
-    match page.get(b"Contents") {
-        Ok(Object::Reference(id)) => match doc.get_object(*id) {
-            Ok(Object::Array(a)) => a.clone(),
-            _ => vec![Object::Reference(*id)],
-        },
-        Ok(Object::Array(a)) => a.clone(),
-        _ => Vec::new(),
-    }
 }
 
 const IMAGE_PAGE_LONG: f64 = 842.0;
@@ -1233,12 +1159,114 @@ mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
 
+    use crate::pdf::models::{FontFamily, RgbColor, TextAlignment, TextAnnotation, TextCover};
     use crate::test_util::{fixture, tmp};
+
+    fn shared_parts_doc(place: &str) -> Document {
+        let mut doc = Document::with_version("1.7");
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let state = doc.add_object(dictionary! { "Type" => "ExtGState", "ca" => 1 });
+        let picture = doc.add_object(Stream::new(
+            dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 9.into(), 9.into()] },
+            b"0 0 9 9 re f".to_vec(),
+        ));
+        let fonts = doc.add_object(dictionary! { "F1" => font });
+        let states = doc.add_object(dictionary! { "G1" => state });
+        let pictures = doc.add_object(dictionary! { "Fm1" => picture });
+        let resources = dictionary! { "Font" => fonts, "ExtGState" => states, "XObject" => pictures };
+        let first = doc.add_object(Stream::new(dictionary! {}, b"q /G1 gs BT /F1 12 Tf 100 500 Td".to_vec()));
+        let second = doc.add_object(Stream::new(dictionary! {}, b"(Kept) Tj ET /Fm1 Do Q".to_vec()));
+        let contents = doc.add_object(vec![Object::Reference(first), Object::Reference(second)]);
+        let pages_id = doc.new_object_id();
+        let mut page = dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => contents,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        };
+        let mut pages = dictionary! { "Type" => "Pages", "Count" => 1 };
+        let value =
+            if place.ends_with("reference") { doc.add_object(resources).into() } else { Object::Dictionary(resources) };
+        if place.starts_with("parent") {
+            pages.set("Resources", value);
+        } else {
+            page.set("Resources", value);
+        }
+        let page_id = doc.add_object(page);
+        pages.set("Kids", vec![Object::Reference(page_id)]);
+        doc.objects.insert(pages_id, Object::Dictionary(pages));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        doc
+    }
+
+    fn page_parts(path: &str) -> (HashSet<String>, String) {
+        let doc = Document::load(path).unwrap();
+        let page_id = doc.get_pages()[&1];
+        let resources = page::resources(&doc, page_id);
+        let mut names = HashSet::new();
+        for category in ["Font", "ExtGState", "XObject"] {
+            for (name, _) in
+                page::dictionary(&doc, &resources, category.as_bytes()).into_iter().flat_map(Dictionary::iter)
+            {
+                names.insert(format!("{category}/{}", String::from_utf8_lossy(name)));
+            }
+        }
+        for entry in doc.get_dictionary(page_id).unwrap().get(b"Contents").unwrap().as_array().unwrap() {
+            assert!(doc.get_object(entry.as_reference().unwrap()).unwrap().as_stream().is_ok(), "nested content array");
+        }
+        (names, String::from_utf8_lossy(&doc.get_page_content(page_id)).into_owned())
+    }
+
+    #[test]
+    fn writing_on_a_page_keeps_the_fonts_and_images_it_inherits_or_shares() {
+        let covered = Annotation::Text(TextAnnotation {
+            page: 1,
+            x: 300.0,
+            y: 300.0,
+            width: 60.0,
+            content: "New".into(),
+            color: RgbColor { r: 0, g: 0, b: 0 },
+            font_size: 12.0,
+            bold: false,
+            italic: false,
+            underline: false,
+            alignment: TextAlignment::Left,
+            font_family: FontFamily::Helvetica,
+            font_name: None,
+            background_color: None,
+            cover: Some(TextCover {
+                x: 299.0,
+                y: 296.0,
+                width: 62.0,
+                height: 14.0,
+                color: RgbColor { r: 255, g: 255, b: 255 },
+            }),
+        });
+        let words = || vec![ocr_layer::OcrPageWord { text: "scan".into(), x: 0.1, y: 0.1, w: 0.1, h: 0.03 }];
+        for place in ["page", "page reference", "parent", "parent reference"] {
+            let input = tmp(&format!("shared-{}.pdf", place.replace(' ', "-")));
+            let output = input.replace(".pdf", "-out.pdf");
+            shared_parts_doc(place).save(&input).unwrap();
+
+            save_annotated(&input, &output, vec![covered.clone()], vec![]).unwrap();
+            let (names, content) = page_parts(&output);
+            for name in ["Font/F1", "ExtGState/G1", "XObject/Fm1"] {
+                assert!(names.contains(name), "{place}: saving lost {name}, left {names:?}");
+            }
+            assert!(content.contains("(Kept)") && content.contains("New"), "{place}: {content}");
+
+            let mut doc = Document::load(&input).unwrap();
+            ocr_layer::add_ocr_text_layers(&mut doc, &[ocr_layer::OcrPageLayer { page: 1, words: words() }]).unwrap();
+            fsutil::save_document(&mut doc, &output).unwrap();
+            let (names, content) = page_parts(&output);
+            for name in ["Font/F1", "Font/EzOcr", "ExtGState/G1", "XObject/Fm1"] {
+                assert!(names.contains(name), "{place}: OCR lost {name}, left {names:?}");
+            }
+            assert!(content.contains("(Kept)"), "{place}: {content}");
+        }
+    }
 
     #[test]
     fn replaced_text_is_removed_from_the_saved_file() {
-        use crate::pdf::models::{FontFamily, RgbColor, TextAlignment, TextAnnotation, TextCover};
-
         let mut doc = Document::with_version("1.7");
         let font_id = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
         let content = b"BT /F1 12 Tf 100 500 Td (SecretWord) Tj 0 -30 Td (OtherLine) Tj ET".to_vec();
