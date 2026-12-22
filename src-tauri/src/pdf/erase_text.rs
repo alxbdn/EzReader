@@ -1,7 +1,9 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-use lopdf::content::{Content, Operation};
+use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
+
+use crate::pdf::text_cursor::TextCursor;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Area {
@@ -19,329 +21,22 @@ impl Area {
 
 const MAX_CONTENT: usize = 64 * 1024 * 1024;
 
-type Matrix = [f64; 6];
-const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-
-fn mul(a: &Matrix, b: &Matrix) -> Matrix {
-    [
-        a[0] * b[0] + a[1] * b[2],
-        a[0] * b[1] + a[1] * b[3],
-        a[2] * b[0] + a[3] * b[2],
-        a[2] * b[1] + a[3] * b[3],
-        a[4] * b[0] + a[5] * b[2] + b[4],
-        a[4] * b[1] + a[5] * b[3] + b[5],
-    ]
-}
-
-fn apply(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
-    (x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5])
-}
-
-fn num(o: &Object) -> Option<f64> {
-    match o {
-        Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(*r),
-        _ => None,
-    }
-}
-
-fn nums<const N: usize>(ops: &[Object]) -> Option<[f64; N]> {
-    if ops.len() < N {
-        return None;
-    }
-    let mut out = [0.0; N];
-    for (i, o) in ops[ops.len() - N..].iter().enumerate() {
-        out[i] = num(o)?;
-    }
-    Some(out)
-}
-
-struct Widths {
-    two_byte: bool,
-    simple: BTreeMap<u32, f64>,
-    cid: Vec<(u32, u32, f64)>,
-    default: f64,
-}
-
-impl Widths {
-    fn of(doc: &Document, font: &Dictionary) -> Self {
-        let deref = |o: &Object| -> Option<Object> {
-            match o {
-                Object::Reference(id) => doc.get_object(*id).ok().cloned(),
-                other => Some(other.clone()),
-            }
-        };
-        let is_type0 = font.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Type0");
-        if is_type0 {
-            let mut w = Widths { two_byte: true, simple: BTreeMap::new(), cid: Vec::new(), default: 1000.0 };
-            let descendant = font
-                .get(b"DescendantFonts")
-                .ok()
-                .and_then(deref)
-                .and_then(|a| a.as_array().ok().and_then(|a| a.first().cloned()))
-                .and_then(|d| deref(&d))
-                .and_then(|d| d.as_dict().ok().cloned());
-            if let Some(d) = descendant {
-                if let Some(dw) = d.get(b"DW").ok().and_then(num) {
-                    w.default = dw;
-                }
-                if let Some(Object::Array(arr)) = d.get(b"W").ok().and_then(deref) {
-                    let mut i = 0;
-                    while i < arr.len() {
-                        let Some(first) = num(&arr[i]) else { break };
-                        match arr.get(i + 1).and_then(deref) {
-                            Some(Object::Array(list)) => {
-                                for (k, v) in list.iter().enumerate() {
-                                    if let Some(v) = num(v) {
-                                        let c = first as u32 + k as u32;
-                                        w.cid.push((c, c, v));
-                                    }
-                                }
-                                i += 2;
-                            }
-                            Some(last) => {
-                                if let (Some(last), Some(v)) = (num(&last), arr.get(i + 2).and_then(num)) {
-                                    w.cid.push((first as u32, last as u32, v));
-                                }
-                                i += 3;
-                            }
-                            None => break,
-                        }
-                    }
-                }
-            }
-            return w;
+fn is_covered(cursor: &TextCursor, areas: &[Area], width: f64) -> bool {
+    let (sx, sy) = cursor.place(0.0, 0.0);
+    let (ex, ey) = cursor.place(width, 0.0);
+    let len = (ex - sx).hypot(ey - sy);
+    areas.iter().any(|a| {
+        let my = (sy + ey) / 2.0;
+        if my < a.y0 || my > a.y1 {
+            return false;
         }
-        let mut w = Widths { two_byte: false, simple: BTreeMap::new(), cid: Vec::new(), default: 500.0 };
-        let first = font.get(b"FirstChar").ok().and_then(num).unwrap_or(0.0) as u32;
-        if let Some(Object::Array(arr)) = font.get(b"Widths").ok().and_then(deref) {
-            for (k, v) in arr.iter().enumerate() {
-                if let Some(v) = deref(v).as_ref().and_then(num) {
-                    w.simple.insert(first + k as u32, v);
-                }
-            }
+        if len < 0.01 {
+            return sx >= a.x0 && sx <= a.x1;
         }
-        if let Some(mw) = font
-            .get(b"FontDescriptor")
-            .ok()
-            .and_then(deref)
-            .and_then(|d| d.as_dict().ok().and_then(|d| d.get(b"MissingWidth").ok().and_then(num)))
-        {
-            w.default = mw;
-        }
-        w
-    }
-
-    fn codes(&self, bytes: &[u8]) -> Vec<u32> {
-        if self.two_byte {
-            bytes
-                .chunks(2)
-                .map(|c| if c.len() == 2 { u32::from(c[0]) << 8 | u32::from(c[1]) } else { u32::from(c[0]) })
-                .collect()
-        } else {
-            bytes.iter().map(|&b| u32::from(b)).collect()
-        }
-    }
-
-    fn width(&self, code: u32) -> f64 {
-        if self.two_byte {
-            self.cid.iter().find(|(a, b, _)| *a <= code && code <= *b).map(|(_, _, w)| *w).unwrap_or(self.default)
-        } else {
-            self.simple.get(&code).copied().unwrap_or(self.default)
-        }
-    }
-}
-
-#[derive(Clone)]
-struct TextState {
-    font: Option<Vec<u8>>,
-    size: f64,
-    char_space: f64,
-    word_space: f64,
-    scale: f64,
-    leading: f64,
-}
-
-impl Default for TextState {
-    fn default() -> Self {
-        TextState { font: None, size: 0.0, char_space: 0.0, word_space: 0.0, scale: 1.0, leading: 0.0 }
-    }
-}
-
-struct Walker<'a> {
-    doc: &'a Document,
-    fonts: BTreeMap<Vec<u8>, &'a Dictionary>,
-    widths: BTreeMap<Vec<u8>, Widths>,
-    areas: &'a [Area],
-    ctm: Matrix,
-    stack: Vec<(Matrix, TextState)>,
-    ts: TextState,
-    tm: Matrix,
-    tlm: Matrix,
-    erased: usize,
-}
-
-impl<'a> Walker<'a> {
-    fn widths(&mut self) -> &Widths {
-        let key = self.ts.font.clone().unwrap_or_default();
-        if !self.widths.contains_key(&key) {
-            let w = match self.fonts.get(&key) {
-                Some(f) => Widths::of(self.doc, f),
-                None => Widths { two_byte: false, simple: BTreeMap::new(), cid: Vec::new(), default: 500.0 },
-            };
-            self.widths.insert(key.clone(), w);
-        }
-        &self.widths[&key]
-    }
-
-    fn advance(&mut self, bytes: &[u8]) -> f64 {
-        let (size, cs, ws) = (self.ts.size, self.ts.char_space, self.ts.word_space);
-        let w = self.widths();
-        let two = w.two_byte;
-        w.codes(bytes)
-            .into_iter()
-            .map(|c| w.width(c) / 1000.0 * size + cs + if !two && c == 32 { ws } else { 0.0 })
-            .sum()
-    }
-
-    fn shift(&mut self, tx: f64) {
-        self.tm = mul(&[1.0, 0.0, 0.0, 1.0, tx * self.ts.scale, 0.0], &self.tm);
-    }
-
-    fn hidden(&self, adv: f64) -> bool {
-        let m = mul(&self.tm, &self.ctm);
-        let (sx, sy) = apply(&m, 0.0, 0.0);
-        let (ex, ey) = apply(&m, adv * self.ts.scale, 0.0);
-        let len = ((ex - sx).powi(2) + (ey - sy).powi(2)).sqrt();
-        self.areas.iter().any(|a| {
-            let my = (sy + ey) / 2.0;
-            if my < a.y0 || my > a.y1 {
-                return false;
-            }
-            if len < 0.01 {
-                return sx >= a.x0 && sx <= a.x1;
-            }
-            let (lo, hi) = (sx.min(ex), sx.max(ex));
-            let inside = (hi.min(a.x1) - lo.max(a.x0)).max(0.0);
-            inside >= (hi - lo) * 0.5
-        })
-    }
-
-    fn show(&mut self, bytes: &[u8]) -> Object {
-        let adv = self.advance(bytes);
-        let hide = self.hidden(adv);
-        self.shift(adv);
-        if hide && self.ts.size.abs() > f64::EPSILON {
-            self.erased += 1;
-            Object::Real(-(adv * 1000.0 / self.ts.size))
-        } else {
-            Object::String(bytes.to_vec(), lopdf::StringFormat::Literal)
-        }
-    }
-
-    fn next_line(&mut self) {
-        self.tlm = mul(&[1.0, 0.0, 0.0, 1.0, 0.0, -self.ts.leading], &self.tlm);
-        self.tm = self.tlm;
-    }
-
-    fn step(&mut self, op: Operation) -> Vec<Operation> {
-        let o = &op.operands;
-        match op.operator.as_str() {
-            "q" => self.stack.push((self.ctm, self.ts.clone())),
-            "Q" => {
-                if let Some((m, ts)) = self.stack.pop() {
-                    self.ctm = m;
-                    self.ts = ts;
-                }
-            }
-            "cm" => {
-                if let Some(m) = nums::<6>(o) {
-                    self.ctm = mul(&m, &self.ctm);
-                }
-            }
-            "BT" => {
-                self.tm = IDENTITY;
-                self.tlm = IDENTITY;
-            }
-            "Tf" => {
-                if let (Some(Object::Name(n)), Some(s)) = (o.first(), o.get(1).and_then(num)) {
-                    self.ts.font = Some(n.clone());
-                    self.ts.size = s;
-                }
-            }
-            "Tc" => self.ts.char_space = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Tw" => self.ts.word_space = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Tz" => self.ts.scale = nums::<1>(o).map_or(100.0, |v| v[0]) / 100.0,
-            "TL" => self.ts.leading = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Td" | "TD" => {
-                if let Some([tx, ty]) = nums::<2>(o) {
-                    if op.operator == "TD" {
-                        self.ts.leading = -ty;
-                    }
-                    self.tlm = mul(&[1.0, 0.0, 0.0, 1.0, tx, ty], &self.tlm);
-                    self.tm = self.tlm;
-                }
-            }
-            "Tm" => {
-                if let Some(m) = nums::<6>(o) {
-                    self.tm = m;
-                    self.tlm = m;
-                }
-            }
-            "T*" => self.next_line(),
-            "Tj" | "'" | "\"" => {
-                let mut pre = Vec::new();
-                if op.operator == "\"" {
-                    if let Some([aw, ac]) = o.get(..2).and_then(nums::<2>) {
-                        self.ts.word_space = aw;
-                        self.ts.char_space = ac;
-                    }
-                }
-                if op.operator != "Tj" {
-                    self.next_line();
-                }
-                let Some(Object::String(bytes, _)) = o.last() else { return vec![op] };
-                let kept = self.show(&bytes.clone());
-                if matches!(kept, Object::String(..)) {
-                    return vec![op];
-                }
-                if op.operator == "\"" {
-                    pre.push(Operation::new("Tw", vec![o[0].clone()]));
-                    pre.push(Operation::new("Tc", vec![o[1].clone()]));
-                }
-                if op.operator != "Tj" {
-                    pre.push(Operation::new("T*", vec![]));
-                }
-                pre.push(Operation::new("TJ", vec![Object::Array(vec![kept])]));
-                return pre;
-            }
-            "TJ" => {
-                let Some(Object::Array(items)) = o.first() else { return vec![op] };
-                let before = self.erased;
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    match item {
-                        Object::String(bytes, _) => {
-                            let kept = self.show(bytes);
-                            out.push(if matches!(kept, Object::String(..)) { item.clone() } else { kept });
-                        }
-                        other => {
-                            if let Some(n) = num(other) {
-                                self.shift(-n / 1000.0 * self.ts.size);
-                            }
-                            out.push(other.clone());
-                        }
-                    }
-                }
-                if self.erased == before {
-                    return vec![op];
-                }
-                return vec![Operation::new("TJ", vec![Object::Array(out)])];
-            }
-            _ => {}
-        }
-        vec![op]
-    }
+        let (lo, hi) = (sx.min(ex), sx.max(ex));
+        let inside = (hi.min(a.x1) - lo.max(a.x0)).max(0.0);
+        inside >= (hi - lo) * 0.5
+    })
 }
 
 pub fn erase_text(
@@ -380,24 +75,25 @@ pub fn erase_text(
         return Ok(0);
     }
 
-    let fonts = doc.get_page_fonts(page_id).unwrap_or_default();
-    let mut walker = Walker {
-        doc,
-        fonts,
-        widths: BTreeMap::new(),
-        areas,
-        ctm: IDENTITY,
-        stack: Vec::new(),
-        ts: TextState::default(),
-        tm: IDENTITY,
-        tlm: IDENTITY,
-        erased: 0,
-    };
+    let mut cursor = TextCursor::new(doc, page_id);
+    let mut erased = 0;
     let mut ops = Vec::with_capacity(content.operations.len());
     for op in content.operations {
-        ops.extend(walker.step(op));
+        cursor.follow(&op);
+        let left = cursor.show(&op, |cursor, bytes, _| {
+            let width = cursor.glyphs(bytes).iter().map(|g| g.advance).sum();
+            let covered = is_covered(cursor, areas, width) && cursor.size().abs() > f64::EPSILON;
+            cursor.advance(width);
+            covered.then(|| {
+                erased += 1;
+                vec![cursor.gap(width)]
+            })
+        });
+        match left {
+            Some(left) => ops.extend(left),
+            None => ops.push(op),
+        }
     }
-    let erased = walker.erased;
     if erased == 0 {
         return Ok(0);
     }
@@ -502,26 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn measures_two_byte_fonts_from_their_widths() {
-        let mut doc = Document::with_version("1.7");
-        let widths = doc.add_object(Object::Array(vec![
-            1.into(),
-            Object::Array(vec![600.into(), 700.into()]),
-            10.into(),
-            20.into(),
-            400.into(),
-        ]));
-        let descendant =
-            doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "CIDFontType2", "DW" => 1000, "W" => widths });
-        let font = dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Noto", "DescendantFonts" => vec![descendant.into()] };
-        let w = Widths::of(&doc, &font);
-        assert!(w.two_byte);
-        assert_eq!(w.codes(&[0, 1, 0, 2, 0, 15, 7]), vec![1, 2, 15, 7]);
-        assert_eq!(w.width(1), 600.0);
-        assert_eq!(w.width(2), 700.0);
-        assert_eq!(w.width(15), 400.0);
-        assert_eq!(w.width(99), 1000.0);
-
+    fn erases_only_the_covered_line_of_a_two_byte_font() {
         let content = "BT /F1 10 Tf 100 500 Td <00010002> Tj 0 -20 Td <000A000B> Tj ET";
         let (mut doc, page) = page_with_font(
             content,
@@ -546,16 +223,13 @@ mod tests {
     }
 
     #[test]
-    fn simple_fonts_fall_back_to_the_missing_width() {
-        let mut doc = Document::with_version("1.7");
-        let widths = doc.add_object(Object::Array(vec![250.into(), Object::Real(333.5)]));
-        let descriptor = doc.add_object(dictionary! { "MissingWidth" => 777 });
-        let font = dictionary! { "Subtype" => "TrueType", "FirstChar" => 65, "Widths" => widths, "FontDescriptor" => descriptor };
-        let w = Widths::of(&doc, &font);
-        assert!(!w.two_byte);
-        assert_eq!(w.width(65), 250.0);
-        assert_eq!(w.width(66), 333.5);
-        assert_eq!(w.width(67), 777.0);
+    fn finds_raised_text_where_it_is_drawn() {
+        let content = "BT /F1 10 Tf 100 500 Td (Base) Tj 6 Ts (Note) Tj ET";
+        let (mut doc, page) = page_with(content);
+        let raised = Area::new(119.0, 503.0, 24.0, 8.0);
+        assert_eq!(erase_text(&mut doc, page, &[raised], &HashSet::new()).unwrap(), 1);
+        let s = text_of(&doc, page);
+        assert!(s.contains("Base") && !s.contains("Note"), "{s}");
     }
 
     #[test]

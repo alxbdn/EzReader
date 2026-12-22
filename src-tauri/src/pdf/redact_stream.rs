@@ -5,15 +5,13 @@ use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use serde::Deserialize;
 
+use crate::pdf::text_cursor::{apply, mul, nums, Matrix, TextCursor, IDENTITY};
 use crate::pdf::{page, undrawn, writer};
 
 const MAX_CONTENT: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 const MAX_BACKGROUND_PATH_OPS: usize = 16;
 const REPLACEMENT_TEXT: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
-
-type Matrix = [f64; 6];
-const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -171,151 +169,59 @@ fn point_in_polygon(px: f64, py: f64, poly: &[[f64; 2]]) -> bool {
     inside
 }
 
-fn mul(a: &Matrix, b: &Matrix) -> Matrix {
+fn glyph_box(cursor: &TextCursor, advance: f64) -> [f64; 4] {
+    let size = cursor.size().abs().max(1.0);
+    let (bottom, top) = (-size * 0.25, size * 0.85);
+    bounds([(0.0, bottom), (advance, bottom), (advance, top), (0.0, top)].map(|(x, y)| cursor.place(x, y)))
+}
+
+fn bounds(corners: [(f64, f64); 4]) -> [f64; 4] {
     [
-        a[0] * b[0] + a[1] * b[2],
-        a[0] * b[1] + a[1] * b[3],
-        a[2] * b[0] + a[3] * b[2],
-        a[2] * b[1] + a[3] * b[3],
-        a[4] * b[0] + a[5] * b[2] + b[4],
-        a[4] * b[1] + a[5] * b[3] + b[5],
+        corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min),
+        corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min),
+        corners.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max),
+        corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max),
     ]
 }
 
-fn apply(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
-    (x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5])
-}
+fn cut_marked_glyphs(
+    cursor: &mut TextCursor,
+    marks: &[RedactMark],
+    bytes: &[u8],
+    format: StringFormat,
+) -> Option<Vec<Object>> {
+    let mut parts: Vec<Object> = Vec::new();
+    let mut kept: Vec<u8> = Vec::new();
+    let mut skipped = 0.0;
+    let mut any_removed = false;
+    let sized = cursor.size().abs() > f64::EPSILON;
 
-fn num(o: &Object) -> Option<f64> {
-    match o {
-        Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(*r),
-        _ => None,
-    }
-}
-
-fn nums<const N: usize>(ops: &[Object]) -> Option<[f64; N]> {
-    if ops.len() < N {
-        return None;
-    }
-    let mut out = [0.0; N];
-    for (i, o) in ops[ops.len() - N..].iter().enumerate() {
-        out[i] = num(o)?;
-    }
-    Some(out)
-}
-
-struct FontMetrics {
-    positions_known: bool,
-    two_byte: bool,
-    simple: BTreeMap<u32, f64>,
-    cid: Vec<(u32, u32, f64)>,
-    default: f64,
-}
-
-impl FontMetrics {
-    fn of(doc: &Document, font: &Dictionary) -> Self {
-        let deref = |o: &Object| -> Option<Object> {
-            match o {
-                Object::Reference(id) => doc.get_object(*id).ok().cloned(),
-                other => Some(other.clone()),
+    for glyph in cursor.glyphs(bytes) {
+        let [x0, y0, x1, y1] = glyph_box(cursor, glyph.advance);
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let hit = sized && marks.iter().any(|m| m.contains_point(cx, cy) || m.intersects_rect(x0, y0, x1, y1));
+        cursor.advance(glyph.advance);
+        if hit {
+            any_removed = true;
+            if !kept.is_empty() {
+                parts.push(Object::String(std::mem::take(&mut kept), format));
             }
-        };
-        let subtype = font.get(b"Subtype").and_then(Object::as_name).ok();
-        if subtype == Some(b"Type0".as_slice()) {
-            let positions_known = font.get(b"Encoding").and_then(Object::as_name).is_ok_and(|n| n == b"Identity-H");
-            let mut m = FontMetrics {
-                positions_known,
-                two_byte: true,
-                simple: BTreeMap::new(),
-                cid: Vec::new(),
-                default: 1000.0,
-            };
-            let descendant = font
-                .get(b"DescendantFonts")
-                .ok()
-                .and_then(deref)
-                .and_then(|a| a.as_array().ok().and_then(|a| a.first().cloned()))
-                .and_then(|d| deref(&d))
-                .and_then(|d| d.as_dict().ok().cloned());
-            if let Some(d) = descendant {
-                if let Some(dw) = d.get(b"DW").ok().and_then(num) {
-                    m.default = dw;
-                }
-                if let Some(Object::Array(arr)) = d.get(b"W").ok().and_then(deref) {
-                    let mut i = 0;
-                    while i < arr.len() {
-                        let Some(first) = num(&arr[i]) else { break };
-                        match arr.get(i + 1).and_then(deref) {
-                            Some(Object::Array(list)) => {
-                                for (k, v) in list.iter().enumerate() {
-                                    if let Some(v) = num(v) {
-                                        let c = first as u32 + k as u32;
-                                        m.cid.push((c, c, v));
-                                    }
-                                }
-                                i += 2;
-                            }
-                            Some(last) => {
-                                if let (Some(last), Some(v)) = (num(&last), arr.get(i + 2).and_then(num)) {
-                                    m.cid.push((first as u32, last as u32, v));
-                                }
-                                i += 3;
-                            }
-                            None => break,
-                        }
-                    }
-                }
-            }
-            return m;
-        }
-        let positions_known = subtype != Some(b"Type3".as_slice())
-            && page::resolve(doc, font.get(b"Widths").unwrap_or(&Object::Null)).is_some_and(|w| w.as_array().is_ok());
-        let mut m =
-            FontMetrics { positions_known, two_byte: false, simple: BTreeMap::new(), cid: Vec::new(), default: 500.0 };
-        let first = font.get(b"FirstChar").ok().and_then(num).unwrap_or(0.0) as u32;
-        if let Some(Object::Array(arr)) = font.get(b"Widths").ok().and_then(deref) {
-            for (k, v) in arr.iter().enumerate() {
-                if let Some(v) = deref(v).as_ref().and_then(num) {
-                    m.simple.insert(first + k as u32, v);
-                }
-            }
-        }
-        if let Some(mw) = font
-            .get(b"FontDescriptor")
-            .ok()
-            .and_then(deref)
-            .and_then(|d| d.as_dict().ok().and_then(|d| d.get(b"MissingWidth").ok().and_then(num)))
-        {
-            m.default = mw;
-        }
-        m
-    }
-
-    fn width(&self, code: u32) -> f64 {
-        if self.two_byte {
-            self.cid.iter().find(|(a, b, _)| *a <= code && code <= *b).map(|(_, _, w)| *w).unwrap_or(self.default)
+            skipped += glyph.advance;
         } else {
-            self.simple.get(&code).copied().unwrap_or(self.default)
+            if skipped.abs() > 1e-6 {
+                parts.push(cursor.gap(skipped));
+                skipped = 0.0;
+            }
+            kept.extend_from_slice(&glyph.code);
         }
     }
-}
-
-#[derive(Clone)]
-struct TextState {
-    font: Option<Vec<u8>>,
-    size: f64,
-    char_space: f64,
-    word_space: f64,
-    scale: f64,
-    leading: f64,
-    rise: f64,
-}
-
-impl Default for TextState {
-    fn default() -> Self {
-        TextState { font: None, size: 0.0, char_space: 0.0, word_space: 0.0, scale: 1.0, leading: 0.0, rise: 0.0 }
+    if !kept.is_empty() {
+        parts.push(Object::String(kept, format));
     }
+    if skipped.abs() > 1e-6 {
+        parts.push(cursor.gap(skipped));
+    }
+    any_removed.then_some(parts)
 }
 
 struct ImageEdit {
@@ -330,16 +236,11 @@ struct MarkedContent {
 
 struct PageWalker<'a> {
     doc: &'a Document,
-    fonts: BTreeMap<Vec<u8>, &'a Dictionary>,
+    cursor: TextCursor<'a>,
     xobjects: BTreeMap<Vec<u8>, ObjectId>,
-    metrics: BTreeMap<Vec<u8>, FontMetrics>,
+    states_with_font: HashSet<Vec<u8>>,
     marks: &'a [RedactMark],
     page_area: f64,
-    ctm: Matrix,
-    stack: Vec<(Matrix, TextState)>,
-    ts: TextState,
-    tm: Matrix,
-    tlm: Matrix,
     path_ops: Vec<Operation>,
     path_bounds: Option<[f64; 4]>,
     image_edits: Vec<(usize, ImageEdit)>,
@@ -349,120 +250,8 @@ struct PageWalker<'a> {
 }
 
 impl<'a> PageWalker<'a> {
-    fn metrics(&mut self) -> &FontMetrics {
-        let key = self.ts.font.clone().unwrap_or_default();
-        if !self.metrics.contains_key(&key) {
-            let m = match self.fonts.get(&key) {
-                Some(f) => FontMetrics::of(self.doc, f),
-                None => FontMetrics {
-                    positions_known: false,
-                    two_byte: false,
-                    simple: BTreeMap::new(),
-                    cid: Vec::new(),
-                    default: 500.0,
-                },
-            };
-            self.metrics.insert(key.clone(), m);
-        }
-        &self.metrics[&key]
-    }
-
-    fn shift(&mut self, tx: f64) {
-        self.tm = mul(&[1.0, 0.0, 0.0, 1.0, tx * self.ts.scale, 0.0], &self.tm);
-    }
-
-    fn next_line(&mut self) {
-        self.tlm = mul(&[1.0, 0.0, 0.0, 1.0, 0.0, -self.ts.leading], &self.tlm);
-        self.tm = self.tlm;
-    }
-
-    fn glyph_hits(&self, adv: f64) -> bool {
-        let m = mul(&self.tm, &self.ctm);
-        let size = self.ts.size.abs().max(1.0);
-        let ascent = size * 0.85;
-        let descent = size * 0.25;
-        let rise = self.ts.rise;
-        let dx = adv * self.ts.scale;
-        let corners = [
-            apply(&m, 0.0, rise - descent),
-            apply(&m, dx, rise - descent),
-            apply(&m, dx, rise + ascent),
-            apply(&m, 0.0, rise + ascent),
-        ];
-        let x0 = corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
-        let x1 = corners.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max);
-        let y0 = corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
-        let y1 = corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
-        let cx = (x0 + x1) / 2.0;
-        let cy = (y0 + y1) / 2.0;
-        self.marks.iter().any(|mk| mk.contains_point(cx, cy) || mk.intersects_rect(x0, y0, x1, y1))
-    }
-
-    fn split_string(&mut self, bytes: &[u8], format: StringFormat) -> (Vec<Object>, bool) {
-        if !self.metrics().positions_known {
-            self.needs_fallback = true;
-            return (Vec::new(), false);
-        }
-        let (size, cs, ws) = (self.ts.size, self.ts.char_space, self.ts.word_space);
-        let (two_byte, glyphs): (bool, Vec<(Vec<u8>, f64)>) = {
-            let m = self.metrics();
-            let two = m.two_byte;
-            let list = if two {
-                bytes
-                    .chunks(2)
-                    .map(|c| {
-                        let code = if c.len() == 2 { u32::from(c[0]) << 8 | u32::from(c[1]) } else { u32::from(c[0]) };
-                        let adv = m.width(code) / 1000.0 * size + cs;
-                        (c.to_vec(), adv)
-                    })
-                    .collect()
-            } else {
-                bytes
-                    .iter()
-                    .map(|&b| {
-                        let code = u32::from(b);
-                        let adv = m.width(code) / 1000.0 * size + cs + if b == 32 { ws } else { 0.0 };
-                        (vec![b], adv)
-                    })
-                    .collect()
-            };
-            (two, list)
-        };
-        let _ = two_byte;
-
-        let mut parts: Vec<Object> = Vec::new();
-        let mut kept_buf: Vec<u8> = Vec::new();
-        let mut skipped_adv = 0.0;
-        let mut any_removed = false;
-
-        for (raw, adv) in glyphs {
-            let hit = self.glyph_hits(adv);
-            self.shift(adv);
-            if hit && size.abs() > f64::EPSILON {
-                any_removed = true;
-                if !kept_buf.is_empty() {
-                    parts.push(Object::String(std::mem::take(&mut kept_buf), format));
-                }
-                skipped_adv += adv;
-            } else {
-                if skipped_adv.abs() > 1e-6 && size.abs() > f64::EPSILON {
-                    parts.push(Object::Real(-(skipped_adv * 1000.0 / size)));
-                    skipped_adv = 0.0;
-                }
-                kept_buf.extend_from_slice(&raw);
-            }
-        }
-        if !kept_buf.is_empty() {
-            parts.push(Object::String(kept_buf, format));
-        }
-        if skipped_adv.abs() > 1e-6 && size.abs() > f64::EPSILON {
-            parts.push(Object::Real(-(skipped_adv * 1000.0 / size)));
-        }
-        (parts, any_removed)
-    }
-
     fn extend_path_bounds(&mut self, x: f64, y: f64) {
-        let (px, py) = apply(&self.ctm, x, y);
+        let (px, py) = apply(&self.cursor.ctm, x, y);
         self.path_bounds = Some(match self.path_bounds {
             Some([x0, y0, x1, y1]) => [x0.min(px), y0.min(py), x1.max(px), y1.max(py)],
             None => [px, py, px, py],
@@ -516,21 +305,15 @@ impl<'a> PageWalker<'a> {
         let dict = &self.doc.get_object(id).ok()?.as_stream().ok()?.dict;
         let (matrix, [x0, y0, x1, y1]) = if dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|s| s == b"Image")
         {
-            (self.ctm, [0.0, 0.0, 1.0, 1.0])
+            (self.cursor.ctm, [0.0, 0.0, 1.0, 1.0])
         } else {
             let own = match dict.get(b"Matrix") {
                 Ok(value) => page::numbers::<6>(self.doc, value)?,
                 Err(_) => IDENTITY,
             };
-            (mul(&own, &self.ctm), page::rect(self.doc, dict.get(b"BBox").ok()?)?)
+            (mul(&own, &self.cursor.ctm), page::rect(self.doc, dict.get(b"BBox").ok()?)?)
         };
-        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| apply(&matrix, x, y));
-        Some([
-            corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min),
-            corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min),
-            corners.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max),
-            corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max),
-        ])
+        Some(bounds([(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| apply(&matrix, x, y))))
     }
 
     fn step(&mut self, op: Operation, out: &mut Vec<Operation>) {
@@ -601,118 +384,26 @@ impl<'a> PageWalker<'a> {
         }
 
         match op.operator.as_str() {
-            "q" => self.stack.push((self.ctm, self.ts.clone())),
-            "Q" => {
-                if let Some((m, ts)) = self.stack.pop() {
-                    self.ctm = m;
-                    self.ts = ts;
-                }
-            }
-            "cm" => {
-                if let Some(m) = nums::<6>(o) {
-                    self.ctm = mul(&m, &self.ctm);
-                }
-            }
-            "BT" => {
-                self.tm = IDENTITY;
-                self.tlm = IDENTITY;
-            }
-            "Tf" => {
-                if let (Some(Object::Name(n)), Some(s)) = (o.first(), o.get(1).and_then(num)) {
-                    self.ts.font = Some(n.clone());
-                    self.ts.size = s;
-                }
-            }
-            "Tc" => self.ts.char_space = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Tw" => self.ts.word_space = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Tz" => self.ts.scale = nums::<1>(o).map_or(100.0, |v| v[0]) / 100.0,
-            "TL" => self.ts.leading = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Ts" => self.ts.rise = nums::<1>(o).map_or(0.0, |v| v[0]),
-            "Td" | "TD" => {
-                if let Some([tx, ty]) = nums::<2>(o) {
-                    if op.operator == "TD" {
-                        self.ts.leading = -ty;
+            "Tj" | "'" | "\"" | "TJ" => {
+                let (marks, needs_fallback) = (self.marks, &mut self.needs_fallback);
+                let left = self.cursor.show(&op, |cursor, bytes, format| {
+                    if cursor.positions_known() {
+                        return cut_marked_glyphs(cursor, marks, bytes, format);
                     }
-                    self.tlm = mul(&[1.0, 0.0, 0.0, 1.0, tx, ty], &self.tlm);
-                    self.tm = self.tlm;
+                    *needs_fallback = true;
+                    None
+                });
+                if let Some(left) = left {
+                    self.mark_removal();
+                    out.extend(left);
+                    return;
                 }
             }
-            "Tm" => {
-                if let Some(m) = nums::<6>(o) {
-                    self.tm = m;
-                    self.tlm = m;
+            "gs" => {
+                let name = o.first().and_then(|n| n.as_name().ok());
+                if name.is_some_and(|n| self.states_with_font.contains(n)) {
+                    self.needs_fallback = true;
                 }
-            }
-            "T*" => self.next_line(),
-            "Tj" | "'" | "\"" => {
-                let mut pre = Vec::new();
-                if op.operator == "\"" {
-                    if let Some([aw, ac]) = o.get(..2).and_then(nums::<2>) {
-                        self.ts.word_space = aw;
-                        self.ts.char_space = ac;
-                    }
-                }
-                if op.operator != "Tj" {
-                    self.next_line();
-                }
-                let Some(Object::String(bytes, fmt)) = o.last() else {
-                    out.push(op);
-                    return;
-                };
-                let (parts, removed) = self.split_string(&bytes.clone(), *fmt);
-                if !removed {
-                    out.push(op);
-                    return;
-                }
-                self.mark_removal();
-                if op.operator == "\"" {
-                    pre.push(Operation::new("Tw", vec![o[0].clone()]));
-                    pre.push(Operation::new("Tc", vec![o[1].clone()]));
-                }
-                if op.operator != "Tj" {
-                    pre.push(Operation::new("T*", vec![]));
-                }
-                if !parts.is_empty() {
-                    pre.push(Operation::new("TJ", vec![Object::Array(parts)]));
-                }
-                out.extend(pre);
-                return;
-            }
-            "TJ" => {
-                let Some(Object::Array(items)) = o.first() else {
-                    out.push(op);
-                    return;
-                };
-                let mut rebuilt = Vec::with_capacity(items.len());
-                let mut any = false;
-                for item in items {
-                    match item {
-                        Object::String(bytes, fmt) => {
-                            let (parts, removed) = self.split_string(bytes, *fmt);
-                            if removed {
-                                any = true;
-                                rebuilt.extend(parts);
-                            } else {
-                                rebuilt.push(item.clone());
-                            }
-                        }
-                        other => {
-                            if let Some(n) = num(other) {
-                                self.shift(-n / 1000.0 * self.ts.size);
-                            }
-                            rebuilt.push(other.clone());
-                        }
-                    }
-                }
-                if !any {
-                    out.push(op);
-                    return;
-                }
-                self.mark_removal();
-                if !rebuilt.is_empty() {
-                    out.push(Operation::new("TJ", vec![Object::Array(rebuilt)]));
-                }
-                return;
             }
             "BMC" | "BDC" => {
                 self.open_marked_content.push(MarkedContent { op_index: out.len(), lost_content: false });
@@ -730,7 +421,7 @@ impl<'a> PageWalker<'a> {
                                 s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image")
                             });
                             if is_image {
-                                self.image_edits.push((out.len(), ImageEdit { xobject_id: id, ctm: self.ctm }));
+                                self.image_edits.push((out.len(), ImageEdit { xobject_id: id, ctm: self.cursor.ctm }));
                                 self.mark_removal();
                             } else {
                                 self.needs_fallback = true;
@@ -739,10 +430,19 @@ impl<'a> PageWalker<'a> {
                     }
                 }
             }
-            _ => {}
+            _ => self.cursor.follow(&op),
         }
         out.push(op);
     }
+}
+
+fn states_with_font(doc: &Document, resources: &Dictionary) -> HashSet<Vec<u8>> {
+    page::dictionary(doc, resources, b"ExtGState")
+        .into_iter()
+        .flat_map(Dictionary::iter)
+        .filter(|(_, state)| page::as_dict(doc, state).is_some_and(|d| d.has(b"Font")))
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 fn page_media_area(doc: &Document, page_id: ObjectId) -> f64 {
@@ -936,7 +636,7 @@ fn rect_of(dict: &Dictionary) -> Option<[f64; 4]> {
     if arr.len() < 4 {
         return None;
     }
-    let v: Vec<f64> = arr.iter().filter_map(num).collect();
+    let v: Vec<f64> = arr.iter().filter_map(page::number).collect();
     if v.len() < 4 {
         return None;
     }
@@ -1226,20 +926,14 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
 
         let page_area = page_media_area(doc, page_id);
         let (mut ops, image_edits, stale_properties, needs_fallback) = {
-            let fonts = doc.get_page_fonts(page_id).unwrap_or_default();
-            let xobjects = page::xobjects(doc, &page::resources(doc, page_id));
+            let resources = page::resources(doc, page_id);
             let mut walker = PageWalker {
                 doc,
-                fonts,
-                xobjects,
-                metrics: BTreeMap::new(),
+                cursor: TextCursor::new(doc, page_id),
+                xobjects: page::xobjects(doc, &resources),
+                states_with_font: states_with_font(doc, &resources),
                 marks: page_marks,
                 page_area,
-                ctm: IDENTITY,
-                stack: Vec::new(),
-                ts: TextState::default(),
-                tm: IDENTITY,
-                tlm: IDENTITY,
                 path_ops: Vec::new(),
                 path_bounds: None,
                 image_edits: Vec::new(),
@@ -1680,6 +1374,19 @@ mod tests {
             page_dict(&mut doc, page_id).set("Resources", dictionary! { "Font" => dictionary! { "F1" => id } });
             let (fallback, _) = redact_and_save(&mut doc, "font", &[rect_mark(1, 95.0, 495.0, 60.0, 20.0)]);
             assert_eq!(fallback, vec![1]);
+        }
+    }
+
+    #[test]
+    fn asks_for_a_picture_when_a_graphics_state_changes_the_font() {
+        for (state, expected) in
+            [(dictionary! { "Font" => vec![1.into(), 10.into()] }, vec![1]), (dictionary! {}, vec![])]
+        {
+            let (mut doc, page_id) = doc_with_page("/G1 gs BT /F1 10 Tf 100 500 Td (Secret) Tj ET");
+            let resources = page_dict(&mut doc, page_id).get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+            resources.set("ExtGState", dictionary! { "G1" => state });
+            let (fallback, _) = redact_and_save(&mut doc, "state", &[rect_mark(1, 95.0, 495.0, 60.0, 20.0)]);
+            assert_eq!(fallback, expected);
         }
     }
 
