@@ -3,43 +3,73 @@ const RADIUS    = 170;
 const PUSH      = 14;
 const SPRING    = 0.03;
 const DAMPING   = 0.86;
-const RETURN_EASE = 0.01;
+const RETURN_EASE = 0.025;
 const FOLLOW    = 0.08;
 const PRESENCE_EASE = 0.025;
-const PRESENCE_FADE = 0.008;
+const PRESENCE_FADE = 0.03;
 const GLOW_EASE = 0.04;
-const GLOW_FADE = 0.012;
+const GLOW_FADE = 0.03;
 const BASE_SIZE = 1;
+const GLOW_SIZE = 1.6;
 const RIPPLE_SPEED = 3.5;
 const RIPPLE_WIDTH = 90;
-const RIPPLE_REACH = 900;
+const RIPPLE_REACH = 480;
+const MAX_RIPPLES = 3;
 const ACCENT = [229, 57, 53];
 const GLOW_LEVELS = 12;
+const STILL_OFFSET = 0.15;
+const STILL_SPEED = 0.01;
+const STILL_GLOW = 0.4 / GLOW_LEVELS;
 const FRAME_MS = 1000 / 60;
-const MAX_STEPS = 4;
+const MIN_FRAME_MS = 13;
+const MAX_STEPS = 2;
+const SLOW_FRAME_MS = 45;
+const SLOW_FRAME_LIMIT = 15;
+const TILE = 352;
+const DOT_PAD = BASE_SIZE + GLOW_SIZE + 1;
+const VISIBLE_MOVE = 0.25;
+const FAST_MOVE = 0.6;
+const SLOW_REPAINT_EVERY = 4;
 
-interface Dot { x: number; y: number; dx: number; dy: number; vx: number; vy: number; glow: number }
-interface Ripple { x: number; y: number; r: number }
+interface Dot {
+  x: number; y: number; dx: number; dy: number; vx: number; vy: number; glow: number; awake: boolean;
+  shownX: number; shownY: number; shownLevel: number;
+}
+interface Point { x: number; y: number }
+interface Ripple extends Point { r: number }
+
+const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
 
 export function mountWelcomeDots(screen: HTMLElement): void {
-  const canvas = document.createElement("canvas");
-  canvas.className = "welcome-dots";
-  canvas.setAttribute("aria-hidden", "true");
-  screen.prepend(canvas);
-  const ctx = canvas.getContext("2d")!;
-  let dirty: [number, number, number, number] | null = null;
-  let cols = 0, rows = 0, ox = 0, oy = 0;
+  const layer = document.createElement("div");
+  layer.className = "welcome-dots";
+  layer.setAttribute("aria-hidden", "true");
+  screen.prepend(layer);
 
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let dots: Dot[] = [];
-  let width = 0, height = 0, dpr = 1;
-  let mouse: { x: number; y: number } | null = null;
-  let focus: { x: number; y: number } | null = null;
+  let awake: Dot[] = [];
+  let tiles: CanvasRenderingContext2D[] = [];
+  let tileCols = 0, tileRows = 0, tileSize = TILE;
+  let cols = 0, rows = 0, ox = 0, oy = 0;
+  let width = 0, height = 0, dpr = 0;
+  let pointer: Point | null = null;
+  let mouse: Point | null = null;
+  let focus: Point | null = null;
   let presence = 0;
   let ripples: Ripple[] = [];
   let frame = 0;
   let last = 0;
+  let owed = 0;
+  let slowFrames = 0;
+  let tooSlow = false;
+  let blurred = false;
   let base: number[] = [113, 113, 122];
+  let styles: string[] = [];
+  let drawn = 0;
+
+  const hidden = () => screen.classList.contains("hidden") || document.hidden;
+  const paused = () => tooSlow || blurred || reduceMotion.matches || hidden();
 
   function readColors(): void {
     const css = getComputedStyle(document.documentElement);
@@ -50,29 +80,76 @@ export function mountWelcomeDots(screen: HTMLElement): void {
       base = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
     }
     styles = [];
+    for (let i = 0; i <= GLOW_LEVELS; i++) {
+      const g = i / GLOW_LEVELS;
+      const mix = base.map((v, k) => (v + (ACCENT[k] - v) * g) | 0);
+      styles.push(`rgba(${mix[0]},${mix[1]},${mix[2]},${0.3 + 0.7 * g})`);
+    }
   }
 
   function layout(): void {
-    dpr = window.devicePixelRatio || 1;
+    const ratio = window.devicePixelRatio || 1;
+    if (width === screen.clientWidth && height === screen.clientHeight && dpr === ratio) return;
+    dpr = ratio;
     width = screen.clientWidth;
     height = screen.clientHeight;
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    dirty = null;
-    dots = [];
     ox = (width % SPACING) / 2;
     oy = (height % SPACING) / 2;
     cols = Math.ceil((width - ox) / SPACING);
     rows = Math.ceil((height - oy) / SPACING);
+    dots = [];
+    awake = [];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        dots.push({ x: ox + c * SPACING, y: oy + r * SPACING, dx: 0, dy: 0, vx: 0, vy: 0, glow: 0 });
+        const x = ox + c * SPACING, y = oy + r * SPACING;
+        dots.push({ x, y, dx: 0, dy: 0, vx: 0, vy: 0, glow: 0, awake: false, shownX: x, shownY: y, shownLevel: 0 });
       }
     }
+    layoutTiles();
     readColors();
-    redraw();
+    tiles.forEach(paintGrid);
+  }
+
+  function layoutTiles(): void {
+    const devicePx = Math.round(TILE * dpr);
+    const fullWidth = Math.round(width * dpr), fullHeight = Math.round(height * dpr);
+    tileSize = devicePx / dpr;
+    tileCols = Math.ceil(fullWidth / devicePx);
+    tileRows = Math.ceil(fullHeight / devicePx);
+    tiles = [];
+    for (let r = 0; r < tileRows; r++) {
+      for (let c = 0; c < tileCols; c++) {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(devicePx, fullWidth - c * devicePx);
+        canvas.height = Math.min(devicePx, fullHeight - r * devicePx);
+        canvas.style.left = `${c * tileSize}px`;
+        canvas.style.top = `${r * tileSize}px`;
+        canvas.style.width = `${canvas.width / dpr}px`;
+        canvas.style.height = `${canvas.height / dpr}px`;
+        const ctx = canvas.getContext("2d")!;
+        ctx.setTransform(dpr, 0, 0, dpr, -c * devicePx, -r * devicePx);
+        tiles.push(ctx);
+      }
+    }
+    layer.replaceChildren(...tiles.map((ctx) => ctx.canvas));
+  }
+
+  function eachDotIn(x0: number, y0: number, x1: number, y1: number, visit: (d: Dot) => void): void {
+    const c0 = Math.max(0, Math.ceil((x0 - ox) / SPACING)), c1 = Math.min(cols - 1, Math.floor((x1 - ox) / SPACING));
+    const r0 = Math.max(0, Math.ceil((y0 - oy) / SPACING)), r1 = Math.min(rows - 1, Math.floor((y1 - oy) / SPACING));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) visit(dots[r * cols + c]);
+    }
+  }
+
+  function wakeRing(center: Point, inner: number, outer: number): void {
+    eachDotIn(center.x - outer, center.y - outer, center.x + outer, center.y + outer, (d) => {
+      if (d.awake) return;
+      const dist = Math.hypot(d.x - center.x, d.y - center.y);
+      if (dist < inner || dist >= outer) return;
+      d.awake = true;
+      awake.push(d);
+    });
   }
 
   function step(): boolean {
@@ -81,32 +158,19 @@ export function mountWelcomeDots(screen: HTMLElement): void {
       if (!focus) focus = { ...mouse };
       focus.x += (mouse.x - focus.x) * FOLLOW;
       focus.y += (mouse.y - focus.y) * FOLLOW;
+      if (Math.abs(mouse.x - focus.x) > 0.3 || Math.abs(mouse.y - focus.y) > 0.3) moving = true;
     }
     presence += ((mouse ? 1 : 0) - presence) * (mouse ? PRESENCE_EASE : PRESENCE_FADE);
-    if (!mouse && presence < 0.005) { presence = 0; focus = null; }
-    if (mouse && (Math.abs(mouse.x - focus!.x) > 0.3 || Math.abs(mouse.y - focus!.y) > 0.3)) moving = true;
-    if (presence > 0.005 && presence < 0.995) moving = true;
+    if (mouse && presence > 0.995) presence = 1;
+    if (!mouse && presence < 0.02) { presence = 0; focus = null; }
+    if (presence > 0 && presence < 1) moving = true;
     for (const r of ripples) r.r += RIPPLE_SPEED;
-    ripples = ripples.filter(r => r.r < RIPPLE_REACH);
-    const field = focus && presence > 0 ? focus : null;
-    const R2 = RADIUS * RADIUS;
+    ripples = ripples.filter((r) => r.r < RIPPLE_REACH);
 
-    for (const d of dots) {
-      if (d.glow === 0 && d.dx === 0 && d.dy === 0 && d.vx === 0 && d.vy === 0) {
-        let near = false;
-        if (field) {
-          const ex = d.x - field.x, ey = d.y - field.y;
-          near = ex * ex + ey * ey < R2;
-        }
-        for (let i = 0; !near && i < ripples.length; i++) {
-          const r = ripples[i];
-          const ex = d.x - r.x, ey = d.y - r.y;
-          const d2 = ex * ex + ey * ey;
-          const inner = Math.max(0, r.r - RIPPLE_WIDTH), outer = r.r + RIPPLE_WIDTH;
-          near = d2 > inner * inner && d2 < outer * outer;
-        }
-        if (!near) continue;
-      }
+    if (focus && presence > 0) wakeRing(focus, 0, RADIUS);
+    for (const r of ripples) wakeRing(r, r.r - RIPPLE_WIDTH, r.r + RIPPLE_WIDTH);
+
+    for (const d of awake) {
       let tx = 0, ty = 0, glow = 0, inField = false;
       if (focus && presence > 0) {
         const ex = d.x - focus.x, ey = d.y - focus.y;
@@ -126,7 +190,7 @@ export function mountWelcomeDots(screen: HTMLElement): void {
         const dist = Math.hypot(ex, ey);
         const band = 1 - Math.abs(dist - r.r) / RIPPLE_WIDTH;
         if (band > 0 && dist > 0.01) {
-          const fade = Math.max(0, 1 - r.r / RIPPLE_REACH);
+          const fade = 1 - (r.r / RIPPLE_REACH) ** 2;
           tx += (ex / dist) * 12 * band * fade;
           ty += (ey / dist) * 12 * band * fade;
           glow = Math.max(glow, band * fade);
@@ -144,128 +208,164 @@ export function mountWelcomeDots(screen: HTMLElement): void {
         d.dy += (ty - d.dy) * RETURN_EASE + d.vy * 0.1;
       }
       d.glow += (glow - d.glow) * (glow > d.glow ? GLOW_EASE : GLOW_FADE);
-      if (Math.abs(d.vx) > 0.01 || Math.abs(d.vy) > 0.01 || Math.abs(d.dx) > 0.05 || Math.abs(d.dy) > 0.05 || Math.abs(glow - d.glow) > 0.01) {
-        moving = true;
-      } else if (glow === 0 && tx === 0 && ty === 0) {
-        d.dx = d.dy = d.vx = d.vy = d.glow = 0;
-      }
+      const still = Math.abs(d.vx) < STILL_SPEED && Math.abs(d.vy) < STILL_SPEED
+        && Math.abs(d.dx - tx) < STILL_OFFSET && Math.abs(d.dy - ty) < STILL_OFFSET
+        && Math.abs(d.glow - glow) < STILL_GLOW;
+      if (!still) moving = true;
+      else if (glow === 0 && tx === 0 && ty === 0) settle(d);
     }
     return moving || ripples.length > 0;
   }
 
-  let styles: string[] = [];
-  function buildStyles(): void {
-    styles = [];
-    for (let i = 0; i <= GLOW_LEVELS; i++) {
-      const g = i / GLOW_LEVELS;
-      const c = base.map((v, k) => (v + (ACCENT[k] - v) * g) | 0);
-      styles.push(`rgba(${c[0]},${c[1]},${c[2]},${0.3 + 0.7 * g})`);
-    }
-  }
-  const buckets: Dot[][] = Array.from({ length: GLOW_LEVELS + 1 }, () => []);
-
-  const atRest = (d: Dot) => d.glow === 0 && d.dx === 0 && d.dy === 0;
-
-  function circles(list: Dot[], size: number): void {
-    for (const d of list) {
-      const x = d.x + d.dx, y = d.y + d.dy;
-      ctx.moveTo(x + size, y);
-      ctx.arc(x, y, size, 0, Math.PI * 2);
-    }
+  function settle(d: Dot): void {
+    d.dx = d.dy = d.vx = d.vy = d.glow = 0;
   }
 
-  function fillBuckets(): void {
-    for (let i = 0; i <= GLOW_LEVELS; i++) {
-      if (buckets[i].length === 0) continue;
-      ctx.fillStyle = styles[i];
-      ctx.beginPath();
-      circles(buckets[i], BASE_SIZE + 1.6 * (i / GLOW_LEVELS));
-      ctx.fill();
-    }
-  }
-
-  function redraw(): void {
-    if (styles.length === 0) buildStyles();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    for (const b of buckets) b.length = 0;
-    for (const d of dots) buckets[Math.round(d.glow * GLOW_LEVELS)].push(d);
-    fillBuckets();
-    dirty = activeBox();
-  }
-
-  type Box = [number, number, number, number];
-  function activeBox(): Box | null {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const d of dots) {
-      if (atRest(d)) continue;
-      const ax = d.x + d.dx, ay = d.y + d.dy;
-      x0 = Math.min(x0, d.x, ax); y0 = Math.min(y0, d.y, ay);
-      x1 = Math.max(x1, d.x, ax); y1 = Math.max(y1, d.y, ay);
-    }
-    if (x0 === Infinity) return null;
-    const pad = BASE_SIZE + 1.6 + 2;
-    return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
-  }
-
-  function draw(): void {
-    if (styles.length === 0) buildStyles();
-    const now = activeBox();
-    const area: Box | null = dirty && now
-      ? [Math.min(dirty[0], now[0]), Math.min(dirty[1], now[1]), Math.max(dirty[2], now[2]), Math.max(dirty[3], now[3])]
-      : dirty ?? now;
-    dirty = now;
-    if (!area) return;
-    const [x0, y0, x1, y1] = area;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x0, y0, x1 - x0, y1 - y0);
-    ctx.clip();
-    ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
-    for (const b of buckets) b.length = 0;
-    const c0 = Math.max(0, Math.floor((x0 - ox) / SPACING)), c1 = Math.min(cols - 1, Math.ceil((x1 - ox) / SPACING));
-    const r0 = Math.max(0, Math.floor((y0 - oy) / SPACING)), r1 = Math.min(rows - 1, Math.ceil((y1 - oy) / SPACING));
+  function eachTileUnder(d: Dot, visit: (ctx: CanvasRenderingContext2D) => void): void {
+    const c0 = clamp(Math.floor((d.shownX - DOT_PAD) / tileSize), tileCols - 1);
+    const c1 = clamp(Math.floor((d.shownX + DOT_PAD) / tileSize), tileCols - 1);
+    const r0 = clamp(Math.floor((d.shownY - DOT_PAD) / tileSize), tileRows - 1);
+    const r1 = clamp(Math.floor((d.shownY + DOT_PAD) / tileSize), tileRows - 1);
     for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const d = dots[r * cols + c];
-        if (atRest(d)) buckets[0].push(d);
-      }
+      for (let c = c0; c <= c1; c++) visit(tiles[r * tileCols + c]);
     }
-    for (const d of dots) if (!atRest(d)) buckets[Math.round(d.glow * GLOW_LEVELS)].push(d);
-    fillBuckets();
-    ctx.restore();
+  }
+
+  function erase(d: Dot): void {
+    eachTileUnder(d, (ctx) => ctx.clearRect(d.shownX - DOT_PAD, d.shownY - DOT_PAD, 2 * DOT_PAD, 2 * DOT_PAD));
+  }
+
+  function paint(d: Dot): void {
+    d.shownX = d.x + d.dx;
+    d.shownY = d.y + d.dy;
+    d.shownLevel = Math.round(d.glow * GLOW_LEVELS);
+    const size = BASE_SIZE + GLOW_SIZE * (d.shownLevel / GLOW_LEVELS);
+    eachTileUnder(d, (ctx) => {
+      ctx.fillStyle = styles[d.shownLevel];
+      ctx.beginPath();
+      ctx.arc(d.shownX, d.shownY, size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function paintGrid(ctx: CanvasRenderingContext2D, index: number): void {
+    const left = (index % tileCols) * tileSize, top = Math.floor(index / tileCols) * tileSize;
+    ctx.fillStyle = styles[0];
+    ctx.beginPath();
+    eachDotIn(left - DOT_PAD, top - DOT_PAD, left + tileSize + DOT_PAD, top + tileSize + DOT_PAD, (d) => {
+      ctx.moveTo(d.x + BASE_SIZE, d.y);
+      ctx.arc(d.x, d.y, BASE_SIZE, 0, Math.PI * 2);
+    });
+    ctx.fill();
+  }
+
+  function repaint(list: Dot[]): void {
+    list.forEach(erase);
+    list.forEach(paint);
+  }
+
+  function needsPaint(d: Dot, all: boolean): boolean {
+    const moved = Math.max(Math.abs(d.x + d.dx - d.shownX), Math.abs(d.y + d.dy - d.shownY));
+    if (moved >= FAST_MOVE) return true;
+    if (!all) return false;
+    return moved >= VISIBLE_MOVE || (moved > 0 && d.dx === 0 && d.dy === 0) || Math.round(d.glow * GLOW_LEVELS) !== d.shownLevel;
+  }
+
+  function drawMoved(final: boolean): void {
+    drawn++;
+    const all = final || drawn % SLOW_REPAINT_EVERY === 0;
+    repaint(awake.filter((d) => needsPaint(d, all)));
+    awake = awake.filter((d) => {
+      d.awake = d.glow !== 0 || d.dx !== 0 || d.dy !== 0 || d.shownX !== d.x || d.shownY !== d.y || d.shownLevel !== 0;
+      return d.awake;
+    });
+  }
+
+  function rest(): void {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    last = 0;
+    owed = 0;
+    pointer = mouse = focus = null;
+    presence = 0;
+    ripples = [];
+    if (awake.length === 0) return;
+    awake.forEach(settle);
+    repaint(awake);
+    for (const d of awake) d.awake = false;
+    awake = [];
+  }
+
+  function keepsUp(elapsed: number): boolean {
+    slowFrames = elapsed > SLOW_FRAME_MS ? slowFrames + 1 : Math.max(0, slowFrames - 1);
+    tooSlow = slowFrames >= SLOW_FRAME_LIMIT;
+    return !tooSlow;
   }
 
   function tick(now: number): void {
-    const steps = last ? Math.min(MAX_STEPS, Math.max(1, Math.round((now - last) / FRAME_MS))) : 1;
+    frame = 0;
+    const elapsed = last ? now - last : FRAME_MS;
+    if (elapsed < MIN_FRAME_MS) {
+      frame = requestAnimationFrame(tick);
+      return;
+    }
+    if (paused() || !keepsUp(elapsed)) {
+      rest();
+      return;
+    }
     last = now;
-    let moving = false;
-    for (let i = 0; i < steps; i++) moving = step() || moving;
-    draw();
+    owed += elapsed;
+    const steps = Math.min(MAX_STEPS, Math.round(owed / FRAME_MS));
+    owed = Math.min(owed - steps * FRAME_MS, FRAME_MS / 2);
+    if (pointer) {
+      mouse = toScreen(pointer);
+      pointer = null;
+    }
+    let moving = steps === 0;
+    if (steps > 0) {
+      for (let i = 0; i < steps; i++) moving = step() || moving;
+      drawMoved(!moving);
+    }
     if (moving) frame = requestAnimationFrame(tick);
-    else { frame = 0; last = 0; }
+    else { last = 0; owed = 0; }
+  }
+
+  function toScreen(p: Point): Point {
+    const rect = screen.getBoundingClientRect();
+    return { x: p.x - rect.left + screen.scrollLeft, y: p.y - rect.top + screen.scrollTop };
   }
 
   function wake(): void {
-    if (reduceMotion.matches || screen.classList.contains("hidden")) return;
     if (!frame) frame = requestAnimationFrame(tick);
   }
 
   screen.addEventListener("pointermove", (e) => {
-    const rect = screen.getBoundingClientRect();
-    mouse = { x: e.clientX - rect.left + screen.scrollLeft, y: e.clientY - rect.top + screen.scrollTop };
+    if (paused()) return;
+    pointer = { x: e.clientX, y: e.clientY };
     wake();
   });
-  screen.addEventListener("pointerleave", () => { mouse = null; wake(); });
+  screen.addEventListener("pointerleave", () => {
+    pointer = mouse = null;
+    if (!paused()) wake();
+  });
   screen.addEventListener("pointerdown", (e) => {
-    const rect = screen.getBoundingClientRect();
-    ripples.push({ x: e.clientX - rect.left + screen.scrollLeft, y: e.clientY - rect.top + screen.scrollTop, r: 0 });
+    blurred = false;
+    if (paused() || ripples.length >= MAX_RIPPLES) return;
+    ripples.push({ ...toScreen({ x: e.clientX, y: e.clientY }), r: 0 });
     wake();
   });
 
-  new ResizeObserver(() => { if (!screen.classList.contains("hidden")) layout(); }).observe(screen);
-  new MutationObserver(() => { readColors(); redraw(); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw(); });
+  window.addEventListener("blur", () => { blurred = true; rest(); });
+  window.addEventListener("focus", () => { blurred = false; });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) rest(); });
+  reduceMotion.addEventListener("change", () => { if (reduceMotion.matches) rest(); });
+
+  new ResizeObserver(() => {
+    if (screen.classList.contains("hidden")) rest();
+    else if (dpr === 0) requestAnimationFrame(layout);
+    else layout();
+  }).observe(screen);
+  const recolor = () => { readColors(); repaint(dots); };
+  new MutationObserver(recolor).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", recolor);
 }

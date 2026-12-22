@@ -80,3 +80,29 @@ Idle CPU is measured 12 s after the last save. With 8 heavy tabs, V8 runs one or
 take about 0.6 s of CPU once and are not work the app keeps doing. A window that
 starts earlier catches them and reads 9 to 20 %. Run it locally: `npm run test:perf:tabs`, with
 `--profile soak` for the long one and `--rounds N` to change the number of rounds.
+
+## Welcome screen
+
+`tests/perf/welcome.mjs` measures the moving dots on the welcome screen. It slows the
+processor through the DevTools protocol, with and without a GPU, at 1080p and 4K. CI does not
+run it because the times depend on the machine; `src/__tests__/welcome-dots.test.ts` holds the
+limits that do not. Run it on a computer that does nothing else:
+
+```
+npm run build
+node tests/perf/welcome.mjs
+```
+
+`--dist <folder>` measures another build, to compare two versions. `--only "4K"` keeps the
+scenarios whose name contains the text. `--css "<rules>"` adds styles, to find what a part of
+the screen costs.
+
+| Measure | What it catches |
+|---|---|
+| `frame p50 ms`, `frame p95 ms` | Time between frames while the pointer moves and clicks |
+| `repaints/s` | Speed of the dots. A low value with fast frames means that the dots went static |
+| `script p50 ms`, `script p95 ms` | Time in the animation callback |
+| `main thread %` | Script, canvas drawing and canvas copy together |
+| `all CPU %` | All browser processes. Measured at normal speed only: the slowdown itself uses the processor |
+| `callbacks/s, pointer at rest` | A loop that does not stop when the pointer rests |
+| `s to stop after leave` | How long the loop runs after the pointer leaves |
