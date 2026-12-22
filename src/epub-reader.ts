@@ -1,5 +1,5 @@
 import { ResourceUrls, type Book, type Chapter } from "./epub-book";
-import { openBook } from "./books";
+import { openBook, type BookReader, type BookReaderDeps } from "./books";
 import type { Translations } from "./i18n";
 import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
 import { renderBookmarkRows } from "./bookmarks";
@@ -11,13 +11,7 @@ import {
   type ReadingPosition, type Zoom,
 } from "./epub-pages";
 
-export interface EpubReaderDeps {
-  openUrl(url: string): void;
-  titleChanged(title: string | null): void;
-  closeRequested(): void;
-  convertRequested(): void;
-  forwardKey(e: KeyboardEvent): void;
-  themeToggled(dark: boolean): void;
+export interface EpubReaderDeps extends BookReaderDeps {
   spreadChanged(spread: Spread): void;
   infoRequested(): void;
   notify(text: string): void;
@@ -57,7 +51,7 @@ function fill(template: string, values: Record<string, string | number>): string
   return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in values ? String(values[k]) : m));
 }
 
-export class EpubReader {
+export class EpubReader implements BookReader {
   private book: Book | null = null;
   private path = "";
   private urls = new ResourceUrls();

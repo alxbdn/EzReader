@@ -92,3 +92,7 @@ _Avoid_: Export
 **Book**:
 A file read in the book reader instead of the PDF viewer: EPUB, CBZ or plain text.
 _Avoid_: E-book, document
+
+**Web page**:
+An HTML file shown in its own layout, without scripts. It is not a **Book**: it has no pages.
+_Avoid_: HTML book, site

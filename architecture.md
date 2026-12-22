@@ -25,6 +25,7 @@ flowchart LR
 - `document-session.ts` (`ActiveDocument` and `DocumentSession`) owns the open PDF lifecycle behind `DocumentHost` and `DocumentViewPort` (file state, working copies, save/rename/redaction/encryption, `annotation-session.ts`, `page-editor.ts`, `protection.ts`, page bookmarks, and tab parking/transfer for `doc-workspace.ts`).
 - `pdf-search.ts` (`PdfSearch`) owns the find bar state of the open PDF (query, matches, current match) on top of `doc-search.ts`.
 - `annotation-editor.ts` (`AnnotationWorkbench`) unifies tool selection, style state, `tool-row.ts`, and `studio-panel.ts` over `AnnotationSession`; `epub-pages.ts` (`PaginatedBook`) owns book typesetting, pagination, TOC resolution, navigation, bookmarks, and search for `epub-reader.ts`.
+- `web-page-reader.ts` (`WebPageReader`) shows an HTML file in its own layout. It and `epub-reader.ts` are the two `BookReader`s (`books.ts`) that `main.ts` drives, and both search with `text-matches.ts`.
 - Chrome, panels, and dialogs are one module each: `toolbar.ts`, `page-sidebar.ts`, `side-tabs.ts`, `split-view.ts`, and the `*-modal.ts` dialogs.
 - `tauri-bridge.ts` defines the typed IPC command contract (`IpcCommands`); `backend.ts` defines the higher-level ports (`Backend`, `SettingsHost`) and wires them to Tauri commands so the interface can be tested without Tauri.
 - `i18n.ts` holds every interface string in 20 languages.

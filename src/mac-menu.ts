@@ -2,12 +2,14 @@ import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tau
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Translations } from "./i18n";
 
+export type OpenReader = "book" | "web page";
+
 export interface NativeMenuItem {
   label: keyof Translations;
   shortcut?: string;
   action: () => void;
   requiresDoc?: boolean;
-  alsoForBooks?: boolean;
+  readers?: readonly OpenReader[];
   mark?: { id: string; kind: "radio" | "check" };
   appMenu?: boolean;
 }
@@ -49,7 +51,7 @@ export class MacMenu {
   private marks = new Map<string, CheckMenuItem>();
   private submenus: [Submenu, keyof Translations][] = [];
   private loaded = false;
-  private bookOpen = false;
+  private reader: OpenReader | null = null;
   private ready: Promise<void>;
   private menu: Menu | null = null;
 
@@ -152,15 +154,15 @@ export class MacMenu {
     this.syncEnabled();
   }
 
-  setBookOpen(open: boolean): void {
-    this.bookOpen = open;
+  setReader(reader: OpenReader | null): void {
+    this.reader = reader;
     this.syncEnabled();
   }
 
   private syncEnabled(): void {
     void this.ready.then(async () => {
       for (const { item, def } of this.entries) {
-        if (def.requiresDoc) await item.setEnabled(this.loaded || (def.alsoForBooks === true && this.bookOpen));
+        if (def.requiresDoc) await item.setEnabled(this.loaded || (this.reader !== null && def.readers?.includes(this.reader) === true));
       }
     });
   }

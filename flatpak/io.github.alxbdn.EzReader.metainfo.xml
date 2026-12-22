@@ -46,6 +46,7 @@
     <mediatype>application/pdf</mediatype>
     <mediatype>application/epub+zip</mediatype>
     <mediatype>application/vnd.comicbook+zip</mediatype>
+    <mediatype>text/html</mediatype>
   </provides>
   <supports>
     <control>pointing</control>

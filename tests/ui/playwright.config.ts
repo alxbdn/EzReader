@@ -23,7 +23,7 @@ export default defineConfig({
     },
     {
       name: "webkit",
-      testMatch: "epub.spec.ts",
+      testMatch: ["epub.spec.ts", "web-page.spec.ts"],
       use: { browserName: "webkit" },
     },
   ],

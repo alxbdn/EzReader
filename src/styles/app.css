@@ -3843,8 +3843,8 @@ body.fullscreen .window-controls { display: none; }
   background: var(--background);
 }
 .epub-reader[hidden] { display: none; }
-#app:has(#epub-reader:not([hidden])) #viewer-area,
-#app:has(#epub-reader:not([hidden])) #context-toolbar { display: none !important; }
+#app:has(.epub-reader:not([hidden])) #viewer-area,
+#app:has(.epub-reader:not([hidden])) #context-toolbar { display: none !important; }
 
 .epub-bar {
   min-height: 50px;
@@ -3906,6 +3906,7 @@ body.fullscreen .window-controls { display: none; }
   pointer-events: none;
   background: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.06) 38%, rgba(0, 0, 0, 0.15) 50%, rgba(0, 0, 0, 0.06) 62%, rgba(0, 0, 0, 0) 100%);
 }
+.web-page-frame { flex: 1; min-height: 0; border: 0; background: #fff; color-scheme: light; }
 .epub-ribbons { position: absolute; inset: 0; pointer-events: none; }
 .epub-ribbon {
   position: absolute;
@@ -3934,7 +3935,7 @@ body.fullscreen .window-controls { display: none; }
   from { transform: translateY(-30%); opacity: 0; }
   to   { transform: none; opacity: 1; }
 }
-.dim-pages[data-theme="dark"] .epub-sheet { filter: brightness(var(--page-brightness, 1)); }
+.dim-pages[data-theme="dark"] :is(.epub-sheet, .web-page-frame) { filter: brightness(var(--page-brightness, 1)); }
 .epub-toc-list.epub-marks { flex: none; padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 .epub-marks[hidden], .epub-toc-title[hidden] { display: none; }
 .epub-toc-entry.epub-mark-row { display: flex; align-items: center; gap: 8px; }

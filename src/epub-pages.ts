@@ -1,5 +1,6 @@
 import type { BookInfo, Chapter, TocEntry } from "./epub-book";
 import type { Spread } from "./view-controls";
+import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 
 export const A4 = { width: 794, height: 1123 } as const;
 export const CHAPTER_DROP = 80;
@@ -35,7 +36,6 @@ const MIN_BAR_GAP = 10;
 const DEFAULT_BAR_GAP = 12;
 const MAX_BAR_GAP = 28;
 const MAX_PASSES = 24;
-const MAX_MATCHES = 1000;
 const HEADINGS = "h1, h2, h3, h4";
 const TOC_HEADINGS = "h1, h2, h3";
 const LONG_SECTION_WORDS = 1500;
@@ -85,8 +85,6 @@ html.ez-lead-on .ez-lead { display: block; height: 1px; break-after: column !imp
 .ez-last { display: block; height: 0; }
 a { color: inherit; text-decoration-color: #888; text-underline-offset: 2px; }
 a[data-ez-target], a[data-ez-external] { cursor: pointer; }
-::highlight(ez-hit) { background-color: #fde68a; color: inherit; }
-::highlight(ez-hit-on) { background-color: #fb923c; color: inherit; }
 html.ez-pictures { --ez-m: 0px; }
 html.ez-pictures .ez-section { text-align: center; }
 html.ez-pictures .ez-section :is(img, svg) { display: block; margin: 0 auto; max-height: var(--ez-h) !important; }
@@ -489,8 +487,7 @@ export class PaginatedBook {
   private lead = 0;
   private currentSpread: Spread = "1";
   private marks: ReadingPosition[] = [];
-  private matches: Range[] = [];
-  private matchIndex = -1;
+  private readonly matches = new TextMatches((match) => this.showPage(this.rangePage(match)));
 
   get isMounted(): boolean { return this.doc !== null; }
   get toc(): readonly TocEntry[] { return this.tocEntries; }
@@ -537,8 +534,7 @@ export class PaginatedBook {
   ): void {
     this.doc = doc;
     this.currentSpread = options.spread;
-    this.matches = [];
-    this.matchIndex = -1;
+    this.matches.attach(this.doc);
     this.marks = (options.marks ?? [])
       .map((raw) => decodePosition(raw))
       .filter((m): m is ReadingPosition => m !== null);
@@ -554,6 +550,7 @@ export class PaginatedBook {
     addStyle(BASE_CSS);
     for (const css of new Set(chapters.flatMap((c) => c.styles))) addStyle(css);
     addStyle(READER_CSS);
+    addStyle(MATCH_CSS);
     if (options.clean) addStyle(CLEAN_CSS);
 
     const pictures = chapters.map((c) => c.picture === true);
@@ -611,8 +608,7 @@ export class PaginatedBook {
     this.count = 0;
     this.slot = 0;
     this.lead = 0;
-    this.matches = [];
-    this.matchIndex = -1;
+    this.matches.attach(this.doc);
   }
 
   relayout(spread: Spread = this.currentSpread, position?: ReadingPosition | null): void {
@@ -716,47 +712,12 @@ export class PaginatedBook {
       });
   }
 
-  search(query: string): { index: number; total: number } {
-    const d = this.doc;
-    this.matches = [];
-    this.matchIndex = -1;
-    if (!d) return { index: -1, total: 0 };
-    if (!query) {
-      this.paintMatches();
-      return { index: -1, total: 0 };
-    }
-    const needle = query.toLocaleLowerCase();
-    const walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node && this.matches.length < MAX_MATCHES; node = walker.nextNode()) {
-      const hay = (node.nodeValue ?? "").toLocaleLowerCase();
-      for (let i = hay.indexOf(needle); i >= 0 && this.matches.length < MAX_MATCHES; i = hay.indexOf(needle, i + needle.length)) {
-        const r = d.createRange();
-        r.setStart(node, i);
-        r.setEnd(node, i + needle.length);
-        this.matches.push(r);
-      }
-    }
-    if (this.matches.length === 0) {
-      this.paintMatches();
-      return { index: -1, total: 0 };
-    }
+  search(query: string): MatchCount {
     const here = this.firstVisiblePage;
-    const next = this.matches.findIndex((r) => this.rangePage(r) >= here);
-    return this.selectMatch(next < 0 ? 0 : next);
+    return this.matches.find(query, (match) => this.rangePage(match) >= here);
   }
 
-  stepMatch(dir: 1 | -1): { index: number; total: number } {
-    if (this.matches.length === 0) return { index: -1, total: 0 };
-    return this.selectMatch((this.matchIndex + dir + this.matches.length) % this.matches.length);
-  }
-
-  private selectMatch(i: number): { index: number; total: number } {
-    this.matchIndex = i;
-    this.paintMatches();
-    const r = this.matches[i];
-    if (r) this.showPage(this.rangePage(r));
-    return { index: i, total: this.matches.length };
-  }
+  stepMatch(dir: 1 | -1): MatchCount { return this.matches.step(dir); }
 
   private showSlot(slot: number): void {
     if (!this.doc) return;
@@ -1026,7 +987,6 @@ export class PaginatedBook {
     const last = d.querySelector(".ez-last");
     this.count = Math.max(1, last ? this.slotOf(last) + 1 - this.lead : 1);
     this.tocPages = this.tocEntries.map((e) => this.targetPage(e.path, e.fragment) ?? -1);
-    this.matchIndex = Math.min(this.matchIndex, this.matches.length - 1);
   }
 
   private scrollX(): number {
@@ -1060,17 +1020,5 @@ export class PaginatedBook {
         : (r.startContainer instanceof Element ? r.startContainer : r.startContainer.parentElement)?.getBoundingClientRect();
     if (!rect) return 0;
     return Math.max(0, Math.floor((rect.left + this.scrollX() + 1) / A4.width) - this.lead);
-  }
-
-  private paintMatches(): void {
-    const w = this.doc?.defaultView as (Window & typeof globalThis & { Highlight?: typeof Highlight }) | null | undefined;
-    const registry = w?.CSS?.highlights;
-    if (!w?.Highlight || !registry) return;
-    registry.delete("ez-hit");
-    registry.delete("ez-hit-on");
-    if (this.matches.length === 0) return;
-    registry.set("ez-hit", new w.Highlight(...this.matches.filter((_, i) => i !== this.matchIndex)));
-    const on = this.matches[this.matchIndex];
-    if (on) registry.set("ez-hit-on", new w.Highlight(on));
   }
 }
