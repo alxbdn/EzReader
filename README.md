@@ -91,12 +91,14 @@ The welcome screen shows whether your version is up to date: a green check, or a
 
 ### Download the files
 
-Prefer to download? **[Get the latest release](https://github.com/alxbdn/EzReader/releases/latest)**, about 3 MB, and pick the file for your system.
+Prefer to download? **[Get the latest release](https://github.com/alxbdn/EzReader/releases/latest)**, about 6 MB for the Windows installer, and pick the file for your system.
 
 | System | File | What it is |
 |--------|------|------------|
 | **Windows** | `ezreader-<version>-win-x64-setup.exe` | Installer |
 | **Linux** | `ezreader_<version>_amd64.deb` | Package for Debian, Ubuntu and derivatives |
+| | `ezreader-<version>-linux-x64.AppImage` | Single file for any distribution: make it executable (`chmod +x`) and run it |
+| | `ezreader-<version>-linux-x64.flatpak` | Sandboxed Flatpak package |
 | | `ezreader-portable-<version>-linux-x64` | Portable app: make it executable (`chmod +x`) and run it |
 | **macOS** | `ezreader-<version>-macos-universal.dmg` | Disk image, universal (Intel and Apple Silicon) |
 
@@ -128,7 +130,10 @@ A right click offers what fits where you click: on a file in the side panel (ren
 - Full screen (F11)
 - One, two or three pages per row, with vertical or horizontal scrolling
 - Hand tool to drag the page around, or text selection to copy text
-- Search the whole document (Ctrl+F) and jump between matches
+- Search the whole document (Ctrl+F) and jump between matches, scanned pages included
+- **Bookmarks**: press Ctrl+B to mark a page and come back to it from the side panel. Bookmarks stay on your computer and never change the file
+- **Side by side**: show two open PDFs next to each other, with synchronized scrolling, and **compare** them: differences in the text, and on the page as an overlay or side by side
+- **Signature check**: when a PDF carries digital signatures, a banner tells you who signed it and whether it changed afterwards
 - Fill in interactive forms: text fields, checkboxes and radio buttons
 - Document info: page size, PDF version, author, producer, dates and keywords
 - Open several PDFs at once: they are listed at the top of the side panel. Double-click the current one (or press F2) to rename it
@@ -139,23 +144,25 @@ A right click offers what fits where you click: on a file in the side panel (ren
 ### Annotate
 
 - **Text** with font, size, color and background
-- **Pencil**, freeform or straight lines, with color, thickness and opacity
+- **Pencil**, freeform or straight lines, with color, thickness and opacity. Lines follow the pressure of a stylus, and an eraser removes strokes
 - **Shapes**: rectangle, ellipse and arrow, with outline and fill colors
-- **Highlighter** on selected text (select it again to remove the highlight)
+- **Highlighter** on selected text (select it again to remove the highlight), which can also underline or strike out
 - **Sticky notes**
 - **Signatures**: draw one or import a picture, keep up to three saved, and place them anywhere. Drawn signatures stay vector curves, sharp at any size
 - Annotations can be dragged to another page
 - Each change is validated (Enter) or discarded (Esc), and everything can be undone and redone (Ctrl+Z, Ctrl+Y)
-- Annotations stay editable when you reopen the file
+- Annotations stay editable when you reopen the file. Highlights, shapes, drawings, notes and text are standard PDF annotations: other programs such as Adobe Acrobat can edit them, and EzReader can edit many of theirs
 
 ### Edit
 
 - **Edit text**: click existing text in the PDF to replace it
 - **Images**: browse for a picture or drop one on a page to place it
-- **Redact** selected text or an area. Redactions are permanent once saved: the content under the black boxes is removed, not just hidden
-- **Stamps**: hand-drawn check marks and crosses, in the color of your choice
+- **Redact** selected text or an area. Redactions are permanent once saved: the content under the black boxes is removed, not just hidden, and the rest of the page keeps its selectable text. When EzReader cannot be sure of everything under a box, it turns the page into a picture instead
+- **Find & mark** what to redact: type a word to mark all its matches, or let auto-detect find emails, phone numbers, IBANs, card numbers and ID numbers. Check the marks before you save
+- **Stamps**: hand-drawn check marks and crosses, in the color of your choice, or your own, made from a picture
 - **Crop** pages, with handles and automatic content margins
 - **Straighten** scanned pages by placing each corner with a magnifying loupe. A preview shows the straightened page as you go
+- **Clean scan**: make scanned pages straight, white and sharp. It rotates tilted pages, whitens the paper, removes dark borders and dust, and darkens pale text, in color, grayscale or black and white. Drag the handle to compare before and after. It cannot rebuild letters whose ink is missing
 - Flip pages vertically or horizontally
 
 ### Manage pages
@@ -175,8 +182,10 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 
 - **Export** pages as PNG or JPEG images (96, 150 or 300 dpi), or as a flattened PDF copy, with or without annotations
 - **Convert** the text of a PDF to Word (.docx), Excel (.xlsx, every page on one sheet), RTF, a web page (HTML), plain text or XML. Paragraphs, titles and tables are kept; pictures and the exact layout are not
-- **Select text in scans and pictures**: pages without text are read in the background by the OCR engine built into the system, and their words become selectable and copyable like any text. Only the pages on screen are read, once each, on your computer.
-- **Recognize text (OCR)** in scanned pages and pictures with the OCR engine built into Windows: the page on the left with the words found outlined, the text on the right, ready to copy. It reads the languages installed in Windows and adds nothing to the app's size. On macOS it uses the engine built into macOS (Vision) the same way. On Linux, the PaddleOCR models (RapidOCR) are built into the app: languages written in the Latin alphabet, nothing to install
+- **Select text in scans and pictures**: pages without text are read in the background by the OCR engine built into the system, and their words become selectable and copyable like any text. Only the pages on screen are read, once each, on your computer
+- **Recognize text (OCR)** in scanned pages and pictures with the OCR engine built into Windows: the page on the left with the words found outlined, the text on the right, ready to copy. It reads the languages installed in Windows and adds nothing to the app's size. On macOS it uses the engine built into macOS (Vision) the same way. On Linux, the PaddleOCR models (RapidOCR) are built into the app: languages written in the Latin alphabet, nothing to install. *Make searchable* adds the text to the PDF itself, invisible over the scan
+- **Sign with a certificate**: add a digital signature (PAdES) from a `.p12` or `.pfx` file, or on Windows from a certificate of your computer or smart card, with an optional visible stamp. On macOS and Linux, this needs the `openssl` command and an RSA certificate
+- **Watermark** a copy: burn a text into its pages, with the date and a unique code if you want. *Identify a watermarked copy* later tells you which copy a file comes from
 - **Images to PDF**: turn a set of pictures into a PDF, one picture per page
 - **Compress** with a Lossless, Balanced or Maximum preset, or give a target size and let EzReader find the best quality under it. The estimated result is shown before you save
 - **Password**: protect a PDF with a password (with a strength meter and tips), open protected PDFs, or remove the protection
