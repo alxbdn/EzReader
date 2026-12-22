@@ -36,6 +36,25 @@ import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_COPY, ICON_TRASH } from "./icons";
 import { textUnder, type Box } from "./highlight-text";
 import { copyable } from "./annotation-clipboard";
 import { drawVector } from "./signature-ink";
+import {
+  annotationAt,
+  boundsOf,
+  handleAt,
+  handlePosition,
+  handlesFor,
+  highlightAt,
+  outlineOf,
+  rectBounds,
+  resizer,
+  selectionBox,
+  selectionPad,
+  setOutline,
+  shiftInside,
+  shiftWithinReach,
+  vertexAt,
+  type PageView,
+  type ResizeHandle,
+} from "./annotation-geometry";
 import { buildRibbonPolygon, strokeHitSegment } from "./ink-geometry";
 import type { AnnotationSession } from "./annotation-session";
 import type { SelectionOwner, ShapeAnnotation, ToolSelection } from "./annotation-editor";
@@ -113,9 +132,6 @@ function noteMaxScroll(ann: NoteAnnotation): number {
 }
 
 
-const REACHABLE = 24;
-const KEEPS_RATIO = new Set<Annotation["kind"]>(["signature", "image", "stamp"]);
-
 const pictures = new Map<string, HTMLImageElement>();
 
 export function pictureSrc(b64: string): string {
@@ -140,23 +156,19 @@ interface PdfViewport {
   rotation: number;
 }
 
-type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-
 const HANDLE_R = 4;
 const SELECT = "#E53935";
-const HANDLE_HIT = 7;
 const HANDLE_CURSORS: Record<ResizeHandle, string> = {
   nw: "nw-resize", n: "n-resize",  ne: "ne-resize",
   e:  "e-resize",  se: "se-resize", s:  "s-resize",
   sw: "sw-resize", w:  "w-resize",
 };
-const MIN_SIZE_PT = 10;
 
 function endsEditOnly(ev: MouseEvent): void {
   if ((ev.target as Element | null)?.classList?.contains("page-annotation-canvas")) ev.stopPropagation();
 }
 
-export class CanvasOverlay implements SelectionOwner {
+export class CanvasOverlay implements SelectionOwner, PageView {
   private canvas: HTMLCanvasElement;
   private container: HTMLElement;
   private ctx: CanvasRenderingContext2D;
@@ -186,15 +198,10 @@ export class CanvasOverlay implements SelectionOwner {
     else if (this.selected) this.tools.select(null);
   }
   private dragging = false;
-  private resizing = false;
-  private resizeHandle: ResizeHandle | null = null;
-  private resizeAnchorX = 0;
-  private resizeAnchorY = 0;
+  private resizeTo: ((pdfX: number, pdfY: number) => void) | null = null;
   private dragTarget: Annotation | null = null;
   private dragOrigX = 0;
   private dragOrigY = 0;
-  private dragOrigW = 0;
-  private dragOrigH = 0;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
   private dragStartPdfX = 0;
@@ -208,9 +215,9 @@ export class CanvasOverlay implements SelectionOwner {
 
   private currentPage = 1;
   private pageHeightPt = 841;
-  private scale = 1.5;
+  scale = 1.5;
   private viewport: PdfViewport | null = null;
-  private viewportRotation = 0;
+  rotation = 0;
 
   private readonly stopKeys: () => void;
   private pill: HTMLElement | null = null;
@@ -294,7 +301,7 @@ export class CanvasOverlay implements SelectionOwner {
     if (tool !== "select") {
       this.selected = null;
       this.dragging = false;
-      this.resizing = false;
+      this.resizeTo = null;
       this.dragTarget = null;
       this.redrawCommitted();
     }
@@ -338,7 +345,7 @@ export class CanvasOverlay implements SelectionOwner {
     this.redrawCommitted();
   }
 
-  private toCanvas(pdfX: number, pdfY: number): [number, number] {
+  toCanvas(pdfX: number, pdfY: number): [number, number] {
     if (this.viewport) {
       const r = this.viewport.convertToViewportPoint(pdfX, pdfY);
       return [r[0], r[1]];
@@ -364,7 +371,7 @@ export class CanvasOverlay implements SelectionOwner {
     this.scale        = scale;
     this.pageHeightPt = pageHeightPt;
     this.viewport         = viewport ?? null;
-    this.viewportRotation = viewport?.rotation ?? 0;
+    this.rotation = viewport?.rotation ?? 0;
     if (this.selected && !this.committed.includes(this.selected)) this.selected = null;
     if (this.isDrawing) {
       if (samePage && prevScale > 0 && scale > 0) {
@@ -377,199 +384,11 @@ export class CanvasOverlay implements SelectionOwner {
       }
     }
     this.dragging = false;
-    this.resizing = false;
+    this.resizeTo = null;
     this.dragTarget = null;
 
     this.redrawCommitted();
     this.applyPointerEvents(this.activeTool);
-  }
-
-  private getAnnBounds(ann: Annotation): { left: number; top: number; right: number; bottom: number } {
-    const { scale } = this;
-    if (ann.kind === "text") {
-      const [bx, by]  = this.toCanvas(ann.x, ann.y);
-      const lineH     = ann.fontSize * scale * 1.2;
-      const lineCount = this.textLineCount(ann);
-      const maxW      = ann.width * scale;
-      const localTop    = -2 - ann.fontSize * scale;
-      const localBottom = lineCount * lineH + 2;
-
-      if (this.viewportRotation === 0) {
-        return { left: bx, right: bx + maxW, top: by + localTop, bottom: by + localBottom };
-      }
-      const cos = Math.cos((this.viewportRotation * Math.PI) / 180);
-      const sin = Math.sin((this.viewportRotation * Math.PI) / 180);
-      const corners: [number, number][] = [
-        [0,    localTop],    [maxW, localTop],
-        [maxW, localBottom], [0,    localBottom],
-      ];
-      const xs = corners.map(([lx, ly]) => bx + lx * cos - ly * sin);
-      const ys = corners.map(([lx, ly]) => by + lx * sin + ly * cos);
-      return {
-        left: Math.min(...xs), right: Math.max(...xs),
-        top:  Math.min(...ys), bottom: Math.max(...ys),
-      };
-    } else {
-      const [x1, y1] = this.toCanvas(ann.x, ann.y + ann.height);
-      const [x2, y2] = this.toCanvas(ann.x + ann.width, ann.y);
-      return {
-        left:   Math.min(x1, x2),
-        top:    Math.min(y1, y2),
-        right:  Math.max(x1, x2),
-        bottom: Math.max(y1, y2),
-      };
-    }
-  }
-
-  private hitTest(cx: number, cy: number): Annotation | null {
-    const P = 5;
-    for (let i = this.committed.length - 1; i >= 0; i--) {
-      if (this.committed[i].kind === "highlight") continue;
-      const b = this.getAnnBounds(this.committed[i]);
-      if (cx >= b.left - P && cx <= b.right  + P &&
-          cy >= b.top  - P && cy <= b.bottom + P) return this.committed[i];
-    }
-    return null;
-  }
-
-  private hitHighlight(cx: number, cy: number): HighlightAnnotation | null {
-    const P = 3;
-    for (let i = this.committed.length - 1; i >= 0; i--) {
-      const ann = this.committed[i];
-      if (ann.kind !== "highlight") continue;
-      for (const r of ann.rects) {
-        const [x1, y1] = this.toCanvas(r.x, r.y + r.height);
-        const [x2, y2] = this.toCanvas(r.x + r.width, r.y);
-        const left = Math.min(x1, x2), right = Math.max(x1, x2);
-        const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
-        if (cx >= left - P && cx <= right + P && cy >= top - P && cy <= bottom + P) {
-          return ann;
-        }
-      }
-    }
-    return null;
-  }
-
-  private handlePositions(b: { left: number; top: number; right: number; bottom: number }): Record<ResizeHandle, { x: number; y: number }> {
-    const mx = (b.left + b.right)  / 2;
-    const my = (b.top  + b.bottom) / 2;
-    return {
-      nw: { x: b.left,  y: b.top    }, n: { x: mx,     y: b.top    }, ne: { x: b.right, y: b.top    },
-      e:  { x: b.right, y: my       },                                  w: { x: b.left,  y: my       },
-      sw: { x: b.left,  y: b.bottom }, s: { x: mx,     y: b.bottom }, se: { x: b.right, y: b.bottom },
-    };
-  }
-
-  private handlesFor(ann: Annotation): ResizeHandle[] {
-    if (ann.kind === "highlight") return [];
-    if (ann.kind === "text") return ["w", "e"];
-    if (ann.kind === "redact" && ann.shape === "poly") return [];
-    if (KEEPS_RATIO.has(ann.kind)) return ["nw", "ne", "se", "sw"];
-    return ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-  }
-
-  private outlineOf(ann: RedactAnnotation): [number, number][] {
-    return (ann.points ?? []).map(([u, v]) => [ann.x + u * ann.width, ann.y + v * ann.height]);
-  }
-
-  private hitVertex(cx: number, cy: number, ann: Annotation): number | null {
-    if (ann.kind !== "redact" || ann.shape !== "poly") return null;
-    const pts = this.outlineOf(ann);
-    for (let i = 0; i < pts.length; i++) {
-      const [x, y] = this.toCanvas(pts[i][0], pts[i][1]);
-      if (Math.hypot(cx - x, cy - y) <= HANDLE_HIT + 1) return i;
-    }
-    return null;
-  }
-
-  private setOutline(ann: RedactAnnotation, pts: [number, number][]): void {
-    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const x0 = Math.min(...xs), y0 = Math.min(...ys);
-    const w = Math.max(Math.max(...xs) - x0, 1), h = Math.max(Math.max(...ys) - y0, 1);
-    const round = (n: number) => Math.round(n * 10000) / 10000;
-    ann.x = x0; ann.y = y0; ann.width = w; ann.height = h;
-    ann.points = pts.map(([x, y]) => [round((x - x0) / w), round((y - y0) / h)]);
-  }
-
-  private hitHandle(cx: number, cy: number, ann: Annotation): ResizeHandle | null {
-    const SEL_PAD = 5;
-    const b = this.getAnnBounds(ann);
-    const box = { left: b.left - SEL_PAD, top: b.top - SEL_PAD, right: b.right + SEL_PAD, bottom: b.bottom + SEL_PAD };
-    const positions = this.handlePositions(box);
-    for (const h of this.handlesFor(ann)) {
-      const p = positions[h];
-      if (Math.abs(cx - p.x) <= HANDLE_HIT && Math.abs(cy - p.y) <= HANDLE_HIT) return h;
-    }
-    return null;
-  }
-
-  private effectiveHandle(h: ResizeHandle): ResizeHandle {
-    const rot = ((this.viewportRotation % 360) + 360) % 360;
-    if (rot === 0) return h;
-    const maps: Record<number, Record<ResizeHandle, ResizeHandle>> = {
-       90: { n:"w",  ne:"nw", e:"n",  se:"ne", s:"e",  sw:"se", w:"s",  nw:"sw" },
-      180: { n:"s",  ne:"sw", e:"w",  se:"nw", s:"n",  sw:"ne", w:"e",  nw:"se" },
-      270: { n:"e",  ne:"se", e:"s",  se:"sw", s:"w",  sw:"nw", w:"n",  nw:"ne" },
-    };
-    return maps[rot]?.[h] ?? h;
-  }
-
-  private startResize(ann: Annotation, handle: ResizeHandle): void {
-    this.resizing      = true;
-    this.resizeHandle  = handle;
-    this.dragTarget    = ann;
-    this.dragOrigX     = ann.x;
-    this.dragOrigY     = ann.y;
-    this.dragOrigW     = ann.width;
-    this.dragOrigH     = ann.kind !== "text" ? ann.height : 0;
-
-    const eh = ann.kind !== "text" ? this.effectiveHandle(handle) : handle;
-
-    const left   = ann.x;
-    const right  = ann.x + ann.width;
-    const bottom = ann.y;
-    const top    = ann.kind !== "text" ? ann.y + ann.height : ann.y;
-
-    if (["e", "ne", "se"].includes(eh)) this.resizeAnchorX = left;
-    else if (["w", "nw", "sw"].includes(eh)) this.resizeAnchorX = right;
-
-    if (["n", "ne", "nw"].includes(eh)) this.resizeAnchorY = bottom;
-    else if (["s", "se", "sw"].includes(eh)) this.resizeAnchorY = top;
-  }
-
-  private applyResize(mouseX: number, mouseY: number): void {
-    const ann = this.dragTarget!;
-    const h   = ann.kind !== "text"
-      ? this.effectiveHandle(this.resizeHandle!)
-      : this.resizeHandle!;
-    const [mx, my] = this.toPdf(mouseX, mouseY);
-    const M   = MIN_SIZE_PT;
-
-    if (h === "e" || h === "ne" || h === "se") {
-      ann.width = Math.max(M, mx - this.resizeAnchorX);
-    }
-    if (h === "w" || h === "nw" || h === "sw") {
-      const newLeft = Math.min(this.resizeAnchorX - M, mx);
-      ann.width = this.resizeAnchorX - newLeft;
-      ann.x = newLeft;
-    }
-    if (ann.kind !== "text") {
-      if (h === "n" || h === "ne" || h === "nw") {
-        ann.height = Math.max(M, my - this.resizeAnchorY);
-      }
-      if (h === "s" || h === "se" || h === "sw") {
-        const newBottom = Math.min(this.resizeAnchorY - M, my);
-        ann.y      = newBottom;
-        ann.height = this.resizeAnchorY - newBottom;
-      }
-      if (KEEPS_RATIO.has(ann.kind) && this.dragOrigW > 0 && this.dragOrigH > 0) {
-        const k = Math.max(ann.width / this.dragOrigW, ann.height / this.dragOrigH);
-        ann.width = this.dragOrigW * k;
-        ann.height = this.dragOrigH * k;
-        if (h === "w" || h === "nw" || h === "sw") ann.x = this.resizeAnchorX - ann.width;
-        if (h === "s" || h === "se" || h === "sw") ann.y = this.resizeAnchorY - ann.height;
-      }
-    }
   }
 
   private drawCover(cover: TextCover): void {
@@ -600,9 +419,7 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   private drawSelectionBox(ann: Annotation): void {
-    const SEL_PAD = ann.kind === "highlight" ? 2 : 5;
-    const b = this.getAnnBounds(ann);
-    const box = { left: b.left - SEL_PAD, top: b.top - SEL_PAD, right: b.right + SEL_PAD, bottom: b.bottom + SEL_PAD };
+    const box = selectionBox(ann, this);
 
     this.ctx.strokeStyle = ann.kind === "highlight" ? "#4f46e5" : SELECT;
     this.ctx.lineWidth   = 1.5;
@@ -614,7 +431,7 @@ export class CanvasOverlay implements SelectionOwner {
       this.ctx.fillStyle = "#fff";
       this.ctx.strokeStyle = SELECT;
       this.ctx.lineWidth = 1.5;
-      for (const [px, py] of this.outlineOf(ann)) {
+      for (const [px, py] of outlineOf(ann)) {
         const [x, y] = this.toCanvas(px, py);
         this.ctx.beginPath();
         this.ctx.arc(x, y, HANDLE_R + 1, 0, Math.PI * 2);
@@ -623,12 +440,11 @@ export class CanvasOverlay implements SelectionOwner {
       }
     }
 
-    const positions = this.handlePositions(box);
     this.ctx.fillStyle   = "#fff";
     this.ctx.strokeStyle = SELECT;
     this.ctx.lineWidth   = 1;
-    for (const h of this.handlesFor(ann)) {
-      const { x, y } = positions[h];
+    for (const h of handlesFor(ann, this.rotation)) {
+      const { x, y } = handlePosition(box, h);
       this.ctx.fillRect  (x - HANDLE_R, y - HANDLE_R, HANDLE_R * 2, HANDLE_R * 2);
       this.ctx.strokeRect(x - HANDLE_R, y - HANDLE_R, HANDLE_R * 2, HANDLE_R * 2);
     }
@@ -735,10 +551,10 @@ export class CanvasOverlay implements SelectionOwner {
   private placePill(ann: Annotation): void {
     const pop = this.pill;
     if (!pop) return;
-    const b = this.getAnnBounds(ann);
+    const b = boundsOf(ann, this);
     const pageW = this.canvas.clientWidth || (this.canvas.width / (window.devicePixelRatio || 1));
     const pageH = this.canvas.clientHeight || (this.canvas.height / (window.devicePixelRatio || 1));
-    const pad = ann.kind === "highlight" ? 2 : 5;
+    const pad = selectionPad(ann);
     const pillW = pop.offsetWidth || 128;
     const below = b.bottom + pad + 6;
     const top = below + 36 <= pageH ? below : Math.max(4, b.top - pad - 6 - 36);
@@ -807,7 +623,7 @@ export class CanvasOverlay implements SelectionOwner {
     }, 1200);
   }
 
-  private textLineCount(ann: TextAnnotation): number {
+  textLineCount(ann: TextAnnotation): number {
     const { scale } = this;
     const saved = this.ctx.font;
     this.ctx.font = `${ann.italic ? "italic" : "normal"} ${ann.bold ? "bold" : "300"} ${ann.fontSize * scale}px ${fontCss(ann.fontFamily, ann.fontName)}`;
@@ -920,7 +736,7 @@ export class CanvasOverlay implements SelectionOwner {
     } else if (ann.kind === "text") {
       if (ann.cover) this.drawCover(ann.cover);
       const [x, y] = this.toCanvas(ann.x, ann.y);
-      const rotRad = (this.viewportRotation * Math.PI) / 180;
+      const rotRad = (this.rotation * Math.PI) / 180;
       ctx.save();
       ctx.translate(x, y);
       if (rotRad !== 0) ctx.rotate(rotRad);
@@ -978,7 +794,7 @@ export class CanvasOverlay implements SelectionOwner {
     if (ann.shape === "ellipse") {
       ctx.ellipse(b.l + b.w / 2, b.t + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
     } else if ((ann.shape === "lasso" || ann.shape === "poly") && ann.points && ann.points.length > 2) {
-      this.outlineOf(ann).forEach(([px, py], i) => {
+      outlineOf(ann).forEach(([px, py], i) => {
         const [x, y] = this.toCanvas(px, py);
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       });
@@ -992,7 +808,7 @@ export class CanvasOverlay implements SelectionOwner {
     if (ann.kind === "signature" && ann.vector && ann.vector.w > 0 && ann.vector.h > 0) {
       const v = ann.vector;
       const [x, y] = this.toCanvas(ann.x, ann.y + ann.height);
-      const rotRad = (this.viewportRotation * Math.PI) / 180;
+      const rotRad = (this.rotation * Math.PI) / 180;
       this.ctx.save();
       this.ctx.translate(x, y);
       if (rotRad !== 0) this.ctx.rotate(rotRad);
@@ -1010,7 +826,7 @@ export class CanvasOverlay implements SelectionOwner {
     }
     if (!img.complete || img.naturalWidth === 0) return;
     const [x, y] = this.toCanvas(ann.x, ann.y + ann.height);
-    const rotRad = (this.viewportRotation * Math.PI) / 180;
+    const rotRad = (this.rotation * Math.PI) / 180;
     this.ctx.save();
     this.ctx.translate(x, y);
     if (rotRad !== 0) this.ctx.rotate(rotRad);
@@ -1102,10 +918,9 @@ export class CanvasOverlay implements SelectionOwner {
     ctx.restore();
   }
 
-  private boxOf(ann: { x: number; y: number; width: number; height: number }): { l: number; t: number; w: number; h: number } {
-    const [x1, y1] = this.toCanvas(ann.x, ann.y + ann.height);
-    const [x2, y2] = this.toCanvas(ann.x + ann.width, ann.y);
-    return { l: Math.min(x1, x2), t: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+  private boxOf(rect: { x: number; y: number; width: number; height: number }): { l: number; t: number; w: number; h: number } {
+    const b = rectBounds(rect, this);
+    return { l: b.left, t: b.top, w: b.right - b.left, h: b.bottom - b.top };
   }
 
   private drawNote(ann: NoteAnnotation): void {
@@ -1129,7 +944,7 @@ export class CanvasOverlay implements SelectionOwner {
       ctx.clip();
       const [x, y] = this.toCanvas(ann.x + NOTE_PAD, ann.y + ann.height - NOTE_PAD - NOTE_FONT);
       ctx.translate(x, y);
-      const rot = (this.viewportRotation * Math.PI) / 180;
+      const rot = (this.rotation * Math.PI) / 180;
       if (rot) ctx.rotate(rot);
       ctx.font = `${NOTE_FONT * scale}px ${fontCss("helvetica")}`;
       const lines = this.wrapLines(ctx, ann.content, (ann.width - 2 * NOTE_PAD) * scale);
@@ -1220,15 +1035,15 @@ export class CanvasOverlay implements SelectionOwner {
 
   private onContainerMouseMove = (e: MouseEvent): void => {
     if (this.activeTool !== "select") return;
-    if (this.dragging || this.resizing) return;
+    if (this.dragging || this.resizeTo) return;
 
     const rect = this.canvas.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
 
-    const hitAnn = this.hitTest(cx, cy);
-    const hitH   = this.selected ? this.hitHandle(cx, cy, this.selected) : null;
-    const hitV   = this.selected ? this.hitVertex(cx, cy, this.selected) : null;
+    const hitAnn = annotationAt(this.committed, cx, cy, this);
+    const hitH   = this.selected ? handleAt(this.selected, cx, cy, this) : null;
+    const hitV   = this.selected ? vertexAt(this.selected, cx, cy, this) : null;
     const over   = hitAnn !== null || hitH !== null || hitV !== null;
 
     this.canvas.style.pointerEvents = over ? "auto" : "none";
@@ -1241,17 +1056,17 @@ export class CanvasOverlay implements SelectionOwner {
     if ((e.target as HTMLElement | null)?.closest(".sel-pill")) return;
     this.containerDownPos = { x: e.clientX, y: e.clientY };
     if (this.activeTool !== "select") return;
-    if (this.dragging || this.resizing) return;
+    if (this.dragging || this.resizeTo) return;
     if (!this.selected) return;
 
     const rect = this.canvas.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
 
-    const hitAnn = this.hitTest(cx, cy);
-    const hitHl  = this.hitHighlight(cx, cy);
-    const hitH   = this.hitHandle(cx, cy, this.selected);
-    if (!hitAnn && !hitHl && !hitH && this.hitVertex(cx, cy, this.selected) === null) {
+    const hitAnn = annotationAt(this.committed, cx, cy, this);
+    const hitHl  = highlightAt(this.committed, cx, cy, this);
+    const hitH   = handleAt(this.selected, cx, cy, this);
+    if (!hitAnn && !hitHl && !hitH && vertexAt(this.selected, cx, cy, this) === null) {
       this.selected = null;
       this.redrawCommitted();
     }
@@ -1262,7 +1077,7 @@ export class CanvasOverlay implements SelectionOwner {
     this.containerDownPos = null;
     if ((e.target as HTMLElement | null)?.closest(".sel-pill")) return;
     if (this.activeTool !== "select" && this.activeTool !== "highlight") return;
-    if (this.dragging || this.resizing || this.isDrawing) return;
+    if (this.dragging || this.resizeTo || this.isDrawing) return;
     if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
@@ -1270,8 +1085,8 @@ export class CanvasOverlay implements SelectionOwner {
     const rect = this.canvas.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
-    if (this.hitTest(cx, cy)) return;
-    const hitHl = this.hitHighlight(cx, cy);
+    if (annotationAt(this.committed, cx, cy, this)) return;
+    const hitHl = highlightAt(this.committed, cx, cy, this);
     if (hitHl) {
       this.select(hitHl);
     } else if (this.selected?.kind === "highlight") {
@@ -1285,37 +1100,36 @@ export class CanvasOverlay implements SelectionOwner {
 
     if (this.activeTool === "select") {
       if (this.selected?.kind === "redact") {
-        const v = this.hitVertex(e.offsetX, e.offsetY, this.selected);
+        const v = vertexAt(this.selected, e.offsetX, e.offsetY, this);
         if (v !== null) {
           this.changeNotified = false;
-          this.vertexDrag = { ann: this.selected, index: v, pts: this.outlineOf(this.selected) };
+          this.vertexDrag = { ann: this.selected, index: v, pts: outlineOf(this.selected) };
           this.track();
           return;
         }
       }
       if (this.selected) {
-        const h = this.hitHandle(e.offsetX, e.offsetY, this.selected);
+        const h = handleAt(this.selected, e.offsetX, e.offsetY, this);
         if (h) {
           this.changeNotified = false;
-          this.startResize(this.selected, h);
+          this.dragTarget = this.selected;
+          this.resizeTo = resizer(this.selected, h, this.rotation);
           this.canvas.style.cursor = HANDLE_CURSORS[h];
           this.track();
           return;
         }
       }
-      const hit = this.hitTest(e.offsetX, e.offsetY);
+      const hit = annotationAt(this.committed, e.offsetX, e.offsetY, this);
       this.selected = hit;
       if (hit && e.button === 0) {
         this.changeNotified = false;
-        const bounds = this.getAnnBounds(hit);
+        const bounds = boundsOf(hit, this);
         this.dragging    = true;
         this.dragTarget  = hit;
         this.dragOrigX   = hit.x;
         this.dragOrigY   = hit.y;
         this.dragBaseX   = hit.x;
         this.dragBaseY   = hit.y;
-        this.dragOrigW   = hit.width;
-        this.dragOrigH   = hit.kind !== "text" ? hit.height : 0;
         this.dragOffsetX = e.offsetX - bounds.left;
         this.dragOffsetY = e.offsetY - bounds.top;
         [this.dragStartPdfX, this.dragStartPdfY] = this.toPdf(e.offsetX, e.offsetY);
@@ -1362,10 +1176,10 @@ export class CanvasOverlay implements SelectionOwner {
     if (this.tracking) return;
     if (this.activeTool === "select") {
       if (this.selected) {
-        const h = this.hitHandle(e.offsetX, e.offsetY, this.selected);
+        const h = handleAt(this.selected, e.offsetX, e.offsetY, this);
         if (h) { this.canvas.style.cursor = HANDLE_CURSORS[h]; return; }
       }
-      if (this.hitTest(e.offsetX, e.offsetY)) {
+      if (annotationAt(this.committed, e.offsetX, e.offsetY, this)) {
         this.canvas.style.cursor = "grab";
       } else {
         const override = this.onHoverCursor?.(e.offsetX, e.offsetY);
@@ -1435,7 +1249,7 @@ export class CanvasOverlay implements SelectionOwner {
     }
 
     if (!this.lassoing && Math.hypot(endX - this.startX, endY - this.startY) < 4 && this.events.hasPickListeners) {
-      const hit = this.hitTest(this.startX, this.startY);
+      const hit = annotationAt(this.committed, this.startX, this.startY, this);
       if (hit) {
         this.inkPts = [];
         this.redrawCommitted();
@@ -1486,7 +1300,7 @@ export class CanvasOverlay implements SelectionOwner {
       const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
       if (pts.length > 2 && Math.max(...xs) - Math.min(...xs) >= 4 && Math.max(...ys) - Math.min(...ys) >= 4) {
         const ann: RedactAnnotation = { kind: "redact", page: this.currentPage, x: 0, y: 0, width: 1, height: 1, shape: "lasso" };
-        this.setOutline(ann, pts.map(([cx, cy]) => this.toPdf(cx, cy) as [number, number]));
+        setOutline(ann, pts.map(([cx, cy]) => this.toPdf(cx, cy) as [number, number]));
         this.session.add(ann);
       }
       this.redrawCommitted();
@@ -1606,23 +1420,11 @@ export class CanvasOverlay implements SelectionOwner {
   }
 
   private keepInside(ann: Annotation): void {
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    if (w <= 0 || h <= 0) return;
-    const b = this.getAnnBounds(ann);
-    const fit = (lo: number, hi: number, size: number): number =>
-      lo < 0 || hi - lo >= size ? -lo : hi > size ? size - hi : 0;
-    this.shiftBy(ann, fit(b.left, b.right, w), fit(b.top, b.bottom, h));
+    this.shiftBy(ann, ...shiftInside(boundsOf(ann, this), this.canvas.clientWidth, this.canvas.clientHeight));
   }
 
   private keepReachable(ann: Annotation): void {
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    if (w <= 0 || h <= 0) return;
-    const b = this.getAnnBounds(ann);
-    const fit = (lo: number, hi: number, size: number): number => {
-      const m = Math.min(REACHABLE, hi - lo, size);
-      return hi < m ? m - hi : lo > size - m ? size - m - lo : 0;
-    };
-    this.shiftBy(ann, fit(b.left, b.right, w), fit(b.top, b.bottom, h));
+    this.shiftBy(ann, ...shiftWithinReach(boundsOf(ann, this), this.canvas.clientWidth, this.canvas.clientHeight));
   }
 
   private addInside(ann: Annotation): void {
@@ -1649,14 +1451,14 @@ export class CanvasOverlay implements SelectionOwner {
       this.notifyChangeOnce(this.vertexDrag.ann);
       const { ann, index, pts } = this.vertexDrag;
       pts[index] = this.toPdf(...this.clampNearPage(this.canvasPoint(e))) as [number, number];
-      this.setOutline(ann, pts);
+      setOutline(ann, pts);
       this.session.settle();
       this.redrawCommitted();
       return;
     }
-    if (this.resizing && this.dragTarget) {
+    if (this.resizeTo && this.dragTarget) {
       this.notifyChangeOnce(this.dragTarget);
-      this.applyResize(...this.clampNearPage(this.canvasPoint(e)));
+      this.resizeTo(...this.toPdf(...this.clampNearPage(this.canvasPoint(e))));
       this.session.settle();
       this.redrawCommitted();
       return;
@@ -1688,11 +1490,10 @@ export class CanvasOverlay implements SelectionOwner {
       this.vertexDrag = null;
       return;
     }
-    if (this.resizing && this.dragTarget) {
+    if (this.resizeTo && this.dragTarget) {
       this.session.edited();
-      this.resizing     = false;
-      this.resizeHandle = null;
-      this.dragTarget   = null;
+      this.resizeTo   = null;
+      this.dragTarget = null;
       this.canvas.style.cursor = "default";
       return;
     }
@@ -1714,7 +1515,7 @@ export class CanvasOverlay implements SelectionOwner {
 
     this.session.relocate(ann, this.currentPage);
     const [cx, cy] = this.canvasPoint(e);
-    const b = this.getAnnBounds(ann);
+    const b = boundsOf(ann, this);
     this.shiftBy(ann, cx - offX - b.left, cy - offY - b.top);
     this.keepReachable(ann);
     this.session.settle();
@@ -1918,7 +1719,7 @@ export class CanvasOverlay implements SelectionOwner {
 
   private onDblClick = (e: MouseEvent): void => {
     if (this.activeTool !== "select") return;
-    const hit = this.hitTest(e.offsetX, e.offsetY);
+    const hit = annotationAt(this.committed, e.offsetX, e.offsetY, this);
     if (!hit) return;
     e.preventDefault();
     if (hit.kind === "text") this.handleTextEdit(hit);
@@ -1929,7 +1730,7 @@ export class CanvasOverlay implements SelectionOwner {
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
     if (this.activeTool !== "select") { e.stopPropagation(); return; }
-    const hit = this.hitTest(e.offsetX, e.offsetY) ?? this.hitHighlight(e.offsetX, e.offsetY);
+    const hit = annotationAt(this.committed, e.offsetX, e.offsetY, this) ?? highlightAt(this.committed, e.offsetX, e.offsetY, this);
     if (!hit) return;
     e.stopPropagation();
     if (hit !== this.selected) this.select(hit);
@@ -2076,7 +1877,7 @@ export class CanvasOverlay implements SelectionOwner {
   private onWheel = (e: WheelEvent): void => {
     if (e.ctrlKey || e.metaKey || e.deltaY === 0 || !this.shown) return;
     const [cx, cy] = this.canvasPoint(e);
-    const hit = this.hitTest(cx, cy);
+    const hit = annotationAt(this.committed, cx, cy, this);
     if (hit?.kind !== "note" || hit === this.editingAnn) return;
     const max = noteMaxScroll(hit);
     if (max <= 0) return;
@@ -2165,7 +1966,7 @@ export class CanvasOverlay implements SelectionOwner {
   editTextAt(clientX: number, clientY: number): boolean {
     const r = this.canvas.getBoundingClientRect();
     const cx = clientX - r.left, cy = clientY - r.top;
-    const hit = this.hitTest(cx, cy) ?? [...this.committed].reverse().find((a): a is TextAnnotation => {
+    const hit = annotationAt(this.committed, cx, cy, this) ?? [...this.committed].reverse().find((a): a is TextAnnotation => {
       if (a.kind !== "text" || !a.cover) return false;
       const c = this.boxOf(a.cover);
       return cx >= c.l && cx <= c.l + c.w && cy >= c.t && cy <= c.t + c.h;
