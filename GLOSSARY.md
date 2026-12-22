@@ -1,0 +1,94 @@
+# EzReader
+
+The words EzReader uses for documents, what people do to them, and what ends up in the file.
+
+## Language
+
+### Documents
+
+**Document**:
+A PDF open in EzReader. Pictures opened together become one new, unsaved document.
+_Avoid_: File (that is what is on the disk)
+
+**Working copy**:
+A temporary PDF that carries the page changes of a **Document** until it is saved.
+_Avoid_: Temp file, draft
+
+**Protected document**:
+A **Document** whose file needs a password. It can be read and printed, but not changed or copied, until the password is removed.
+_Avoid_: Locked, encrypted
+
+**Granted path**:
+A file or folder the person opened or picked, and therefore the only kind EzReader may touch.
+_Avoid_: Allowed file, permission
+
+**Tab**:
+One **Document** in a window. A tab that is not shown is parked and keeps its unsaved changes.
+
+**Companion**:
+The second **Document** shown beside the active one in split view.
+
+### Marks on a page
+
+**Annotation**:
+Something added on top of a page that stays editable: highlight, shape, ink, note, text, picture, signature or stamp.
+_Avoid_: Comment, markup
+
+**Annotation layer**:
+The part of a page that holds the **Annotations** drawn into the page itself, such as signatures, pictures, stamps and **Covering text**.
+
+**Covering text**:
+Text that replaces text of the page. The words underneath are erased from the file.
+_Avoid_: Edited text, overlay
+
+**Drawn signature**:
+An **Annotation** that shows a handwritten signature. It proves nothing about who signed.
+_Avoid_: Signature on its own
+
+**Certificate signature**:
+A cryptographic signature made with a digital certificate. Any later change to the file makes it invalid.
+_Avoid_: Signature on its own, digital stamp
+
+**Bookmark**:
+A page the person marked to come back to. It is kept by EzReader and is not part of the file.
+_Avoid_: Outline entry
+
+**Outline**:
+The table of contents stored in the PDF by its author.
+_Avoid_: Bookmarks (as other PDF readers call it)
+
+### Changes to pages
+
+**Mark**:
+An area chosen for **Redaction** that is not applied yet.
+_Avoid_: Redaction (that is the result)
+
+**Redaction**:
+The permanent removal from the file of everything under a **Mark**. Drawing a black box is not a redaction.
+_Avoid_: Hide, black out
+
+**Picture fallback**:
+A **Redaction** that replaces the whole page with a picture, used when EzReader is not sure of everything that lies under a **Mark**.
+_Avoid_: Rasterization
+
+**Straighten**:
+Correcting the perspective of a photographed or skewed page.
+_Avoid_: Deskew, rotate
+
+**Clean scan**:
+Making a scanned page easier to read: whiter paper, darker text, less noise.
+_Avoid_: Enhance, filter
+
+**Text layer**:
+Invisible text placed over a scanned page so that it can be searched and copied.
+_Avoid_: OCR result
+
+**Flattened copy**:
+A copy in which **Annotations** and form values are part of the page and can no longer be edited.
+_Avoid_: Export
+
+### Books
+
+**Book**:
+A file read in the book reader instead of the PDF viewer: EPUB, CBZ or plain text.
+_Avoid_: E-book, document
