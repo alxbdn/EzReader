@@ -5,6 +5,7 @@ export interface DocState {
   path: string;
   page: number;
   dirty: boolean;
+  pageOrder: readonly number[];
 }
 
 export interface HistorySnapshot {
@@ -20,6 +21,8 @@ export interface PageEditPort {
   sourceName(): Promise<string | null>;
   current(): Promise<DocState>;
   show(path: string): Promise<void>;
+  pagesRearranged(slots: readonly PageSlot[]): void;
+  restorePageOrder(order: readonly number[]): void;
   setDirty(dirty: boolean): void;
   goToPage(page: number): void;
   setSelection(pages: number[]): void;
@@ -185,6 +188,7 @@ export class PageEditor {
       const target = redo ? this.popRedo(current) : this.popUndo(current);
       if (!target) return false;
       await this.port.show(target.path);
+      this.port.restorePageOrder(target.pageOrder);
       this.port.setDirty(target.dirty);
       this.port.goToPage(target.page);
       return true;
@@ -208,6 +212,7 @@ export class PageEditor {
     if (!name) return false;
     const done = await this.apply((input) => this.port.rearrange(input, slots, name));
     if (!done) return false;
+    this.port.pagesRearranged(slots);
     if (keepPage !== null && keepPage !== this.port.currentPage()) this.port.goToPage(keepPage);
     this.port.setSelection(select);
     return true;

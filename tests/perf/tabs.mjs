@@ -74,6 +74,7 @@ const tauriStub = ({ origin, specs }) => {
     })),
   };
   const answers = {
+    inspect_pdf_signatures: [],
     get_startup_args: { filePath: null, shouldPrint: false },
     read_annotations: [],
     temp_tag: "perf",

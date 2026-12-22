@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocWorkspace } from "../doc-workspace";
 import {
   ActiveDocument,
@@ -330,6 +330,9 @@ function makeActiveDocumentHarness() {
     dirty: false,
     overlaysSynced: 0,
     onDirtyExtra: null as (() => void) | null,
+    sources: [] as (string | null)[],
+    bookmarks: [] as number[],
+    signatureAnswer: true,
   };
 
   const toasts: { text: string; isError: boolean }[] = [];
@@ -461,6 +464,9 @@ function makeActiveDocumentHarness() {
       viewState.title = displayName;
       viewState.onDirtyExtra?.();
     },
+    onSourceChange: (path) => { viewState.sources.push(path); },
+    showBookmarks: (pages) => { viewState.bookmarks = pages; },
+    confirmBreakingSignatures: async () => viewState.signatureAnswer,
   };
 
   const doc = new ActiveDocument(host, view);
@@ -672,5 +678,117 @@ describe("ActiveDocument lifecycle", () => {
     expect(docs.count).toBe(1);
     expect(docs.active?.id).toBe(secondId);
     expect(h.files.get("/docs/one.pdf")?.forms).toEqual([{ name: "note", value: "tab-one" }]);
+  });
+});
+
+describe("ActiveDocument bookmarks and source", () => {
+  const stored = new Map<string, string>();
+
+  beforeEach(() => {
+    stored.clear();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => { stored.set(k, v); },
+      removeItem: (k: string) => { stored.delete(k); },
+    });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const saved = (path: string): unknown => JSON.parse(stored.get(`ezreader.pdf.marks:${path}`) ?? "[]");
+
+  it("shows the saved bookmarks and names the source on the first open", async () => {
+    stored.set("ezreader.pdf.marks:/docs/a.pdf", "[2]");
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/a.pdf", { pages: 3 });
+    await h.doc.openPdf("/docs/a.pdf");
+    expect(h.viewState.bookmarks).toEqual([2]);
+    expect(h.viewState.sources.at(-1)).toBe("/docs/a.pdf");
+    h.doc.toggleBookmark(3);
+    expect(saved("/docs/a.pdf")).toEqual([2, 3]);
+  });
+
+  it("names the protected file, not its unlocked copy", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/secret.pdf", { pages: 3, password: "pw" });
+    await h.doc.openPdf("/docs/secret.pdf", "pw");
+    expect(h.viewState.sources.at(-1)).toBe("/docs/secret.pdf");
+  });
+
+  it("keeps a bookmark on its page through moves, deletions and undo", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/a.pdf", { pages: 4 });
+    await h.doc.openPdf("/docs/a.pdf");
+    h.doc.toggleBookmark(3);
+    await h.doc.movePages([3], 0);
+    expect(h.viewState.bookmarks).toEqual([1]);
+    expect(saved("/docs/a.pdf")).toEqual([3]);
+    await h.doc.deletePages([1]);
+    expect(h.viewState.bookmarks).toEqual([]);
+    await h.doc.undoRedo(false);
+    expect(h.viewState.bookmarks).toEqual([1]);
+    await h.doc.undoRedo(false);
+    expect(h.viewState.bookmarks).toEqual([3]);
+  });
+
+  it("writes moved bookmarks only when the document is saved", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/a.pdf", { pages: 4 });
+    await h.doc.openPdf("/docs/a.pdf");
+    h.doc.toggleBookmark(3);
+    await h.doc.insertBlank(0, 595, 842);
+    h.doc.toggleBookmark(1);
+    expect(saved("/docs/a.pdf")).toEqual([3]);
+    await h.doc.save(false);
+    expect(saved("/docs/a.pdf")).toEqual([1, 4]);
+  });
+
+  it("takes the bookmarks along on Save As and rename", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/a.pdf", { pages: 4 });
+    await h.doc.openPdf("/docs/a.pdf");
+    h.doc.toggleBookmark(2);
+    h.setSaveDialog("/docs/b.pdf");
+    await h.doc.save(true);
+    expect(saved("/docs/a.pdf")).toEqual([2]);
+    expect(saved("/docs/b.pdf")).toEqual([2]);
+    h.doc.rename("c");
+    await h.doc.save(false);
+    expect(saved("/docs/b.pdf")).toEqual([]);
+    expect(h.viewState.bookmarks).toEqual([2]);
+    expect(h.viewState.sources.at(-1)).toBe("/docs/c.pdf");
+  });
+
+  it("restores bookmarks and source with a parked tab, and forgets them on close", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/a.pdf", { pages: 4 });
+    await h.doc.openPdf("/docs/a.pdf");
+    h.doc.toggleBookmark(3);
+    await h.doc.movePages([3], 0);
+    const parked = h.doc.park()!;
+    h.doc.asWorkspaceSource().clear();
+    expect(h.viewState.bookmarks).toEqual([]);
+    expect(h.viewState.sources.at(-1)).toBeNull();
+    await h.doc.restoreParked(parked);
+    expect(h.viewState.bookmarks).toEqual([1]);
+    expect(h.viewState.sources.at(-1)).toBe("/docs/a.pdf");
+    await h.doc.close();
+    expect(h.viewState.bookmarks).toEqual([]);
+    expect(h.viewState.sources.at(-1)).toBeNull();
+  });
+
+  it("asks before every save that breaks a signature, also when closing", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/signed.pdf", { pages: 1 });
+    await h.doc.openPdf("/docs/signed.pdf");
+    h.doc.annotations.add(rect);
+    h.viewState.signatureAnswer = false;
+    await h.doc.save(false);
+    expect(h.host.saveAnnotated).not.toHaveBeenCalled();
+    h.setUnsavedChoice("save");
+    expect(await h.doc.settleUnsaved()).toBe(false);
+    expect(h.host.saveAnnotated).not.toHaveBeenCalled();
+    h.setSaveDialog("/docs/copy.pdf");
+    await h.doc.save(true);
+    expect(h.files.has("/docs/copy.pdf")).toBe(true);
   });
 });

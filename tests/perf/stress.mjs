@@ -14,6 +14,7 @@ const tauriStub = ({ origin, pdfPath }) => {
   let next = 1;
   const callbacks = new Map();
   const answers = {
+    inspect_pdf_signatures: [],
     get_startup_args: { filePath: pdfPath, shouldPrint: false },
     read_annotations: [],
     open_for_display: { annotations: [], workingCopy: false },

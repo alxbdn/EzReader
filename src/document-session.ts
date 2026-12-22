@@ -1,5 +1,6 @@
 import { AnnotationSession, type AnnotationSnapshot } from "./annotation-session";
 import type { Feedback } from "./backend";
+import { PageBookmarkStore, type BookmarkSnapshot } from "./bookmarks";
 import type { ShownDocument } from "./doc-workspace";
 import { errorCode } from "./errors";
 import { fileNameOf, isValidFileStem, splitFileName, withFileName } from "./file-paths";
@@ -253,6 +254,7 @@ export interface ParkedDocument {
   annotations: AnnotationSnapshot;
   history: HistorySnapshot;
   forms: [string, string][];
+  bookmarks: BookmarkSnapshot;
   shownPath: string;
   view: ViewSnapshot;
 }
@@ -318,11 +320,15 @@ export interface DocumentViewPort {
   setPageSelection(pages: number[]): void;
   setSidebarBusy(busy: boolean): void;
   onDirtyChange(dirty: boolean, displayName: string | null): void;
+  onSourceChange(path: string | null): void;
+  showBookmarks(pages: number[]): void;
+  confirmBreakingSignatures(): Promise<boolean>;
 }
 
 export class ActiveDocument {
   readonly annotations: AnnotationSession;
   readonly formValues = new Map<string, string>();
+  private readonly bookmarks = new PageBookmarkStore();
   private readonly session: DocumentSession;
   private readonly pageEditor: PageEditor;
   private readonly protection: Protection;
@@ -362,10 +368,20 @@ export class ActiveDocument {
         path: await this.session.materialize(),
         page: this.view.currentPage(),
         dirty: this.session.isDirty,
+        pageOrder: this.bookmarks.pageOrder,
       }),
+      pagesRearranged: (slots) => {
+        this.bookmarks.follow(slots);
+        this.showBookmarks();
+      },
+      restorePageOrder: (order) => {
+        this.bookmarks.restoreOrder(order);
+        this.showBookmarks();
+      },
       show: async (path) => {
         const workingCopy = await this.showInViewer(path, true);
         this.session.replacedWorkingCopy(workingCopy ?? path);
+        this.showBookmarks();
         this.view.dropSelection();
       },
       setDirty: (dirty) => this.setDirty(dirty),
@@ -416,6 +432,35 @@ export class ActiveDocument {
 
   editPassword(): Promise<void> { return this.protection.edit(); }
 
+  isBookmarked(page: number): boolean { return this.bookmarks.has(page); }
+
+  toggleBookmark(page: number): void {
+    this.bookmarks.toggle(page);
+    this.showBookmarks();
+  }
+
+  removeBookmark(page: number): void {
+    this.bookmarks.remove(page);
+    this.showBookmarks();
+  }
+
+  private showBookmarks(): void {
+    this.view.showBookmarks(this.bookmarks.pages());
+  }
+
+  private sourceOpened(path: string): void {
+    this.bookmarks.load(path, this.view.pageCount());
+    this.showBookmarks();
+    this.view.onSourceChange(path);
+  }
+
+  private forgetSource(): void {
+    this.session.restore(null);
+    this.bookmarks.clear();
+    this.showBookmarks();
+    this.view.onSourceChange(null);
+  }
+
   setDirty(dirty: boolean): void {
     this.session.markDirty(dirty);
     this.view.onDirtyChange(dirty, this.session.displayName);
@@ -452,6 +497,7 @@ export class ActiveDocument {
       const workingCopy = await this.showInViewer(path);
       this.pageEditor.clear();
       this.session.opened(path, workingCopy);
+      this.sourceOpened(path);
       this.protection.sync();
       this.setDirty(false);
       await this.view.afterOpen();
@@ -479,6 +525,7 @@ export class ActiveDocument {
     await this.openPdf(pdf);
     if (this.session.sourcePath === pdf) {
       this.session.markUnsavedCopy(suggested);
+      this.bookmarks.detachFromFile();
       this.setDirty(true);
     }
   }
@@ -488,8 +535,13 @@ export class ActiveDocument {
     if (!file) return;
     await this.openPdf(file, t.password ?? null);
     if (!this.session.isOpen) return;
-    if (t.unsaved) this.session.markUnsavedCopy();
-    else if (t.savePath) this.session.adoptSavePath(t.savePath);
+    if (t.unsaved) {
+      this.session.markUnsavedCopy();
+      this.bookmarks.detachFromFile();
+    } else if (t.savePath) {
+      this.session.adoptSavePath(t.savePath);
+      this.sourceOpened(t.savePath);
+    }
     this.setDirty(!!(t.dirty || t.unsaved));
     if (t.page && t.page > 1) {
       this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
@@ -525,6 +577,7 @@ export class ActiveDocument {
       if (!picked) return;
       target = picked;
     }
+    if (target === current && !(await this.view.confirmBreakingSignatures())) return;
     const redacting = this.session.hasRedactions();
     if (redacting) {
       const ok = await this.host.ui.ask(msg("msgRedactConfirm"), msg("msgRedactTitle"));
@@ -534,6 +587,8 @@ export class ActiveDocument {
     try {
       await this.session.saveTo(target);
       if (dialog !== null) this.session.savedAs();
+      this.bookmarks.savedTo(target);
+      this.view.onSourceChange(target);
       if (renameTo) {
         const page = this.view.currentPage();
         try {
@@ -553,6 +608,7 @@ export class ActiveDocument {
         }
         const password = this.session.filePassword;
         this.session.saved(renameTo);
+        this.bookmarks.renamedTo(renameTo);
         await this.openPdf(renameTo, password);
         this.view.goToPage(page, true);
         this.host.ui.notify(msg("msgRenamed", { name: fileNameOf(renameTo) }));
@@ -653,6 +709,7 @@ export class ActiveDocument {
       annotations: this.annotations.snapshot(),
       history: this.pageEditor.snapshot(),
       forms: [...this.formValues.entries()],
+      bookmarks: this.bookmarks.snapshot(),
       shownPath: this.shownPath,
       view: this.view.captureView(),
     };
@@ -662,6 +719,7 @@ export class ActiveDocument {
     this.session.restore(p.session);
     this.annotations.restoreParked(p.annotations);
     this.pageEditor.restore(p.history);
+    this.bookmarks.restore(p.bookmarks);
     this.formValues.clear();
     for (const [name, value] of p.forms) this.formValues.set(name, value);
     this.view.dropSelection();
@@ -672,6 +730,8 @@ export class ActiveDocument {
       this.host.ui.notify(this.host.messages.msg("msgOpenFailed", { err: String(err) }), true);
       return false;
     }
+    this.showBookmarks();
+    this.view.onSourceChange(this.session.sourcePath);
     await this.view.restoreView(p.view);
     this.protection.sync();
     this.setDirty(this.session.isDirty);
@@ -683,7 +743,7 @@ export class ActiveDocument {
     this.annotations.clear();
     this.pageEditor.clear();
     this.formValues.clear();
-    this.session.restore(null);
+    this.forgetSource();
     this.shownPath = null;
     this.view.dropSelection();
     this.view.cancelPlacement();
@@ -716,7 +776,7 @@ export class ActiveDocument {
       },
       park: () => this.park(),
       show: (p) => this.restoreParked(p),
-      clear: () => this.session.restore(null),
+      clear: () => this.forgetSource(),
       close: () => this.close(),
       settleUnsaved: () => this.settleUnsaved("msgSaveBeforeClose"),
       previewActive: async () => {
@@ -769,6 +829,7 @@ export class ActiveDocument {
       const workingCopy = await this.showInViewer(plain);
       this.pageEditor.clear();
       this.session.opened(fp, workingCopy ?? plain, used);
+      this.sourceOpened(fp);
       this.protection.sync();
       this.setDirty(false);
       await this.view.afterOpen();

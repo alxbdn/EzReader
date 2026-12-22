@@ -45,6 +45,23 @@ describe("SignatureBanner and SignCertModal", () => {
     expect(banner.el.textContent).toContain("modified");
   });
 
+  it("shows only the signatures of the document followed last", async () => {
+    const banner = new SignatureBanner();
+    let finishSlow = (_: PdfSignatureInfo[]): void => {};
+    const slow = banner.follow("/docs/slow.pdf", () => new Promise((resolve) => { finishSlow = resolve; }));
+    await banner.follow("/docs/plain.pdf", async () => []);
+    finishSlow([sampleSig("intact")]);
+    await slow;
+    expect(banner.hasSignatures).toBe(false);
+
+    await banner.follow("/docs/signed.pdf", async () => [sampleSig("intact")]);
+    expect(banner.hasSignatures).toBe(true);
+    await banner.follow("/docs/broken.pdf", async () => { throw new Error("unreadable"); });
+    expect(banner.hasSignatures).toBe(false);
+    await banner.follow(null, async () => [sampleSig("intact")]);
+    expect(banner.hasSignatures).toBe(false);
+  });
+
   it("lists OS certificates and submits a signing request", async () => {
     setIpcTransport(async (cmd) => {
       if (cmd === "list_signing_certificates") {

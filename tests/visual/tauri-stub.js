@@ -14,6 +14,7 @@
     quick_look_state: () => ({ available: true, enabled: true }),
     check_for_update: () => ({ current: "1.0.0", latest: "1.0.0", upToDate: true, channel: "installer" }),
     check_pdf_association: () => true,
+    inspect_pdf_signatures: () => [],
     list_printers: () => ({ printers: [], defaultPrinter: "" }),
     ocr_languages: () => [{ tag: "en-US", name: "English" }],
     existing_files: () => [],

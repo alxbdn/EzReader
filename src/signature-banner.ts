@@ -13,6 +13,7 @@ export class SignatureBanner {
   private detailsEl: HTMLElement;
   private signatures: PdfSignatureInfo[] = [];
   private expanded = false;
+  private request = 0;
   private t: Translations = {} as Translations;
 
   constructor() {
@@ -44,6 +45,14 @@ export class SignatureBanner {
 
   get hasSignatures(): boolean {
     return this.signatures.length > 0;
+  }
+
+  async follow(path: string | null, inspect: (path: string) => Promise<PdfSignatureInfo[]>): Promise<void> {
+    const request = ++this.request;
+    this.setSignatures([]);
+    if (!path) return;
+    const signatures = await inspect(path).catch(() => []);
+    if (request === this.request) this.setSignatures(signatures);
   }
 
   setSignatures(signatures: PdfSignatureInfo[]): void {
