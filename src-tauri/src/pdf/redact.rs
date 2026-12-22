@@ -5,7 +5,7 @@ use base64::Engine;
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 use serde::Deserialize;
 
-use crate::pdf::writer;
+use crate::pdf::{undrawn, writer};
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +46,7 @@ fn replace_pages(doc: &mut Document, pages: &[RedactedPage], keep_layer: bool) -
     let page_ids = doc.get_pages();
     let meta = writer::load_meta(doc);
     let mut dead_widgets: HashSet<ObjectId> = HashSet::new();
+    let listed = undrawn::listed_by(doc, pages.iter().filter_map(|p| page_ids.get(&p.page).copied()));
 
     for rp in pages {
         let page_id = *page_ids.get(&rp.page).ok_or_else(|| format!("page {} not found in document", rp.page))?;
@@ -75,6 +76,7 @@ fn replace_pages(doc: &mut Document, pages: &[RedactedPage], keep_layer: bool) -
 
     remove_form_fields(doc, dead_widgets);
     drop_structure_tree(doc);
+    undrawn::remove_undrawn(doc, &listed);
     doc.prune_objects();
     Ok(())
 }
