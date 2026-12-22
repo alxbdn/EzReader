@@ -46,6 +46,8 @@
 
 ## References
 
+- **Names for documents, annotations, pages and books**: use the words of `GLOSSARY.md`.
+- **Why things are the way they are**: read `docs/adr/` before you change a decision, and add an ADR when a choice is hard to reverse, surprising and a real trade-off.
 - **Architecture, modules, Explorer add-in, quick-look**: read `architecture.md`.
 - **Coverage targets and DCO**: read `.github/CONTRIBUTING.md`.
 - **Threat model, grants, CSP, updater**: read `.github/SECURITY.md` and `docs/security/assurance-case.md`.
