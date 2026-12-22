@@ -183,7 +183,8 @@ const activeDoc = new ActiveDocument(
         const need = new Set(fallback);
         const rasterMarks = redactions.filter((r) => need.has(r.page));
         const rendered = await renderRedactedPages(input, rasterMarks);
-        await redactPages(input, output, rendered, marks, terms);
+        const left = await redactPages(input, output, rendered, marks, terms);
+        if (left.length > 0) throw new Error(`Redaction incomplete on page ${left.join(", ")}`);
       }
     },
     tempPath: newTempPath,

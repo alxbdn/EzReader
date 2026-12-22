@@ -1,5 +1,7 @@
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 
+use crate::pdf::page;
+
 const FLAG_HIDDEN: i64 = 1 << 1;
 const FLAG_NO_VIEW: i64 = 1 << 5;
 
@@ -55,7 +57,7 @@ fn flatten_page(doc: &mut Document, page_id: ObjectId) -> Result<(), String> {
                 s.dict.set("Subtype", "Form");
             }
         }
-        let mut resources = page_resources(doc, page_id);
+        let mut resources = page::resources(doc, page_id);
         let mut xobjects = match resources.get(b"XObject") {
             Ok(o) => deref_dict(doc, o).cloned().unwrap_or_default(),
             Err(_) => Dictionary::new(),
@@ -161,23 +163,6 @@ fn placement(doc: &Document, form_id: ObjectId, rect: [f64; 4]) -> Option<[f64; 
     let sx = (rect[2] - rect[0]) / bw;
     let sy = (rect[3] - rect[1]) / bh;
     Some([sx, 0.0, 0.0, sy, rect[0] - sx * bx0, rect[1] - sy * by0])
-}
-
-fn page_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
-    let mut cursor = Some(page_id);
-    let mut depth = 0;
-    while let Some(id) = cursor {
-        let Ok(node) = doc.get_dictionary(id) else { break };
-        if let Ok(res) = node.get(b"Resources") {
-            return deref_dict(doc, res).cloned().unwrap_or_default();
-        }
-        cursor = node.get(b"Parent").and_then(Object::as_reference).ok();
-        depth += 1;
-        if depth > 64 {
-            break;
-        }
-    }
-    Dictionary::new()
 }
 
 fn content_entries(doc: &Document, page_id: ObjectId) -> Vec<Object> {

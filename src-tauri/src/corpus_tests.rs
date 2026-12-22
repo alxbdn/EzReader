@@ -329,3 +329,47 @@ fn filled_form_reads_back_with_its_appearances() {
     }
     assert_eq!(seen, 4, "every filled field found");
 }
+
+#[test]
+fn redacting_a_whole_page_leaves_nothing_behind_or_asks_for_a_picture() {
+    use crate::pdf::document::redact_pages;
+    use crate::pdf::redact_stream::RedactMark;
+    let out = out_dir("redact");
+    let mut done_in_place = 0;
+    for (name, _) in CORPUS {
+        let input = working_copy(&corpus_dir().join(name), &out, name);
+        let before = Document::load(&input).unwrap();
+        let first = before.get_pages()[&1];
+        let images: Vec<Vec<u8>> = crate::pdf::undrawn::listed_by(&before, [first])
+            .into_iter()
+            .filter_map(|id| Some(before.get_object(id).ok()?.as_stream().ok()?.content.clone()))
+            .collect();
+        let mark = RedactMark {
+            page: 1,
+            x: -2000.0,
+            y: -2000.0,
+            width: 8000.0,
+            height: 8000.0,
+            shape: None,
+            points: None,
+            text: None,
+        };
+        let saved = out.join(format!("redacted-{name}"));
+        let fallback = redact_pages(&s(&input), &s(&saved), &[], &[mark], &[])
+            .unwrap_or_else(|e| panic!("{name}: redaction failed: {e:?}"));
+        if !fallback.is_empty() {
+            assert_eq!(fallback, vec![1], "{name}");
+            assert!(!saved.exists(), "{name}: a file was written before the picture was ready");
+            continue;
+        }
+        done_in_place += 1;
+        let after = Document::load(&saved).unwrap();
+        let text = after.extract_text(&[1]).unwrap_or_default();
+        assert_eq!(text.trim(), "", "{name}: text survived");
+        for stream in after.objects.values().filter_map(|o| o.as_stream().ok()) {
+            assert!(!images.contains(&stream.content), "{name}: an original image survived");
+        }
+    }
+    assert!(done_in_place > 0, "no file of the corpus was redacted in place");
+    std::fs::remove_dir_all(&out).ok();
+}

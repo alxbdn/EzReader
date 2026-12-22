@@ -2050,7 +2050,7 @@ mod tests {
     }
 
     #[test]
-    fn vector_redact_round_trip_preserves_unmarked_text_and_pages() {
+    fn redact_asks_for_a_picture_when_the_font_has_no_widths_and_keeps_other_pages() {
         let input = fixture("objstm-indirect-length.pdf");
         let out = tmp("vector-redact-command.pdf");
         let mark = redact_stream::RedactMark {
@@ -2063,10 +2063,14 @@ mod tests {
             points: None,
             text: Some("Page 1".into()),
         };
-        let fallback = redact_pages(&input, &out, &[], &[mark], &[]).unwrap();
+        let fallback = redact_pages(&input, &out, &[], std::slice::from_ref(&mark), &[]).unwrap();
+        assert_eq!(fallback, vec![1]);
+        assert!(!std::path::Path::new(&out).exists(), "nothing is written before the picture is ready");
+        let fallback = redact_pages(&input, &out, &[black_jpeg(1)], &[mark], &[]).unwrap();
         assert!(fallback.is_empty());
         let doc = Document::load(&out).unwrap();
         assert_eq!(doc.get_pages().len(), 2);
+        assert!(!doc.extract_text(&[1]).unwrap_or_default().contains("Page 1"));
         assert!(doc.extract_text(&[2]).unwrap().contains("Page 2"));
         let _ = std::fs::remove_file(out);
     }

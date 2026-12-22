@@ -1,14 +1,16 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use serde::Deserialize;
 
-use crate::pdf::writer;
+use crate::pdf::{page, undrawn, writer};
 
 const MAX_CONTENT: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+const MAX_BACKGROUND_PATH_OPS: usize = 16;
+const REPLACEMENT_TEXT: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
 
 type Matrix = [f64; 6];
 const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -184,22 +186,6 @@ fn apply(m: &Matrix, x: f64, y: f64) -> (f64, f64) {
     (x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5])
 }
 
-fn invert(m: &Matrix) -> Option<Matrix> {
-    let det = m[0] * m[3] - m[1] * m[2];
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let inv = 1.0 / det;
-    Some([
-        m[3] * inv,
-        -m[1] * inv,
-        -m[2] * inv,
-        m[0] * inv,
-        (m[2] * m[5] - m[3] * m[4]) * inv,
-        (m[1] * m[4] - m[0] * m[5]) * inv,
-    ])
-}
-
 fn num(o: &Object) -> Option<f64> {
     match o {
         Object::Integer(i) => Some(*i as f64),
@@ -220,6 +206,7 @@ fn nums<const N: usize>(ops: &[Object]) -> Option<[f64; N]> {
 }
 
 struct FontMetrics {
+    positions_known: bool,
     two_byte: bool,
     simple: BTreeMap<u32, f64>,
     cid: Vec<(u32, u32, f64)>,
@@ -234,9 +221,16 @@ impl FontMetrics {
                 other => Some(other.clone()),
             }
         };
-        let is_type0 = font.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Type0");
-        if is_type0 {
-            let mut m = FontMetrics { two_byte: true, simple: BTreeMap::new(), cid: Vec::new(), default: 1000.0 };
+        let subtype = font.get(b"Subtype").and_then(Object::as_name).ok();
+        if subtype == Some(b"Type0".as_slice()) {
+            let positions_known = font.get(b"Encoding").and_then(Object::as_name).is_ok_and(|n| n == b"Identity-H");
+            let mut m = FontMetrics {
+                positions_known,
+                two_byte: true,
+                simple: BTreeMap::new(),
+                cid: Vec::new(),
+                default: 1000.0,
+            };
             let descendant = font
                 .get(b"DescendantFonts")
                 .ok()
@@ -275,7 +269,10 @@ impl FontMetrics {
             }
             return m;
         }
-        let mut m = FontMetrics { two_byte: false, simple: BTreeMap::new(), cid: Vec::new(), default: 500.0 };
+        let positions_known = subtype != Some(b"Type3".as_slice())
+            && page::resolve(doc, font.get(b"Widths").unwrap_or(&Object::Null)).is_some_and(|w| w.as_array().is_ok());
+        let mut m =
+            FontMetrics { positions_known, two_byte: false, simple: BTreeMap::new(), cid: Vec::new(), default: 500.0 };
         let first = font.get(b"FirstChar").ok().and_then(num).unwrap_or(0.0) as u32;
         if let Some(Object::Array(arr)) = font.get(b"Widths").ok().and_then(deref) {
             for (k, v) in arr.iter().enumerate() {
@@ -322,9 +319,13 @@ impl Default for TextState {
 }
 
 struct ImageEdit {
-    resource_name: Vec<u8>,
     xobject_id: ObjectId,
     ctm: Matrix,
+}
+
+struct MarkedContent {
+    op_index: usize,
+    lost_content: bool,
 }
 
 struct PageWalker<'a> {
@@ -342,8 +343,9 @@ struct PageWalker<'a> {
     path_ops: Vec<Operation>,
     path_bounds: Option<[f64; 4]>,
     image_edits: Vec<(usize, ImageEdit)>,
+    stale_properties: Vec<Vec<u8>>,
     needs_fallback: bool,
-    changed: bool,
+    open_marked_content: Vec<MarkedContent>,
 }
 
 impl<'a> PageWalker<'a> {
@@ -352,7 +354,13 @@ impl<'a> PageWalker<'a> {
         if !self.metrics.contains_key(&key) {
             let m = match self.fonts.get(&key) {
                 Some(f) => FontMetrics::of(self.doc, f),
-                None => FontMetrics { two_byte: false, simple: BTreeMap::new(), cid: Vec::new(), default: 500.0 },
+                None => FontMetrics {
+                    positions_known: false,
+                    two_byte: false,
+                    simple: BTreeMap::new(),
+                    cid: Vec::new(),
+                    default: 500.0,
+                },
             };
             self.metrics.insert(key.clone(), m);
         }
@@ -391,6 +399,10 @@ impl<'a> PageWalker<'a> {
     }
 
     fn split_string(&mut self, bytes: &[u8], format: StringFormat) -> (Vec<Object>, bool) {
+        if !self.metrics().positions_known {
+            self.needs_fallback = true;
+            return (Vec::new(), false);
+        }
         let (size, cs, ws) = (self.ts.size, self.ts.char_space, self.ts.word_space);
         let (two_byte, glyphs): (bool, Vec<(Vec<u8>, f64)>) = {
             let m = self.metrics();
@@ -462,20 +474,63 @@ impl<'a> PageWalker<'a> {
             false
         } else if let Some([x0, y0, x1, y1]) = self.path_bounds {
             let area = (x1 - x0).abs() * (y1 - y0).abs();
-            let huge_frame = self.page_area > 0.0 && area > self.page_area * 0.5;
-            !huge_frame && self.marks.iter().any(|m| m.intersects_rect(x0, y0, x1, y1))
+            let background = self.page_area > 0.0 && area > self.page_area * 0.5;
+            let marked = self.marks.iter().any(|m| m.intersects_rect(x0, y0, x1, y1));
+            if marked && background && self.path_ops.len() > MAX_BACKGROUND_PATH_OPS {
+                self.needs_fallback = true;
+            }
+            marked && !background
         } else {
             false
         };
         if drop_path {
             self.path_ops.clear();
             self.path_bounds = None;
-            self.changed = true;
+            self.mark_removal();
             return;
         }
         out.append(&mut self.path_ops);
         out.push(op);
         self.path_bounds = None;
+    }
+
+    fn mark_removal(&mut self) {
+        for open in &mut self.open_marked_content {
+            open.lost_content = true;
+        }
+    }
+
+    fn close_marked_content(&mut self, out: &mut [Operation]) {
+        let Some(open) = self.open_marked_content.pop() else { return };
+        if !open.lost_content {
+            return;
+        }
+        match out.get_mut(open.op_index).and_then(|op| op.operands.get_mut(1)) {
+            Some(Object::Dictionary(dict)) => drop_replacement_text(dict),
+            Some(Object::Name(name)) => self.stale_properties.push(name.clone()),
+            _ => {}
+        }
+    }
+
+    fn xobject_box(&self, id: ObjectId) -> Option<[f64; 4]> {
+        let dict = &self.doc.get_object(id).ok()?.as_stream().ok()?.dict;
+        let (matrix, [x0, y0, x1, y1]) = if dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|s| s == b"Image")
+        {
+            (self.ctm, [0.0, 0.0, 1.0, 1.0])
+        } else {
+            let own = match dict.get(b"Matrix") {
+                Ok(value) => page::numbers::<6>(self.doc, value)?,
+                Err(_) => IDENTITY,
+            };
+            (mul(&own, &self.ctm), page::rect(self.doc, dict.get(b"BBox").ok()?)?)
+        };
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| apply(&matrix, x, y));
+        Some([
+            corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min),
+            corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min),
+            corners.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max),
+            corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max),
+        ])
     }
 
     fn step(&mut self, op: Operation, out: &mut Vec<Operation>) {
@@ -609,7 +664,7 @@ impl<'a> PageWalker<'a> {
                     out.push(op);
                     return;
                 }
-                self.changed = true;
+                self.mark_removal();
                 if op.operator == "\"" {
                     pre.push(Operation::new("Tw", vec![o[0].clone()]));
                     pre.push(Operation::new("Tc", vec![o[1].clone()]));
@@ -653,40 +708,30 @@ impl<'a> PageWalker<'a> {
                     out.push(op);
                     return;
                 }
-                self.changed = true;
+                self.mark_removal();
                 if !rebuilt.is_empty() {
                     out.push(Operation::new("TJ", vec![Object::Array(rebuilt)]));
                 }
                 return;
             }
+            "BMC" | "BDC" => {
+                self.open_marked_content.push(MarkedContent { op_index: out.len(), lost_content: false });
+            }
+            "EMC" => self.close_marked_content(out),
             "Do" => {
-                if let Some(Object::Name(name)) = o.first() {
-                    if let Some(&xobj_id) = self.xobjects.get(name) {
-                        let corners = [
-                            apply(&self.ctm, 0.0, 0.0),
-                            apply(&self.ctm, 1.0, 0.0),
-                            apply(&self.ctm, 1.0, 1.0),
-                            apply(&self.ctm, 0.0, 1.0),
-                        ];
-                        let x0 = corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
-                        let x1 = corners.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max);
-                        let y0 = corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
-                        let y1 = corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
-                        let hits = self.marks.iter().any(|m| m.intersects_rect(x0, y0, x1, y1));
-                        if hits {
-                            let subtype = self
-                                .doc
-                                .get_object(xobj_id)
-                                .ok()
-                                .and_then(|obj| obj.as_stream().ok())
-                                .and_then(|s| s.dict.get(b"Subtype").ok())
-                                .and_then(|v| v.as_name().ok());
-                            if subtype == Some(b"Image") {
-                                let idx = out.len();
-                                self.image_edits.push((
-                                    idx,
-                                    ImageEdit { resource_name: name.clone(), xobject_id: xobj_id, ctm: self.ctm },
-                                ));
+                let found = o.first().and_then(|n| n.as_name().ok()).and_then(|n| self.xobjects.get(n)).copied();
+                let bounds = found.and_then(|id| Some((id, self.xobject_box(id)?)));
+                match bounds {
+                    None => self.needs_fallback = true,
+                    Some((id, [x0, y0, x1, y1])) => {
+                        if self.marks.iter().any(|m| m.intersects_rect(x0, y0, x1, y1)) {
+                            let subtype = self.doc.get_object(id).and_then(Object::as_stream).ok();
+                            let is_image = subtype.is_some_and(|s| {
+                                s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Image")
+                            });
+                            if is_image {
+                                self.image_edits.push((out.len(), ImageEdit { xobject_id: id, ctm: self.ctm }));
+                                self.mark_removal();
                             } else {
                                 self.needs_fallback = true;
                             }
@@ -700,41 +745,37 @@ impl<'a> PageWalker<'a> {
     }
 }
 
-fn page_xobjects(doc: &Document, page_id: ObjectId) -> BTreeMap<Vec<u8>, ObjectId> {
-    let mut out = BTreeMap::new();
-    let Ok((res, _)) = doc.get_page_resources(page_id) else { return out };
-    let Some(res_dict) = res else { return out };
-    let Ok(xobj_val) = res_dict.get(b"XObject") else { return out };
-    let xobj_dict = match xobj_val {
-        Object::Dictionary(d) => Some(d),
-        Object::Reference(id) => doc.get_dictionary(*id).ok(),
-        _ => None,
-    };
-    let Some(dict) = xobj_dict else { return out };
-    for (k, v) in dict.iter() {
-        if let Ok(id) = v.as_reference() {
-            out.insert(k.clone(), id);
-        }
-    }
-    out
+fn page_media_area(doc: &Document, page_id: ObjectId) -> f64 {
+    page::attribute(doc, page_id, b"MediaBox")
+        .and_then(|value| page::rect(doc, value))
+        .map_or(0.0, |[x0, y0, x1, y1]| (x1 - x0) * (y1 - y0))
 }
 
-fn page_media_area(doc: &Document, page_id: ObjectId) -> f64 {
-    let Ok(page) = doc.get_dictionary(page_id) else { return 0.0 };
-    let Ok(mb) = page.get(b"MediaBox").and_then(Object::as_array) else { return 0.0 };
-    if mb.len() < 4 {
-        return 0.0;
+fn drop_replacement_text(dict: &mut Dictionary) {
+    for key in REPLACEMENT_TEXT {
+        dict.remove(key);
     }
-    let vals: Vec<f64> = mb.iter().filter_map(num).collect();
-    if vals.len() < 4 {
-        return 0.0;
+}
+
+fn clean_properties(doc: &mut Document, page_id: ObjectId, names: &[Vec<u8>]) -> bool {
+    let resources = page::resources(doc, page_id);
+    let mut ids = Vec::new();
+    for name in names {
+        match page::dictionary(doc, &resources, b"Properties").and_then(|p| p.get(name).ok()) {
+            Some(Object::Reference(id)) => ids.push(*id),
+            Some(Object::Dictionary(d)) if REPLACEMENT_TEXT.iter().any(|k| d.has(k)) => return false,
+            _ => {}
+        }
     }
-    (vals[2] - vals[0]).abs() * (vals[3] - vals[1]).abs()
+    for id in ids {
+        if let Ok(dict) = doc.get_object_mut(id).and_then(Object::as_dict_mut) {
+            drop_replacement_text(dict);
+        }
+    }
+    true
 }
 
 fn mask_image_xobject(doc: &mut Document, xobj_id: ObjectId, ctm: &Matrix, marks: &[RedactMark]) -> Option<ObjectId> {
-    let inv = invert(ctm)?;
-    let _ = inv;
     let stream = doc.get_object(xobj_id).ok()?.as_stream().ok()?.clone();
     let dict = &stream.dict;
     if dict.get(b"ImageMask").and_then(Object::as_bool).unwrap_or(false)
@@ -858,21 +899,31 @@ fn mask_image_xobject(doc: &mut Document, xobj_id: ObjectId, ctm: &Matrix, marks
     Some(doc.add_object(new_stream))
 }
 
-fn ensure_inline_xobjects(
+fn swap_masked_images(
     doc: &mut Document,
     page_id: ObjectId,
     additions: &[(Vec<u8>, ObjectId)],
+    ops: &[Operation],
+    replaced: &HashSet<ObjectId>,
 ) -> Result<(), String> {
     if additions.is_empty() {
         return Ok(());
     }
-    let existing_res = doc.get_page_resources(page_id).ok().and_then(|(r, _)| r.cloned()).unwrap_or_default();
-    let mut res = existing_res;
-    let mut xobj_dict = match res.get(b"XObject").ok() {
-        Some(Object::Dictionary(d)) => d.clone(),
-        Some(Object::Reference(id)) => doc.get_dictionary(*id).cloned().unwrap_or_default(),
-        _ => Dictionary::new(),
-    };
+    let mut res = page::resources(doc, page_id);
+    let mut xobj_dict = page::dictionary(doc, &res, b"XObject").cloned().unwrap_or_default();
+    let drawn: HashSet<&[u8]> = ops
+        .iter()
+        .filter(|op| op.operator == "Do")
+        .filter_map(|op| op.operands.first().and_then(|o| o.as_name().ok()))
+        .collect();
+    let gone: Vec<Vec<u8>> = page::xobjects(doc, &res)
+        .into_iter()
+        .filter(|(name, id)| replaced.contains(id) && !drawn.contains(name.as_slice()))
+        .map(|(name, _)| name)
+        .collect();
+    for name in gone {
+        xobj_dict.remove(&name);
+    }
     for (name, id) in additions {
         xobj_dict.set(name.clone(), Object::Reference(*id));
     }
@@ -1130,6 +1181,7 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
         by_page.entry(mark.page).or_default().push(mark.clone());
     }
 
+    let listed = undrawn::listed_by(doc, by_page.keys().map(|n| page_ids[n]));
     let mut fallback_pages = Vec::new();
     let mut dead_widgets: HashSet<ObjectId> = HashSet::new();
 
@@ -1175,9 +1227,9 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
         };
 
         let page_area = page_media_area(doc, page_id);
-        let (mut ops, image_edits, needs_fallback) = {
+        let (mut ops, image_edits, stale_properties, needs_fallback) = {
             let fonts = doc.get_page_fonts(page_id).unwrap_or_default();
-            let xobjects = page_xobjects(doc, page_id);
+            let xobjects = page::xobjects(doc, &page::resources(doc, page_id));
             let mut walker = PageWalker {
                 doc,
                 fonts,
@@ -1193,8 +1245,9 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
                 path_ops: Vec::new(),
                 path_bounds: None,
                 image_edits: Vec::new(),
+                stale_properties: Vec::new(),
                 needs_fallback: false,
-                changed: false,
+                open_marked_content: Vec::new(),
             };
             let mut out = Vec::with_capacity(content.operations.len());
             for op in content.operations {
@@ -1203,26 +1256,27 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
             if !walker.path_ops.is_empty() {
                 out.append(&mut walker.path_ops);
             }
-            (out, walker.image_edits, walker.needs_fallback)
+            (out, walker.image_edits, walker.stale_properties, walker.needs_fallback)
         };
 
-        if needs_fallback {
+        if needs_fallback || !clean_properties(doc, page_id, &stale_properties) {
             fallback_pages.push(page_num);
             continue;
         }
 
         let mut added_xobjects: Vec<(Vec<u8>, ObjectId)> = Vec::new();
+        let mut replaced: HashSet<ObjectId> = HashSet::new();
         let mut image_failed = false;
         let mut next_img_idx = 1usize;
-        let mut used_names: HashSet<Vec<u8>> = page_xobjects(doc, page_id).into_keys().collect();
-        let mut remapped_cache: HashMap<(ObjectId, usize), Vec<u8>> = HashMap::new();
+        let mut used_names: HashSet<Vec<u8>> =
+            page::xobjects(doc, &page::resources(doc, page_id)).into_keys().collect();
         for (op_idx, edit) in image_edits {
-            let _ = &edit.resource_name;
             let Some(new_id) = mask_image_xobject(doc, edit.xobject_id, &edit.ctm, page_marks) else {
                 image_failed = true;
                 break;
             };
             if new_id != edit.xobject_id {
+                replaced.insert(edit.xobject_id);
                 let mut candidate = format!("EzRedImg{next_img_idx}").into_bytes();
                 while used_names.contains(&candidate) {
                     next_img_idx += 1;
@@ -1231,19 +1285,17 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
                 next_img_idx += 1;
                 used_names.insert(candidate.clone());
                 added_xobjects.push((candidate.clone(), new_id));
-                remapped_cache.insert((edit.xobject_id, op_idx), candidate.clone());
                 if let Some(op) = ops.get_mut(op_idx) {
                     op.operands = vec![Object::Name(candidate)];
                 }
             }
         }
-        let _ = remapped_cache;
         if image_failed {
             fallback_pages.push(page_num);
             continue;
         }
 
-        ensure_inline_xobjects(doc, page_id, &added_xobjects)?;
+        swap_masked_images(doc, page_id, &added_xobjects, &ops, &replaced)?;
 
         let mut encoded = Content { operations: ops }.encode().map_err(|e| e.to_string())?;
         encoded.push(b'\n');
@@ -1280,6 +1332,7 @@ pub fn redact_vector(doc: &mut Document, marks: &[RedactMark], terms: &[String])
         }
     }
     scrub_container_metadata(doc, &all_terms);
+    undrawn::remove_undrawn(doc, &listed);
     doc.prune_objects();
     Ok(Vec::new())
 }
@@ -1430,7 +1483,7 @@ mod tests {
         let fallback = redact_vector(&mut doc, &[rect_mark(1, 100.0, 200.0, 100.0, 100.0)], &[]).unwrap();
         assert!(fallback.is_empty());
 
-        let xobjs = page_xobjects(&doc, page_id);
+        let xobjs = page::xobjects(&doc, &page::resources(&doc, page_id));
         let new_id = *xobjs.get(b"EzRedImg1".as_slice()).expect("masked image XObject added");
         let stream = doc.get_object(new_id).unwrap().as_stream().unwrap();
         let decoded = image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).unwrap().to_rgb8();
@@ -1461,5 +1514,193 @@ mod tests {
             .set("Resources", dictionary! { "XObject" => dictionary! { "Fm1" => form_id } });
         let fallback2 = redact_vector(&mut doc2, &[rect_mark(1, 60.0, 60.0, 50.0, 50.0)], &[]).unwrap();
         assert_eq!(fallback2, vec![1]);
+    }
+
+    fn redact_and_save(doc: &mut Document, name: &str, marks: &[RedactMark]) -> (Vec<u32>, Document) {
+        let input = crate::test_util::tmp(&format!("{name}-in.pdf"));
+        let output = crate::test_util::tmp(&format!("{name}-out.pdf"));
+        crate::fsutil::save_document(doc, &input).unwrap();
+        let fallback =
+            crate::pdf::document::redact_pages(&input, &output, &[], marks, &[]).map_err(|_| "redact").unwrap();
+        let saved = if fallback.is_empty() { Document::load(&output).unwrap() } else { Document::new() };
+        let _ = std::fs::remove_file(&input);
+        let _ = std::fs::remove_file(&output);
+        (fallback, saved)
+    }
+
+    fn jpeg_40() -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(40, 40, image::Rgb([240, 240, 240]));
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        jpeg
+    }
+
+    fn add_jpeg(doc: &mut Document) -> ObjectId {
+        let mut stream = Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 40, "Height" => 40,
+                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode",
+            },
+            jpeg_40(),
+        );
+        stream.allows_compression = false;
+        doc.add_object(stream)
+    }
+
+    fn page_dict(doc: &mut Document, page_id: ObjectId) -> &mut Dictionary {
+        doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap()
+    }
+
+    fn holds_original_image(doc: &Document) -> bool {
+        let jpeg = jpeg_40();
+        doc.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.content == jpeg))
+    }
+
+    const DRAW_IMAGE: &str = "q 200 0 0 200 100 100 cm /Im1 Do Q";
+
+    fn add_second_page(doc: &mut Document, first: ObjectId, content: &str, resources: Object) {
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+        let parent = doc.get_dictionary(first).unwrap().get(b"Parent").unwrap().as_reference().unwrap();
+        let second = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => parent,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Resources" => resources, "Contents" => content_id,
+        });
+        let pages = doc.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+        pages.set("Kids", vec![first.into(), second.into()]);
+        pages.set("Count", 2);
+    }
+
+    #[test]
+    fn drops_the_original_image_wherever_the_page_keeps_its_resources() {
+        for place in ["page", "reference", "parent", "parent reference"] {
+            let (mut doc, page_id) = doc_with_page(DRAW_IMAGE);
+            let img = add_jpeg(&mut doc);
+            let resources = dictionary! { "XObject" => dictionary! { "Im1" => img } };
+            let value = if place.ends_with("reference") {
+                Object::Reference(doc.add_object(resources))
+            } else {
+                Object::Dictionary(resources)
+            };
+            if place.starts_with("parent") {
+                let parent = page_dict(&mut doc, page_id).get(b"Parent").unwrap().as_reference().unwrap();
+                page_dict(&mut doc, page_id).remove(b"Resources");
+                page_dict(&mut doc, parent).set("Resources", value);
+            } else {
+                page_dict(&mut doc, page_id).set("Resources", value);
+            }
+            let (fallback, saved) = redact_and_save(&mut doc, "img-place", &[rect_mark(1, 100.0, 100.0, 90.0, 90.0)]);
+            assert!(fallback.is_empty(), "{place}: masking should not need the picture fallback");
+            assert!(!holds_original_image(&saved), "{place}: the unredacted image is still in the file");
+        }
+    }
+
+    #[test]
+    fn drops_the_original_image_from_resources_shared_with_another_page() {
+        let (mut doc, page_id) = doc_with_page(DRAW_IMAGE);
+        let img = add_jpeg(&mut doc);
+        let shared = doc.add_object(dictionary! { "XObject" => dictionary! { "Im1" => img } });
+        page_dict(&mut doc, page_id).set("Resources", shared);
+        add_second_page(&mut doc, page_id, "0 0 10 10 re f", shared.into());
+        let (fallback, saved) = redact_and_save(&mut doc, "img-shared", &[rect_mark(1, 100.0, 100.0, 90.0, 90.0)]);
+        assert!(fallback.is_empty());
+        assert!(!holds_original_image(&saved), "the unredacted image is reachable from page 2's resources");
+    }
+
+    #[test]
+    fn keeps_an_image_that_another_page_still_draws() {
+        let (mut doc, page_id) = doc_with_page(DRAW_IMAGE);
+        let img = add_jpeg(&mut doc);
+        let shared = doc.add_object(dictionary! { "XObject" => dictionary! { "Im1" => img } });
+        page_dict(&mut doc, page_id).set("Resources", shared);
+        add_second_page(&mut doc, page_id, DRAW_IMAGE, shared.into());
+        let (_, saved) = redact_and_save(&mut doc, "img-kept", &[rect_mark(1, 100.0, 100.0, 90.0, 90.0)]);
+        let pages = saved.get_pages();
+        let kept = crate::pdf::page::xobjects(&saved, &crate::pdf::page::resources(&saved, pages[&2]));
+        let id = kept.get(b"Im1".as_slice()).expect("page 2 lost its image");
+        assert_eq!(saved.get_object(*id).unwrap().as_stream().unwrap().content, jpeg_40());
+        let first = crate::pdf::page::xobjects(&saved, &crate::pdf::page::resources(&saved, pages[&1]));
+        assert!(!first.values().any(|v| v == id), "page 1 still lists the unredacted image");
+    }
+
+    #[test]
+    fn picture_fallback_also_drops_images_from_shared_resources() {
+        let (mut doc, page_id) = doc_with_page(DRAW_IMAGE);
+        let img = add_jpeg(&mut doc);
+        let shared = doc.add_object(dictionary! { "XObject" => dictionary! { "Im1" => img } });
+        page_dict(&mut doc, page_id).set("Resources", shared);
+        add_second_page(&mut doc, page_id, "0 0 10 10 re f", shared.into());
+        let black = image::RgbImage::from_pixel(10, 10, image::Rgb([0, 0, 0]));
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(black).write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let picture = crate::pdf::redact::RedactedPage {
+            page: 1,
+            jpeg_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &jpeg),
+            width_px: 10,
+            height_px: 10,
+            view: [0.0, 0.0, 600.0, 800.0],
+        };
+        crate::pdf::redact::redact_pages(&mut doc, &[picture]).unwrap();
+        assert!(!holds_original_image(&doc));
+    }
+
+    #[test]
+    fn asks_for_a_picture_when_a_form_drawn_at_its_own_size_is_marked() {
+        let (mut doc, page_id) = doc_with_page("/Fm1 Do");
+        let form = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            },
+            b"BT /F1 10 Tf 100 500 Td (Secret) Tj ET".to_vec(),
+        ));
+        page_dict(&mut doc, page_id).set("Resources", dictionary! { "XObject" => dictionary! { "Fm1" => form } });
+        let (fallback, _) = redact_and_save(&mut doc, "form", &[rect_mark(1, 95.0, 495.0, 60.0, 20.0)]);
+        assert_eq!(fallback, vec![1]);
+    }
+
+    #[test]
+    fn asks_for_a_picture_when_an_xobject_cannot_be_found() {
+        let (mut doc, _) = doc_with_page("/Missing Do");
+        let (fallback, _) = redact_and_save(&mut doc, "missing", &[rect_mark(1, 95.0, 495.0, 60.0, 20.0)]);
+        assert_eq!(fallback, vec![1]);
+    }
+
+    #[test]
+    fn asks_for_a_picture_when_glyph_positions_are_unknown() {
+        let fonts = [
+            dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" },
+            dictionary! {
+                "Type" => "Font", "Subtype" => "Type3", "FirstChar" => 65,
+                "Widths" => vec![1.into()], "FontMatrix" => vec![1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into()],
+            },
+            dictionary! { "Type" => "Font", "Subtype" => "Type0", "Encoding" => "Identity-V" },
+        ];
+        for font in fonts {
+            let (mut doc, page_id) = doc_with_page("BT /F1 10 Tf 100 500 Td (Secret) Tj ET");
+            let id = doc.add_object(font);
+            page_dict(&mut doc, page_id).set("Resources", dictionary! { "Font" => dictionary! { "F1" => id } });
+            let (fallback, _) = redact_and_save(&mut doc, "font", &[rect_mark(1, 95.0, 495.0, 60.0, 20.0)]);
+            assert_eq!(fallback, vec![1]);
+        }
+    }
+
+    #[test]
+    fn removes_replacement_text_from_marked_content() {
+        let (mut doc, page_id) = doc_with_page(
+            "/Span <</ActualText (Secret)>> BDC BT /F1 10 Tf 100 500 Td (Secret) Tj ET EMC /Span /P1 BDC BT /F1 10 Tf 100 500 Td (Secret) Tj ET EMC",
+        );
+        let props = doc.add_object(dictionary! { "ActualText" => Object::string_literal("Secret") });
+        page_dict(&mut doc, page_id)
+            .get_mut(b"Resources")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Properties", dictionary! { "P1" => props });
+        let (fallback, saved) = redact_and_save(&mut doc, "actual", &[rect_mark(1, 95.0, 495.0, 60.0, 20.0)]);
+        assert!(fallback.is_empty());
+        let content = saved.get_page_content(saved.get_pages()[&1]);
+        assert!(!String::from_utf8_lossy(&content).contains("Secret"));
+        assert!(!saved.objects.values().any(|o| o.as_dict().is_ok_and(|d| d.has(b"ActualText"))));
     }
 }
