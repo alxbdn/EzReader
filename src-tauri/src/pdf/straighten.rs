@@ -1,7 +1,9 @@
-use lopdf::{dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{dictionary, Document, Object, ObjectId};
 use serde::Deserialize;
 
-use crate::pdf::redact::{self, RedactedPage};
+use crate::pdf::page_picture::{
+    add_picture, fmt, invisible_font, replace_page, PageContent, PagePicture, GLYPH_WIDTH, PICTURE_NAME,
+};
 use crate::pdf::writer;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -19,52 +21,40 @@ pub struct TextRun {
 #[serde(rename_all = "camelCase")]
 pub struct StraightenedPage {
     #[serde(flatten)]
-    pub picture: RedactedPage,
+    pub picture: PagePicture,
     pub map: [f64; 9],
     pub text: Vec<TextRun>,
 }
 
 const FONT_NAME: &str = "EzText";
-const GLYPH_WIDTH: f64 = 500.0;
-
-const STALE_PAGE_KEYS: [&[u8]; 7] =
-    [b"Thumb", b"PieceInfo", b"CropBox", b"BleedBox", b"TrimBox", b"ArtBox", b"Metadata"];
-
 pub fn straighten_pages(doc: &mut Document, pages: &[StraightenedPage]) -> Result<(), String> {
     if pages.is_empty() {
         return Ok(());
     }
     let page_ids = doc.get_pages();
     let meta = writer::load_meta(doc);
-    let font = add_text_font(doc);
+    let font = invisible_font(doc);
 
     for sp in pages {
         let rp = &sp.picture;
         let page_id = *page_ids.get(&rp.page).ok_or_else(|| format!("page {} not found in document", rp.page))?;
 
-        let (img_id, mut ops) = redact::add_picture(doc, rp)?;
+        let (img_id, mut ops) = add_picture(doc, rp)?;
         ops.push_str(&text_ops(&sp.text));
-        let content_id = doc.add_object(Stream::new(dictionary! {}, ops.into_bytes()));
-        let contents = redact::with_annotation_layer(doc, &meta, rp.page, content_id);
-
         for annot in annotation_ids(doc, page_id) {
             move_annotation(doc, annot, &sp.map);
         }
 
-        let page = doc.get_object_mut(page_id).and_then(Object::as_dict_mut).map_err(|e| e.to_string())?;
-        for key in STALE_PAGE_KEYS {
-            page.remove(key);
-        }
-        page.set("Contents", Object::Array(contents));
-        page.set(
-            "Resources",
-            dictionary! {
-                "XObject" => dictionary! { redact::PICTURE_NAME => img_id },
+        let content = PageContent {
+            ops,
+            resources: dictionary! {
+                "XObject" => dictionary! { PICTURE_NAME => img_id },
                 "Font" => dictionary! { FONT_NAME => font },
             },
-        );
-        let [x0, y0, x1, y1] = rp.view;
-        page.set("MediaBox", vec![x0.into(), y0.into(), x1.into(), y1.into()]);
+            view: rp.view,
+            annotation_layer: meta.layer(rp.page),
+        };
+        replace_page(doc, page_id, content)?;
     }
 
     doc.prune_objects();
@@ -88,70 +78,18 @@ fn text_ops(runs: &[TextRun]) -> String {
         let s = run.size;
         let natural = units.len() as f64 * GLYPH_WIDTH / 1000.0 * s;
         let hex: String = units.iter().map(|u| format!("{u:04X}")).collect();
-        let f = redact::fmt;
         ops.push_str(&format!(
             "BT 3 Tr /{FONT_NAME} 1 Tf {} {} {} {} {} {} Tm {} Tz <{hex}> Tj ET\n",
-            f(cos * s),
-            f(sin * s),
-            f(-sin * s),
-            f(cos * s),
-            f(run.x0),
-            f(run.y0),
-            f(100.0 * length / natural),
+            fmt(cos * s),
+            fmt(sin * s),
+            fmt(-sin * s),
+            fmt(cos * s),
+            fmt(run.x0),
+            fmt(run.y0),
+            fmt(100.0 * length / natural),
         ));
     }
     ops
-}
-
-fn add_text_font(doc: &mut Document) -> ObjectId {
-    let mut cmap = String::from(
-        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
-         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
-    );
-    for chunk in (0u16..=0xFF).collect::<Vec<_>>().chunks(100) {
-        cmap.push_str(&format!("{} beginbfrange\n", chunk.len()));
-        for hi in chunk {
-            cmap.push_str(&format!("<{hi:02X}00> <{hi:02X}FF> <{hi:02X}00>\n"));
-        }
-        cmap.push_str("endbfrange\n");
-    }
-    cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
-    let to_unicode = doc.add_object(Stream::new(dictionary! {}, cmap.into_bytes()));
-
-    let descriptor = doc.add_object(dictionary! {
-        "Type" => "FontDescriptor",
-        "FontName" => "GlyphLessFont",
-        "Flags" => 5,
-        "FontBBox" => vec![0.into(), 0.into(), (GLYPH_WIDTH as i64).into(), 1000.into()],
-        "ItalicAngle" => 0,
-        "Ascent" => 1000,
-        "Descent" => 0,
-        "CapHeight" => 1000,
-        "StemV" => 80,
-    });
-    let cid_font = doc.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "CIDFontType2",
-        "BaseFont" => "GlyphLessFont",
-        "CIDSystemInfo" => dictionary! {
-            "Registry" => Object::string_literal("Adobe"),
-            "Ordering" => Object::string_literal("Identity"),
-            "Supplement" => 0,
-        },
-        "FontDescriptor" => descriptor,
-        "DW" => GLYPH_WIDTH as i64,
-        "CIDToGIDMap" => "Identity",
-    });
-    doc.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type0",
-        "BaseFont" => "GlyphLessFont",
-        "Encoding" => "Identity-H",
-        "DescendantFonts" => vec![cid_font.into()],
-        "ToUnicode" => to_unicode,
-    })
 }
 
 fn annotation_ids(doc: &Document, page_id: ObjectId) -> Vec<ObjectId> {
@@ -202,6 +140,7 @@ fn real(v: f64) -> Object {
 mod tests {
     use super::*;
     use base64::Engine;
+    use lopdf::Stream;
 
     fn page_with_extras() -> Document {
         let mut doc = Document::with_version("1.7");
@@ -238,13 +177,13 @@ mod tests {
         doc
     }
 
-    fn picture(page: u32, view: [f64; 4]) -> RedactedPage {
+    fn picture(page: u32, view: [f64; 4]) -> PagePicture {
         let img = image::RgbImage::from_pixel(30, 40, image::Rgb([250, 250, 250]));
         let mut jpeg = Vec::new();
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
             .unwrap();
-        RedactedPage {
+        PagePicture {
             page,
             jpeg_base64: base64::engine::general_purpose::STANDARD.encode(jpeg),
             width_px: 30,

@@ -5,7 +5,7 @@ use crate::pdf::clean_scan::{self, CleanScanOptions, CleanScanPageInput};
 use crate::pdf::document::{self, DisplayCopy, PageAdjust, PageSlot, SplitRange};
 use crate::pdf::models::Annotation;
 use crate::pdf::ocr_layer::OcrPageLayer;
-use crate::pdf::redact::RedactedPage;
+use crate::pdf::page_picture::PagePicture;
 use crate::pdf::redact_stream::RedactMark;
 use crate::pdf::straighten::StraightenedPage;
 use crate::pdf::writer::FormFieldValue;
@@ -43,7 +43,7 @@ pub fn open_for_display(file_path: String, working_path: String) -> CmdResult<Di
 pub fn redact_pages(
     input_path: String,
     output_path: String,
-    pages: Vec<RedactedPage>,
+    pages: Vec<PagePicture>,
     marks: Option<Vec<RedactMark>>,
     terms: Option<Vec<String>>,
 ) -> CmdResult<Vec<u32>> {
@@ -58,7 +58,7 @@ pub fn redact_pages(
 }
 
 #[tauri::command(async)]
-pub fn watermark_pages(input_path: String, output_path: String, pages: Vec<RedactedPage>) -> CmdResult<()> {
+pub fn watermark_pages(input_path: String, output_path: String, pages: Vec<PagePicture>) -> CmdResult<()> {
     crate::grants::check_all([&input_path, &output_path])?;
     document::watermark_pages(&input_path, &output_path, &pages)
 }

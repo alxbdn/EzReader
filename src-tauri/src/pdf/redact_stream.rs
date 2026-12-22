@@ -1631,7 +1631,7 @@ mod tests {
         let black = image::RgbImage::from_pixel(10, 10, image::Rgb([0, 0, 0]));
         let mut jpeg = Vec::new();
         image::DynamicImage::ImageRgb8(black).write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
-        let picture = crate::pdf::redact::RedactedPage {
+        let picture = crate::pdf::page_picture::PagePicture {
             page: 1,
             jpeg_base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &jpeg),
             width_px: 10,

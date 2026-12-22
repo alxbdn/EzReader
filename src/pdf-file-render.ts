@@ -5,7 +5,7 @@ import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { RedactAnnotation } from "./models";
 import { readDots, type DotReading } from "./watermark";
-import type { CleanScanPageInput, RedactedPage, StraightenedPage } from "./tauri-bridge";
+import type { CleanScanPageInput, PagePicture, StraightenedPage } from "./tauri-bridge";
 import { moveTextRuns, pageMap, reproject, warpToRect, type Point } from "./page-adjustment";
 
 const MAX_CANVAS_PIXELS = 40e6;
@@ -53,14 +53,18 @@ function unrotated(shown: HTMLCanvasElement, from: PageViewport, to: PageViewpor
   return flat;
 }
 
-function bakedPage(pageNum: number, page: PDFPageProxy, canvas: HTMLCanvasElement): RedactedPage {
-  const [v0, v1, v2, v3] = page.view;
+function viewOf(page: PDFPageProxy): [number, number, number, number] {
+  const [x0, y0, x1, y1] = page.view;
+  return [x0, y0, x1, y1];
+}
+
+function bakedPage(pageNum: number, page: PDFPageProxy, canvas: HTMLCanvasElement): PagePicture {
   return {
     page: pageNum,
     jpegBase64: canvas.toDataURL("image/jpeg", 0.9).split(",")[1],
     widthPx: canvas.width,
     heightPx: canvas.height,
-    view: [v0, v1, v2, v3],
+    view: viewOf(page),
   };
 }
 
@@ -74,8 +78,8 @@ export async function bakePages(
   dpi: number,
   draw: (ctx: CanvasRenderingContext2D, viewport: PageViewport, pageNum: number) => void,
   onProgress?: (done: number, total: number) => void,
-): Promise<RedactedPage[]> {
-  const out: RedactedPage[] = [];
+): Promise<PagePicture[]> {
+  const out: PagePicture[] = [];
   await forEachBakedPage(filePath, pages, dpi, draw, async (baked) => { out.push(baked); }, onProgress);
   return out;
 }
@@ -85,7 +89,7 @@ async function forEachBakedPage(
   pages: number[] | undefined,
   dpi: number,
   draw: (ctx: CanvasRenderingContext2D, viewport: PageViewport, pageNum: number) => void,
-  use: (baked: RedactedPage) => Promise<void>,
+  use: (baked: PagePicture) => Promise<void>,
   onProgress?: (done: number, total: number) => void,
   asShown = false,
 ): Promise<void> {
@@ -131,7 +135,7 @@ function drawRedaction(ctx: CanvasRenderingContext2D, viewport: PageViewport, a:
   ctx.stroke();
 }
 
-export function renderRedactedPages(filePath: string, redactions: RedactAnnotation[], dpi = 300): Promise<RedactedPage[]> {
+export function renderRedactedPages(filePath: string, redactions: RedactAnnotation[], dpi = 300): Promise<PagePicture[]> {
   const byPage = new Map<number, RedactAnnotation[]>();
   for (const r of redactions) byPage.set(r.page, [...(byPage.get(r.page) ?? []), r]);
   const pages = [...byPage.keys()].sort((a, b) => a - b);
@@ -149,7 +153,7 @@ export function renderWatermarkedPages(
   dpi = 300,
   onProgress?: (done: number, total: number) => void,
   pages?: number[],
-): Promise<RedactedPage[]> {
+): Promise<PagePicture[]> {
   return bakePages(filePath, pages, dpi, (ctx, _viewport, pageNum) => draw(ctx, pageNum), onProgress);
 }
 
@@ -246,12 +250,11 @@ export function renderPagesForCleanScan(
       if (!inRange(doc, pageNum)) continue;
       const page = await doc.getPage(pageNum);
       const scale = cleanScanScale(page, dpi);
-      const unit = page.getViewport({ scale: 1, rotation: 0 });
       const flat = page.getViewport({ scale, rotation: 0 });
       const canvas = await paintOnWhite(page, flat);
       const imageBase64 = canvas.toDataURL("image/png").split(",")[1];
       canvas.width = canvas.height = 0;
-      out.push({ page: pageNum, imageBase64, widthPt: unit.width, heightPt: unit.height });
+      out.push({ page: pageNum, imageBase64, view: viewOf(page) });
       page.cleanup();
     }
     return out;

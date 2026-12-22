@@ -72,7 +72,7 @@ export interface CompressEstimate {
   maximumBytes: number;
 }
 
-export interface RedactedPage {
+export interface PagePicture {
   page: number;
   jpegBase64: string;
   widthPx: number;
@@ -91,7 +91,7 @@ export interface RedactMark {
   text?: string;
 }
 
-export interface StraightenedPage extends RedactedPage {
+export interface StraightenedPage extends PagePicture {
   map: Mat3;
   text: TextRun[];
 }
@@ -123,8 +123,7 @@ export interface CleanScanOptions {
 export interface CleanScanPageInput {
   page: number;
   imageBase64: string;
-  widthPt: number;
-  heightPt: number;
+  view: [number, number, number, number];
 }
 
 export interface CertificateSummary {
@@ -263,13 +262,13 @@ export interface IpcCommands {
     args: {
       inputPath: string;
       outputPath: string;
-      pages: RedactedPage[];
+      pages: PagePicture[];
       marks?: RedactMark[];
       terms?: string[];
     };
     result: number[];
   };
-  watermark_pages: { args: { inputPath: string; outputPath: string; pages: RedactedPage[] }; result: void };
+  watermark_pages: { args: { inputPath: string; outputPath: string; pages: PagePicture[] }; result: void };
   open_image_dialog: { args: undefined; result: string | null };
   open_stamp_dialog: { args: undefined; result: string | null };
   load_svg: { args: { path: string }; result: string };
@@ -552,7 +551,7 @@ export async function cleanScanPages(
 export async function redactPages(
   inputPath: string,
   outputPath: string,
-  pages: RedactedPage[],
+  pages: PagePicture[],
   marks?: RedactMark[],
   terms?: string[],
 ): Promise<number[]> {
@@ -565,7 +564,7 @@ export async function redactPages(
   });
 }
 
-export async function watermarkPages(inputPath: string, outputPath: string, pages: RedactedPage[]): Promise<void> {
+export async function watermarkPages(inputPath: string, outputPath: string, pages: PagePicture[]): Promise<void> {
   return call("watermark_pages", { inputPath, outputPath, pages });
 }
 
