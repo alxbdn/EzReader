@@ -23,6 +23,7 @@ flowchart LR
 - Plain TypeScript (strict mode), no framework, bundled by Vite.
 - `pdf-viewer.ts` drives [PDF.js](https://mozilla.github.io/pdf.js/) to render pages, the text layer and form fields. PDF.js runs with document scripts off (`pdf-options.ts`).
 - `document-session.ts` (`ActiveDocument` and `DocumentSession`) owns the open PDF lifecycle behind `DocumentHost` and `DocumentViewPort` (file state, working copies, save/rename/redaction/encryption, `annotation-session.ts`, `page-editor.ts`, `protection.ts`, page bookmarks, and tab parking/transfer for `doc-workspace.ts`).
+- `derived-files.ts` (`DerivedFiles`) writes every new file made from the open PDF (page export, split, print to PDF, signed copy, pages for a new tab or window) with the same checks, busy state and messages.
 - `pdf-search.ts` (`PdfSearch`) owns the find bar state of the open PDF (query, matches, current match) on top of `doc-search.ts`.
 - `annotation-editor.ts` (`AnnotationWorkbench`) unifies tool selection, style state, `tool-row.ts`, and `studio-panel.ts` over `AnnotationSession`; `epub-pages.ts` (`PaginatedBook`) owns book typesetting, pagination, TOC resolution, navigation, bookmarks, and search for `epub-reader.ts`.
 - Chrome, panels, and dialogs are one module each: `toolbar.ts`, `page-sidebar.ts`, `side-tabs.ts`, `split-view.ts`, and the `*-modal.ts` dialogs.

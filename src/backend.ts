@@ -9,8 +9,11 @@ import {
   estimateCompression,
   existingFiles,
   exportFlattenedPages,
+  extractPagesToTemp,
+  extractPdfPages,
   onCompressProgress,
   openDefaultAppsSettings,
+  openPagesInNewWindow,
   pickDirectoryDialog,
   quickLookState,
   registerPdfHandler,
@@ -18,12 +21,17 @@ import {
   saveAsDialog,
   savePdfDialog,
   setQuickLook,
+  signPdfWithCertificate,
+  splitPdf,
   unregisterPdfHandler,
   writeImageFile,
   type CompressEstimate,
   type CompressLevel,
   type CompressResult,
   type QuickLookState,
+  type PdfSignatureInfo,
+  type SignPdfRequest,
+  type SplitRange,
 } from "./tauri-bridge";
 
 export interface Backend {
@@ -34,6 +42,11 @@ export interface Backend {
   existingFiles(paths: string[]): Promise<string[]>;
   writeImageFile(path: string, data: string): Promise<void>;
 
+  extractPages(input: string, output: string, pages: number[]): Promise<void>;
+  extractPagesToTemp(input: string, pages: number[], name: string): Promise<string>;
+  openPagesInNewWindow(input: string, pages: number[], name: string, x: number, y: number): Promise<void>;
+  splitPdf(input: string, dir: string, stem: string, ranges: SplitRange[]): Promise<string[]>;
+  signPdf(input: string, output: string, request: SignPdfRequest): Promise<PdfSignatureInfo>;
   exportFlattenedPages(input: string, output: string, pages: number[]): Promise<void>;
   extractText(path: string, pages: number[], title: string): Promise<TextDoc>;
   convertText(doc: TextDoc, format: DocFormat, output: string): Promise<void>;
@@ -64,6 +77,11 @@ export const tauriBackend: Backend = {
   pickDirectory: pickDirectoryDialog,
   existingFiles,
   writeImageFile,
+  extractPages: extractPdfPages,
+  extractPagesToTemp,
+  openPagesInNewWindow,
+  splitPdf,
+  signPdf: signPdfWithCertificate,
   exportFlattenedPages,
   extractText,
   convertText,
