@@ -124,13 +124,15 @@ import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi
 import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
 import { showQuickLookCard } from "./welcome-quick-look";
 import { mountWindowControls } from "./window-controls";
-import { menuOwnsKey } from "./mac-menu";
+import { menuOwnsKey, type OpenReader } from "./mac-menu";
 import { InfoPanel } from "./info-panel";
 import { SmoothWheelScroller, normalizeWheelDelta } from "./wheel-scroll";
 import { tempDir, basename } from "@tauri-apps/api/path";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ViewZoom } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
+import { WebPageReader } from "./web-page-reader";
+import { isWebPage, type BookReader, type BookReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -786,12 +788,12 @@ const relabelWindowControls = mountWindowControls(document.getElementById("menub
 });
 
 setInflateFallback(inflateRaw);
-const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
+const readerDeps = (kind: OpenReader): BookReaderDeps => ({
   openUrl: (url) => void openExternalUrl(url).catch(() => {}),
   titleChanged: (title) => {
     sideTabs.setRenamable(!title);
-    toolbar.setBookOpen(title !== null);
-    if (title) toolbar.updateLayout(...spreadLayout(epubReader.spreadState));
+    toolbar.setReader(title === null ? null : kind);
+    if (title) toolbar.updateLayout(...spreadLayout(kind === "book" ? epubReader.spreadState : "1"));
     else {
       if (bookInfoOpen) { infoPanel.close(); bookInfoOpen = false; }
       toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
@@ -811,10 +813,16 @@ const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
     }));
   },
   themeToggled: (dark) => settingsModal.setTheme(dark ? "dark" : "light"),
+});
+const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
+  ...readerDeps("book"),
   spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
   infoRequested: () => toggleBookInfo(),
   notify: (text) => showToast(text),
 });
+const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
+const readers: readonly BookReader[] = [epubReader, webPageReader];
+const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
 
 let bookInfoOpen = false;
 
@@ -836,17 +844,18 @@ function toggleBookInfo(): void {
   bookInfoOpen = true;
 }
 
-void canPrintHtmlToPdf().then((can) => epubReader.setCanConvert(can)).catch(() => {});
+void canPrintHtmlToPdf().then((can) => readers.forEach((r) => r.setCanConvert(can))).catch(() => {});
 
 let convertingEpub = false;
 
 async function convertEpubToPdf(): Promise<void> {
-  const book = epubReader.current;
-  if (!book || convertingEpub) return;
-  const out = await savePdfDialog(`${epubReader.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Book"}.pdf`);
+  const reader = openReader();
+  const book = reader?.current;
+  if (!reader || !book || convertingEpub) return;
+  const out = await savePdfDialog(`${reader.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Book"}.pdf`);
   if (!out) return;
   convertingEpub = true;
-  epubReader.setConverting(true);
+  reader.setConverting(true);
   try {
     await bookToPdf(book, out, exportBookPdf, (done, total) => showToast(msg("msgEpubPdfProgress", { done, total })));
     showToast(msg("msgEpubPdfDone", { name: fileNameOf(out) }));
@@ -854,17 +863,17 @@ async function convertEpubToPdf(): Promise<void> {
     showToast(msg("msgEpubPdfFailed", { err: errText(err) }), true);
   } finally {
     convertingEpub = false;
-    epubReader.setConverting(false);
+    reader.setConverting(false);
   }
 }
 
 function closeEpub(): void {
-  epubReader.close();
+  openReader()?.close();
   if (!activeDoc.isOpen) setWelcomeVisible(true);
 }
 
 async function openEpub(path: string): Promise<void> {
-  if (activeDoc.isOpen || docs.count > 0 || epubReader.isOpen) {
+  if (activeDoc.isOpen || docs.count > 0 || openReader()) {
     try {
       await openInNewWindow(path);
     } catch (err) {
@@ -875,7 +884,7 @@ async function openEpub(path: string): Promise<void> {
   try {
     const res = await fetch(convertFileSrc(path));
     if (!res.ok) throw new Error(res.statusText || String(res.status));
-    await epubReader.open(path, new Uint8Array(await res.arrayBuffer()));
+    await (isWebPage(path) ? webPageReader : epubReader).open(path, new Uint8Array(await res.arrayBuffer()));
     setWelcomeVisible(false);
   } catch (err) {
     const drm = err instanceof EpubError && err.kind === "drm";
@@ -885,7 +894,7 @@ async function openEpub(path: string): Promise<void> {
 
 function applyLanguage(language: string): void {
   const t = getTranslations(language);
-  epubReader.applyTranslations(t);
+  for (const reader of readers) reader.applyTranslations(t);
   toolbar.applyTranslations(t);
   workbench.applyTranslations(t);
   compressModal.applyTranslations(t);
@@ -967,7 +976,7 @@ settingsModal.onChange(s => {
         for (const p of startup.extraFiles ?? []) await openExternally(p);
       } finally {
         clearTimeout(slow);
-        if (!activeDoc.isOpen && !epubReader.isOpen) setWelcomeVisible(true);
+        if (!activeDoc.isOpen && !openReader()) setWelcomeVisible(true);
         reveal();
       }
     }
@@ -1097,7 +1106,7 @@ async function openInTabs(paths: string[]): Promise<void> {
 
 async function openPath(path: string): Promise<void> {
   if (openKind(path) === "epub") { await openEpub(path); return; }
-  if (epubReader.isOpen) {
+  if (openReader()) {
     try { await openInNewWindow(path); } catch (err) { showToast(msg("msgOpenFailed", { err: errText(err) }), true); }
     return;
   }
@@ -1480,12 +1489,12 @@ toolbar.on(async (e) => {
 
     case "zoom-in":
     case "zoom-out":
-      if (epubReader.isOpen) { epubReader.zoomStep(e.type === "zoom-in" ? 1 : -1); break; }
+      { const reader = openReader(); if (reader) { reader.zoomStep(e.type === "zoom-in" ? 1 : -1); break; } }
       await zoom.step(e.type === "zoom-in" ? 1 : -1);
       break;
 
     case "zoom-reset":
-      if (epubReader.isOpen) { epubReader.fitPage(); break; }
+      { const reader = openReader(); if (reader) { reader.fitPage(); break; } }
       await applyDefaultZoom();
       break;
 
@@ -1780,7 +1789,7 @@ async function startPresentation(): Promise<void> {
 document.addEventListener("keydown", async (e) => {
   if (menuOwnsKey(e)) return;
   const typingHere = (document.activeElement as HTMLElement | null)?.matches?.("input, textarea, select, [contenteditable]") ?? false;
-  if (epubReader.isOpen && !typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && epubReader.handleKey(e)) {
+  if (openReader() && !typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && openReader()?.handleKey(e)) {
     e.preventDefault();
     e.stopPropagation();
     return;

@@ -259,6 +259,80 @@ mod default_reader_tests {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod web_pages {
+    use winreg::enums::KEY_SET_VALUE;
+    use winreg::RegKey;
+
+    const PROG_ID: &str = "com.ezreader.app.html";
+    const EXTENSIONS: [&str; 2] = [".html", ".htm"];
+
+    pub fn offer(user: &RegKey, exe: &str) -> std::io::Result<()> {
+        let (prog_id, _) = user.create_subkey(format!(r"Software\Classes\{PROG_ID}"))?;
+        prog_id.set_value("", &"Web page")?;
+        prog_id.create_subkey("DefaultIcon")?.0.set_value("", &format!("\"{exe}\",0"))?;
+        prog_id.create_subkey(r"shell\open\command")?.0.set_value("", &format!("\"{exe}\" \"%1\""))?;
+        let (choices, _) = user.create_subkey(format!(r"{}\FileAssociations", super::CAPABILITIES_KEY))?;
+        for extension in EXTENSIONS {
+            let (open_with, _) = user.create_subkey(format!(r"Software\Classes\{extension}\OpenWithProgids"))?;
+            open_with.set_value(PROG_ID, &"")?;
+            choices.set_value(extension, &PROG_ID)?;
+        }
+        Ok(())
+    }
+
+    pub fn withdraw(user: &RegKey) {
+        user.delete_subkey_all(format!(r"Software\Classes\{PROG_ID}")).ok();
+        for extension in EXTENSIONS {
+            let open_with = format!(r"Software\Classes\{extension}\OpenWithProgids");
+            if let Ok(key) = user.open_subkey_with_flags(open_with, KEY_SET_VALUE) {
+                key.delete_value(PROG_ID).ok();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use winreg::enums::HKEY_CURRENT_USER;
+
+        #[test]
+        fn web_pages_are_offered_and_the_browser_stays_the_default() {
+            let path = format!(r"Software\EzReaderTests\web-pages-{}", std::process::id());
+            let root = RegKey::predef(HKEY_CURRENT_USER);
+            let (user, _) = root.create_subkey(&path).unwrap();
+            let (html, _) = user.create_subkey(r"Software\Classes\.html").unwrap();
+            html.set_value("", &"BrowserHTML").unwrap();
+            let (open_with, _) = html.create_subkey("OpenWithProgids").unwrap();
+            open_with.set_value("BrowserHTML", &"").unwrap();
+
+            offer(&user, r"C:\EzReader\ezreader.exe").unwrap();
+            let choices = user.open_subkey(format!(r"{}\FileAssociations", super::super::CAPABILITIES_KEY)).unwrap();
+            let command = user.open_subkey(format!(r"Software\Classes\{PROG_ID}\shell\open\command")).unwrap();
+            let offered = (
+                html.get_value::<String, _>("").unwrap(),
+                open_with.get_value::<String, _>(PROG_ID).is_ok(),
+                choices.get_value::<String, _>(".htm").unwrap(),
+                command.get_value::<String, _>("").unwrap(),
+            );
+
+            withdraw(&user);
+            let left = (
+                html.get_value::<String, _>("").unwrap(),
+                open_with.get_value::<String, _>(PROG_ID).is_ok(),
+                open_with.get_value::<String, _>("BrowserHTML").is_ok(),
+                user.open_subkey(format!(r"Software\Classes\{PROG_ID}")).is_ok(),
+            );
+            root.delete_subkey_all(&path).unwrap();
+            root.delete_subkey(r"Software\EzReaderTests").ok();
+
+            let command = r#""C:\EzReader\ezreader.exe" "%1""#.to_string();
+            assert_eq!(offered, ("BrowserHTML".to_string(), true, PROG_ID.to_string(), command));
+            assert_eq!(left, ("BrowserHTML".to_string(), false, true, false));
+        }
+    }
+}
+
 #[tauri::command]
 pub fn register_pdf_handler() -> CmdResult<()> {
     #[cfg(target_os = "windows")]
@@ -309,6 +383,7 @@ pub fn register_pdf_handler() -> CmdResult<()> {
             .map_err(|e| e.to_string())?;
         let (file_assoc, _) = capabilities.create_subkey("FileAssociations").map_err(|e| e.to_string())?;
         file_assoc.set_value(".pdf", &"com.ezreader.app").map_err(|e| e.to_string())?;
+        web_pages::offer(&hkcu, &exe).map_err(|e| e.to_string())?;
         let (registered, _) = hkcu.create_subkey(r"Software\RegisteredApplications").map_err(|e| e.to_string())?;
         registered.set_value(REGISTERED_APP_NAME, &CAPABILITIES_KEY).map_err(|e| e.to_string())?;
 
@@ -341,7 +416,7 @@ pub fn register_pdf_handler() -> CmdResult<()> {
             .replace('\\', "\\\\")
             .replace('"', "\\\"");
         let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=EzReader\nComment=PDF Reader and Editor\nExec=\"{exe}\" %F\nTerminal=false\nMimeType=application/pdf;\nCategories=Office;Viewer;\n"
+            "[Desktop Entry]\nType=Application\nName=EzReader\nComment=PDF Reader and Editor\nExec=\"{exe}\" %F\nTerminal=false\nMimeType=application/pdf;text/html;\nCategories=Office;Viewer;\n"
         );
         std::fs::write(&desktop_path, desktop).map_err(|e| e.to_string())?;
 
@@ -362,7 +437,7 @@ fn strip_ezreader_from_mimeapps(content: &str, desktop_id: &str) -> String {
     let mut out = Vec::new();
     for line in content.lines() {
         if let Some((lhs, rhs)) = line.split_once('=') {
-            if lhs.trim() == "application/pdf" {
+            if matches!(lhs.trim(), "application/pdf" | "text/html") {
                 let trailing_semi = rhs.trim_end().ends_with(';');
                 let kept: Vec<&str> = rhs
                     .split(';')
@@ -403,6 +478,7 @@ pub fn unregister_pdf_handler() -> CmdResult<()> {
         hkcu.delete_subkey_all(r"Software\Classes\com.ezreader.app").ok();
 
         hkcu.delete_subkey_all(r"Software\Classes\.pdf").ok();
+        web_pages::withdraw(&hkcu);
 
         let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().to_string();
         let exe_name = std::path::Path::new(&exe)
@@ -601,6 +677,7 @@ mod mimeapps_tests {
             "[Default Applications]\n",
             "application/pdf=ezreader.desktop\n",
             "text/plain=gedit.desktop\n",
+            "text/html=ezreader.desktop\n",
             "[Added Associations]\n",
             "application/pdf=ezreader.desktop;org.gnome.Evince.desktop;\n",
         );

@@ -1,0 +1,226 @@
+import type { BookReader, BookReaderDeps } from "./books";
+import { openBook } from "./books";
+import { ResourceUrls, type Book } from "./epub-book";
+import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
+import type { Translations } from "./i18n";
+import { ICON_CLOSE, ICON_EXPORT } from "./icons";
+import { SearchPill } from "./search-pill";
+import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
+import { ThemeSwitch, ZoomControl } from "./view-controls";
+
+const ZOOM_KEY = "ezreader.web.zoom";
+
+const UNSTYLED_CSS = `
+body { box-sizing: border-box; max-width: 48rem; margin: 0 auto; padding: 2rem 1.5rem; font: 1rem/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
+img, table { max-width: 100%; }
+img { height: auto; }
+`;
+
+const SCROLL_KEYS: Record<string, (view: Window) => number> = {
+  ArrowDown: () => 40,
+  ArrowUp: () => -40,
+  PageDown: (view) => view.innerHeight * 0.9,
+  PageUp: (view) => -view.innerHeight * 0.9,
+  Home: () => -Number.MAX_SAFE_INTEGER,
+  End: () => Number.MAX_SAFE_INTEGER,
+};
+
+function button(icon: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "icon-btn";
+  b.innerHTML = icon;
+  return b;
+}
+
+function storedZoom(): number {
+  const n = Number(localStorage.getItem(ZOOM_KEY));
+  return n >= MIN_ZOOM && n <= MAX_ZOOM ? n : 1;
+}
+
+export class WebPageReader implements BookReader {
+  private book: Book | null = null;
+  private path = "";
+  private opened = 0;
+  private scale = storedZoom();
+  private urls = new ResourceUrls();
+  private noResults = "No results";
+
+  private readonly zoom = new ZoomControl({
+    step: (dir) => this.zoomStep(dir),
+    set: (percent) => this.setZoom(percent / 100),
+    real: () => this.setZoom(1),
+  }, { min: MIN_ZOOM, max: MAX_ZOOM });
+  private readonly pdfBtn = button(ICON_EXPORT);
+  private readonly closeBtn = button(ICON_CLOSE);
+  private readonly theme: ThemeSwitch;
+  private readonly search = new SearchPill();
+  private readonly matches = new TextMatches((match) => match.startContainer.parentElement?.scrollIntoView({ block: "center" }));
+  private readonly frame = document.createElement("iframe");
+
+  constructor(private readonly root: HTMLElement, private readonly deps: BookReaderDeps) {
+    root.classList.add("epub-reader");
+    root.hidden = true;
+    this.theme = new ThemeSwitch((dark) => deps.themeToggled(dark));
+    this.pdfBtn.hidden = true;
+
+    const actions = document.createElement("div");
+    actions.className = "toolbar-segment epub-actions";
+    actions.append(this.pdfBtn);
+    const left = document.createElement("div");
+    left.className = "epub-bar-side";
+    left.append(this.zoom.el, actions);
+    const divider = document.createElement("span");
+    divider.className = "epub-divider";
+    const right = document.createElement("div");
+    right.className = "epub-bar-side epub-bar-right";
+    right.append(this.theme.el, this.search.el, divider, this.closeBtn);
+    const bar = document.createElement("div");
+    bar.className = "epub-bar";
+    bar.append(left, right);
+
+    this.frame.className = "web-page-frame";
+    this.frame.setAttribute("referrerpolicy", "no-referrer");
+    root.append(bar, this.frame);
+
+    this.pdfBtn.addEventListener("click", () => deps.convertRequested());
+    this.closeBtn.addEventListener("click", () => deps.closeRequested());
+    this.search.onSearch((query) => this.showCount(query, this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0)));
+    this.search.onStep((dir) => this.showCount(this.search.query, this.matches.step(dir)));
+    this.zoom.show(this.scale * 100);
+  }
+
+  get isOpen(): boolean { return this.book !== null; }
+  get current(): Book | null { return this.book; }
+  get title(): string { return this.book?.info.title || this.path.split(/[\\/]/).pop() || ""; }
+
+  setCanConvert(can: boolean): void { this.pdfBtn.hidden = !can; }
+
+  setConverting(busy: boolean): void { this.pdfBtn.disabled = busy; }
+
+  applyTranslations(t: Translations): void {
+    this.pdfBtn.title = t.ttEpubToPdf ?? "Save as PDF…";
+    this.closeBtn.title = `${t.wcClose ?? "Close"} (Ctrl+W)`;
+    for (const b of [this.pdfBtn, this.closeBtn]) b.setAttribute("aria-label", b.title);
+    this.noResults = t.sbSearchNone ?? "No results";
+    this.zoom.applyTranslations(t);
+    this.theme.applyTranslations(t);
+    this.search.applyTranslations(t);
+  }
+
+  async open(path: string, bytes: Uint8Array): Promise<void> {
+    const book = await openBook(path, bytes);
+    const page = await book.chapter(0, this.urls);
+    this.close();
+    const opening = ++this.opened;
+    this.book = book;
+    this.path = path;
+    this.root.hidden = false;
+    this.deps.titleChanged(this.title);
+
+    await new Promise<void>((resolve) => {
+      this.frame.addEventListener("load", () => resolve(), { once: true });
+      this.frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"></head><body></body></html><!--${opening}-->`;
+    });
+    const doc = this.frame.contentDocument;
+    if (opening !== this.opened || !doc) return;
+
+    const root = doc.importNode(page.body.ownerDocument.documentElement, true);
+    for (const css of [...(page.styles.length > 0 ? page.styles : [UNSTYLED_CSS]), MATCH_CSS]) {
+      const style = doc.createElement("style");
+      style.textContent = css;
+      root.querySelector("head")?.append(style);
+    }
+    doc.replaceChild(root, doc.documentElement);
+    this.matches.attach(doc);
+    this.listen(doc);
+    this.setZoom(this.scale);
+    this.frame.contentWindow?.focus();
+  }
+
+  close(): void {
+    if (!this.book) return;
+    this.opened++;
+    this.book = null;
+    this.search.close();
+    this.matches.attach(null);
+    this.frame.removeAttribute("srcdoc");
+    this.frame.src = "about:blank";
+    void this.urls.revokeAll();
+    this.urls = new ResourceUrls();
+    this.root.hidden = true;
+    this.deps.titleChanged(null);
+  }
+
+  zoomStep(dir: 1 | -1): void { this.setZoom(stepZoom(this.scale, dir)); }
+
+  fitPage(): void { this.setZoom(1); }
+
+  handleKey(e: KeyboardEvent): boolean {
+    const view = this.frame.contentWindow;
+    if (!this.book || !view) return false;
+    if (this.handleShortcut(e)) return true;
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    const key = e.key === " " ? (e.shiftKey ? "PageUp" : "PageDown") : e.key;
+    const distance = SCROLL_KEYS[key];
+    if (!distance) return false;
+    view.scrollBy(0, distance(view));
+    return true;
+  }
+
+  private handleShortcut(e: KeyboardEvent): boolean {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
+    switch (e.key.toLowerCase()) {
+      case "+":
+      case "=": this.zoomStep(1); return true;
+      case "-":
+      case "_": this.zoomStep(-1); return true;
+      case "0": this.fitPage(); return true;
+      case "f": this.search.open(); return true;
+      case "w":
+        if (e.shiftKey) return false;
+        this.deps.closeRequested();
+        return true;
+      default: return false;
+    }
+  }
+
+  private listen(doc: Document): void {
+    doc.addEventListener("click", (e) => {
+      const link = (e.target as Element | null)?.closest?.("a");
+      if (!link) return;
+      e.preventDefault();
+      const external = link.getAttribute("data-ez-external");
+      if (external) { this.deps.openUrl(external); return; }
+      const target = link.getAttribute("data-ez-target");
+      if (target) this.goTo(doc, target.slice(target.indexOf("#") + 1));
+    });
+    doc.addEventListener("keydown", (e) => {
+      if (this.handleShortcut(e)) e.preventDefault();
+      else if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape" || /^F\d/.test(e.key)) this.deps.forwardKey(e);
+    });
+    doc.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      this.zoomStep(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
+  }
+
+  private goTo(doc: Document, fragment: string): void {
+    const el = fragment ? doc.querySelector(`[id="${CSS.escape(fragment)}"], [name="${CSS.escape(fragment)}"]`) : null;
+    (el ?? doc.documentElement).scrollIntoView();
+  }
+
+  private setZoom(scale: number): void {
+    this.scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
+    localStorage.setItem(ZOOM_KEY, String(this.scale));
+    this.zoom.show(this.scale * 100);
+    this.frame.contentDocument?.documentElement.style.setProperty("zoom", String(this.scale));
+  }
+
+  private showCount(query: string, { index, total }: MatchCount): void {
+    if (!query) this.search.setStatus("");
+    else if (total === 0) this.search.setStatus(this.noResults, true);
+    else this.search.setStatus(`${index + 1} / ${total}`);
+  }
+}

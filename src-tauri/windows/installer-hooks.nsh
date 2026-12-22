@@ -4,6 +4,7 @@
 !define EZ_QUICK_LOOK_SOURCE "${__FILEDIR__}\..\shell-ext\target\release\ezreader-quicklook.exe"
 !define EZ_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define EZ_RUN_VALUE "EzReader Quick Look"
+!define EZ_WEB_PROGID "com.ezreader.app.html"
 !define EZ_THUMB_CLSID "{5AE37068-61BA-478F-9D24-EA58E7C1EBF6}"
 !define EZ_PREVIEW_CLSID "{202348CF-BD0B-4EB3-91B2-C87E74F2FD32}"
 !define EZ_THUMB_SLOT "{e357fccd-a995-4576-b01f-234630154e96}"
@@ -85,5 +86,10 @@
   !insertmacro EZ_STOP_QUICK_LOOK
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "${EZ_RUN_KEY}" "${EZ_RUN_VALUE}"
+    DeleteRegKey HKCU "Software\Classes\${EZ_WEB_PROGID}"
+    DeleteRegValue HKCU "Software\Classes\.html\OpenWithProgids" "${EZ_WEB_PROGID}"
+    DeleteRegValue HKCU "Software\Classes\.htm\OpenWithProgids" "${EZ_WEB_PROGID}"
+    DeleteRegValue HKCU "Software\EzReader\Capabilities\FileAssociations" ".html"
+    DeleteRegValue HKCU "Software\EzReader\Capabilities\FileAssociations" ".htm"
   ${EndIf}
 !macroend

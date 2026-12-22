@@ -263,16 +263,6 @@ test.describe("EPUB reader", () => {
     await expect(reader(page).locator(".epub-mark-row")).toHaveCount(0);
   });
 
-  test("pages a web page whose own style lays the body out as a flex box", async ({ page }) => {
-    const parts = Array.from({ length: 6 }, (_, c) => `<h1>Part ${c + 1}</h1>${"<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. </p>".repeat(40)}`).join("");
-    const html = `<!doctype html><html lang="en"><head><title>Web page</title><style>body{display:flex;flex-direction:column}</style></head><body>${parts}<p>The end of the web page.</p></body></html>`;
-    await start(page, { stub: { startupFile: "/books/page.html" }, files: { "page.html": Buffer.from(html) } });
-    await expect(position(page)).toHaveText(/^\d+ \/ \d+$/);
-    expect((await pageNumbers(page)).total).toBeGreaterThan(3);
-    await page.keyboard.press("End");
-    await expect(frame(page).getByText("The end of the web page.")).toBeInViewport();
-  });
-
   test("start chapters at the top, move low headings and fit recipes on their page", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("ezreader.epub.spread", "2-odd"));
     await start(page, { stub: { startupFile: "/books/layout.epub" }, files: { "layout.epub": layoutBook() } });

@@ -7,7 +7,7 @@ import {
 } from "./models";
 import { getTranslations, type Translations } from "./i18n";
 import { isMac } from "./platform";
-import { MacMenu } from "./mac-menu";
+import { MacMenu, type OpenReader } from "./mac-menu";
 import { matchesShortcut, type KeyPress } from "./shortcuts";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import {
@@ -104,7 +104,7 @@ interface MenuItemDef {
   command: ToolbarEvent;
   action: () => void;
   requiresDoc?: boolean;
-  alsoForBooks?: boolean;
+  readers?: readonly OpenReader[];
   mark?: { id: string; kind: "radio" | "check" };
 }
 
@@ -129,9 +129,9 @@ export class Toolbar {
   private activeMenuId: string | null = null;
   private dropdowns = new Map<string, HTMLElement>();
   private menuButtons = new Map<string, HTMLButtonElement>();
-  private docMenuEntries: [HTMLButtonElement, boolean][] = [];
+  private docMenuEntries: [HTMLButtonElement, readonly OpenReader[]][] = [];
   private docLoaded = false;
-  private bookOpen = false;
+  private reader: OpenReader | null = null;
   private markEntries = new Map<string, HTMLButtonElement>();
   private shortcutEls: [HTMLElement, string][] = [];
 
@@ -316,14 +316,14 @@ export class Toolbar {
     if (!loaded) this.search.close();
   }
 
-  setBookOpen(open: boolean): void {
-    this.bookOpen = open;
+  setReader(reader: OpenReader | null): void {
+    this.reader = reader;
     this.syncDocMenu();
-    this.macMenu?.setBookOpen(open);
+    this.macMenu?.setReader(reader);
   }
 
   private syncDocMenu(): void {
-    for (const [btn, books] of this.docMenuEntries) btn.disabled = !(this.docLoaded || (books && this.bookOpen));
+    for (const [btn, readers] of this.docMenuEntries) btn.disabled = !(this.docLoaded || (this.reader !== null && readers.includes(this.reader)));
   }
 
   setSaving(on: boolean): void {
@@ -409,16 +409,16 @@ export class Toolbar {
         id: "view",
         label: "menuView",
         items: [
-          { label: "menuZoomIn", shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, alsoForBooks: true },
-          { label: "menuZoomOut", shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, alsoForBooks: true },
-          { label: "menuActualSize", shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, alsoForBooks: true },
+          { label: "menuZoomIn", shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, readers: ["book", "web page"] },
+          { label: "menuZoomOut", shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, readers: ["book", "web page"] },
+          { label: "menuActualSize", shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, readers: ["book", "web page"] },
           null,
           { label: "menuFitWidth", command: { type: "fit-width" }, requiresDoc: true },
           { label: "menuFitHeight", command: { type: "fit-height" }, requiresDoc: true },
           null,
-          { label: "ttPages1", command: { type: "columns", n: 1, even: false }, requiresDoc: true, alsoForBooks: true, mark: { id: "cols-1", kind: "radio" } },
-          { label: "ttPages2", command: { type: "columns", n: 2, even: false }, requiresDoc: true, alsoForBooks: true, mark: { id: "cols-2", kind: "radio" } },
-          { label: "ttPages2Even", command: { type: "columns", n: 2, even: true }, requiresDoc: true, alsoForBooks: true, mark: { id: "cols-2-even", kind: "radio" } },
+          { label: "ttPages1", command: { type: "columns", n: 1, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-1", kind: "radio" } },
+          { label: "ttPages2", command: { type: "columns", n: 2, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2", kind: "radio" } },
+          { label: "ttPages2Even", command: { type: "columns", n: 2, even: true }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2-even", kind: "radio" } },
           null,
           { label: "ttScrollVertical", command: { type: "scroll-mode", mode: "vertical" }, requiresDoc: true, mark: { id: "scroll-vertical", kind: "radio" } },
           { label: "menuScrollHorizontal", command: { type: "scroll-mode", mode: "horizontal" }, requiresDoc: true, mark: { id: "scroll-horizontal", kind: "radio" } },
@@ -517,7 +517,7 @@ export class Toolbar {
 
         if (item.requiresDoc) {
           entry.disabled = true;
-          this.docMenuEntries.push([entry, item.alsoForBooks === true]);
+          this.docMenuEntries.push([entry, item.readers ?? []]);
         }
 
         dropdown.append(entry);

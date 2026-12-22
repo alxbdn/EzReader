@@ -1,10 +1,40 @@
 import { EpubBook, type Book } from "./epub-book";
 import { CbzBook } from "./book-cbz";
 import { HtmlBook, TextBook } from "./book-text";
+import type { Translations } from "./i18n";
 
 export const BOOK_EXTENSIONS = ["epub", "cbz", "txt", "html", "htm"] as const;
 
 const BOOK = new RegExp(`\\.(${BOOK_EXTENSIONS.join("|")})$`, "i");
+
+const WEB_PAGE = /\.html?$/i;
+
+export interface BookReaderDeps {
+  openUrl(url: string): void;
+  titleChanged(title: string | null): void;
+  closeRequested(): void;
+  convertRequested(): void;
+  forwardKey(e: KeyboardEvent): void;
+  themeToggled(dark: boolean): void;
+}
+
+export interface BookReader {
+  readonly isOpen: boolean;
+  readonly current: Book | null;
+  readonly title: string;
+  open(path: string, bytes: Uint8Array): Promise<void>;
+  close(): void;
+  zoomStep(dir: 1 | -1): void;
+  fitPage(): void;
+  handleKey(e: KeyboardEvent): boolean;
+  setCanConvert(can: boolean): void;
+  setConverting(busy: boolean): void;
+  applyTranslations(t: Translations): void;
+}
+
+export function isWebPage(path: string): boolean {
+  return WEB_PAGE.test(path);
+}
 
 export function isBookPath(path: string): boolean {
   return BOOK.test(path);
