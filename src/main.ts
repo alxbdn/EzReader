@@ -1,5 +1,6 @@
 import { createMessages } from "./messages";
 import { setUpCompress } from "./compress-flow";
+import { DerivedFiles } from "./derived-files";
 import { setUpExport } from "./export-flow";
 import { tauriBackend, type Feedback } from "./backend";
 import { fileNameOf } from "./file-paths";
@@ -587,6 +588,14 @@ const exportFlow = setUpExport({
   viewer,
   modal: exportModal,
   pendingRename: () => activeDoc.pendingName,
+  messages,
+  ui: feedback,
+  backend: tauriBackend,
+});
+
+const derivedFiles = new DerivedFiles({
+  doc: activeDoc,
+  docStem: () => exportFlow.docStem(),
   messages,
   ui: feedback,
   backend: tauriBackend,
@@ -1329,87 +1338,26 @@ pageSidebar.onInsertPdf(async (after) => {
   if (await activeDoc.insertFiles(after, paths)) showToast(msg("msgPagesUpdated"));
 });
 
-pageSidebar.onExport(async (pages) => {
-  const source = activeDoc.sourcePath;
-  if (!source || !viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
-  const name = (await basename(source)).replace(/\.pdf$/i, "");
-  const out  = await savePdfDialog(`${name} (pages).pdf`);
-  if (!out) return;
-  await activeDoc.runBusy(async () => {
-    try {
-      await extractPdfPages(await activeDoc.materialize(), out, pages);
-      showToast(msg("msgPagesExported", { n: pages.length }));
-    } catch (err) {
-      showToast(msg("msgExportFailed", { err: errText(err) }), true);
-    }
-  });
-});
+pageSidebar.onExport((pages) => derivedFiles.exportPages(pages));
 
-function pagesDocName(pages: number[]): string {
-  const t = getTranslations(settingsModal.getSettings().language);
-  const pattern = pages.length === 1 ? t.nwPageOne ?? "{name} (page {pages})" : t.nwPageMany ?? "{name} (pages {pages})";
-  return `${fmt(pattern, { name: docStem(), pages: formatPageRange(pages) })}.pdf`;
-}
-
-pageSidebar.onDragOut(async (pages, x, y) => {
-  if (!activeDoc.isOpen || !viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
-  await activeDoc.runBusy(async () => {
-    try {
-      await openPagesInNewWindow(await activeDoc.materialize(), pages, pagesDocName(pages), x, y);
-    } catch (err) {
-      showToast(msg("msgNewWindowFailed", { err: errText(err) }), true);
-    }
-  });
-});
+pageSidebar.onDragOut((pages, x, y) => derivedFiles.openInNewWindow(pages, x, y));
 
 pageSidebar.onTabZone((over) => setTitleBarDropTarget(over));
 
 pageSidebar.onDragToTab(async (pages) => {
-  if (!activeDoc.isOpen || !viewer.isLoaded() || activeDoc.refuseIfProtected()) return;
-  const file = await activeDoc.runBusy(async () => {
-    try {
-      return await extractPagesToTemp(await activeDoc.materialize(), pages, pagesDocName(pages));
-    } catch (err) {
-      showToast(msg("msgOpenFailed", { err: errText(err) }), true);
-      return null;
-    }
-  });
+  const file = await derivedFiles.pagesForNewTab(pages);
   if (file) await openTransferred({ filePath: file, shouldPrint: false, unsaved: true });
 });
 
-splitModal.onConfirm(async (req) => {
-  const source = activeDoc.sourcePath;
-  if (!source) return;
-  const t = getTranslations(settingsModal.getSettings().language);
-  try {
-    const dir = await pickDirectoryDialog();
-    if (!dir) return;
-    const fullName = await basename(source);
-    const stem = fullName.replace(/\.pdf$/i, "");
-    const created = await splitPdf(await activeDoc.materialize(), dir, stem, req.ranges);
-    const tmpl = t.splitDoneToast ?? "Split into {n} file(s) in {dir}";
-    showToast(tmpl.replace("{n}", String(created.length)).replace("{dir}", dir));
-  } catch (err) {
-    const tmpl = t.splitFailedToast ?? "Split failed: {err}";
-    showToast(tmpl.replace("{err}", errText(err)), true);
-  }
-});
+splitModal.onConfirm((req) => derivedFiles.split(req.ranges));
 
 printModal.onConfirm(async (settings) => {
-  const source = activeDoc.sourcePath;
-  if (!viewer.isLoaded() || !source) return;
+  if (!viewer.isLoaded() || !activeDoc.isOpen) return;
+  if (isMicrosoftPrintToPdf(settings.printerName)) return derivedFiles.printToPdf(settings.pageRange);
   try {
-    if (isMicrosoftPrintToPdf(settings.printerName)) {
-      if (activeDoc.refuseIfProtected()) return;
-      const out = await savePdfDialog(source);
-      if (!out) return;
-      await extractPdfPages(await activeDoc.materialize(), out, settings.pageRange);
-      showToast(msg("msgPdfSaved"));
-    } else {
-      const pages = await renderForPrint(settings.pageRange);
-      await printPages(pages, settings.printerName, settings.copies, settings.orientation, settings.fitMode);
-      showToast(msg("msgSentToPrinter"));
-    }
+    const pages = await renderForPrint(settings.pageRange);
+    await printPages(pages, settings.printerName, settings.copies, settings.orientation, settings.fitMode);
+    showToast(msg("msgSentToPrinter"));
   } catch (err) {
     showToast(msg("msgPrintFailed", { err: errText(err) }), true);
   }
@@ -1526,9 +1474,7 @@ toolbar.on(async (e) => {
       break;
 
     case "split":
-      if (viewer.isLoaded() && activeDoc.isOpen) {
-        splitModal.open(viewer.pageCount);
-      }
+      if (viewer.isLoaded() && derivedFiles.allowed()) splitModal.open(viewer.pageCount);
       break;
 
     case "zoom-in":
@@ -1639,26 +1585,14 @@ toolbar.on(async (e) => {
       sigModal.open();
       break;
 
-    case "sign-certificate": {
-      const source = activeDoc.sourcePath;
-      if (!source || !viewer.isLoaded() || activeDoc.refuseIfProtected()) break;
+    case "sign-certificate":
+      if (!viewer.isLoaded() || !derivedFiles.allowed()) break;
       await signCertModal.open(viewer.currentPage, async (req) => {
-        const stem = (await basename(source)).replace(/\.pdf$/i, "");
-        const out = await savePdfDialog(`${stem} (signed).pdf`);
-        if (!out) return false;
-        try {
-          const input = await activeDoc.materialize();
-          await signPdfWithCertificate(input, out, req);
-          showToast(msg("msgSignedSaved"));
-          await openPath(out);
-          return true;
-        } catch (err) {
-          signCertModal.showError(errText(err));
-          return false;
-        }
+        const signed = await derivedFiles.signedCopy(req, (text) => signCertModal.showError(text));
+        if (signed) await openPath(signed);
+        return signed !== null;
       });
       break;
-    }
 
     case "adjust":
       openAdjust(e.kind);

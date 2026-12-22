@@ -1,7 +1,8 @@
 import { errorCode, type ErrorCode } from "./errors";
 import { fmt, getTranslations, type Translations } from "./i18n";
 
-export type MessageKey = Extract<keyof Translations, `msg${string}`>;
+export type MessageKey = Extract<keyof Translations, `msg${string}`>
+  | "splitDoneToast" | "splitFailedToast" | "nwPageOne" | "nwPageMany";
 
 const ERROR_MESSAGES: Partial<Record<ErrorCode, MessageKey>> = {
   "wrong-password": "msgErrWrongPassword",
