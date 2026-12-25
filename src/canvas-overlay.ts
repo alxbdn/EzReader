@@ -35,6 +35,7 @@ import {
 import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_COPY, ICON_TRASH } from "./icons";
 import { textUnder, type Box } from "./highlight-text";
 import { copyable } from "./annotation-clipboard";
+import { leavesTextEditor } from "./shortcuts";
 import { drawVector } from "./signature-ink";
 import {
   annotationAt,
@@ -1707,6 +1708,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     };
 
     input.addEventListener("keydown", (ev: KeyboardEvent) => {
+      if (leavesTextEditor(ev)) { commit(); return; }
       if (ev.key === "Enter" || ev.key === "Escape") ev.stopPropagation();
       if (ev.key === "Escape") { cleanup(); }
       else if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); commit(); }
@@ -1796,6 +1798,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       commit();
     };
     input.addEventListener("keydown", (ev: KeyboardEvent) => {
+      if (leavesTextEditor(ev)) { commit(); return; }
       if (ev.key === "Enter" || ev.key === "Escape") ev.stopPropagation();
       if (ev.key === "Escape") {
         finish();
@@ -1864,6 +1867,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       done(true);
     };
     area.addEventListener("keydown", (ev) => {
+      if (leavesTextEditor(ev)) { done(true); return; }
       ev.stopPropagation();
       if (ev.key === "Escape") done(false);
       else if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) done(true);
@@ -2034,6 +2038,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       commit();
     };
     input.addEventListener("keydown", (ev) => {
+      if (leavesTextEditor(ev)) { commit(); return; }
       ev.stopPropagation();
       if (ev.key === "Escape") { ev.preventDefault(); close(); }
       else if (ev.key === "Enter") { ev.preventDefault(); commit(); }

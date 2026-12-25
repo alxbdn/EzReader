@@ -16,3 +16,9 @@ export function matchesShortcut(shortcut: string, e: KeyPress): boolean {
   if (shift !== e.shiftKey) return false;
   return e.key.toLowerCase() === key.toLowerCase();
 }
+
+const LEAVES_TEXT_EDITOR = ["Ctrl+S", "Ctrl+Shift+S", "Ctrl+P"];
+
+export function leavesTextEditor(e: KeyPress): boolean {
+  return LEAVES_TEXT_EDITOR.some((shortcut) => matchesShortcut(shortcut, e));
+}

@@ -168,6 +168,53 @@ test.describe("annotation editing", () => {
     await expect(pill).toHaveCount(0);
   });
 
+  test("save while the cursor is still in the text", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    const click = async (x: number, y: number, clickCount = 1) => {
+      await settle(page, 400);
+      const box = await pageBox(page);
+      await page.mouse.click(box.x + x, box.y + y, { clickCount });
+    };
+    const cursorIn = (css: string) => expect(page.locator(`${css}:focus`)).toHaveCount(1);
+    const written = async (kind: string) => {
+      await page.evaluate(() => { (window as unknown as { __EZ_SAVED__: unknown }).__EZ_SAVED__ = null; });
+      await page.keyboard.press("Control+s");
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __EZ_SAVED__: unknown }).__EZ_SAVED__)).not.toBeNull();
+      const all = await page.evaluate(() => (window as unknown as { __EZ_SAVED__: Saved[] }).__EZ_SAVED__);
+      return all.filter((a) => a.kind === kind).map((a) => a.content);
+    };
+
+    await page.click("[data-group=text]");
+    await click(100, 200);
+    await cursorIn("[contenteditable]");
+    await page.keyboard.type("Draft");
+    expect(await written("text")).toEqual(["Draft"]);
+    await expect(page.locator("[contenteditable]:focus")).toHaveCount(0);
+
+    await page.keyboard.press("Escape");
+    await click(108, 195, 2);
+    await cursorIn("[contenteditable]");
+    await page.keyboard.type("Final wording");
+    expect(await written("text")).toEqual(["Final wording"]);
+
+    await page.click("[data-group=note]");
+    await click(120, 420);
+    await cursorIn(".note-editor");
+    await page.keyboard.type("Call the bank");
+    expect(await written("note")).toEqual(["Call the bank"]);
+
+    await page.click("[data-mode=edit]");
+    await page.click("[data-group=etext]");
+    const word = page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span").first();
+    await settle(page, 400);
+    const at = (await word.boundingBox())!;
+    await page.mouse.click(at.x + 5, at.y + at.height / 2);
+    await cursorIn(".etext-input");
+    await page.keyboard.type("New title");
+    expect(await written("text")).toContain("New title");
+  });
+
   test("edit the words of a text box after placing it", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
