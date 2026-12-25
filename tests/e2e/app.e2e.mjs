@@ -20,6 +20,7 @@ let work;
 let driver;
 let profiles = 0;
 let copies = 0;
+let port = 4444;
 
 before(() => {
   work = mkdtempSync(join(tmpdir(), "ezreader-e2e-"));
@@ -45,7 +46,8 @@ async function startDriver() {
   };
   for (const dir of [env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.LOCALAPPDATA]) mkdirSync(dir, { recursive: true });
   const log = openSync(join(SHOTS, `driver-${profiles}.log`), "w");
-  driverProc = spawn("tauri-driver", [], { env, stdio: ["ignore", log, log], detached: process.platform !== "win32" });
+  port += 2;
+  driverProc = spawn("tauri-driver", ["--port", String(port), "--native-port", String(port + 1)], { env, stdio: ["ignore", log, log], detached: process.platform !== "win32" });
   closeSync(log);
   await waitForDriver();
 }
@@ -111,7 +113,7 @@ async function stopDriver() {
     else process.kill(-driverProc.pid, "SIGTERM");
   } catch {}
   driverProc = undefined;
-  await until("the driver to release its ports", async () => !(await listening(4444)) && !(await listening(4445)));
+  await until("the driver to release its ports", async () => !(await listening(port)) && !(await listening(port + 1)));
 }
 
 function listening(port) {
@@ -126,7 +128,7 @@ function listening(port) {
 async function waitForDriver() {
   for (let i = 0; i < 100; i++) {
     try {
-      const r = await fetch("http://127.0.0.1:4444/status");
+      const r = await fetch(`http://127.0.0.1:${port}/status`);
       if (r.ok) return;
     } catch {}
     await sleep(100);
@@ -141,7 +143,7 @@ function sleep(ms) {
 async function launch(...files) {
   if (!driverProc) await startDriver();
   driver = await new Builder()
-    .usingServer("http://127.0.0.1:4444/")
+    .usingServer(`http://127.0.0.1:${port}/`)
     .withCapabilities({ browserName: "wry", "tauri:options": { application: APP, args: files } })
     .build();
   await waitFor("the page to load", () => document.readyState === "complete" && !!document.querySelector(".menubar-item"));
@@ -178,8 +180,24 @@ function invoke(cmd, args) {
 
 async function click(css) {
   const el = await driver.findElement(By.css(css));
-  await driver.wait(async () => (await el.isDisplayed()) && (await el.isEnabled()), 5000);
+  try {
+    await driver.wait(async () => (await el.isDisplayed()) && (await el.isEnabled()), 5000);
+  } catch (e) {
+    throw new Error(`${css} cannot be clicked: ${await whyNotClickable(el)}`, { cause: e });
+  }
   await el.click();
+}
+
+function whyNotClickable(el) {
+  return driver.executeAsyncScript((el, done) => {
+    const opacities = [];
+    for (let e = el; e; e = e.parentElement) opacities.push(getComputedStyle(e).opacity);
+    const animations = document.getAnimations().map((a) => `${a.animationName ?? a.transitionProperty} ${a.playState} ${a.currentTime}`);
+    let frames = 0;
+    const count = () => { frames++; requestAnimationFrame(count); };
+    requestAnimationFrame(count);
+    setTimeout(() => done(JSON.stringify({ disabled: el.disabled, opacities, animations, framesIn500ms: frames, visibility: document.visibilityState })), 500);
+  }, el);
 }
 
 async function ctrl(key) {
