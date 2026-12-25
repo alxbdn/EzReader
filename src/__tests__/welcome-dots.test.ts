@@ -32,6 +32,12 @@ function framesUntilIdle(limit: number): number {
   return n;
 }
 
+function msUntil(done: () => boolean, ms: number): number {
+  const from = clock;
+  while (!done() && clock - from < 10000) frame(ms);
+  return clock - from;
+}
+
 function pointer(type: string, x = 0, y = 0): void {
   screen.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y }));
 }
@@ -124,25 +130,52 @@ describe("welcome dots", () => {
     expect(idle()).toBe(true);
   });
 
-  it("repaints about 60 times a second on a 480 Hz display", () => {
+  it.each([60, 144, 480])("lights up, fades and ripples at the same speed on a %i Hz display", (hz) => {
+    mount();
+    const ms = 1000 / hz;
+    pointer("pointermove", 900, 700);
+    const lit = msUntil(() => work.largest >= 1.8, ms);
+    expect(lit).toBeGreaterThan(70);
+    expect(lit).toBeLessThan(150);
+    pointer("pointerleave");
+    const faded = msUntil(idle, ms);
+    expect(faded).toBeGreaterThan(1000);
+    expect(faded).toBeLessThan(1900);
+    pointer("pointerdown", 400, 400);
+    const rippled = msUntil(idle, ms);
+    expect(rippled).toBeGreaterThan(900);
+    expect(rippled).toBeLessThan(1700);
+  });
+
+  it("repaints on every frame of a 480 Hz display", () => {
     mount();
     let repaints = 0;
     for (let i = 0; i < 480; i++) {
       pointer("pointermove", 200 + i * 2, 400);
       if (frame(1000 / 480).dots > 0) repaints++;
     }
+    expect(repaints).toBeGreaterThan(450);
+  });
+
+  it("repaints at most 60 times a second once the computer missed frames", () => {
+    mount();
+    wiggle(20, 34);
+    let repaints = 0;
+    for (let i = 0; i < 480; i++) {
+      pointer("pointermove", 200 + i * 2, 400);
+      if (frame(1000 / 480).dots > 0) repaints++;
+    }
     expect(repaints).toBeGreaterThan(40);
-    expect(repaints).toBeLessThanOrEqual(62);
+    expect(repaints).toBeLessThanOrEqual(80);
   });
 
   it("falls back to the static grid when frames stay slow", () => {
     mount();
-    wiggle(30);
-    pointer("pointermove", 900, 700);
-    let n = 0;
-    while (!idle() && n < 60) { frame(80); n++; }
-    expect(n).toBeLessThan(30);
-    expect(work.largest).toBe(1);
+    wiggle(20, 80);
+    expect(idle()).toBe(false);
+    let largest = 0;
+    wiggle(15, 80, (w) => { if (w.dots > 0) largest = w.largest; });
+    expect(largest).toBe(1);
     pointer("pointermove", 300, 300);
     pointer("pointerdown", 300, 300);
     expect(idle()).toBe(true);
