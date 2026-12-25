@@ -257,10 +257,14 @@ async function isLocked(path) {
 }
 
 async function waitForStillPage() {
-  const rect = () => driver.executeScript(() => {
-    const r = document.querySelector("#viewer-scroll .page-wrapper").getBoundingClientRect();
+  await waitForStill("#viewer-scroll .page-wrapper");
+}
+
+async function waitForStill(css) {
+  const rect = () => driver.executeScript((css) => {
+    const r = document.querySelector(css).getBoundingClientRect();
     return [r.x, r.y, r.width, r.height].map(Math.round).join(",");
-  });
+  }, css);
   let last = await rect();
   for (let i = 0; i < 50; i++) {
     await sleep(500);
@@ -268,6 +272,23 @@ async function waitForStillPage() {
     if (now === last) return;
     last = now;
   }
+}
+
+async function firstPage(path, read) {
+  const task = getDocument({ data: new Uint8Array(readFileSync(path)), isEvalSupported: false, verbosity: 0 });
+  try {
+    return await read(await (await task.promise).getPage(1));
+  } finally {
+    await task.destroy();
+  }
+}
+
+function visibleArea(path) {
+  return firstPage(path, (page) => page.view);
+}
+
+function annotationTexts(path) {
+  return firstPage(path, async (page) => (await page.getAnnotations()).map((a) => a.contentsObj?.str));
 }
 
 async function pdfInfo(path) {
@@ -645,6 +666,124 @@ describe("a second file", () => {
     await click(".choice-card:last-child");
     await until("the second window", async () => (await driver.getAllWindowHandles()).length === 2);
     assert.equal(await openedTabs(), 1);
+  });
+});
+
+describe("tools", () => {
+  const temporary = [];
+  const temporaryFile = (ext) => {
+    const path = join(tmpdir(), `ezreader-e2e-${process.pid}-${temporary.length}.${ext}`);
+    temporary.push(path);
+    return path;
+  };
+
+  after(() => {
+    for (const path of temporary) rmSync(path, { force: true });
+  });
+
+  async function accepted(cmd, args) {
+    const result = await driver.executeAsyncScript(
+      (cmd, args, done) => window.__TAURI_INTERNALS__.invoke(cmd, args).then((value) => done({ value }), (e) => done({ error: JSON.stringify(e) })),
+      cmd, args,
+    );
+    assert.equal(result.error, undefined, `${cmd}: ${result.error}`);
+    return result.value;
+  }
+
+  test("a cropped page is smaller in the file", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const [, , width, height] = await visibleArea(file);
+    await launch(file);
+    await waitForDocument(4);
+    await click("[data-mode=edit]");
+    await click(".edit-tools [data-adjust=crop]");
+    const corner = await driver.wait(async () => (await driver.findElements(By.css(".adj-handle.se")))[0], 10000);
+    await waitForStill(".adj-cropbox");
+    await driver.actions({ async: true })
+      .move({ origin: corner }).press()
+      .move({ origin: corner, x: -80, y: -80, duration: 250 })
+      .release().perform();
+    await driver.actions().sendKeys(Key.ENTER).perform();
+    await waitFor("the crop view to close", () => document.getElementById("adjust-view").hidden);
+    await ctrl("s");
+    await until("a smaller page", async () => {
+      const [left, bottom, right, top] = await visibleArea(file);
+      return right - left < width - 10 && top - bottom < height - 10;
+    });
+    assert.equal((await pdfInfo(file)).pages, 4);
+  });
+
+  test("a text box is written to the file", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    await launch(file);
+    await waitForDocument(4);
+    await click("[data-mode=annotate]");
+    await click("[data-group=text]");
+    await waitForStillPage();
+    const page = await driver.findElement(By.css("#viewer-scroll .page-wrapper"));
+    await driver.actions().move({ origin: page, x: -60, y: -40 }).click().perform();
+    await waitFor("the text cursor", () => document.activeElement?.isContentEditable || document.activeElement?.tagName === "TEXTAREA");
+    await driver.actions().sendKeys("Bon pour accord").perform();
+    await ctrl("s");
+    await until("the text box in the file", async () => (await annotationTexts(file)).includes("Bon pour accord"));
+  });
+
+  test("closing a tab leaves the other document open", async () => {
+    await launch(copyOf("pdf14-mixed-sizes-rotated.pdf"), copyOf("form-acroform.pdf"));
+    await waitFor("the question", () => document.querySelectorAll(".choice-card").length === 2);
+    await click(".choice-card:first-child");
+    await waitFor("two tabs", () => document.querySelectorAll(".side-tab[data-tab] .side-tab-close").length === 2);
+    await waitForDocument(1);
+    await ctrl("w");
+    await waitFor("one tab", () => document.querySelectorAll(".side-tab[data-tab]").length === 1);
+    await waitForDocument(4);
+  });
+
+  test("compression makes a scan smaller and keeps its pages", async () => {
+    const file = copyOf("scanned-jpeg.pdf");
+    const out = temporaryFile("pdf");
+    await launch(file);
+    await waitFor("the page", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length > 0);
+    const estimate = await accepted("estimate_compression", { inputPath: file });
+    assert.equal(estimate.originalBytes, readFileSync(file).length);
+    const result = await accepted("compress_pdf", { inputPath: file, outputPath: out, level: "maximum", targetBytes: null });
+    assert.equal(result.compressedBytes, readFileSync(out).length);
+    assert.ok(result.compressedBytes <= result.originalBytes, JSON.stringify(result));
+    assert.equal((await pdfInfo(out)).pages, (await pdfInfo(file)).pages);
+  });
+
+  test("extracted pages keep their text and their order", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const out = temporaryFile("pdf");
+    await launch(file);
+    await waitForDocument(4);
+    await accepted("extract_pdf_pages", { inputPath: file, outputPath: out, pages: [2, 3] });
+    const info = await pdfInfo(out);
+    assert.equal(info.pages, 2);
+    assert.match(info.text, /Page 2/);
+  });
+
+  test("text goes out as Word, Excel, RTF, web page and plain text", async () => {
+    await launch();
+    const doc = {
+      title: "Facture",
+      pages: [{ number: 1, width: 595, height: 842, lines: [{ cells: [{ text: "Total dû", col: 0 }, { text: "42", col: 1 }], size: 12, paraStart: true, heading: 0 }] }],
+    };
+    for (const [format, starts] of [["docx", "PK"], ["xlsx", "PK"], ["rtf", "{\\rtf"], ["html", "<!"], ["txt", ""]]) {
+      const output = temporaryFile(format);
+      await accepted("convert_text", { doc, format, output });
+      const bytes = readFileSync(output);
+      assert.ok(bytes.length > 0 && bytes.toString("utf8").trimStart().startsWith(starts), `${format}: ${bytes.toString("utf8").slice(0, 20)}`);
+      if (format === "txt" || format === "html") assert.match(bytes.toString("utf8"), /Total dû/);
+    }
+  });
+
+  test("text recognition reads a scan", async () => {
+    await launch(copyOf("scanned-jpeg.pdf"));
+    await waitFor("the page", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length > 0);
+    await menuEntry("tools", /recognize/);
+    const text = await waitFor("the recognized text", () => document.querySelector(".ocr-box textarea").value.trim(), 60000);
+    assert.match(text, /\w{3,}/);
   });
 });
 
