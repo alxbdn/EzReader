@@ -29,13 +29,11 @@ export function setUpCompress(d: CompressDeps): () => Promise<void> {
     try {
       const result = await backend.compress(await (input ?? d.session.materialize()), out, level, targetBytes);
       d.modal.finishRunning();
-      const fromMB = (result.originalBytes / 1_048_576).toFixed(1);
-      const toMB = (result.compressedBytes / 1_048_576).toFixed(1);
       const pct = result.originalBytes > 0 ? Math.round((1 - result.compressedBytes / result.originalBytes) * 100) : 0;
       if (!result.reachedTarget && targetBytes) {
         ui.notify(msg("msgCompressTarget", { target: d.modal.size(targetBytes), to: d.modal.size(result.compressedBytes) }), true);
       } else {
-        ui.notify(msg("msgCompressed", { from: fromMB, to: toMB, pct }));
+        ui.notify(msg("msgCompressed", { from: d.modal.megabytes(result.originalBytes), to: d.modal.megabytes(result.compressedBytes), pct }));
       }
     } catch (err) {
       d.modal.finishRunning();

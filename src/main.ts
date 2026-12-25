@@ -893,6 +893,7 @@ async function openEpub(path: string): Promise<void> {
 }
 
 function applyLanguage(language: string): void {
+  document.documentElement.lang = language;
   const t = getTranslations(language);
   for (const reader of readers) reader.applyTranslations(t);
   toolbar.applyTranslations(t);
