@@ -485,6 +485,12 @@ function typingInField(): boolean {
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 }
 
+const FORM_FIELD_COMMANDS: ReadonlySet<string> = new Set(["open", "save", "save-as", "print", "find"]);
+
+function inFormField(): boolean {
+  return !!document.activeElement?.matches(".form-field");
+}
+
 function copyableSelection(): Annotation | null {
   const ann = tools.selected;
   if (!ann || !activeDoc.annotations.has(ann) || !copyable(ann) || typingInField()) return null;
@@ -1827,14 +1833,12 @@ document.addEventListener("keydown", async (e) => {
     e.stopPropagation();
     return;
   }
-  const tag = (document.activeElement as HTMLElement)?.tagName ?? "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
-      (document.activeElement as HTMLElement)?.isContentEditable) return;
+  const command = toolbar.commandForKey(e);
+  if (typingInField() && !(command && inFormField() && FORM_FIELD_COMMANDS.has(command.type))) return;
 
   const ctrl  = e.ctrlKey || e.metaKey;
   const shift = e.shiftKey;
 
-  const command = toolbar.commandForKey(e);
   if (command && command.type !== "zoom-in" && command.type !== "zoom-out") {
     e.preventDefault();
     toolbar.dispatch(command);

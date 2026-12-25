@@ -203,6 +203,24 @@ test.describe("windows and files", () => {
     await expect(page).toHaveTitle(/form-acroform/);
   });
 
+  test("keyboard shortcuts work while the cursor is in a form field", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.keyboard.press("Control+o");
+    await page.keyboard.press("Control+o");
+    await expect(page).toHaveTitle(/form-acroform/);
+    const field = page.locator(".page-form-layer input[type=text]").first();
+    await field.fill("Ada");
+    const before = await called(page, "save_annotated_pdf");
+    await field.press("Control+s");
+    await expect.poll(() => called(page, "save_annotated_pdf")).toBeGreaterThan(before);
+    await expect(field).toHaveValue("Ada");
+
+    await field.press("Control+z");
+    await expect(field).not.toHaveValue("Ada");
+    await field.press("Control+p");
+    await expect(page.locator("#print-copies")).toBeVisible();
+  });
+
   test("print, with and without edits waiting to be saved", async ({ page }) => {
     await start(page, { doc: true });
     await page.keyboard.press("Control+p");
