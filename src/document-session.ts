@@ -154,6 +154,8 @@ export class DocumentSession {
 
   get hasPendingPassword(): boolean { return this._pending !== null; }
 
+  get pendingPassword(): string | null { return this._pending; }
+
   get isUnlocked(): boolean { return this._unlocked; }
 
   get involvesPassword(): boolean { return this.isProtected || this.isUnlocked || this.hasPendingPassword; }
@@ -619,6 +621,10 @@ export class ActiveDocument {
       this.sourceOpened(t.savePath);
     }
     if (t.unlocked) this.session.markUnlocked();
+    if (t.newPassword) {
+      this.session.protect(t.newPassword);
+      this.protection.sync();
+    }
     this.setDirty(!!(t.dirty || t.unsaved));
     if (t.page && t.page > 1) {
       this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
@@ -638,7 +644,15 @@ export class ActiveDocument {
     }
     const file = await this.session.materialize();
     return {
-      args: { ...base, filePath: file, unsaved, dirty: this.session.isDirty, savePath: unsaved ? null : this.session.saveTarget, unlocked: this.session.isUnlocked },
+      args: {
+        ...base,
+        filePath: file,
+        unsaved,
+        dirty: this.session.isDirty,
+        savePath: unsaved ? null : this.session.saveTarget,
+        unlocked: this.session.isUnlocked,
+        newPassword: this.session.pendingPassword,
+      },
       name: unsaved ? this.session.displayName : null,
     };
   }
