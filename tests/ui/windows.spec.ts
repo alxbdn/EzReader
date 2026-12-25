@@ -203,6 +203,29 @@ test.describe("windows and files", () => {
     await expect(page).toHaveTitle(/form-acroform/);
   });
 
+  test("asks once whether another file opens in a tab or a window", async ({ page }) => {
+    await start(page, { doc: true });
+    const question = page.locator(".choice-box");
+    await emit(page, "open-files", ["/docs/form-acroform.pdf"]);
+    await expect(question).toContainText("form-acroform.pdf");
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveTitle(/form-acroform/);
+    await expect(tabs(page)).toHaveCount(2);
+
+    await emit(page, "open-files", ["/docs/unicode-links-outlines.pdf"]);
+    await question.getByRole("button", { name: "In a new window" }).click();
+    await expect.poll(() => called(page, "open_file_in_new_window")).toBeGreaterThan(0);
+    await expect(tabs(page)).toHaveCount(2);
+
+    const opened = await called(page, "open_file_in_new_window");
+    await emit(page, "open-files", ["/docs/scanned-jpeg.pdf"]);
+    await expect.poll(() => called(page, "open_file_in_new_window")).toBeGreaterThan(opened);
+    await expect(question).toHaveCount(0);
+
+    await page.keyboard.press("Control+,");
+    await expect(page.locator("#settings-opening")).toHaveValue("windows");
+  });
+
   test("keyboard shortcuts work while the cursor is in a form field", async ({ page }) => {
     await start(page, { doc: true });
     await page.keyboard.press("Control+o");

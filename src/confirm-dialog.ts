@@ -2,9 +2,24 @@ export interface Choice<T> {
   label: string;
   value: T;
   primary?: boolean;
+  hint?: string;
+  picture?: string;
 }
 
-export function choiceDialog<T>(opts: { title: string; text: string; choices: Choice<T>[]; focus: number; cancel: T }): Promise<T> {
+function pictureCard(card: HTMLButtonElement, c: Choice<unknown>): void {
+  card.className = "ez-card choice-card";
+  card.innerHTML = c.picture ?? "";
+  const label = document.createElement("span");
+  label.className = "ez-card-label";
+  label.textContent = c.label;
+  const hint = document.createElement("span");
+  hint.className = "ez-card-sub";
+  hint.textContent = c.hint ?? "";
+  card.append(label, hint);
+}
+
+export function choiceDialog<T>(opts: { title: string; text: string | Node; choices: Choice<T>[]; note?: string; focus: number; cancel: T }): Promise<T> {
+  const pictures = opts.choices.some((c) => c.picture);
   return new Promise((resolve) => {
     const backdrop = document.createElement("div");
     backdrop.className = "modal-backdrop confirm-dialog";
@@ -12,7 +27,7 @@ export function choiceDialog<T>(opts: { title: string; text: string; choices: Ch
     backdrop.setAttribute("aria-modal", "true");
 
     const box = document.createElement("div");
-    box.className = "modal-box confirm-box";
+    box.className = pictures ? "modal-box confirm-box choice-box" : "modal-box confirm-box";
     const header = document.createElement("div");
     header.className = "modal-header";
     const title = document.createElement("span");
@@ -20,18 +35,28 @@ export function choiceDialog<T>(opts: { title: string; text: string; choices: Ch
     header.append(title);
     const text = document.createElement("p");
     text.className = "confirm-text";
-    text.textContent = opts.text;
+    text.append(opts.text);
     const footer = document.createElement("div");
-    footer.className = "modal-footer";
+    footer.className = pictures ? "choice-cards" : "modal-footer";
     const buttons = opts.choices.map((c) => {
       const b = document.createElement("button");
-      b.className = c.primary ? "btn btn-primary" : "btn";
-      b.textContent = c.label;
+      if (pictures) {
+        pictureCard(b, c);
+      } else {
+        b.className = c.primary ? "btn btn-primary" : "btn";
+        b.textContent = c.label;
+      }
       b.addEventListener("click", () => done(c.value));
       return b;
     });
     footer.append(...buttons);
     box.append(header, text, footer);
+    if (opts.note) {
+      const note = document.createElement("p");
+      note.className = "choice-note";
+      note.textContent = opts.note;
+      box.append(note);
+    }
     backdrop.append(box);
 
     const previous = document.activeElement as HTMLElement | null;
@@ -48,6 +73,14 @@ export function choiceDialog<T>(opts: { title: string; text: string; choices: Ch
         const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
         const n = buttons.length;
         buttons[((i < 0 ? opts.focus : i + (e.shiftKey ? -1 : 1)) + n) % n].focus();
+        return;
+      }
+      if (pictures && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        e.stopPropagation();
+        const next = e.key === "ArrowRight" ? 1 : -1;
+        const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[Math.min(Math.max((i < 0 ? opts.focus : i) + next, 0), buttons.length - 1)].focus();
         return;
       }
       if (e.key === "Enter") {
