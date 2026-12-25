@@ -109,6 +109,20 @@ test.describe("windows and files", () => {
     await expect(toast(page)).toHaveClass(/error/);
   });
 
+  test("the page follows the interface language, and so do the file sizes", async ({ page }) => {
+    await start(page, { doc: true });
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("lang", "en");
+    await page.keyboard.press("Control+,");
+    await page.locator("#settings-lang").selectOption("fr");
+    await expect(html).toHaveAttribute("lang", "fr");
+    await page.locator("#settings-close-btn").click();
+    await menuEntry(page, 3, /Compresser/);
+    await expect(page.locator(".compress-box")).toContainText(/1,4\sMo/);
+    await page.locator(".compress-box .btn-primary").click();
+    await expect(toast(page)).toContainText("1,4 Mo → 0,5 Mo");
+  });
+
   test("closing the window asks about unsaved changes", async ({ page }) => {
     await start(page, { doc: true });
     await addNote(page);

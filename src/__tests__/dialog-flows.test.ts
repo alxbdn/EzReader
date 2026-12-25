@@ -31,6 +31,7 @@ function compressModal(wontShrink = false) {
     setProgress: vi.fn(),
     startRunning: vi.fn(),
     finishRunning: vi.fn(),
+    megabytes: (n: number) => (n / 1048576).toFixed(1),
     size: (n: number) => `${n} B`,
   };
   return { modal: modal as unknown as CompressModal & typeof modal, confirm: (l: CompressLevel, t?: number) => confirm!(l, t) };

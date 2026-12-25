@@ -175,6 +175,10 @@ export class CompressModal extends Modal {
     for (const h of this.handlers) h(this.level, target);
   }
 
+  megabytes(bytes: number): string {
+    return formatNumber(bytes / MB, document.documentElement.lang || "en", 1);
+  }
+
   size(bytes: number): string {
     const lang = document.documentElement.lang || "en";
     const nf = (n: number, d: number) => formatNumber(n, lang, d);
