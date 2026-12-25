@@ -136,11 +136,11 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function launch(file) {
+async function launch(...files) {
   if (!driverProc) await startDriver();
   driver = await new Builder()
     .usingServer("http://127.0.0.1:4444/")
-    .withCapabilities({ browserName: "wry", "tauri:options": { application: APP, args: file ? [file] : [] } })
+    .withCapabilities({ browserName: "wry", "tauri:options": { application: APP, args: files } })
     .build();
   await waitFor("the page to load", () => document.readyState === "complete" && !!document.querySelector(".menubar-item"));
   return driver;
@@ -612,6 +612,33 @@ describe("system", () => {
     assert.ok(Array.isArray((await invoke("list_printers")).printers));
     assert.equal(typeof (await invoke("is_default_pdf_reader")), "boolean");
     assert.equal(typeof (await invoke("quick_look_state")).available, "boolean");
+  });
+});
+
+describe("a second file", () => {
+  const openedTabs = () => driver.executeScript(() => document.querySelectorAll(".side-tab[data-tab]").length);
+
+  async function launchTwo() {
+    await launch(copyOf("pdf14-mixed-sizes-rotated.pdf"), copyOf("form-acroform.pdf"));
+    await waitFor("the question", () => document.querySelectorAll(".choice-card").length === 2);
+    const question = await driver.executeScript(() => document.querySelector(".choice-box").textContent);
+    assert.match(question, /form-acroform\.pdf/);
+  }
+
+  test("opens in a tab when the user picks tabs, and Settings shows the choice", async () => {
+    await launchTwo();
+    await click(".choice-card:first-child");
+    await until("the second tab", async () => (await openedTabs()) === 2);
+    await ctrl(",");
+    const chosen = await driver.executeScript(() => [document.getElementById("settings-opening").value, JSON.parse(localStorage.getItem("pdf-rider-settings")).openingChosen]);
+    assert.deepEqual(chosen, ["tabs", true]);
+  });
+
+  test("opens in its own window when the user picks windows", async () => {
+    await launchTwo();
+    await click(".choice-card:last-child");
+    await until("the second window", async () => (await driver.getAllWindowHandles()).length === 2);
+    assert.equal(await openedTabs(), 1);
   });
 });
 

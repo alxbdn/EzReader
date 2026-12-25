@@ -29,10 +29,11 @@ import { SignCertModal } from "./sign-cert-modal";
 import { SignatureBanner } from "./signature-banner";
 import { SignatureStore } from "./signature-store";
 import { SignaturePlacement } from "./signature-placement";
-import { SettingsModal, applyPageBrightness } from "./settings";
+import { SettingsModal, applyPageBrightness, loadSettings } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
 import { askWhatToClose } from "./close-choice";
 import { offerRecovery } from "./recovery-offer";
+import { OpeningChoice } from "./opening-choice";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch } from "./doc-search";
 import { PdfSearch } from "./pdf-search";
@@ -966,7 +967,7 @@ settingsModal.onChange(s => {
 (async () => {
   try {
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
-      for (const p of payload) await openExternally(p);
+      await openExternally(payload);
     });
     await appWindow.listen("already-running", () => {
       showToast(msg("msgAlreadyRunning"));
@@ -988,7 +989,10 @@ settingsModal.onChange(s => {
       const slow = setTimeout(reveal, 1500);
       try {
         await openStartupFile(startup);
-        for (const p of startup.extraFiles ?? []) await openExternally(p);
+        if (startup.extraFiles?.length) {
+          reveal();
+          await openExternally(startup.extraFiles);
+        }
       } finally {
         clearTimeout(slow);
         if (!activeDoc.isOpen && !openReader()) setWelcomeVisible(true);
@@ -1158,12 +1162,25 @@ async function openPath(path: string): Promise<void> {
   if (identity && docs.active) docs.setIdentity(docs.active.id, identity);
 }
 
-async function openExternally(path: string): Promise<void> {
-  if (settingsModal.getSettings().openingMode === "windows") {
+const openingChoice = new OpeningChoice({
+  language: () => settingsModal.getSettings().language,
+  chosen: () => {
+    const { openingMode, openingChosen } = loadSettings();
+    return openingChosen ? openingMode : null;
+  },
+  remember: (mode) => settingsModal.setOpeningMode(mode),
+  hasChoice: (path) => (activeDoc.isOpen || docs.count > 0) && !openReader() && openKind(path) !== "epub" && !docs.showing(path),
+});
+
+async function openExternally(paths: string[]): Promise<void> {
+  const mode = await openingChoice.modeFor(paths);
+  for (const path of paths) {
+    if (mode === "tabs") {
+      await openPath(path);
+      continue;
+    }
     try { await openInNewWindow(path); } catch (err) { showToast(msg("msgNewWindowFailed", { err: errText(err) }), true); }
-    return;
   }
-  await openPath(path);
 }
 
 async function openPictures(paths: string[]): Promise<void> {

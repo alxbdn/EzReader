@@ -18,12 +18,13 @@ export interface AppSettings {
   spellcheck: boolean;
   dateFormat: DateFormat;
   openingMode: OpeningMode;
+  openingChosen: boolean;
 }
 
 export const ZOOM_CHOICES = ["fit-width", "fit-page", "50", "75", "100", "125", "150", "200"] as const;
 
 const STORAGE_KEY = "pdf-rider-settings";
-const DEFAULTS: AppSettings = { language: "en", theme: "system", defaultZoom: "100", pxPerInch: 96, pageBrightness: 100, outlineExpanded: false, spellcheck: true, dateFormat: DEFAULT_DATE_FORMAT, openingMode: "tabs" };
+const DEFAULTS: AppSettings = { language: "en", theme: "system", defaultZoom: "100", pxPerInch: 96, pageBrightness: 100, outlineExpanded: false, spellcheck: true, dateFormat: DEFAULT_DATE_FORMAT, openingMode: "tabs", openingChosen: false };
 
 const CARD_W_MM = 85.6;
 const CARD_H_MM = 53.98;
@@ -55,7 +56,8 @@ export function loadSettings(): AppSettings {
       const stored = JSON.parse(raw) as Partial<AppSettings>;
       const merged = { ...DEFAULTS, language: stored.language ?? systemLanguage(), ...stored };
       const withDate = isDateFormat(merged.dateFormat) ? merged : { ...merged, dateFormat: DEFAULT_DATE_FORMAT };
-      return withDate.openingMode === "windows" ? withDate : { ...withDate, openingMode: "tabs" };
+      const windows = withDate.openingMode === "windows";
+      return { ...withDate, openingMode: windows ? "windows" : "tabs", openingChosen: windows || withDate.openingChosen === true };
     }
   } catch {
   }
@@ -97,6 +99,8 @@ export class SettingsModal {
   open(): void {
     this.backdrop.classList.remove("hidden");
     this.populateDateSelect();
+    const opening = document.getElementById("settings-opening") as HTMLSelectElement | null;
+    if (opening) opening.value = loadSettings().openingMode;
     void this.refreshDefaultBtn();
     void this.refreshQuickLook();
   }
@@ -128,8 +132,16 @@ export class SettingsModal {
     applyPageBrightness(pct);
   }
 
+  setOpeningMode(mode: OpeningMode): void {
+    const sel = document.getElementById("settings-opening") as HTMLSelectElement | null;
+    if (sel) sel.value = mode;
+    this.set("openingChosen", true);
+    this.set("openingMode", mode);
+  }
+
   private set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
-    this.settings[key] = value;
+    const { openingMode, openingChosen } = loadSettings();
+    Object.assign(this.settings, { openingMode, openingChosen }, { [key]: value });
     saveSettings(this.settings);
     this.changeHandlers.forEach(h => h({ ...this.settings }));
   }
@@ -245,7 +257,7 @@ export class SettingsModal {
     if (openingSelect) {
       openingSelect.value = this.settings.openingMode;
       openingSelect.addEventListener("change", () => {
-        this.set("openingMode", openingSelect.value === "windows" ? "windows" : "tabs");
+        this.setOpeningMode(openingSelect.value === "windows" ? "windows" : "tabs");
       });
     }
     const ppiInput = document.getElementById("settings-ppi") as HTMLInputElement;

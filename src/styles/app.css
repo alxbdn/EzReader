@@ -3490,6 +3490,31 @@ body.fullscreen .window-controls { display: none; }
 .confirm-box { max-width: 420px; }
 .confirm-text { margin: 4px 0 8px; font-size: 13px; color: var(--foreground); }
 
+.choice-box { width: 480px; max-width: calc(100vw - 32px); padding: 20px; gap: 12px; }
+.choice-box .confirm-text { margin: 0; color: var(--muted-foreground); line-height: 1.5; overflow-wrap: anywhere; }
+.choice-box .confirm-text b { color: var(--foreground); font-weight: 600; unicode-bidi: isolate; }
+.choice-box .modal-header span, .choice-box .confirm-text, .choice-note { unicode-bidi: plaintext; text-align: left; }
+.choice-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.choice-card { flex-direction: column; align-items: stretch; gap: 2px; padding: 10px; }
+.choice-card:hover, .choice-card:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 0.5px var(--primary);
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.choice-picture { width: 100%; height: auto; margin-bottom: 8px; border-radius: var(--radius-md); background: var(--muted); }
+.choice-note { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.choice-picture path { fill: none; stroke-width: 2; stroke-linecap: round; }
+.choice-picture .oc-side { fill: var(--background); }
+.choice-picture .oc-view { fill: var(--viewer); }
+.choice-picture .oc-frame { fill: none; stroke: var(--ring); }
+.choice-picture .oc-edge { stroke: var(--border); stroke-width: 1; }
+.choice-picture .oc-page { fill: var(--background); stroke: var(--border); }
+.choice-picture .oc-text { stroke: color-mix(in srgb, var(--ring) 60%, var(--background)); }
+.choice-picture .oc-tab { fill: var(--muted); }
+.choice-picture .oc-name { stroke: var(--ring); }
+.choice-picture .oc-name-active { stroke: var(--foreground); }
+.choice-picture .oc-mark { stroke: var(--selection); }
+
 ::-webkit-scrollbar { width: 14px; height: 14px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb {

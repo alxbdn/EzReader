@@ -43,6 +43,28 @@ describe("opening files setting", () => {
     expect(loadSettings().openingMode).toBe("windows");
   });
 
+  it("knows whether the user chose, also from before the question existed", () => {
+    expect(loadSettings().openingChosen).toBe(false);
+    localStorage.setItem("pdf-rider-settings", JSON.stringify({ openingMode: "tabs" }));
+    expect(loadSettings().openingChosen).toBe(false);
+    localStorage.setItem("pdf-rider-settings", JSON.stringify({ openingMode: "windows" }));
+    expect(loadSettings().openingChosen).toBe(true);
+
+    localStorage.clear();
+    mount();
+    select().value = "tabs";
+    select().dispatchEvent(new Event("change"));
+    expect(loadSettings()).toMatchObject({ openingMode: "tabs", openingChosen: true });
+  });
+
+  it("keeps the choice made in another window", () => {
+    const first = mount();
+    const second = new SettingsModal(fakeSettingsHost());
+    first.setOpeningMode("windows");
+    second.setTheme("dark");
+    expect(loadSettings()).toMatchObject({ theme: "dark", openingMode: "windows", openingChosen: true });
+  });
+
   it("falls back to tabs for an unknown stored value", () => {
     localStorage.setItem("pdf-rider-settings", JSON.stringify({ openingMode: "nope" }));
     expect(loadSettings().openingMode).toBe("tabs");
