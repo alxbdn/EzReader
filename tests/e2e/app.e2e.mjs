@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { Builder, By, Key } from "selenium-webdriver";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const exe = process.platform === "win32" ? "ezreader.exe" : "ezreader";
@@ -271,6 +271,26 @@ async function waitForStill(css) {
     const now = await rect();
     if (now === last) return;
     last = now;
+  }
+}
+
+function makeCertificate(path, password) {
+  const key = join(work, "key.pem");
+  const certificate = join(work, "certificate.pem");
+  const config = join(work, "openssl.cnf");
+  writeFileSync(config, "[req]\nprompt = no\ndistinguished_name = name\n[name]\nCN = EzReader test\n");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", config, "-keyout", key, "-out", certificate], { stdio: "pipe" });
+  execFileSync("openssl", ["pkcs12", "-export", "-inkey", key, "-in", certificate, "-out", path, "-passout", `pass:${password}`], { stdio: "pipe" });
+  return path;
+}
+
+async function picturesOn(path, number) {
+  const task = getDocument({ data: new Uint8Array(readFileSync(path)), isEvalSupported: false, verbosity: 0 });
+  try {
+    const { fnArray } = await (await (await task.promise).getPage(number)).getOperatorList();
+    return fnArray.filter((fn) => fn === OPS.paintImageXObject).length;
+  } finally {
+    await task.destroy();
   }
 }
 
@@ -784,6 +804,60 @@ describe("tools", () => {
     await menuEntry("tools", /recognize/);
     const text = await waitFor("the recognized text", () => document.querySelector(".ocr-box textarea").value.trim(), 60000);
     assert.match(text, /\w{3,}/);
+  });
+
+  test("a scan made searchable keeps its text in the file", async () => {
+    const file = copyOf("scanned-jpeg.pdf");
+    assert.equal((await pdfInfo(file)).text.trim(), "");
+    await launch(file);
+    await waitFor("the page", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length > 0);
+    await menuEntry("tools", /recognize/);
+    await waitFor("the recognized text", () => document.querySelector(".ocr-box textarea").value.trim(), 60000);
+    await click(".ocr-bar > .btn:last-child");
+    await waitFor("the text layer", () => /added/.test(document.querySelector(".ocr-status").textContent), 60000);
+    await driver.actions().sendKeys(Key.ESCAPE).perform();
+    await ctrl("s");
+    await until("the text in the file", async () => /\w{3,}/.test((await pdfInfo(file)).text));
+  });
+
+  test("a watermark goes on the chosen page only", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const out = temporaryFile("pdf");
+    await launch(file);
+    await waitForDocument(4);
+    const jpegBase64 = await driver.executeScript(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 200;
+      canvas.height = 280;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, 200, 280);
+      ctx.fillStyle = "#c00";
+      ctx.fillRect(40, 120, 120, 40);
+      return canvas.toDataURL("image/jpeg").split(",")[1];
+    });
+    const view = await visibleArea(file);
+    await accepted("watermark_pages", { inputPath: file, outputPath: out, pages: [{ page: 1, jpegBase64, widthPx: 200, heightPx: 280, view }] });
+    assert.deepEqual([await picturesOn(out, 1), await picturesOn(out, 2)], [1, 0]);
+    assert.equal((await pdfInfo(out)).pages, 4);
+  });
+
+  test("a signature is intact, and a changed byte is noticed", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const out = temporaryFile("pdf");
+    const p12Path = makeCertificate(temporaryFile("p12"), "e2e-password");
+    await launch(file);
+    await waitForDocument(4);
+    await accepted("sign_pdf_with_certificate", { inputPath: file, outputPath: out, request: { p12Path, password: "e2e-password", reason: "Test" } });
+    const [signature] = await accepted("inspect_pdf_signatures", { filePath: out });
+    assert.deepEqual([signature.status, signature.coversWholeFile, signature.reason], ["intact", true, "Test"], JSON.stringify(signature));
+    assert.match(signature.signer, /EzReader test/);
+
+    const bytes = readFileSync(out);
+    const at = bytes.indexOf("/MediaBox") + 1;
+    bytes[at] = "N".charCodeAt(0);
+    writeFileSync(out, bytes);
+    assert.equal((await accepted("inspect_pdf_signatures", { filePath: out }))[0].status, "modified");
   });
 });
 
