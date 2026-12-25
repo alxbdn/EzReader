@@ -65,13 +65,16 @@ mod windows_store {
     use super::*;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
-    use winapi::um::libloaderapi::{FreeLibrary, GetProcAddress, LoadLibraryW};
+    use winapi::um::libloaderapi::{GetProcAddress, LoadLibraryW};
 
     const CERT_KEY_PROV_INFO_PROP_ID: u32 = 2;
+    const CERT_KEY_CONTEXT_PROP_ID: u32 = 5;
     const CERT_NCRYPT_KEY_HANDLE_PROP_ID: u32 = 78;
+    const CRYPT_ACQUIRE_CACHE_FLAG: u32 = 0x0000_0001;
     const CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG: u32 = 0x0001_0000;
     const CERT_NCRYPT_KEY_SPEC: u32 = 0xFFFF_FFFF;
     const BCRYPT_PAD_PKCS1: u32 = 0x0000_0002;
+    const PKCS12_PREFER_CNG_KSP: u32 = 0x0000_0100;
     const PKCS12_NO_PERSIST_KEY: u32 = 0x0000_8000;
     const CALG_SHA_256: u32 = 0x0000_800C;
     const HP_HASHVAL: u32 = 0x0002;
@@ -146,21 +149,11 @@ mod windows_store {
         }
     }
 
-    impl Drop for Dll {
-        fn drop(&mut self) {
-            unsafe {
-                FreeLibrary(self.0);
-            }
-        }
-    }
-
     fn has_private_key(ctx: *const CertContext, get_prop: FnCertGetCertificateContextProperty) -> bool {
-        let mut len = 0u32;
-        if unsafe { get_prop(ctx, CERT_KEY_PROV_INFO_PROP_ID, null_mut(), &mut len) } != 0 && len > 0 {
-            return true;
-        }
-        len = 0;
-        unsafe { get_prop(ctx, CERT_NCRYPT_KEY_HANDLE_PROP_ID, null_mut(), &mut len) != 0 && len > 0 }
+        [CERT_KEY_PROV_INFO_PROP_ID, CERT_KEY_CONTEXT_PROP_ID, CERT_NCRYPT_KEY_HANDLE_PROP_ID].into_iter().any(|prop| {
+            let mut len = 0u32;
+            unsafe { get_prop(ctx, prop, null_mut(), &mut len) != 0 && len > 0 }
+        })
     }
 
     pub fn list_certificates() -> Vec<CertificateSummary> {
@@ -268,7 +261,7 @@ mod windows_store {
             let mut blob = CryptDataBlob { cb_data: buf.len() as u32, pb_data: buf.as_mut_ptr() };
             let pw_buf = passphrase.map(wide);
             let pw_ptr = pw_buf.as_ref().map_or(null(), |v| v.as_ptr());
-            let store = pfx_import(&mut blob, pw_ptr, PKCS12_NO_PERSIST_KEY);
+            let store = pfx_import(&mut blob, pw_ptr, PKCS12_PREFER_CNG_KSP | PKCS12_NO_PERSIST_KEY);
             if store.is_null() {
                 return Err("could not open certificate file: wrong password or invalid PKCS#12".into());
             }
@@ -298,6 +291,12 @@ mod windows_store {
     struct OwnedCertContext {
         ctx: *const CertContext,
         store: *mut c_void,
+    }
+
+    impl OwnedCertContext {
+        fn as_ptr(&self) -> *const CertContext {
+            self.ctx
+        }
     }
 
     impl Drop for OwnedCertContext {
@@ -338,8 +337,8 @@ mod windows_store {
             let mut caller_free: i32 = 0;
             let ok = unsafe {
                 acquire(
-                    owned.ctx,
-                    CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG,
+                    owned.as_ptr(),
+                    CRYPT_ACQUIRE_CACHE_FLAG | CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG,
                     null_mut(),
                     &mut key_handle,
                     &mut key_spec,
@@ -518,5 +517,48 @@ mod unix_p12 {
         let stop = pem[start..].find(&end).ok_or_else(|| format!("unterminated {label} block"))?;
         let b64: String = pem[start..start + stop].chars().filter(|c| !c.is_whitespace()).collect();
         base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::fixture;
+    use sha2::{Digest, Sha256};
+
+    const PASSWORD: &str = "ezreader-test";
+    const RSA_SIGNATURE_SHA256: &str = "ad7ed5d19a0f0beb784df7b670c1ec1bceaa9db104b483744d31cd493efc3466";
+
+    fn load(name: &str, password: &str) -> Result<SigningIdentity, String> {
+        load_p12_identity(&std::fs::read(fixture(name)).unwrap(), Some(password))
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn signs_with_rsa_certificate_files() {
+        for name in ["sign-rsa.p12", "sign-rsa-csp.p12"] {
+            let identity = load(name, PASSWORD).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(parse_x509_cert(&identity.cert_der).unwrap().subject_cn, "EzReader test");
+            let signature = (identity.signer)(&Sha256::digest(b"EzReader")).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(hex(&Sha256::digest(&signature)), RSA_SIGNATURE_SHA256, "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn signs_with_an_ec_certificate_file() {
+        let identity = load("sign-ec.p12", PASSWORD).unwrap();
+        assert!(matches!(identity.algo, KeyAlgorithm::EcdsaSha256));
+        let signature = (identity.signer)(&Sha256::digest(b"EzReader")).unwrap();
+        assert_eq!(signature[0], 0x30);
+        assert_eq!(signature[1] as usize, signature.len() - 2);
+    }
+
+    #[test]
+    fn refuses_a_wrong_password() {
+        assert!(load("sign-rsa.p12", "wrong").err().unwrap().contains("wrong password"));
     }
 }
