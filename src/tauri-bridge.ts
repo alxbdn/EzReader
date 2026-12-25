@@ -22,6 +22,7 @@ export interface StartupArgs {
   dirty?: boolean;
   password?: string | null;
   unlocked?: boolean;
+  newPassword?: string | null;
   page?: number;
 }
 

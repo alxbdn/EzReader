@@ -37,6 +37,7 @@ pub struct StartupArgs {
     pub dirty: bool,
     pub password: Option<String>,
     pub unlocked: bool,
+    pub new_password: Option<String>,
     pub page: u32,
 }
 
@@ -320,6 +321,13 @@ mod startup_args_tests {
         let tab: StartupArgs = serde_json::from_str(r#"{"filePath":"/a.pdf","password":"pw"}"#).unwrap();
         assert_eq!(tab.password.as_deref(), Some("pw"));
         assert!(!tab.should_print);
+    }
+
+    #[test]
+    fn a_tab_moves_with_the_password_that_waits_for_a_save() {
+        let tab: StartupArgs = serde_json::from_str(r#"{"filePath":"/a.pdf","newPassword":"pw"}"#).unwrap();
+        assert_eq!(serde_json::to_value(&tab).unwrap()["newPassword"], "pw");
+        assert!(tab.password.is_none());
     }
 }
 

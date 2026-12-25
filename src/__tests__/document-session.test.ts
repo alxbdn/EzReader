@@ -882,6 +882,23 @@ describe("ActiveDocument recovery copy", () => {
     expect(h.host.clearRecovery).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a password that waits for a save when the tab moves to another window", async () => {
+    const from = makeActiveDocumentHarness();
+    from.putFile("/docs/report.pdf");
+    await from.doc.openPdf("/docs/report.pdf");
+    from.setNewPasswordPrompt("secret");
+    await from.doc.editPassword();
+    const { args } = await from.doc.toTransfer();
+
+    const to = makeActiveDocumentHarness();
+    to.putFile(args.filePath!);
+    await to.doc.openTransferred(args);
+    await to.doc.secureChanges();
+    expect(to.host.saveRecovery).not.toHaveBeenCalled();
+    await to.doc.save(false);
+    expect(to.host.encrypt).toHaveBeenCalledWith(expect.any(String), "/docs/report.pdf", "secret");
+  });
+
   it("stays off after an unlocked document moves to another window", async () => {
     const h = makeActiveDocumentHarness();
     h.putFile("/tmp/current.pdf");
