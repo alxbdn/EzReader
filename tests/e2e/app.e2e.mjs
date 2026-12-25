@@ -690,15 +690,16 @@ describe("a second file", () => {
 });
 
 describe("tools", () => {
-  const temporary = [];
-  const temporaryFile = (ext) => {
-    const path = join(tmpdir(), `ezreader-e2e-${process.pid}-${temporary.length}.${ext}`);
-    temporary.push(path);
-    return path;
-  };
+  let outputs;
+  let outputCount = 0;
+  const temporaryFile = (ext) => join(outputs, `${++outputCount}.${ext}`);
+
+  before(() => {
+    outputs = mkdtempSync(join(tmpdir(), "ezreader-window-e2e-"));
+  });
 
   after(() => {
-    for (const path of temporary) rmSync(path, { force: true });
+    rmSync(outputs, { recursive: true, force: true });
   });
 
   async function accepted(cmd, args) {
