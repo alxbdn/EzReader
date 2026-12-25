@@ -3,41 +3,49 @@ const RADIUS    = 170;
 const PUSH      = 14;
 const SPRING    = 0.03;
 const DAMPING   = 0.86;
-const RETURN_EASE = 0.025;
+const RETURN_EASE = 0.01;
 const FOLLOW    = 0.08;
 const PRESENCE_EASE = 0.025;
-const PRESENCE_FADE = 0.03;
+const PRESENCE_FADE = 0.008;
 const GLOW_EASE = 0.04;
-const GLOW_FADE = 0.03;
+const GLOW_FADE = 0.012;
 const BASE_SIZE = 1;
 const GLOW_SIZE = 1.6;
 const RIPPLE_SPEED = 3.5;
 const RIPPLE_WIDTH = 90;
-const RIPPLE_REACH = 480;
 const MAX_RIPPLES = 3;
 const ACCENT = [229, 57, 53];
 const GLOW_LEVELS = 12;
-const STILL_OFFSET = 0.15;
+const STILL_OFFSET = 0.05;
 const STILL_SPEED = 0.01;
 const STILL_GLOW = 0.4 / GLOW_LEVELS;
-const FRAME_MS = 1000 / 60;
-const MIN_FRAME_MS = 13;
-const MAX_STEPS = 2;
-const SLOW_FRAME_MS = 45;
+const STEP_MS = 1000 / 480;
+const MAX_STEPS = 16;
 const SLOW_FRAME_LIMIT = 15;
 const TILE = 352;
 const DOT_PAD = BASE_SIZE + GLOW_SIZE + 1;
-const VISIBLE_MOVE = 0.25;
-const FAST_MOVE = 0.6;
-const SLOW_REPAINT_EVERY = 4;
+
+interface Quality {
+  minFrameMs: number; slowFrameMs: number; slowFrameWeight: number;
+  visibleMove: number; fastMove: number; slowRepaintEvery: number; rippleReach: number;
+}
+const FULL: Quality = {
+  minFrameMs: 0, slowFrameMs: 22, slowFrameWeight: 2,
+  visibleMove: 0.1, fastMove: 0.1, slowRepaintEvery: 1, rippleReach: 900,
+};
+const SAVING: Quality = {
+  minFrameMs: 13, slowFrameMs: 45, slowFrameWeight: 1,
+  visibleMove: 0.25, fastMove: 0.6, slowRepaintEvery: 4, rippleReach: 480,
+};
 
 interface Dot {
   x: number; y: number; dx: number; dy: number; vx: number; vy: number; glow: number; awake: boolean;
   shownX: number; shownY: number; shownLevel: number;
 }
 interface Point { x: number; y: number }
-interface Ripple extends Point { r: number }
+interface Ripple extends Point { r: number; reach: number }
 
+const easeOver = (ease: number, steps: number) => 1 - (1 - ease) ** steps;
 const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
 
 export function mountWelcomeDots(screen: HTMLElement): void {
@@ -62,6 +70,7 @@ export function mountWelcomeDots(screen: HTMLElement): void {
   let last = 0;
   let owed = 0;
   let slowFrames = 0;
+  let quality = FULL;
   let tooSlow = false;
   let blurred = false;
   let base: number[] = [113, 113, 122];
@@ -152,20 +161,20 @@ export function mountWelcomeDots(screen: HTMLElement): void {
     });
   }
 
-  function step(): boolean {
+  function advance(steps: number): boolean {
     let moving = false;
     if (mouse) {
       if (!focus) focus = { ...mouse };
-      focus.x += (mouse.x - focus.x) * FOLLOW;
-      focus.y += (mouse.y - focus.y) * FOLLOW;
+      focus.x += (mouse.x - focus.x) * easeOver(FOLLOW, steps);
+      focus.y += (mouse.y - focus.y) * easeOver(FOLLOW, steps);
       if (Math.abs(mouse.x - focus.x) > 0.3 || Math.abs(mouse.y - focus.y) > 0.3) moving = true;
     }
-    presence += ((mouse ? 1 : 0) - presence) * (mouse ? PRESENCE_EASE : PRESENCE_FADE);
+    presence += ((mouse ? 1 : 0) - presence) * easeOver(mouse ? PRESENCE_EASE : PRESENCE_FADE, steps);
     if (mouse && presence > 0.995) presence = 1;
     if (!mouse && presence < 0.02) { presence = 0; focus = null; }
     if (presence > 0 && presence < 1) moving = true;
-    for (const r of ripples) r.r += RIPPLE_SPEED;
-    ripples = ripples.filter((r) => r.r < RIPPLE_REACH);
+    for (const r of ripples) r.r += RIPPLE_SPEED * steps;
+    ripples = ripples.filter((r) => r.r < r.reach);
 
     if (focus && presence > 0) wakeRing(focus, 0, RADIUS);
     for (const r of ripples) wakeRing(r, r.r - RIPPLE_WIDTH, r.r + RIPPLE_WIDTH);
@@ -190,24 +199,18 @@ export function mountWelcomeDots(screen: HTMLElement): void {
         const dist = Math.hypot(ex, ey);
         const band = 1 - Math.abs(dist - r.r) / RIPPLE_WIDTH;
         if (band > 0 && dist > 0.01) {
-          const fade = 1 - (r.r / RIPPLE_REACH) ** 2;
+          const fade = 1 - r.r / r.reach;
           tx += (ex / dist) * 12 * band * fade;
           ty += (ey / dist) * 12 * band * fade;
           glow = Math.max(glow, band * fade);
         }
       }
-      if (inField || Math.hypot(tx, ty) >= Math.hypot(d.dx, d.dy)) {
-        d.vx = (d.vx + (tx - d.dx) * SPRING) * DAMPING;
-        d.vy = (d.vy + (ty - d.dy) * SPRING) * DAMPING;
-        d.dx += d.vx;
-        d.dy += d.vy;
-      } else {
-        d.vx *= 0.9;
-        d.vy *= 0.9;
-        d.dx += (tx - d.dx) * RETURN_EASE + d.vx * 0.1;
-        d.dy += (ty - d.dy) * RETURN_EASE + d.vy * 0.1;
+      const pushed = inField || Math.hypot(tx, ty) >= Math.hypot(d.dx, d.dy);
+      for (let i = 0; i < steps; i++) {
+        if (pushed) spring(d, tx, ty);
+        else glide(d, tx, ty);
       }
-      d.glow += (glow - d.glow) * (glow > d.glow ? GLOW_EASE : GLOW_FADE);
+      d.glow += (glow - d.glow) * easeOver(glow > d.glow ? GLOW_EASE : GLOW_FADE, steps);
       const still = Math.abs(d.vx) < STILL_SPEED && Math.abs(d.vy) < STILL_SPEED
         && Math.abs(d.dx - tx) < STILL_OFFSET && Math.abs(d.dy - ty) < STILL_OFFSET
         && Math.abs(d.glow - glow) < STILL_GLOW;
@@ -215,6 +218,20 @@ export function mountWelcomeDots(screen: HTMLElement): void {
       else if (glow === 0 && tx === 0 && ty === 0) settle(d);
     }
     return moving || ripples.length > 0;
+  }
+
+  function spring(d: Dot, tx: number, ty: number): void {
+    d.vx = (d.vx + (tx - d.dx) * SPRING) * DAMPING;
+    d.vy = (d.vy + (ty - d.dy) * SPRING) * DAMPING;
+    d.dx += d.vx;
+    d.dy += d.vy;
+  }
+
+  function glide(d: Dot, tx: number, ty: number): void {
+    d.vx *= 0.9;
+    d.vy *= 0.9;
+    d.dx += (tx - d.dx) * RETURN_EASE + d.vx * 0.1;
+    d.dy += (ty - d.dy) * RETURN_EASE + d.vy * 0.1;
   }
 
   function settle(d: Dot): void {
@@ -266,14 +283,14 @@ export function mountWelcomeDots(screen: HTMLElement): void {
 
   function needsPaint(d: Dot, all: boolean): boolean {
     const moved = Math.max(Math.abs(d.x + d.dx - d.shownX), Math.abs(d.y + d.dy - d.shownY));
-    if (moved >= FAST_MOVE) return true;
+    if (moved >= quality.fastMove) return true;
     if (!all) return false;
-    return moved >= VISIBLE_MOVE || (moved > 0 && d.dx === 0 && d.dy === 0) || Math.round(d.glow * GLOW_LEVELS) !== d.shownLevel;
+    return moved >= quality.visibleMove || (moved > 0 && d.dx === 0 && d.dy === 0) || Math.round(d.glow * GLOW_LEVELS) !== d.shownLevel;
   }
 
   function drawMoved(final: boolean): void {
     drawn++;
-    const all = final || drawn % SLOW_REPAINT_EVERY === 0;
+    const all = final || drawn % quality.slowRepaintEvery === 0;
     repaint(awake.filter((d) => needsPaint(d, all)));
     awake = awake.filter((d) => {
       d.awake = d.glow !== 0 || d.dx !== 0 || d.dy !== 0 || d.shownX !== d.x || d.shownY !== d.y || d.shownLevel !== 0;
@@ -297,15 +314,18 @@ export function mountWelcomeDots(screen: HTMLElement): void {
   }
 
   function keepsUp(elapsed: number): boolean {
-    slowFrames = elapsed > SLOW_FRAME_MS ? slowFrames + 1 : Math.max(0, slowFrames - 1);
-    tooSlow = slowFrames >= SLOW_FRAME_LIMIT;
+    slowFrames = elapsed > quality.slowFrameMs ? slowFrames + quality.slowFrameWeight : Math.max(0, slowFrames - 1);
+    if (slowFrames < SLOW_FRAME_LIMIT) return true;
+    slowFrames = 0;
+    if (quality === SAVING) tooSlow = true;
+    else quality = SAVING;
     return !tooSlow;
   }
 
   function tick(now: number): void {
     frame = 0;
-    const elapsed = last ? now - last : FRAME_MS;
-    if (elapsed < MIN_FRAME_MS) {
+    const elapsed = last ? now - last : STEP_MS;
+    if (last && elapsed < quality.minFrameMs) {
       frame = requestAnimationFrame(tick);
       return;
     }
@@ -315,15 +335,15 @@ export function mountWelcomeDots(screen: HTMLElement): void {
     }
     last = now;
     owed += elapsed;
-    const steps = Math.min(MAX_STEPS, Math.round(owed / FRAME_MS));
-    owed = Math.min(owed - steps * FRAME_MS, FRAME_MS / 2);
+    const steps = Math.min(MAX_STEPS, Math.round(owed / STEP_MS));
+    owed = Math.min(owed - steps * STEP_MS, STEP_MS / 2);
     if (pointer) {
       mouse = toScreen(pointer);
       pointer = null;
     }
     let moving = steps === 0;
     if (steps > 0) {
-      for (let i = 0; i < steps; i++) moving = step() || moving;
+      moving = advance(steps);
       drawMoved(!moving);
     }
     if (moving) frame = requestAnimationFrame(tick);
@@ -351,7 +371,7 @@ export function mountWelcomeDots(screen: HTMLElement): void {
   screen.addEventListener("pointerdown", (e) => {
     blurred = false;
     if (paused() || ripples.length >= MAX_RIPPLES) return;
-    ripples.push({ ...toScreen({ x: e.clientX, y: e.clientY }), r: 0 });
+    ripples.push({ ...toScreen({ x: e.clientX, y: e.clientY }), r: 0, reach: quality.rippleReach });
     wake();
   });
 
