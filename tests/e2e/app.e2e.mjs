@@ -54,7 +54,13 @@ function recoveryDir() {
 
 function recoveryFiles() {
   const dir = recoveryDir();
-  return existsSync(dir) ? readdirSync(dir, { recursive: true }).filter((f) => /\.(json|pdf)$/.test(String(f))) : [];
+  if (!existsSync(dir)) return [];
+  try {
+    return readdirSync(dir, { recursive: true }).filter((f) => /\.(json|pdf)$/.test(String(f)));
+  } catch (e) {
+    if (e.code === "ENOENT") return recoveryFiles();
+    throw e;
+  }
 }
 
 async function until(what, fn, timeout = 15000) {
@@ -200,6 +206,39 @@ async function drawRectangle() {
     .move({ origin: page, x: -dx, y: -dy }).press()
     .move({ origin: page, x: Math.round(dx / 4), y: Math.round(dy / 2), duration: 250 })
     .release().perform();
+}
+
+async function menuEntry(menu, pattern) {
+  await click(`[data-menu-id=${menu}]`);
+  const found = await driver.executeScript((menu, source) => {
+    const entries = [...document.querySelector(`[data-menu-id=${menu}]`).nextElementSibling.querySelectorAll(".menu-entry")];
+    const entry = entries.find((e) => new RegExp(source, "i").test(e.textContent) && !e.disabled);
+    entry?.click();
+    return !!entry || entries.map((e) => e.textContent).join(" | ");
+  }, menu, pattern.source);
+  assert.equal(found, true, `${pattern} in the ${menu} menu: ${found}`);
+}
+
+async function fillPasswords(value) {
+  await waitFor("the password dialog", () =>
+    [...document.querySelectorAll(".modal-backdrop:not(.hidden) .modal-box")].some((box) => box.querySelector("input[type=password]") && getComputedStyle(box).opacity === "1"));
+  for (const input of await driver.findElements(By.css(".modal-backdrop:not(.hidden) input[type=password]"))) {
+    if (await input.isDisplayed()) await input.sendKeys(value);
+  }
+  await click(".modal-backdrop:not(.hidden) .modal-footer .btn:last-child");
+}
+
+async function isLocked(path) {
+  const task = getDocument({ data: new Uint8Array(readFileSync(path)), isEvalSupported: false, verbosity: 0 });
+  try {
+    await task.promise;
+    return false;
+  } catch (e) {
+    if (e.name === "PasswordException") return true;
+    throw e;
+  } finally {
+    await task.destroy();
+  }
 }
 
 async function waitForStillPage() {
@@ -451,6 +490,115 @@ describe("crash recovery", () => {
     await waitForDocument(2);
     await sleep(3000);
     assert.deepEqual(recoveryFiles(), []);
+  });
+});
+
+describe("saving", () => {
+  test("a new password protects the file, and removing it opens the file again", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    await launch(file);
+    await waitForDocument(4);
+    await menuEntry("tools", /password/);
+    await fillPasswords("Correct-horse-42");
+    await ctrl("s");
+    await until("the file to be protected", () => isLocked(file));
+
+    await menuEntry("tools", /password/);
+    await fillPasswords("Correct-horse-42");
+    await ctrl("s");
+    await until("the file to open without a password", async () => !(await isLocked(file)));
+    assert.equal((await pdfInfo(file)).pages, 4);
+  });
+
+  test("a filled form field is written to the file", async () => {
+    const file = copyOf("form-acroform.pdf");
+    await launch(file);
+    await waitForDocument(1);
+    await waitFor("the window to appear", () => !document.getElementById("app").classList.contains("booting"));
+    await waitFor("the form fields", () => !!document.querySelector(".page-form-layer input[type=text]"));
+    await click(".page-form-layer input[type=text]");
+    const field = await driver.switchTo().activeElement();
+    await field.clear();
+    await field.sendKeys("Ada Lovelace", Key.TAB);
+    await ctrl("s");
+    assert.match(await toast(), /Saved/);
+    const task = getDocument({ data: new Uint8Array(readFileSync(file)), isEvalSupported: false, verbosity: 0 });
+    const doc = await task.promise;
+    const values = [...(await doc.getFieldObjects()).values()].flat().map((f) => f.value);
+    await task.destroy();
+    assert.ok(values.includes("Ada Lovelace"), JSON.stringify(values));
+  });
+});
+
+describe("pages", () => {
+  test("a page goes out, a blank page goes in, and Save writes both", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    await launch(file);
+    await waitForDocument(4);
+    await waitForStillPage();
+    await driver.actions().move({ origin: await driver.findElement(By.css(".page-sidebar-thumb[data-page='1']")) }).perform();
+    await click(".page-sidebar-thumb[data-page='1'] .page-sidebar-check");
+    await click(".sb-delete");
+    await waitFor("the page to go", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length === 3);
+    await ctrl("s");
+    await until("three pages in the file", async () => (await pdfInfo(file)).pages === 3);
+    assert.match((await pdfInfo(file)).text, /Page 2/);
+
+    await menuEntry("edit", /blank/);
+    await waitFor("the blank page", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length === 4);
+    await ctrl("s");
+    await until("four pages in the file", async () => (await pdfInfo(file)).pages === 4);
+  });
+
+  test("search finds the words of the document", async () => {
+    await launch(copyOf("pdf14-mixed-sizes-rotated.pdf"));
+    await waitForDocument(4);
+    await ctrl("f");
+    await waitFor("the search box", () => document.activeElement?.classList.contains("search-pill-input"));
+    await driver.switchTo().activeElement().sendKeys("contrat");
+    const found = await waitFor("the matches", () => /[1-9]/.test(document.querySelector(".search-pill-status").textContent) && document.querySelector(".search-pill-status").textContent);
+    assert.match(found, /\d/);
+  });
+
+  test("the outline lists the bookmarks of the file", async () => {
+    await launch(copyOf("unicode-links-outlines.pdf"));
+    await waitFor("the first page", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length > 0);
+    await click(".sb-outline");
+    const entries = await waitFor("the bookmarks", () => document.querySelectorAll(".sb-outline-item").length);
+    assert.ok(entries > 0);
+  });
+});
+
+describe("system", () => {
+  test("refuses a file that the user never opened or chose", async () => {
+    const mine = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const other = copyOf("form-acroform.pdf");
+    const before = readFileSync(other);
+    await launch(mine);
+    await waitForDocument(4);
+    assert.equal(await invoke("get_page_count", { filePath: mine }), 4);
+    for (const [cmd, args] of [
+      ["get_page_count", { filePath: other }],
+      ["file_identity", { path: other }],
+      ["read_annotations", { filePath: other }],
+      ["save_annotated_pdf", { inputPath: mine, outputPath: other, annotations: [], formFields: [] }],
+      ["rename_file", { from: other, to: `${other}.moved.pdf` }],
+    ]) {
+      const answer = await driver.executeAsyncScript(
+        (cmd, args, done) => window.__TAURI_INTERNALS__.invoke(cmd, args).then(() => done("allowed"), (e) => done(e?.code ?? String(e))),
+        cmd, args,
+      );
+      assert.equal(answer, "not-allowed", cmd);
+    }
+    assert.deepEqual(readFileSync(other), before);
+  });
+
+  test("lists the fonts and printers of the computer", async () => {
+    await launch();
+    assert.ok((await invoke("list_system_fonts")).length > 0);
+    assert.ok(Array.isArray((await invoke("list_printers")).printers));
+    assert.equal(typeof (await invoke("is_default_pdf_reader")), "boolean");
+    assert.equal(typeof (await invoke("quick_look_state")).available, "boolean");
   });
 });
 
