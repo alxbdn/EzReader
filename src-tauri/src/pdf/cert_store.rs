@@ -526,8 +526,11 @@ mod tests {
     use crate::test_util::fixture;
     use sha2::{Digest, Sha256};
 
-    const PASSWORD: &str = "ezreader-test";
     const RSA_SIGNATURE_SHA256: &str = "ad7ed5d19a0f0beb784df7b670c1ec1bceaa9db104b483744d31cd493efc3466";
+
+    fn password() -> String {
+        std::fs::read_to_string(fixture("sign-password.txt")).unwrap().trim().to_string()
+    }
 
     fn load(name: &str, password: &str) -> Result<SigningIdentity, String> {
         load_p12_identity(&std::fs::read(fixture(name)).unwrap(), Some(password))
@@ -540,7 +543,7 @@ mod tests {
     #[test]
     fn signs_with_rsa_certificate_files() {
         for name in ["sign-rsa.p12", "sign-rsa-csp.p12"] {
-            let identity = load(name, PASSWORD).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let identity = load(name, &password()).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(parse_x509_cert(&identity.cert_der).unwrap().subject_cn, "EzReader test");
             let signature = (identity.signer)(&Sha256::digest(b"EzReader")).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(hex(&Sha256::digest(&signature)), RSA_SIGNATURE_SHA256, "{name}");
@@ -550,7 +553,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn signs_with_an_ec_certificate_file() {
-        let identity = load("sign-ec.p12", PASSWORD).unwrap();
+        let identity = load("sign-ec.p12", &password()).unwrap();
         assert!(matches!(identity.algo, KeyAlgorithm::EcdsaSha256));
         let signature = (identity.signer)(&Sha256::digest(b"EzReader")).unwrap();
         assert_eq!(signature[0], 0x30);
@@ -559,6 +562,6 @@ mod tests {
 
     #[test]
     fn refuses_a_wrong_password() {
-        assert!(load("sign-rsa.p12", "wrong").err().unwrap().contains("wrong password"));
+        assert!(load("sign-rsa.p12", &password().to_uppercase()).err().unwrap().contains("wrong password"));
     }
 }
