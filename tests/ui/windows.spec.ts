@@ -99,6 +99,7 @@ test.describe("windows and files", () => {
       data.items.add(new File([blob], "shot.png", { type: "image/png" }));
       document.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     });
+    await expect(page.locator(".side-tab.dirty")).toHaveCount(1);
     expect(await savedKinds(page)).toEqual(["image"]);
 
     await page.evaluate(() => {
