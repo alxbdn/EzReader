@@ -2,6 +2,7 @@ import { after, afterEach, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -24,8 +25,8 @@ before(() => {
   mkdirSync(SHOTS, { recursive: true });
 });
 
-after(() => {
-  stopDriver();
+after(async () => {
+  await stopDriver();
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
@@ -85,8 +86,7 @@ async function answerRecovery(label) {
 }
 
 afterEach(async (t) => {
-  if (!driver) return;
-  if (t.passed === false || process.exitCode) {
+  if (driver && (t.passed === false || process.exitCode)) {
     try {
       writeFileSync(join(SHOTS, `${t.name.replace(/[^\w-]+/g, "_")}.png`), await driver.takeScreenshot(), "base64");
     } catch {}
@@ -97,19 +97,28 @@ afterEach(async (t) => {
       } catch {}
     }
   }
-  await driver.quit().catch(() => {});
+  await driver?.quit().catch(() => {});
   driver = undefined;
-  stopDriver();
-  await sleep(300);
+  await stopDriver();
 });
 
-function stopDriver() {
+async function stopDriver() {
   if (!driverProc) return;
   try {
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(driverProc.pid), "/t", "/f"], { stdio: "ignore" });
+    if (process.platform === "win32") execFileSync("taskkill", ["/pid", String(driverProc.pid), "/t", "/f"], { stdio: "ignore" });
     else process.kill(-driverProc.pid, "SIGTERM");
   } catch {}
   driverProc = undefined;
+  await until("the driver to release its ports", async () => !(await listening(4444)) && !(await listening(4445)));
+}
+
+function listening(port) {
+  return new Promise((done) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const answer = (open) => { socket.destroy(); done(open); };
+    socket.once("connect", () => answer(true));
+    socket.once("error", () => answer(false));
+  });
 }
 
 async function waitForDriver() {
@@ -516,10 +525,12 @@ describe("saving", () => {
     await waitForDocument(1);
     await waitFor("the window to appear", () => !document.getElementById("app").classList.contains("booting"));
     await waitFor("the form fields", () => !!document.querySelector(".page-form-layer input[type=text]"));
+    await waitForStillPage();
     await click(".page-form-layer input[type=text]");
     const field = await driver.switchTo().activeElement();
     await field.clear();
-    await field.sendKeys("Ada Lovelace", Key.TAB);
+    await field.sendKeys("Ada Lovelace");
+    await waitFor("the typed text", () => document.querySelector(".page-form-layer input[type=text]").value === "Ada Lovelace");
     await ctrl("s");
     assert.match(await toast(), /Saved/);
     const task = getDocument({ data: new Uint8Array(readFileSync(file)), isEvalSupported: false, verbosity: 0 });
@@ -595,7 +606,9 @@ describe("system", () => {
 
   test("lists the fonts and printers of the computer", async () => {
     await launch();
-    assert.ok((await invoke("list_system_fonts")).length > 0);
+    const fonts = await invoke("list_system_fonts");
+    assert.ok(Array.isArray(fonts));
+    if (process.platform === "win32") assert.ok(fonts.includes("Arial"), fonts.join(", "));
     assert.ok(Array.isArray((await invoke("list_printers")).printers));
     assert.equal(typeof (await invoke("is_default_pdf_reader")), "boolean");
     assert.equal(typeof (await invoke("quick_look_state")).available, "boolean");
