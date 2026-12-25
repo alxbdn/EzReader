@@ -10,7 +10,7 @@ use crate::StartupArgs;
 
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
 
-fn safe_file_name(name: &str) -> String {
+pub(crate) fn safe_file_name(name: &str) -> String {
     let cleaned: String =
         name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
     let trimmed = cleaned.trim().trim_end_matches('.').trim();
@@ -46,11 +46,12 @@ pub async fn open_pages_in_new_window(
     input_path: String,
     pages: Vec<u32>,
     name: String,
+    unlocked: bool,
     x: Option<f64>,
     y: Option<f64>,
 ) -> CmdResult<()> {
     let out_str = extract_to_temp(&app, input_path, pages, &name).await?;
-    let args = StartupArgs { file_path: Some(out_str), unsaved: true, ..Default::default() };
+    let args = StartupArgs { file_path: Some(out_str), unsaved: true, unlocked, ..Default::default() };
     open_window(&app, args, x.zip(y).map(|(x, y)| (x - 160.0, y - 16.0)))
 }
 
@@ -200,7 +201,7 @@ pub async fn move_tab(
     }
 }
 
-fn new_document_dir() -> CmdResult<std::path::PathBuf> {
+pub(crate) fn new_document_dir() -> CmdResult<std::path::PathBuf> {
     let n = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("ezreader-window-new-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

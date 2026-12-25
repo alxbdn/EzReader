@@ -36,6 +36,7 @@ EzReader has no account, no login, no server and no session. Opening a password-
 
 - Documents never leave the computer: no telemetry, no upload, no analytics ([PRIVACY.md](../../.github/PRIVACY.md)).
 - Temporary working copies live in the system temp folder under `ezreader-…` names and are deleted at exit, or at the next start after a crash (`src-tauri/src/tempfiles.rs`).
+- Recovery copies of unsaved changes live in the app's folder in the user profile, readable only by the user on macOS and Linux. They are never made for a document that involves a password, and are deleted on save, close, restore or discard (`src-tauri/src/recovery.rs`).
 - **Redaction** removes the content under the black boxes when the file is saved, instead of just covering it.
 - **Residual**: saved signatures (up to three) are kept in the webview's local storage, unencrypted, in the user's profile. Anyone who can read that profile can copy them. Possible improvement: keep them in the system keychain (Windows Credential Manager, macOS Keychain, Secret Service).
 

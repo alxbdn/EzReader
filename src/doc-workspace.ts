@@ -16,6 +16,7 @@ export interface ShownDocument<P> {
   show(parked: P): Promise<boolean>;
   clear(): void;
   close(): Promise<void>;
+  drop(): void;
   settleUnsaved(): Promise<boolean>;
   previewActive?(): Promise<string | null>;
 }
@@ -241,6 +242,7 @@ export class DocWorkspace<P> {
   async dropActive(): Promise<void> {
     const tab = this.active;
     if (!tab) return;
+    this.doc.drop();
     const next = this.removeTab(tab.id);
     if (next) await this.show(next);
     else await this.doc.close();

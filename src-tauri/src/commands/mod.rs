@@ -8,6 +8,7 @@ pub mod ocr;
 pub mod pdf;
 pub mod print;
 pub mod quick_look;
+pub mod recovery;
 pub mod security;
 pub mod shell;
 pub mod sign;

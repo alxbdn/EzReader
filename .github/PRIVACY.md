@@ -1,6 +1,6 @@
 # EzReader privacy policy
 
-*Effective 16 November 2026*
+*Effective 25 December 2026*
 
 EzReader is a PDF reader and editor that works entirely on your computer. This policy explains what that means for your data.
 
@@ -13,6 +13,8 @@ EzReader does not collect, send, sell or share any personal data. It has no acco
 EzReader opens, shows and saves the files you choose, on your computer. It does not upload them, scan them for any other purpose, or keep copies elsewhere.
 
 While you work, EzReader may make temporary working copies of a document in Windows' temporary folder (for example to show annotations, or to open a password-protected file). These copies are deleted when you close the app, or the next time it starts if it was closed unexpectedly.
+
+While a document has changes you have not saved, EzReader also keeps a recovery copy of it (the document, your annotations and your form entries) in its own folder in your user profile. After a crash, EzReader offers to restore or discard these changes the next time it starts. The copy is deleted when you save, when you close the document, or when you restore or discard it. EzReader makes no recovery copy while a password protects the document, or while a password change is not saved yet.
 
 ## What EzReader stores on your computer
 

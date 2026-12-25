@@ -17,6 +17,7 @@ mod ocr;
 mod pdf;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod rapid_ocr;
+mod recovery;
 mod resize_border;
 mod tempfiles;
 #[cfg(test)]
@@ -35,6 +36,7 @@ pub struct StartupArgs {
     pub save_path: Option<String>,
     pub dirty: bool,
     pub password: Option<String>,
+    pub unlocked: bool,
     pub page: u32,
 }
 
@@ -122,6 +124,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            app.manage(commands::recovery::store_for(app.handle())?);
             std::thread::spawn(tempfiles::sweep_leftovers);
             std::thread::spawn(commands::update::remove_leftover);
             let handle = app.handle().clone();
@@ -211,6 +214,11 @@ pub fn run() {
             commands::default_reader::register_print_verb,
             commands::default_reader::open_default_apps_settings,
             commands::shell::open_url,
+            commands::recovery::save_recovery,
+            commands::recovery::clear_recovery,
+            commands::recovery::list_recoveries,
+            commands::recovery::restore_recovery,
+            commands::recovery::discard_recovery,
             commands::quick_look::quick_look_state,
             commands::quick_look::set_quick_look,
             commands::update::check_for_update,
@@ -234,6 +242,9 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 tempfiles::remove_own();
+                if let Some(store) = _app.try_state::<recovery::RecoveryStore>() {
+                    store.close();
+                }
                 commands::update::apply_on_exit(_app);
             }
         })

@@ -20,7 +20,7 @@ This document argues why EzReader meets its security requirements. It covers the
 | Author of a malicious PDF or picture | Run code, read other files, exfiltrate data, crash the app | A document the user opens |
 | Network attacker | Serve a fake update | The update check and download |
 | Supply-chain attacker | Ship malicious code in a dependency or a release | npm and Cargo dependencies, GitHub Actions, release assets |
-| Someone with access to the user's profile | Read saved signatures or leftover temp copies | Local files |
+| Someone with access to the user's profile | Read saved signatures, leftover temp copies or recovery copies | Local files |
 
 Out of scope: an attacker who already runs code as the user or as administrator. EzReader has no server, no account and no listening port, so there is no remote attack surface other than the update check.
 
@@ -76,6 +76,7 @@ flowchart LR
 
 ## Residual risks
 
+- A recovery copy of unsaved changes is not encrypted. It holds nothing from password-protected documents, and lasts until the user saves, closes, restores or discards.
 - Saved signatures are stored unencrypted in the webview's storage (planned: system keychain, see [ROADMAP.md](../../.github/ROADMAP.md)).
 - The Windows downloads from GitHub are not yet Authenticode-signed, and the macOS app is not notarized. Provenance lets users check them meanwhile.
 

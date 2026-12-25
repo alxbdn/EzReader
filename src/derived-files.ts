@@ -5,7 +5,7 @@ import { formatPageRange } from "./page-range";
 import type { SignPdfRequest, SplitRange } from "./tauri-bridge";
 
 export interface DerivedFilesDeps {
-  doc: Pick<ActiveDocument, "isOpen" | "sourcePath" | "refuseIfProtected" | "materialize" | "runBusy">;
+  doc: Pick<ActiveDocument, "isOpen" | "isUnlocked" | "sourcePath" | "refuseIfProtected" | "materialize" | "runBusy">;
   docStem(): string;
   messages: Messages;
   ui: Feedback;
@@ -53,7 +53,7 @@ export class DerivedFiles {
   async openInNewWindow(pages: number[], x: number, y: number): Promise<void> {
     if (!this.allowed()) return;
     await this.write("msgNewWindowFailed", (input) =>
-      this.d.backend.openPagesInNewWindow(input, pages, this.pagesName(pages), x, y));
+      this.d.backend.openPagesInNewWindow(input, pages, this.pagesName(pages), this.d.doc.isUnlocked, x, y));
   }
 
   async pagesForNewTab(pages: number[]): Promise<string | null> {
