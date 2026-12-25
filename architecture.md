@@ -23,6 +23,7 @@ flowchart LR
 - Plain TypeScript (strict mode), no framework, bundled by Vite.
 - `pdf-viewer.ts` drives [PDF.js](https://mozilla.github.io/pdf.js/) to render pages, the text layer and form fields. PDF.js runs with document scripts off (`pdf-options.ts`).
 - `document-session.ts` (`ActiveDocument` and `DocumentSession`) owns the open PDF lifecycle behind `DocumentHost` and `DocumentViewPort` (file state, working copies, save/rename/redaction/encryption, `annotation-session.ts`, `page-editor.ts`, `protection.ts`, page bookmarks, and tab parking/transfer for `doc-workspace.ts`).
+- `recovery.ts` (`RecoveryKeeper`) writes the recovery copy of a changed document at most every two seconds; `recovery-offer.ts` asks at startup whether to restore what a crash left.
 - `derived-files.ts` (`DerivedFiles`) writes every new file made from the open PDF (page export, split, print to PDF, signed copy, pages for a new tab or window) with the same checks, busy state and messages.
 - `annotation-geometry.ts` answers where an annotation is on the shown page, what is under the pointer and how a handle resizes it, at every page rotation. `canvas-overlay.ts` draws and handles the pointer.
 - `pdf-search.ts` (`PdfSearch`) owns the find bar state of the open PDF (query, matches, current match) on top of `doc-search.ts`.
@@ -38,6 +39,7 @@ flowchart LR
 - `grants.rs` is the security gate: every command that touches a file checks the path against the files and folders the user opened or picked.
 - `pdf/` holds the PDF engines on top of [lopdf](https://github.com/J-F-Liu/lopdf): document editing, multi-PDF joining, and book outline assembly (`document.rs`), writing annotations, flattening, forms, redaction, compression, straightening, scan cleaning (`clean_scan.rs`), searchable text over scans (`ocr_layer.rs`), certificate signatures (`pades.rs`, `cert_store.rs`); `webview_print.rs` owns offscreen HTML-to-PDF printing behind `PagePrinter`.
 - `convert/` exports text and tables to office formats; `ocr.rs` and `rapid_ocr.rs` recognize text in scans (Windows and macOS system OCR, built-in models on Linux).
+- `recovery.rs` keeps the recovery copies of unsaved documents, one locked folder per running app, so that the next start finds the ones a crash left behind ([why](docs/adr/0013-recovery-copies-outlive-a-crash.md)).
 - `tempfiles.rs` manages temporary working copies and removes them at exit or after a crash.
 - `error.rs` returns coded errors (`ErrorCode`) that the interface translates.
 

@@ -14,6 +14,10 @@ _Avoid_: File (that is what is on the disk)
 A temporary PDF that carries the page changes of a **Document** until it is saved.
 _Avoid_: Temp file, draft
 
+**Recovery copy**:
+A copy of the unsaved changes of a **Document**, kept so that they can come back after a crash.
+_Avoid_: Autosave (the file on the disk does not change), backup
+
 **Protected document**:
 A **Document** whose file needs a password. It can be read and printed, but not changed or copied, until the password is removed.
 _Avoid_: Locked, encrypted

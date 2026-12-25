@@ -9,6 +9,7 @@ import { isRedaction, type Annotation, type FormFieldValue, type RedactAnnotatio
 import { PageEditor, type HistorySnapshot, type PageTransform } from "./page-editor";
 import { picturesDocument } from "./pictures";
 import { Protection } from "./protection";
+import { RecoveryKeeper, type RecoveredDocument, type RecoveryCopy, type RecoveryPort, type RecoveryState } from "./recovery";
 import type { PageSlot, StartupArgs } from "./tauri-bridge";
 import type { FitMode } from "./view-zoom";
 
@@ -35,6 +36,7 @@ export interface SessionSnapshot {
   basePath: string | null;
   dirty: boolean;
   lock: string | null;
+  unlocked: boolean;
   pending: string | null;
   pendingName: string | null;
   unsavedCopy: boolean;
@@ -47,6 +49,7 @@ export class DocumentSession {
   private _basePath: string | null = null;
   private _dirty = false;
   private _lock: string | null = null;
+  private _unlocked = false;
   private _pending: string | null = null;
   private _pendingName: string | null = null;
   private _unsavedCopy = false;
@@ -57,7 +60,7 @@ export class DocumentSession {
   snapshot(): SessionSnapshot {
     return {
       sourcePath: this._sourcePath, saveTarget: this._saveTarget, basePath: this._basePath,
-      dirty: this._dirty, lock: this._lock, pending: this._pending,
+      dirty: this._dirty, lock: this._lock, unlocked: this._unlocked, pending: this._pending,
       pendingName: this._pendingName, unsavedCopy: this._unsavedCopy, suggestedPath: this._suggestedPath,
     };
   }
@@ -68,6 +71,7 @@ export class DocumentSession {
     this._basePath = s?.basePath ?? null;
     this._dirty = s?.dirty ?? false;
     this._lock = s?.lock ?? null;
+    this._unlocked = s?.unlocked ?? false;
     this._pending = s?.pending ?? null;
     this._pendingName = s?.pendingName ?? null;
     this._unsavedCopy = s?.unsavedCopy ?? false;
@@ -80,6 +84,7 @@ export class DocumentSession {
   }
 
   get isUnsavedCopy(): boolean { return this._unsavedCopy; }
+  get suggestedPath(): string | null { return this._suggestedPath; }
 
   get isOpen(): boolean { return this._sourcePath !== null; }
   get sourcePath(): string | null { return this._sourcePath; }
@@ -95,6 +100,7 @@ export class DocumentSession {
     this._basePath = workingCopy ?? sourcePath;
     this._dirty = false;
     this._lock = password;
+    this._unlocked = false;
     this._pending = null;
     this.forgetName();
   }
@@ -148,9 +154,16 @@ export class DocumentSession {
 
   get hasPendingPassword(): boolean { return this._pending !== null; }
 
+  get isUnlocked(): boolean { return this._unlocked; }
+
+  get involvesPassword(): boolean { return this.isProtected || this.isUnlocked || this.hasPendingPassword; }
+
+  markUnlocked(): void { this._unlocked = true; }
+
   unlock(password: string): boolean {
     if (this._lock === null || password !== this._lock) return false;
     this._lock = null;
+    this._unlocked = true;
     this._dirty = true;
     return true;
   }
@@ -169,6 +182,7 @@ export class DocumentSession {
     this._saveTarget = target;
     this._basePath = base;
     this._dirty = false;
+    this._unlocked = false;
   }
 
   markDirty(dirty: boolean): void { this._dirty = dirty; }
@@ -257,6 +271,7 @@ export interface ParkedDocument {
   bookmarks: BookmarkSnapshot;
   shownPath: string;
   view: ViewSnapshot;
+  recoveryKey: string;
 }
 
 export interface ShownPdf {
@@ -287,7 +302,7 @@ export interface DocumentToolbarPort {
   onReadOnlyRefused(cb: () => void): void;
 }
 
-export interface DocumentHost extends SessionIO {
+export interface DocumentHost extends SessionIO, RecoveryPort {
   openForDisplay(input: string, workingCopy: string): Promise<ShownPdf>;
   decrypt(input: string, output: string, password: string): Promise<void>;
   renameFile(from: string, to: string): Promise<void>;
@@ -332,6 +347,8 @@ export class ActiveDocument {
   private readonly session: DocumentSession;
   private readonly pageEditor: PageEditor;
   private readonly protection: Protection;
+  private readonly recovery: RecoveryKeeper;
+  private recoveryKey: string = crypto.randomUUID();
   private shownPath: string | null = null;
   private settlingUnsaved = false;
 
@@ -350,6 +367,7 @@ export class ActiveDocument {
       },
       host,
     );
+    this.recovery = new RecoveryKeeper(host, () => this.recoveryCopy());
     this.protection = new Protection({
       session: this.session,
       toolbar: view.toolbar,
@@ -419,6 +437,7 @@ export class ActiveDocument {
   get isDirty(): boolean { return this.session.isDirty; }
   get isProtected(): boolean { return this.session.isProtected; }
   get isUnsavedCopy(): boolean { return this.session.isUnsavedCopy; }
+  get isUnlocked(): boolean { return this.session.isUnlocked; }
   get busy(): boolean { return this.pageEditor.busy; }
   get isSettlingUnsaved(): boolean { return this.settlingUnsaved; }
 
@@ -455,6 +474,7 @@ export class ActiveDocument {
   }
 
   private forgetSource(): void {
+    this.recoveryKey = crypto.randomUUID();
     this.session.restore(null);
     this.bookmarks.clear();
     this.showBookmarks();
@@ -464,6 +484,62 @@ export class ActiveDocument {
   setDirty(dirty: boolean): void {
     this.session.markDirty(dirty);
     this.view.onDirtyChange(dirty, this.session.displayName);
+    if (dirty && !this.session.involvesPassword) this.recovery.changed();
+    else this.recovery.forget(this.recoveryKey);
+  }
+
+  secureChanges(): Promise<void> { return this.recovery.flush(); }
+
+  forgetRecovery(): Promise<void> { return this.recovery.forgetAll(); }
+
+  private recoveryCopy(): RecoveryCopy | "busy" | null {
+    if (this.pageEditor.busy) return "busy";
+    const base = this.session.basePath;
+    if (!base || !this.session.isDirty || this.session.involvesPassword) return null;
+    return {
+      key: this.recoveryKey,
+      base,
+      name: this.session.displayName ?? fileNameOf(base),
+      savePath: this.session.isUnsavedCopy ? null : this.session.saveTarget,
+      state: structuredClone({
+        page: this.view.currentPage(),
+        annotations: this.annotations.all(),
+        forms: [...this.formValues.entries()],
+        bookmarks: this.bookmarks.snapshot(),
+        pendingName: this.session.pendingName,
+        suggestedPath: this.session.suggestedPath,
+      }),
+    };
+  }
+
+  async openRecovered(copy: RecoveredDocument): Promise<boolean> {
+    const { filePath, savePath, sourceUnchanged, state } = copy;
+    this.annotations.apply();
+    try {
+      const workingCopy = await this.showInViewer(filePath, false, state);
+      this.pageEditor.clear();
+      this.session.opened(filePath, workingCopy);
+      this.bookmarks.restore(state.bookmarks);
+      if (savePath && sourceUnchanged) {
+        this.session.adoptSavePath(savePath);
+      } else {
+        this.session.markUnsavedCopy(savePath ?? state.suggestedPath);
+        this.bookmarks.detachFromFile();
+      }
+      if (state.pendingName) this.session.rename(splitFileName(state.pendingName)[0]);
+      this.showBookmarks();
+      this.view.onSourceChange(this.session.sourcePath);
+      this.protection.sync();
+      this.setDirty(true);
+      await this.view.afterOpen();
+      this.view.goToPage(Math.min(state.page, this.view.pageCount()), true);
+      await this.view.refreshInfo();
+    } catch (err) {
+      this.host.ui.notify(this.host.messages.msg("msgOpenFailed", { err: String(err) }), true);
+      return false;
+    }
+    await this.recovery.flush();
+    return !this.session.isDirty || this.recovery.holds(this.recoveryKey);
   }
 
   markClean(): void {
@@ -542,6 +618,7 @@ export class ActiveDocument {
       this.session.adoptSavePath(t.savePath);
       this.sourceOpened(t.savePath);
     }
+    if (t.unlocked) this.session.markUnlocked();
     this.setDirty(!!(t.dirty || t.unsaved));
     if (t.page && t.page > 1) {
       this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
@@ -561,7 +638,7 @@ export class ActiveDocument {
     }
     const file = await this.session.materialize();
     return {
-      args: { ...base, filePath: file, unsaved, dirty: this.session.isDirty, savePath: unsaved ? null : this.session.saveTarget },
+      args: { ...base, filePath: file, unsaved, dirty: this.session.isDirty, savePath: unsaved ? null : this.session.saveTarget, unlocked: this.session.isUnlocked },
       name: unsaved ? this.session.displayName : null,
     };
   }
@@ -702,6 +779,7 @@ export class ActiveDocument {
   park(): ParkedDocument | null {
     if (!this.shownPath || !this.view.isLoaded()) return null;
     this.annotations.apply();
+    void this.recovery.flush();
     this.view.dropSelection();
     this.view.cancelPlacement();
     return {
@@ -712,10 +790,12 @@ export class ActiveDocument {
       bookmarks: this.bookmarks.snapshot(),
       shownPath: this.shownPath,
       view: this.view.captureView(),
+      recoveryKey: this.recoveryKey,
     };
   }
 
   async restoreParked(p: ParkedDocument): Promise<boolean> {
+    this.recoveryKey = p.recoveryKey;
     this.session.restore(p.session);
     this.annotations.restoreParked(p.annotations);
     this.pageEditor.restore(p.history);
@@ -740,6 +820,7 @@ export class ActiveDocument {
   }
 
   async close(): Promise<void> {
+    this.recovery.forget(this.recoveryKey);
     this.annotations.clear();
     this.pageEditor.clear();
     this.formValues.clear();
@@ -778,6 +859,7 @@ export class ActiveDocument {
       show: (p) => this.restoreParked(p),
       clear: () => this.forgetSource(),
       close: () => this.close(),
+      drop: () => this.recovery.forget(this.recoveryKey),
       settleUnsaved: () => this.settleUnsaved("msgSaveBeforeClose"),
       previewActive: async () => {
         if (!this.session.isOpen) return null;
@@ -788,12 +870,17 @@ export class ActiveDocument {
     };
   }
 
-  private async showInViewer(path: string, reload = false): Promise<string | null> {
+  private async showInViewer(
+    path: string,
+    reload = false,
+    recovered?: Pick<RecoveryState, "annotations" | "forms">,
+  ): Promise<string | null> {
     this.annotations.clear();
     this.formValues.clear();
     const working = await this.host.tempPath(`display-${fileNameOf(path)}`);
     const shown = await this.host.openForDisplay(path, working);
-    this.annotations.load(shown.annotations);
+    this.annotations.load(recovered?.annotations ?? shown.annotations);
+    for (const [name, value] of recovered?.forms ?? []) this.formValues.set(name, value);
     const workingCopy = shown.workingCopy ? working : null;
     const displayPath = workingCopy ?? path;
     await this.view.loadViewer(displayPath, reload);

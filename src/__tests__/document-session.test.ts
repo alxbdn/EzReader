@@ -13,6 +13,7 @@ import {
 } from "../document-session";
 import { createMessages } from "../messages";
 import { CommandError } from "../errors";
+import type { RecoveredDocument } from "../recovery";
 import type { Annotation, FormFieldValue } from "../models";
 
 function makeSession() {
@@ -382,6 +383,8 @@ function makeActiveDocumentHarness() {
       files.set(to, src);
     }),
     savePdfDialog: vi.fn(async () => nextSaveDialog),
+    saveRecovery: vi.fn(async () => {}),
+    clearRecovery: vi.fn(async () => {}),
     picturesToNewPdf: vi.fn(async (paths, title) => {
       const out = `/tmp/pics-${title}`;
       putFile(out, { pages: paths.length });
@@ -790,5 +793,151 @@ describe("ActiveDocument bookmarks and source", () => {
     h.setSaveDialog("/docs/copy.pdf");
     await h.doc.save(true);
     expect(h.files.has("/docs/copy.pdf")).toBe(true);
+  });
+});
+
+describe("ActiveDocument recovery copy", () => {
+  const blackout = { kind: "redact", page: 2, x: 0, y: 0, width: 50, height: 15 } as Annotation;
+  const lastCopy = (h: ReturnType<typeof makeActiveDocumentHarness>) => {
+    const [key, base, name, savePath, state] = vi.mocked(h.host.saveRecovery).mock.lastCall!;
+    return { key, base, name, savePath, state };
+  };
+  const recovered = (h: ReturnType<typeof makeActiveDocumentHarness>, sourceUnchanged = true): RecoveredDocument => {
+    const { name, savePath, state } = lastCopy(h);
+    return { filePath: `/tmp/ezreader-window-new-1/${name}`, name, savePath, sourceUnchanged, state };
+  };
+
+  async function changed() {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/report.pdf", { pages: 6, annotations: [rect] });
+    await h.doc.openPdf("/docs/report.pdf");
+    h.viewState.currentPage = 4;
+    h.doc.annotations.add(blackout);
+    h.doc.setFormValue("author", "Alex");
+    await h.doc.secureChanges();
+    return h;
+  }
+
+  it("holds the marks, form values and page, without applying the redactions", async () => {
+    const h = await changed();
+    expect(lastCopy(h)).toMatchObject({
+      name: "report.pdf",
+      savePath: "/docs/report.pdf",
+      state: { page: 4, annotations: [rect, blackout], forms: [["author", "Alex"]] },
+    });
+    expect(h.host.redact).not.toHaveBeenCalled();
+    expect(h.host.saveAnnotated).not.toHaveBeenCalled();
+  });
+
+  it("goes away once the document is saved", async () => {
+    const h = await changed();
+    const { key } = lastCopy(h);
+    await h.doc.save(false);
+    await h.doc.secureChanges();
+    expect(h.host.clearRecovery).toHaveBeenCalledWith(key);
+  });
+
+  it("follows its document from tab to tab", async () => {
+    const h = await changed();
+    const { key } = lastCopy(h);
+    const tabs = h.doc.asWorkspaceSource();
+    const parked = h.doc.park()!;
+    tabs.clear();
+    h.putFile("/docs/other.pdf");
+    await h.doc.openPdf("/docs/other.pdf");
+    h.doc.annotations.add(rect);
+    await h.doc.secureChanges();
+    expect(lastCopy(h).key).not.toBe(key);
+    expect(h.host.clearRecovery).not.toHaveBeenCalled();
+    tabs.drop();
+    await h.doc.restoreParked(parked);
+    await h.doc.secureChanges();
+    expect(h.host.clearRecovery).toHaveBeenCalledTimes(1);
+    expect(lastCopy(h).key).toBe(key);
+    await h.doc.forgetRecovery();
+    expect(h.host.clearRecovery).toHaveBeenLastCalledWith(key);
+  });
+
+  it("is never made while a password is involved", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/locked.pdf", { password: "pw" });
+    h.queueOpenPasswords("pw");
+    h.setCurrentPasswordPrompt("pw");
+    await h.doc.openPdf("/docs/locked.pdf");
+    await h.doc.editPassword();
+    h.doc.annotations.add(rect);
+    await h.doc.secureChanges();
+    expect(h.doc.isUnlocked).toBe(true);
+    expect(h.host.saveRecovery).not.toHaveBeenCalled();
+    expect((await h.doc.toTransfer()).args.unlocked).toBe(true);
+
+    await h.doc.save(false);
+    h.doc.annotations.add(rect);
+    await h.doc.secureChanges();
+    expect(h.host.saveRecovery).toHaveBeenCalledTimes(1);
+
+    h.setNewPasswordPrompt("new");
+    await h.doc.editPassword();
+    await h.doc.secureChanges();
+    expect(h.host.clearRecovery).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays off after an unlocked document moves to another window", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/tmp/current.pdf");
+    await h.doc.openTransferred({ filePath: "/tmp/current.pdf", shouldPrint: false, dirty: true, savePath: "/docs/locked.pdf", unlocked: true });
+    await h.doc.secureChanges();
+    expect(h.host.saveRecovery).not.toHaveBeenCalled();
+  });
+
+  it("brings the document back unsaved, on its page, and saves over the original", async () => {
+    const before = await changed();
+    expect(before.doc.rename("final")).toBe(true);
+    await before.doc.secureChanges();
+    const copy = recovered(before);
+
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/report.pdf", { pages: 6 });
+    h.putFile(copy.filePath, { pages: 6 });
+    expect(await h.doc.openRecovered(copy)).toBe(true);
+    expect(h.doc.annotations.all()).toEqual([rect, blackout]);
+    expect([...h.doc.formValues]).toEqual([["author", "Alex"]]);
+    expect(h.doc.isDirty).toBe(true);
+    expect(h.doc.displayName).toBe("final.pdf");
+    expect(h.doc.saveTarget).toBe("/docs/report.pdf");
+    expect(h.viewState.currentPage).toBe(4);
+    expect(h.host.saveRecovery).toHaveBeenCalledTimes(1);
+  });
+
+  it("is done with the old copy when the user saves before the new one is written", async () => {
+    const copy = recovered(await changed());
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/report.pdf", { pages: 6 });
+    h.putFile(copy.filePath, { pages: 6 });
+    h.view.afterOpen = () => h.doc.save(false);
+    expect(await h.doc.openRecovered(copy)).toBe(true);
+    expect(h.doc.isDirty).toBe(false);
+  });
+
+  it("asks where to save when the original changed in the meantime", async () => {
+    const copy = recovered(await changed(), false);
+    const h = makeActiveDocumentHarness();
+    h.putFile(copy.filePath, { pages: 6 });
+    await h.doc.openRecovered(copy);
+    expect(h.doc.isUnsavedCopy).toBe(true);
+    await h.doc.save(false);
+    expect(h.host.savePdfDialog).toHaveBeenCalledWith("/docs/report.pdf");
+    expect(h.host.saveAnnotated).not.toHaveBeenCalled();
+  });
+
+  it("says when it cannot be opened or kept", async () => {
+    const copy = recovered(await changed());
+    const h = makeActiveDocumentHarness();
+    expect(await h.doc.openRecovered(copy)).toBe(false);
+    expect(h.toasts.at(-1)?.isError).toBe(true);
+    h.putFile(copy.filePath, { pages: 6 });
+    vi.mocked(h.host.saveRecovery).mockRejectedValueOnce(new Error("disk full"));
+    expect(await h.doc.openRecovered(copy)).toBe(false);
+    expect(h.doc.isOpen).toBe(true);
   });
 });

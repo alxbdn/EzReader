@@ -44,7 +44,7 @@ export interface Backend {
 
   extractPages(input: string, output: string, pages: number[]): Promise<void>;
   extractPagesToTemp(input: string, pages: number[], name: string): Promise<string>;
-  openPagesInNewWindow(input: string, pages: number[], name: string, x: number, y: number): Promise<void>;
+  openPagesInNewWindow(input: string, pages: number[], name: string, unlocked: boolean, x: number, y: number): Promise<void>;
   splitPdf(input: string, dir: string, stem: string, ranges: SplitRange[]): Promise<string[]>;
   signPdf(input: string, output: string, request: SignPdfRequest): Promise<PdfSignatureInfo>;
   exportFlattenedPages(input: string, output: string, pages: number[]): Promise<void>;

@@ -6,6 +6,7 @@ import type { TextDoc } from "./text-layout";
 import type { DocFormat } from "./export-modal";
 import type { OcrLanguage, OcrResult } from "./ocr-modal";
 import type { FormFieldValue, StoredAnnotation } from "./models";
+import type { RecoveredDocument, RecoveryState } from "./recovery";
 
 export interface DisplayCopy {
   annotations: StoredAnnotation[];
@@ -20,7 +21,13 @@ export interface StartupArgs {
   savePath?: string | null;
   dirty?: boolean;
   password?: string | null;
+  unlocked?: boolean;
   page?: number;
+}
+
+export interface LeftBehind {
+  id: string;
+  name: string;
 }
 
 export interface QuickLookState {
@@ -292,7 +299,7 @@ export interface IpcCommands {
   ocr_languages: { args: undefined; result: OcrLanguage[] };
   ocr_image: { args: { data: string; language: string | null }; result: OcrResult };
   open_pages_in_new_window: {
-    args: { inputPath: string; pages: number[]; name: string; x: number; y: number };
+    args: { inputPath: string; pages: number[]; name: string; unlocked: boolean; x: number; y: number };
     result: void;
   };
   extract_pages_to_temp: { args: { inputPath: string; pages: number[]; name: string }; result: string };
@@ -302,6 +309,14 @@ export interface IpcCommands {
     args: { x: number; y: number; tab: StartupArgs; name: string | null; allowNew: boolean };
     result: "merged" | "window" | "stayed";
   };
+  save_recovery: {
+    args: { key: string; base: string | null; name: string; savePath: string | null; state: RecoveryState };
+    result: void;
+  };
+  clear_recovery: { args: { key: string }; result: void };
+  list_recoveries: { args: undefined; result: LeftBehind[] };
+  restore_recovery: { args: { id: string }; result: RecoveredDocument };
+  discard_recovery: { args: { id: string }; result: void };
   set_resize_border: { args: { visible: boolean }; result: void };
 }
 
@@ -652,10 +667,11 @@ export async function openPagesInNewWindow(
   inputPath: string,
   pages: number[],
   name: string,
+  unlocked: boolean,
   x: number,
   y: number,
 ): Promise<void> {
-  return call("open_pages_in_new_window", { inputPath, pages, name, x, y });
+  return call("open_pages_in_new_window", { inputPath, pages, name, unlocked, x, y });
 }
 
 export async function extractPagesToTemp(inputPath: string, pages: number[], name: string): Promise<string> {
@@ -678,6 +694,32 @@ export async function moveTab(
   allowNew: boolean,
 ): Promise<"merged" | "window" | "stayed"> {
   return call("move_tab", { x, y, tab, name, allowNew });
+}
+
+export async function saveRecovery(
+  key: string,
+  base: string | null,
+  name: string,
+  savePath: string | null,
+  state: RecoveryState,
+): Promise<void> {
+  return call("save_recovery", { key, base, name, savePath, state });
+}
+
+export async function clearRecovery(key: string): Promise<void> {
+  return call("clear_recovery", { key });
+}
+
+export async function listRecoveries(): Promise<LeftBehind[]> {
+  return call("list_recoveries");
+}
+
+export async function restoreRecovery(id: string): Promise<RecoveredDocument> {
+  return call("restore_recovery", { id });
+}
+
+export async function discardRecovery(id: string): Promise<void> {
+  return call("discard_recovery", { id });
 }
 
 export async function setResizeBorder(visible: boolean): Promise<void> {

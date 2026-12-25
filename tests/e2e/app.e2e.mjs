@@ -1,7 +1,7 @@
 import { after, afterEach, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, copyFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -39,12 +39,43 @@ async function startDriver() {
     XDG_CONFIG_HOME: join(profile, "config"),
     XDG_CACHE_HOME: join(profile, "cache"),
     LOCALAPPDATA: join(profile, "local"),
+    EZREADER_RECOVERY_DIR: recoveryDir(),
   };
   for (const dir of [env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.LOCALAPPDATA]) mkdirSync(dir, { recursive: true });
   const log = openSync(join(SHOTS, `driver-${profiles}.log`), "w");
   driverProc = spawn("tauri-driver", [], { env, stdio: ["ignore", log, log], detached: process.platform !== "win32" });
   closeSync(log);
   await waitForDriver();
+}
+
+function recoveryDir() {
+  return join(work, `profile-${profiles}`, "recovery");
+}
+
+function recoveryFiles() {
+  const dir = recoveryDir();
+  return existsSync(dir) ? readdirSync(dir, { recursive: true }).filter((f) => /\.(json|pdf)$/.test(String(f))) : [];
+}
+
+async function until(what, fn, timeout = 15000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await fn()) return;
+    await sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function crash() {
+  const pid = Number((await invoke("temp_tag")).slice(1));
+  process.kill(pid, "SIGKILL");
+  await driver.quit().catch(() => {});
+  driver = undefined;
+}
+
+async function answerRecovery(label) {
+  await waitFor("the recovery question", () => !!document.querySelector(".confirm-dialog"));
+  await driver.executeScript((label) => [...document.querySelectorAll(".confirm-dialog button")].find((b) => b.textContent === label).click(), label);
 }
 
 afterEach(async (t) => {
@@ -353,6 +384,73 @@ describe("documents", () => {
     });
     await driver.switchTo().activeElement().sendKeys("corpus", Key.ENTER);
     await waitForDocument(2);
+  });
+});
+
+describe("crash recovery", () => {
+  test("brings unsaved changes back after a crash, then forgets them once saved", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const before = readFileSync(file);
+    await launch(file);
+    await waitForDocument(4);
+    await drawRectangle();
+    await until("the recovery copy", () => recoveryFiles().length === 2);
+    await crash();
+    assert.deepEqual(readFileSync(file), before, "a crash leaves the file alone");
+
+    await launch();
+    await answerRecovery("Restore");
+    await waitForDocument(4);
+    assert.match(await driver.executeScript(() => document.querySelector(".side-tab.active .side-tab-name").textContent), /pdf14-mixed-sizes-rotated\.pdf$/);
+    await ctrl("s");
+    assert.match(await toast(), /Saved/);
+    const stored = await invoke("read_annotations", { filePath: file });
+    assert.deepEqual(stored.map((a) => a.kind), ["rect"]);
+    await until("the recovery copies to be gone", () => recoveryFiles().length === 0);
+  });
+
+  test("discards the changes when asked to, and does not ask again", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    await launch(file);
+    await waitForDocument(4);
+    await drawRectangle();
+    await until("the recovery copy", () => recoveryFiles().length === 2);
+    await crash();
+
+    await launch();
+    await answerRecovery("Discard");
+    await until("the recovery copies to be gone", () => recoveryFiles().length === 0);
+    await driver.quit();
+    await launch();
+    await sleep(1000);
+    assert.equal(await driver.executeScript(() => document.querySelector(".confirm-dialog")), null);
+  });
+
+  test("does not write over a file that another program changed after the crash", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    await launch(file);
+    await waitForDocument(4);
+    await drawRectangle();
+    await until("the recovery copy", () => recoveryFiles().length === 2);
+    await crash();
+    copyFileSync(join(CORPUS, "form-acroform.pdf"), file);
+
+    await launch();
+    await answerRecovery("Restore");
+    await waitForDocument(4);
+    const refused = await invoke("save_annotated_pdf", { inputPath: file, outputPath: file, annotations: [], formFields: [] });
+    assert.ok(refused?.error, "the changed file is not granted");
+  });
+
+  test("keeps no copy of a protected document", async () => {
+    const file = copyOf("encrypted-aes-256.pdf");
+    await launch(file);
+    await waitFor("the password prompt", () => !!document.querySelector(".modal-backdrop:not(.hidden) input[type=password]"));
+    await driver.executeScript(() => document.querySelector(".modal-backdrop:not(.hidden) input[type=password]").focus());
+    await driver.switchTo().activeElement().sendKeys("corpus", Key.ENTER);
+    await waitForDocument(2);
+    await sleep(3000);
+    assert.deepEqual(recoveryFiles(), []);
   });
 });
 

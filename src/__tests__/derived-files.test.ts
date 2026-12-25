@@ -5,13 +5,14 @@ import { fakeBackend, fakeFeedback } from "./fake-backend";
 
 const messages = createMessages(() => "en");
 
-function harness(over: { isOpen?: boolean; protected?: boolean; savePath?: string | null; dir?: string | null } = {}) {
+function harness(over: { isOpen?: boolean; protected?: boolean; unlocked?: boolean; savePath?: string | null; dir?: string | null } = {}) {
   const { backend } = fakeBackend(over);
   const { ui, toasts } = fakeFeedback();
   let busy = false;
   const log: string[] = [];
   const doc = {
     isOpen: over.isOpen ?? true,
+    isUnlocked: over.unlocked ?? false,
     sourcePath: "/docs/report.pdf",
     refuseIfProtected: vi.fn(() => over.protected ?? false),
     materialize: vi.fn(async () => { log.push(busy ? "materialize busy" : "materialize free"); return "/tmp/current.pdf"; }),
@@ -41,7 +42,7 @@ describe("DerivedFiles", () => {
     expect(h.backend.extractPages).toHaveBeenNthCalledWith(1, "/tmp/current.pdf", "/out/saved.pdf", [1, 2]);
     expect(h.backend.extractPages).toHaveBeenNthCalledWith(2, "/tmp/current.pdf", "/out/saved.pdf", [1]);
     expect(h.backend.splitPdf).toHaveBeenCalledWith("/tmp/current.pdf", "/out", "report", [{ start: 1, end: 1 }]);
-    expect(h.backend.openPagesInNewWindow).toHaveBeenCalledWith("/tmp/current.pdf", [1], "report (page 1).pdf", 10, 20);
+    expect(h.backend.openPagesInNewWindow).toHaveBeenCalledWith("/tmp/current.pdf", [1], "report (page 1).pdf", false, 10, 20);
     expect(h.backend.extractPagesToTemp).toHaveBeenCalledWith("/tmp/current.pdf", [1, 2, 4], "report (pages 1-2, 4).pdf");
     expect(h.backend.signPdf).toHaveBeenCalledWith("/tmp/current.pdf", "/out/saved.pdf", {});
     expect(made.slice(4)).toEqual(["/tmp/pages.pdf", "/out/saved.pdf"]);

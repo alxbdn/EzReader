@@ -32,6 +32,7 @@ import { SignaturePlacement } from "./signature-placement";
 import { SettingsModal, applyPageBrightness } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
 import { askWhatToClose } from "./close-choice";
+import { offerRecovery } from "./recovery-offer";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch } from "./doc-search";
 import { PdfSearch } from "./pdf-search";
@@ -113,6 +114,11 @@ import {
   quickLookState,
   tabDragEnd,
   moveTab,
+  saveRecovery,
+  clearRecovery,
+  listRecoveries,
+  restoreRecovery,
+  discardRecovery,
   type StartupArgs,
 } from "./tauri-bridge";
 import { AnnotationClipboard, copyable } from "./annotation-clipboard";
@@ -197,6 +203,8 @@ const activeDoc = new ActiveDocument(
     decrypt: decryptPdf,
     renameFile,
     savePdfDialog,
+    saveRecovery,
+    clearRecovery,
     picturesToNewPdf,
     rearrangePages,
     pageCountOf: getPageCount,
@@ -981,10 +989,28 @@ settingsModal.onChange(s => {
         reveal();
       }
     }
+    if (!startup.shouldPrint) await offerUnsavedChanges();
   } catch {
     reveal();
   }
 })();
+
+async function offerUnsavedChanges(): Promise<void> {
+  if (appWindow.label !== "main" || openReader()) return;
+  await offerRecovery(settingsModal.getSettings().language, {
+    list: listRecoveries,
+    restore: restoreRecovery,
+    discard: discardRecovery,
+    failed: (err) => showToast(msg("msgOpenFailed", { err: errText(err) }), true),
+    open: async (copy) => {
+      const twin = copy.savePath ? docs.showing(copy.savePath) : null;
+      let secured = false;
+      await docs.inNewTab(async () => { secured = await activeDoc.openRecovered(copy); }, copy.name);
+      if (secured && twin && !twin.dirty) await docs.close(twin.id);
+      return secured;
+    },
+  });
+}
 
 async function openStartupFile(startup: StartupArgs): Promise<void> {
   const file = startup.filePath!;
@@ -1035,12 +1061,14 @@ async function registerCloseGuard(): Promise<void> {
           }
         }
         if (!docs.anyDirty) {
+          await activeDoc.forgetRecovery();
           await appWindow.destroy();
           return;
         }
         const ok = await docs.settleAll();
         if (ok) {
           activeDoc.setDirty(false);
+          await activeDoc.forgetRecovery();
           await appWindow.destroy();
         }
       } finally {
@@ -1170,6 +1198,7 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
     await docs.dropActive();
   } else {
     unregisterCloseGuard();
+    await activeDoc.forgetRecovery();
     await appWindow.destroy();
   }
 }
@@ -1357,7 +1386,7 @@ pageSidebar.onTabZone((over) => setTitleBarDropTarget(over));
 
 pageSidebar.onDragToTab(async (pages) => {
   const file = await derivedFiles.pagesForNewTab(pages);
-  if (file) await openTransferred({ filePath: file, shouldPrint: false, unsaved: true });
+  if (file) await openTransferred({ filePath: file, shouldPrint: false, unsaved: true, unlocked: activeDoc.isUnlocked });
 });
 
 splitModal.onConfirm((req) => derivedFiles.split(req.ranges));
@@ -1398,7 +1427,10 @@ const updateToast = new UpdateToast();
 const updateBadge: UpdateBadge = new UpdateBadge(welcomePrefs.root, {
   t: () => getTranslations(settingsModal.getSettings().language),
   check: () => checkForUpdate(),
-  install: () => installUpdate(),
+  install: async () => {
+    await activeDoc.secureChanges();
+    return installUpdate();
+  },
   prepare: () => prepareUpdate(),
   notify: (text, isError) => showToast(text, isError),
   onReady: (status) => {

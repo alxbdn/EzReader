@@ -18,6 +18,8 @@
     list_printers: () => ({ printers: [], defaultPrinter: "" }),
     ocr_languages: () => [{ tag: "en-US", name: "English" }],
     existing_files: () => [],
+    list_recoveries: () => opts.recoveries ?? [],
+    restore_recovery: () => opts.recovered,
     open_pages_dialog: () => [],
     open_document_dialog: () => null,
     open_documents_dialog: () => [],

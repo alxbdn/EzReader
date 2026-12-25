@@ -137,6 +137,7 @@ A right click offers what fits where you click: on a file in the side panel (ren
 - Fill in interactive forms: text fields, checkboxes and radio buttons
 - Document info: page size, PDF version, author, producer, dates and keywords
 - Open several PDFs at once: they are listed at the top of the side panel. Double-click the current one (or press F2) to rename it
+- **Crash recovery**: if EzReader or your computer stops before you save, EzReader offers to restore your changes at the next start
 - Open files by dropping them onto the window
 - **Books and comics**: read DRM-free `.epub` books, `.cbz` comics (one page at a time, a click turns the page), and `.txt` files chapter by chapter, with their table of contents, adjustable text size and the light or dark theme. Your place in each book is remembered. Save a book as PDF (Windows and Linux): A5 pages, with its table of contents as bookmarks
 - **Web pages**: open `.html` files in their own layout, zoom, search and save them as PDF (Windows and Linux). Scripts do not run and nothing loads from the internet. Your browser stays the default program for web pages, and you can choose EzReader in the default apps settings of your system
@@ -214,6 +215,7 @@ EzReader never sends your documents or your usage anywhere. Full details in the 
 - PDFs open in a locked-down viewer: document scripts never run, and the page cannot reach the network
 - The app only reads and writes the files you open or pick in a dialog
 - Its temporary copies, including decrypted ones, are removed when you close it, or on the next start after a crash
+- Recovery copies of unsaved changes stay in your user profile, never cover password-protected files, and are removed once you save, close, restore or discard
 
 Every push, every pull request and every week, GitHub Actions checks the code:
 

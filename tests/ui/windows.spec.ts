@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, start, test } from "./fixture";
+import { DOC, expect, start, test } from "./fixture";
 import { calls, drag, emit, pageBox, settle } from "./helpers";
 
 const toast = (page: Page) => page.locator("#toast");
@@ -121,6 +121,35 @@ test.describe("windows and files", () => {
     await expect(page.locator(".compress-box")).toContainText(/1,4\sMo/);
     await page.locator(".compress-box .btn-primary").click();
     await expect(toast(page)).toContainText("1,4 Mo → 0,5 Mo");
+  });
+
+  test("unsaved changes left by a crash come back at the next start", async ({ page }) => {
+    const rect = { kind: "rect", page: 2, x: 60, y: 60, width: 120, height: 80, color: { r: 200, g: 0, b: 0 }, strokeWidth: 2, opacity: 1 };
+    const pages = [1, 2, 3, 4];
+    await start(page, {
+      doc: true,
+      stub: {
+        recoveries: [{ id: "1-1/a", name: DOC }],
+        recovered: {
+          filePath: `/tmp/ezreader-window-new-1/${DOC}`,
+          name: DOC,
+          savePath: `/docs/${DOC}`,
+          sourceUnchanged: true,
+          state: {
+            page: 2, annotations: [rect], forms: [], pendingName: null, suggestedPath: null,
+            bookmarks: { docKey: `/docs/${DOC}`, order: pages, savedOrder: pages, marks: [] },
+          },
+        },
+      },
+    });
+    const dialog = page.locator(".confirm-dialog");
+    await expect(dialog).toContainText(DOC);
+    await dialog.getByRole("button", { name: "Restore" }).click();
+    await expect.poll(() => called(page, "discard_recovery")).toBeGreaterThan(0);
+    expect(await called(page, "save_recovery")).toBeGreaterThan(0);
+    await expect(tabs(page)).toHaveCount(1);
+    expect(await savedKinds(page)).toEqual(["rect"]);
+    await expect.poll(() => called(page, "clear_recovery")).toBeGreaterThan(0);
   });
 
   test("closing the window asks about unsaved changes", async ({ page }) => {

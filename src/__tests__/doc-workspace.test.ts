@@ -11,6 +11,7 @@ function setup() {
     asked: [] as string[],
     renders: 0,
     closed: 0,
+    dropped: [] as string[],
     lastPair: null as readonly [number, number] | null,
     lastCompanion: null as number | null,
     previewCount: 0,
@@ -26,6 +27,7 @@ function setup() {
     show: async (p) => { await Promise.resolve(); if (p.file === "broken") return false; state.shown = p; return true; },
     clear: () => { state.shown = null; },
     close: async () => { state.shown = null; state.closed++; },
+    drop: () => { state.dropped.push(state.shown!.file); },
     settleUnsaved: async () => {
       state.asked.push(state.shown!.file);
       const saved = state.answers.shift() ?? true;
@@ -139,6 +141,17 @@ describe("DocWorkspace", () => {
     await ws.close(ws.list[0]!.id);
     expect(ws.list.map((t) => t.title)).toEqual(["c.pdf"]);
     expect(state.shown?.file).toBe("c.pdf");
+  });
+
+  it("drops the closed document before showing the next one", async () => {
+    const { state, ws, open } = setup();
+    await open("a.pdf");
+    await open("b.pdf", true);
+    await ws.close(ws.active!.id);
+    expect(state.dropped).toEqual(["b.pdf"]);
+    expect(state.shown?.file).toBe("a.pdf");
+    await ws.close(ws.active!.id);
+    expect(state.dropped).toEqual(["b.pdf", "a.pdf"]);
   });
 
   it("shows the welcome screen when the last tab closes", async () => {
