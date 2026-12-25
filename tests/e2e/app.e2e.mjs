@@ -19,6 +19,7 @@ let driverProc;
 let work;
 let driver;
 let profiles = 0;
+let copies = 0;
 
 before(() => {
   work = mkdtempSync(join(tmpdir(), "ezreader-e2e-"));
@@ -59,7 +60,7 @@ function recoveryFiles() {
   try {
     return readdirSync(dir, { recursive: true }).filter((f) => /\.(json|pdf)$/.test(String(f)));
   } catch (e) {
-    if (e.code === "ENOENT") return recoveryFiles();
+    if (e.code === "ENOENT" || e.code === "EPERM") return null;
     throw e;
   }
 }
@@ -67,7 +68,8 @@ function recoveryFiles() {
 async function until(what, fn, timeout = 15000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
-    if (await fn()) return;
+    const result = await fn();
+    if (result) return result;
     await sleep(100);
   }
   throw new Error(`timed out waiting for ${what}`);
@@ -147,7 +149,7 @@ async function launch(...files) {
 }
 
 function copyOf(name) {
-  const path = join(work, `${Date.now()}-${name}`);
+  const path = join(work, `${String(++copies).padStart(3, "0")}-${name}`);
   copyFileSync(join(CORPUS, name), path);
   return path;
 }
@@ -229,10 +231,14 @@ async function menuEntry(menu, pattern) {
 }
 
 async function fillPasswords(value) {
-  await waitFor("the password dialog", () =>
-    [...document.querySelectorAll(".modal-backdrop:not(.hidden) .modal-box")].some((box) => box.querySelector("input[type=password]") && getComputedStyle(box).opacity === "1"));
-  for (const input of await driver.findElements(By.css(".modal-backdrop:not(.hidden) input[type=password]"))) {
-    if (await input.isDisplayed()) await input.sendKeys(value);
+  const fields = await until("the password dialog", () => driver.executeScript(() => {
+    const shown = [...document.querySelectorAll(".modal-backdrop:not(.hidden) input[type=password]")].filter((input) => input.getClientRects().length > 0);
+    return shown.length > 0 && shown;
+  }));
+  for (const field of fields) {
+    await driver.wait(() => field.isDisplayed(), 5000, "a password field stays invisible");
+    await field.sendKeys(value);
+    assert.equal(await field.getAttribute("value"), value, "the typed password stays in its field");
   }
   await click(".modal-backdrop:not(.hidden) .modal-footer .btn:last-child");
 }
@@ -442,7 +448,7 @@ describe("crash recovery", () => {
     await launch(file);
     await waitForDocument(4);
     await drawRectangle();
-    await until("the recovery copy", () => recoveryFiles().length === 2);
+    await until("the recovery copy", () => recoveryFiles()?.length === 2);
     await crash();
     assert.deepEqual(readFileSync(file), before, "a crash leaves the file alone");
 
@@ -454,7 +460,7 @@ describe("crash recovery", () => {
     assert.match(await toast(), /Saved/);
     const stored = await invoke("read_annotations", { filePath: file });
     assert.deepEqual(stored.map((a) => a.kind), ["rect"]);
-    await until("the recovery copies to be gone", () => recoveryFiles().length === 0);
+    await until("the recovery copies to be gone", () => recoveryFiles()?.length === 0);
   });
 
   test("discards the changes when asked to, and does not ask again", async () => {
@@ -462,12 +468,12 @@ describe("crash recovery", () => {
     await launch(file);
     await waitForDocument(4);
     await drawRectangle();
-    await until("the recovery copy", () => recoveryFiles().length === 2);
+    await until("the recovery copy", () => recoveryFiles()?.length === 2);
     await crash();
 
     await launch();
     await answerRecovery("Discard");
-    await until("the recovery copies to be gone", () => recoveryFiles().length === 0);
+    await until("the recovery copies to be gone", () => recoveryFiles()?.length === 0);
     await driver.quit();
     await launch();
     await sleep(1000);
@@ -479,7 +485,7 @@ describe("crash recovery", () => {
     await launch(file);
     await waitForDocument(4);
     await drawRectangle();
-    await until("the recovery copy", () => recoveryFiles().length === 2);
+    await until("the recovery copy", () => recoveryFiles()?.length === 2);
     await crash();
     copyFileSync(join(CORPUS, "form-acroform.pdf"), file);
 
