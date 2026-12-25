@@ -34,7 +34,7 @@ function pdfjsAssets(): Plugin {
 export default defineConfig({
   plugins: [pdfjsAssets()],
   test: {
-    include: ["src/__tests__/**/*.test.ts"],
+    include: ["src/__tests__/**/*.test.ts", "scripts/**/*.test.mjs"],
     environment: "node",
     testTimeout: 15000,
   },
