@@ -484,8 +484,10 @@ describe("documents", () => {
     await launch(file);
     await waitForDocument(4);
     assert.equal(await shownPage(), 1);
-    await driver.executeScript(() => document.querySelectorAll("#viewer-scroll .page-wrapper")[2].scrollIntoView());
-    const opened = await waitFor("the page to be remembered", () => JSON.parse(localStorage.getItem("ezreader.pdf.places") ?? "[]").find(([, page]) => page === 3)?.[0]);
+    const opened = await waitFor("the page to be remembered", () => {
+      document.querySelectorAll("#viewer-scroll .page-wrapper")[2].scrollIntoView();
+      return JSON.parse(localStorage.getItem("ezreader.pdf.places") ?? "[]").find(([, page]) => page === 3)?.[0];
+    });
     const [first] = await driver.getAllWindowHandles();
     await invoke("open_file_in_new_window", { path: opened });
     await until("a second window", async () => (await driver.getAllWindowHandles()).length === 2);
