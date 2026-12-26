@@ -10,4 +10,5 @@ Redaction removes only what lies under the marks, so that the rest of the page k
 ## Consequences
 
 - Code that meets something it does not understand under a mark must ask for the picture. It must never continue.
+- Attached files and XFA form data are removed whole, whatever the marks. They can repeat the redacted words (an electronic invoice carries its data as XML), and EzReader cannot search every format.
 - An object may stay in the file only if a page still draws it. Being listed in the resources of a page is not a reason to keep it.
