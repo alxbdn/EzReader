@@ -188,6 +188,18 @@ async function click(css) {
   await el.click();
 }
 
+async function answerSystemQuestions(answer) {
+  await driver.executeScript((answer) => {
+    const send = window.fetch;
+    window.systemQuestions = [];
+    window.fetch = (url, options) => {
+      if (!decodeURIComponent(String(url)).includes("plugin:dialog|message")) return send(url, options);
+      window.systemQuestions.push(String(url));
+      return Promise.resolve(new Response(JSON.stringify(answer), { headers: { "content-type": "application/json", "Tauri-Response": "ok" } }));
+    };
+  }, answer);
+}
+
 function whyNotClickable(el) {
   return driver.executeAsyncScript((el, done) => {
     const opacities = [];
@@ -669,6 +681,39 @@ describe("system", () => {
     assert.deepEqual(readFileSync(other), before);
   });
 
+  test("commands use the direct channel, and the Internet stays out of reach", async () => {
+    await launch();
+    const seen = await driver.executeAsyncScript((done) => {
+      const blocked = [];
+      const sent = [];
+      document.addEventListener("securitypolicyviolation", (e) => blocked.push(`${e.effectiveDirective} ${e.blockedURI}`));
+      const send = window.fetch;
+      window.fetch = (url, options) => { sent.push(decodeURIComponent(String(url))); return send(url, options); };
+      window.__TAURI_INTERNALS__.invoke("is_default_pdf_reader")
+        .then(() => {
+          const blockedCommands = blocked.length;
+          const outside = (url) => send(url).then(() => "reached", () => "blocked");
+          return Promise.all([outside("https://ezreader.invalid/"), outside("http://ezreader.invalid/")])
+            .then((answers) => setTimeout(() => done({ sent, blockedCommands, answers, blocked }), 200));
+        })
+        .catch((e) => done({ error: String(e) }));
+    });
+    assert.ok(seen.sent?.some((url) => url.endsWith("is_default_pdf_reader")), JSON.stringify(seen));
+    assert.equal(seen.blockedCommands, 0, JSON.stringify(seen));
+    assert.deepEqual(seen.answers, ["blocked", "blocked"]);
+    assert.equal(seen.blocked.filter((b) => b.startsWith("connect-src")).length, 2, JSON.stringify(seen));
+  });
+
+  test("unpacks compressed bytes for a web view that cannot", async () => {
+    await launch();
+    const text = "Il était une fois. ".repeat(50);
+    const answer = await driver.executeAsyncScript((packed, done) => {
+      window.__TAURI_INTERNALS__.invoke("inflate_raw", new Uint8Array(packed))
+        .then((bytes) => done(new TextDecoder().decode(new Uint8Array(bytes))), (e) => done(`refused: ${JSON.stringify(e)}`));
+    }, [...deflateRawSync(Buffer.from(text, "utf8"))]);
+    assert.equal(answer, text);
+  });
+
   test("lists the fonts and printers of the computer", async () => {
     await launch();
     const fonts = await invoke("list_system_fonts");
@@ -837,6 +882,28 @@ describe("tools", () => {
     await driver.actions().sendKeys(Key.ESCAPE).perform();
     await ctrl("s");
     await until("the text in the file", async () => /\w{3,}/.test((await pdfInfo(file)).text));
+  });
+
+  test("redaction removes the words from the file", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    assert.match((await pdfInfo(file)).text, /Page 1/);
+    await launch(file);
+    await waitForDocument(4);
+    await click("[data-mode=edit]");
+    await click("[data-group=redact]");
+    await click("[data-redact=area]");
+    await waitForStillPage();
+    const page = await driver.findElement(By.css("#viewer-scroll .page-wrapper"));
+    const { width, height } = await page.getRect();
+    await driver.actions({ async: true })
+      .move({ origin: page, x: Math.round(-width * 0.45), y: Math.round(-height * 0.45) }).press()
+      .move({ origin: page, x: Math.round(width * 0.3), y: Math.round(-height * 0.3), duration: 250 })
+      .release().perform();
+    await answerSystemQuestions("Yes");
+    await ctrl("s");
+    await waitFor("the redaction question", () => window.systemQuestions.length === 1);
+    await until("the words to leave the file", async () => !/Page 1/.test((await pdfInfo(file)).text));
+    assert.equal((await pdfInfo(file)).pages, 4);
   });
 
   test("a watermark goes on the chosen page only", async () => {
