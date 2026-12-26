@@ -40,7 +40,7 @@ pub fn remove_undrawn(doc: &mut Document, candidates: &HashSet<ObjectId>) {
     }
 }
 
-fn forget(object: &mut Object, dead: &HashSet<ObjectId>) {
+pub fn forget(object: &mut Object, dead: &HashSet<ObjectId>) {
     let is_dead = |o: &Object| o.as_reference().is_ok_and(|id| dead.contains(&id));
     let dict = match object {
         Object::Array(items) => {

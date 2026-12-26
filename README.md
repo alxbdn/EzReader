@@ -159,7 +159,7 @@ A right click offers what fits where you click: on a file in the side panel (ren
 
 - **Edit text**: click existing text in the PDF to replace it
 - **Images**: browse for a picture or drop one on a page to place it
-- **Redact** selected text or an area. Redactions are permanent once saved: the content under the black boxes is removed, not just hidden, and the rest of the page keeps its selectable text. When EzReader cannot be sure of everything under a box, it turns the page into a picture instead
+- **Redact** selected text or an area. Redactions are permanent once saved: the content under the black boxes is removed, not just hidden, and the rest of the page keeps its selectable text. Files attached to the PDF are removed too, because they can hold the same words. When EzReader cannot be sure of everything under a box, it turns the page into a picture instead
 - **Find & mark** what to redact: type a word to mark all its matches, or let auto-detect find emails, phone numbers, IBANs, card numbers and ID numbers. Check the marks before you save
 - **Stamps**: hand-drawn check marks and crosses, in the color of your choice, or your own, made from a picture
 - **Crop** pages, with handles and automatic content margins

@@ -8,8 +8,8 @@ use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
 use crate::pdf::writer::FormFieldValue;
 use crate::pdf::{
-    annotation_layer, clean_scan, erase_text, flatten, fonts, iso_annots, models::Annotation, ocr_layer, page,
-    page_picture, redact, redact_stream, straighten, writer,
+    annotation_layer, clean_scan, erase_text, flatten, fonts, hidden_copies, iso_annots, models::Annotation, ocr_layer,
+    page, page_picture, redact, redact_stream, straighten, writer,
 };
 
 #[derive(Debug, Serialize)]
@@ -253,6 +253,8 @@ pub fn redact_pages(
     if doc.get_pages().len() != count {
         return Err(PdfError::new(ErrorCode::PageCountChanged, "Redaction aborted: page count changed"));
     }
+
+    hidden_copies::remove(&mut doc);
 
     fsutil::save_document(&mut doc, output_path).map_err(PdfError::from)?;
 
@@ -2101,6 +2103,104 @@ mod tests {
         assert!(!doc.extract_text(&[1]).unwrap_or_default().contains("Page 1"));
         assert!(doc.extract_text(&[2]).unwrap().contains("Page 2"));
         let _ = std::fs::remove_file(out);
+    }
+
+    fn invoice_with_hidden_copies() -> String {
+        let mut doc = Document::with_version("1.7");
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "FirstChar" => 32,
+            "Widths" => (32..=126).map(|_| Object::Integer(500)).collect::<Vec<_>>(),
+        });
+        let fonts = doc.add_object(dictionary! { "F1" => font, "EF" => font });
+        let secret = |doc: &mut Document, kind: &str| {
+            let file =
+                Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"<BuyerName>Alice Smith</BuyerName>".to_vec());
+            let file = doc.add_object(file);
+            doc.add_object(dictionary! {
+                "Type" => "Filespec", "F" => Object::string_literal(format!("alice-{kind}.xml")),
+                "EF" => dictionary! { "F" => file },
+            })
+        };
+        let listed = secret(&mut doc, "listed");
+        let pinned = secret(&mut doc, "pinned");
+        let on_page = secret(&mut doc, "page");
+        let pin = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "FileAttachment", "FS" => pinned,
+            "Rect" => vec![500.into(), 20.into(), 520.into(), 40.into()],
+        });
+        let link = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Link", "Rect" => vec![500.into(), 60.into(), 520.into(), 80.into()],
+        });
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 10 Tf 100 500 Td (Dear Alice Smith hello) Tj ET".to_vec(),
+        ));
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => content, "AF" => vec![on_page.into()],
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Resources" => dictionary! { "Font" => fonts },
+            "Annots" => vec![pin.into(), link.into()],
+        });
+        doc.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }),
+        );
+        let datasets = doc.add_object(Stream::new(dictionary! {}, b"<name>Alice Smith</name>".to_vec()));
+        let root = doc.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => pages, "AF" => vec![listed.into()],
+            "Names" => dictionary! { "EmbeddedFiles" => dictionary! { "Names" => vec![Object::string_literal("alice.xml"), listed.into()] } },
+            "AcroForm" => dictionary! { "Fields" => Vec::<Object>::new(), "XFA" => vec![Object::string_literal("datasets"), datasets.into()] },
+        });
+        doc.trailer.set("Root", root);
+        let path = tmp("redact-hidden-copies-in.pdf");
+        doc.save(&path).unwrap();
+        path
+    }
+
+    fn holds(path: &str, words: &str) -> bool {
+        let doc = Document::load(path).unwrap();
+        let all: String = doc
+            .objects
+            .values()
+            .map(|o| match o {
+                Object::Stream(s) => String::from_utf8_lossy(&s.get_plain_content().unwrap_or_default()).into_owned(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        all.to_lowercase().contains(&words.to_lowercase())
+    }
+
+    #[test]
+    fn redaction_removes_the_copies_hidden_in_attached_files_and_form_data() {
+        let input = invoice_with_hidden_copies();
+        assert!(holds(&input, "Alice Smith"));
+        let mark = redact_stream::RedactMark {
+            page: 1,
+            x: 124.0,
+            y: 496.0,
+            width: 56.0,
+            height: 14.0,
+            shape: Some("rect".into()),
+            points: None,
+            text: Some("Alice Smith".into()),
+        };
+        for pages in [vec![], vec![black_jpeg(1)]] {
+            let out = tmp("redact-hidden-copies-out.pdf");
+            let fallback = redact_pages(&input, &out, &pages, std::slice::from_ref(&mark), &[]).unwrap();
+            assert!(fallback.is_empty());
+            assert!(!holds(&out, "alice"), "a copy of the hidden words stayed in the file");
+            let doc = Document::load(&out).unwrap();
+            assert_eq!(doc.get_pages().len(), 1);
+            if pages.is_empty() {
+                assert!(doc.extract_text(&[1]).unwrap().contains("Dear"));
+                assert_eq!(doc.get_page_annotations(doc.get_pages()[&1]).unwrap().len(), 1, "the link stays");
+                let fonts = doc.get_page_fonts(doc.get_pages()[&1]).unwrap();
+                assert!(fonts.contains_key(b"EF".as_slice()), "a font may be called EF");
+            }
+            let _ = std::fs::remove_file(out);
+        }
+        let _ = std::fs::remove_file(input);
     }
 
     #[test]
