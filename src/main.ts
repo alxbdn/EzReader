@@ -770,10 +770,13 @@ viewer.onLayoutChanged((pageViews) => {
 
 viewer.onRenderActivity((busy) => pageSidebar.setViewerBusy(busy));
 
+let placeTimer = 0;
 document.getElementById("viewer-scroll")!.addEventListener("focused-page-changed", (e: Event) => {
   const { page } = (e as CustomEvent<{ page: number }>).detail;
   pageSidebar.setCurrentPage(page);
   workbench.refreshRotate();
+  clearTimeout(placeTimer);
+  placeTimer = window.setTimeout(() => activeDoc.rememberPlace(), 250);
 });
 
 pageSidebar.onSelectionChange(() => workbench.refreshRotate());

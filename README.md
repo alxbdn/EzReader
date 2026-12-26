@@ -131,6 +131,7 @@ A right click offers what fits where you click: on a file in the side panel (ren
 - One, two or three pages per row, with vertical or horizontal scrolling
 - Hand tool to drag the page around, or text selection to copy text
 - Search the whole document (Ctrl+F) and jump between matches, scanned pages included
+- **Pick up where you left off**: a PDF opens at the page you last read
 - **Bookmarks**: press Ctrl+B to mark a page and come back to it from the side panel. Bookmarks stay on your computer and never change the file
 - **Side by side**: show two open PDFs next to each other, with synchronized scrolling, and **compare** them: differences in the text, and on the page as an overlay or side by side
 - **Signature check**: when a PDF carries digital signatures, a banner tells you who signed it and whether it changed afterwards

@@ -699,6 +699,65 @@ describe("ActiveDocument bookmarks and source", () => {
 
   const saved = (path: string): unknown => JSON.parse(stored.get(`ezreader.pdf.marks:${path}`) ?? "[]");
 
+  it("comes back to the last page read, for protected files too", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/long.pdf", { pages: 40 });
+    h.putFile("/docs/secret.pdf", { pages: 9, password: "pw" });
+    await h.doc.openPdf("/docs/long.pdf");
+    expect(h.viewState.currentPage).toBe(1);
+    h.viewState.currentPage = 12;
+    h.doc.rememberPlace();
+    h.viewState.currentPage = 14;
+    await h.doc.openPdf("/docs/secret.pdf", "pw");
+    expect(h.viewState.currentPage).toBe(1);
+    h.viewState.currentPage = 5;
+    await h.doc.close();
+
+    await h.doc.openPdf("/docs/long.pdf");
+    expect(h.viewState.currentPage).toBe(14);
+    await h.doc.openPdf("/docs/secret.pdf", "pw");
+    expect(h.viewState.currentPage).toBe(5);
+
+    h.putFile("/docs/long.pdf", { pages: 3 });
+    await h.doc.openPdf("/docs/long.pdf");
+    expect(h.viewState.currentPage).toBe(3);
+  });
+
+  it("does not take the first page shown while a file loads for the place of the reader", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/long.pdf", { pages: 40 });
+    h.putFile("/docs/other.pdf", { pages: 2 });
+    await h.doc.openPdf("/docs/long.pdf");
+    h.viewState.currentPage = 12;
+    const load = h.view.loadViewer;
+    h.view.loadViewer = async (...args) => { await load(...args); h.doc.rememberPlace(); };
+    await h.doc.openPdf("/docs/other.pdf");
+    await h.doc.openPdf("/docs/long.pdf");
+    expect(h.viewState.currentPage).toBe(12);
+  });
+
+  it("keeps the page reached while the window still adjusts to the document", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/long.pdf", { pages: 40 });
+    h.view.afterOpen = async () => { h.viewState.currentPage = 7; h.doc.rememberPlace(); };
+    await h.doc.openPdf("/docs/long.pdf");
+    expect(h.viewState.currentPage).toBe(7);
+    h.view.afterOpen = async () => { expect(h.viewState.currentPage).toBe(7); };
+    await h.doc.close();
+    await h.doc.openPdf("/docs/long.pdf");
+    expect(h.viewState.currentPage).toBe(7);
+  });
+
+  it("follows the page of a tab that moves to another window, even page 1", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/long.pdf", { pages: 40 });
+    await h.doc.openPdf("/docs/long.pdf");
+    h.viewState.currentPage = 12;
+    h.doc.rememberPlace();
+    await h.doc.openTransferred({ filePath: "/docs/long.pdf", shouldPrint: false, page: 1 });
+    expect(h.viewState.currentPage).toBe(1);
+  });
+
   it("shows the saved bookmarks and names the source on the first open", async () => {
     stored.set("ezreader.pdf.marks:/docs/a.pdf", "[2]");
     const h = makeActiveDocumentHarness();
