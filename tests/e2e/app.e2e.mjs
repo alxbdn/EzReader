@@ -474,6 +474,26 @@ describe("documents", () => {
     assert.equal(again.length, 1);
   });
 
+  test("opens a PDF at the page where the reader left it", async () => {
+    const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
+    const shownPage = () => driver.executeScript(() => {
+      const view = document.getElementById("viewer-scroll").getBoundingClientRect();
+      return [...document.querySelectorAll("#viewer-scroll .page-wrapper")]
+        .findIndex((page) => page.getBoundingClientRect().bottom > view.top + 40) + 1;
+    });
+    await launch(file);
+    await waitForDocument(4);
+    assert.equal(await shownPage(), 1);
+    await driver.executeScript(() => document.querySelectorAll("#viewer-scroll .page-wrapper")[2].scrollIntoView());
+    const opened = await waitFor("the page to be remembered", () => JSON.parse(localStorage.getItem("ezreader.pdf.places") ?? "[]").find(([, page]) => page === 3)?.[0]);
+    const [first] = await driver.getAllWindowHandles();
+    await invoke("open_file_in_new_window", { path: opened });
+    await until("a second window", async () => (await driver.getAllWindowHandles()).length === 2);
+    await driver.switchTo().window((await driver.getAllWindowHandles()).find((h) => h !== first));
+    await waitForDocument(4);
+    await until("page 3", async () => (await shownPage()) === 3);
+  });
+
   test("undo removes the annotation before it is saved", async () => {
     const file = copyOf("pdf14-mixed-sizes-rotated.pdf");
     const before = readFileSync(file);

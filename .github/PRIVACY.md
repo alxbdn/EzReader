@@ -18,7 +18,7 @@ While a document has changes you have not saved, EzReader also keeps a recovery 
 
 ## What EzReader stores on your computer
 
-To remember your preferences between sessions, EzReader saves a few settings on your computer only: language, theme, default zoom, page brightness, screen calibration, whether the page panel is shown, the text-recognition language, and up to three signatures you choose to save. You can delete them by removing the app, or delete a saved signature from inside the app.
+To remember your preferences between sessions, EzReader saves a few settings on your computer only: language, theme, default zoom, page brightness, screen calibration, whether the page panel is shown, the text-recognition language, your bookmarks, the last page you read in your 200 most recent PDFs (with the location of each file), and up to three signatures you choose to save. You can delete them by removing the app, or delete a saved signature from inside the app.
 
 ## Network access
 

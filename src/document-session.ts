@@ -1,6 +1,7 @@
 import { AnnotationSession, type AnnotationSnapshot } from "./annotation-session";
 import type { Feedback } from "./backend";
 import { PageBookmarkStore, type BookmarkSnapshot } from "./bookmarks";
+import { ReadingPlaces } from "./reading-places";
 import type { ShownDocument } from "./doc-workspace";
 import { errorCode } from "./errors";
 import { fileNameOf, isValidFileStem, splitFileName, withFileName } from "./file-paths";
@@ -346,6 +347,8 @@ export class ActiveDocument {
   readonly annotations: AnnotationSession;
   readonly formValues = new Map<string, string>();
   private readonly bookmarks = new PageBookmarkStore();
+  private readonly places = new ReadingPlaces();
+  private placeReady = false;
   private readonly session: DocumentSession;
   private readonly pageEditor: PageEditor;
   private readonly protection: Protection;
@@ -475,6 +478,17 @@ export class ActiveDocument {
     this.view.onSourceChange(path);
   }
 
+  rememberPlace(): void {
+    const path = this.session.sourcePath;
+    if (this.placeReady && path && !this.session.isUnsavedCopy) this.places.remember(path, this.view.currentPage());
+  }
+
+  private resumeReading(path: string): void {
+    const page = Math.min(this.places.pageOf(path), this.view.pageCount());
+    if (page > 1) this.view.goToPage(page, true);
+    this.placeReady = true;
+  }
+
   private forgetSource(): void {
     this.recoveryKey = crypto.randomUUID();
     this.session.restore(null);
@@ -516,6 +530,7 @@ export class ActiveDocument {
 
   async openRecovered(copy: RecoveredDocument): Promise<boolean> {
     const { filePath, savePath, sourceUnchanged, state } = copy;
+    this.placeReady = false;
     this.annotations.apply();
     try {
       const workingCopy = await this.showInViewer(filePath, false, state);
@@ -535,6 +550,7 @@ export class ActiveDocument {
       this.setDirty(true);
       await this.view.afterOpen();
       this.view.goToPage(Math.min(state.page, this.view.pageCount()), true);
+      this.placeReady = true;
       await this.view.refreshInfo();
     } catch (err) {
       this.host.ui.notify(this.host.messages.msg("msgOpenFailed", { err: String(err) }), true);
@@ -565,6 +581,8 @@ export class ActiveDocument {
   }
 
   async openPdf(path: string, password?: string | null): Promise<void> {
+    this.rememberPlace();
+    this.placeReady = false;
     this.session.forgetName();
     this.annotations.apply();
     if (password) {
@@ -578,6 +596,7 @@ export class ActiveDocument {
       this.sourceOpened(path);
       this.protection.sync();
       this.setDirty(false);
+      this.resumeReading(path);
       await this.view.afterOpen();
       await this.view.refreshInfo();
     } catch (err: unknown) {
@@ -626,7 +645,7 @@ export class ActiveDocument {
       this.protection.sync();
     }
     this.setDirty(!!(t.dirty || t.unsaved));
-    if (t.page && t.page > 1) {
+    if (t.page) {
       this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
     }
   }
@@ -793,6 +812,8 @@ export class ActiveDocument {
   park(): ParkedDocument | null {
     if (!this.shownPath || !this.view.isLoaded()) return null;
     this.annotations.apply();
+    this.rememberPlace();
+    this.placeReady = false;
     void this.recovery.flush();
     this.view.dropSelection();
     this.view.cancelPlacement();
@@ -827,6 +848,7 @@ export class ActiveDocument {
     this.showBookmarks();
     this.view.onSourceChange(this.session.sourcePath);
     await this.view.restoreView(p.view);
+    this.placeReady = true;
     this.protection.sync();
     this.setDirty(this.session.isDirty);
     await this.view.refreshInfo();
@@ -834,6 +856,8 @@ export class ActiveDocument {
   }
 
   async close(): Promise<void> {
+    this.rememberPlace();
+    this.placeReady = false;
     this.recovery.forget(this.recoveryKey);
     this.annotations.clear();
     this.pageEditor.clear();
@@ -933,6 +957,7 @@ export class ActiveDocument {
       this.sourceOpened(fp);
       this.protection.sync();
       this.setDirty(false);
+      this.resumeReading(fp);
       await this.view.afterOpen();
       await this.view.refreshInfo();
     } catch (err) {
