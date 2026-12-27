@@ -72,6 +72,7 @@ test.describe("web page reader", () => {
     await openPage(page, "<p>No style here.</p>", { "ezreader.web.zoom": "1.5" });
     await expect(reader(page).locator(".zoom-label")).toHaveText("150 %");
     await expect(frame(page).locator("body")).toHaveCSS("max-width", "768px");
+    await expect(reader(page).getByTitle("Contents")).toBeHidden();
     await page.click("[data-menu-id=view]");
     const menu = page.locator("[data-menu-id=view] + .menu-dropdown");
     await expect(menu.getByText("Zoom in")).toBeEnabled();

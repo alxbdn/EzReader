@@ -51,6 +51,7 @@ export class WebPageReader implements BookReader {
   private noResults = "No results";
   private headings: (Element | null)[] = [];
   private picked: number | null = null;
+  private picture: HTMLImageElement | null = null;
 
   private readonly zoom = new ZoomControl({
     wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
@@ -139,6 +140,8 @@ export class WebPageReader implements BookReader {
     this.root.hidden = false;
     this.showContents(book);
     this.frame.classList.toggle("follows-theme", book.followsTheme === true);
+    this.frame.classList.toggle("shows-picture", page.picture === true);
+    this.search.el.hidden = page.picture === true;
     this.deps.titleChanged(this.title);
 
     await new Promise<void>((resolve) => {
@@ -160,7 +163,8 @@ export class WebPageReader implements BookReader {
     this.headings = book.info.toc.map((entry) => this.target(doc, entry.fragment));
     this.matches.attach(doc);
     this.listen(doc);
-    this.setZoom(this.scale);
+    this.picture = page.picture ? doc.querySelector("img") : null;
+    this.setZoom(this.picture ? 1 : storedZoom());
     this.markCurrent();
     this.frame.contentWindow?.focus();
   }
@@ -171,6 +175,7 @@ export class WebPageReader implements BookReader {
     this.book = null;
     this.headings = [];
     this.picked = null;
+    this.picture = null;
     this.search.close();
     this.matches.attach(null);
     this.frame.removeAttribute("srcdoc");
@@ -206,7 +211,9 @@ export class WebPageReader implements BookReader {
       case "-":
       case "_": this.zoomStep(-1); return true;
       case "0": this.fitPage(); return true;
-      case "f": this.search.open(); return true;
+      case "f":
+        if (!this.picture) this.search.open();
+        return true;
       case "w":
         if (e.shiftKey) return false;
         this.deps.closeRequested();
@@ -234,7 +241,7 @@ export class WebPageReader implements BookReader {
     doc.addEventListener("wheel", (e) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      this.zoomStep(e.deltaY < 0 ? 1 : -1);
+      this.setZoom(stepZoom(this.scale, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
     }, { passive: false });
   }
 
@@ -284,11 +291,26 @@ export class WebPageReader implements BookReader {
     if (this.book?.followsTheme && page) page.dataset["theme"] = isDarkTheme() ? "dark" : "light";
   }
 
-  private setZoom(scale: number): void {
+  private setZoom(scale: number, at?: { x: number; y: number }): void {
+    const before = this.picture?.getBoundingClientRect();
     this.scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
-    localStorage.setItem(ZOOM_KEY, String(this.scale));
+    if (!this.picture) localStorage.setItem(ZOOM_KEY, String(this.scale));
     this.zoom.show(this.scale * 100);
-    this.frame.contentDocument?.documentElement.style.setProperty("zoom", String(this.scale));
+    const style = this.frame.contentDocument?.documentElement.style;
+    style?.setProperty("zoom", String(this.scale));
+    style?.setProperty("--zoom", String(this.scale));
+    if (before) this.keepInPlace(before, at);
+  }
+
+  private keepInPlace(before: DOMRect, at?: { x: number; y: number }): void {
+    const view = this.frame.contentWindow;
+    const after = this.picture?.getBoundingClientRect();
+    if (!view || !after || before.width === 0 || before.height === 0) return;
+    const { x, y } = at ?? { x: view.innerWidth / 2, y: view.innerHeight / 2 };
+    view.scrollBy(
+      after.left + ((x - before.left) * after.width) / before.width - x,
+      after.top + ((y - before.top) * after.height) / before.height - y,
+    );
   }
 
   private showCount(query: string, { index, total }: MatchCount): void {
