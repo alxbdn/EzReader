@@ -150,6 +150,19 @@ test.describe("document", () => {
     await page.keyboard.up("Control");
   });
 
+  test("the toolbar fits the window at every width", async ({ page }) => {
+    await start(page, { doc: true });
+    const cut: string[] = [];
+    for (let width = 1200; width >= 720; width -= 8) {
+      await page.setViewportSize({ width, height: 860 });
+      await settle(page, 30);
+      const over = await page.evaluate(() => Math.max(...[...document.querySelectorAll(".tb-left > *, .tb-right > *")]
+        .map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0).map((r) => r.right)) - (innerWidth - 10));
+      if (over > 1) cut.push(`${width}: ${over}`);
+    }
+    expect(cut).toEqual([]);
+  });
+
   test("more tools menu", async ({ page }) => {
     await start(page, { doc: true });
     const more = page.locator(".tb-more");

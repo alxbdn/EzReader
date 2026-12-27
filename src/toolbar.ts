@@ -857,13 +857,13 @@ export class Toolbar {
     const [left, right] = Array.from(main.children) as HTMLElement[];
     const gapOf = (el: HTMLElement) => parseFloat(getComputedStyle(el).columnGap) || 0;
     const held = (group: HTMLElement): number => {
-      const shown = (Array.from(group.children) as HTMLElement[]).filter((c) => c.offsetWidth > 0);
-      return shown.reduce((sum, c) => sum + c.offsetWidth, 0) + gapOf(group) * Math.max(0, shown.length - 1);
+      const boxes = Array.from(group.children, (c) => c.getBoundingClientRect()).filter((r) => r.width > 0);
+      return boxes.length > 0 ? Math.max(...boxes.map((r) => r.right)) - Math.min(...boxes.map((r) => r.left)) : 0;
     };
     const overflow = (level: number): number => {
       const style = getComputedStyle(main);
       const room = main.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-      const rightW = held(right) - pill.offsetWidth + (open ? searchOpen[level] : 34);
+      const rightW = held(right) - pill.getBoundingClientRect().width + (open ? searchOpen[level] : 34);
       return held(left) + rightW + gapOf(main) - room;
     };
     main.classList.remove(...levels);
