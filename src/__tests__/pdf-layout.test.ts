@@ -89,6 +89,12 @@ describe("focusedPageAt", () => {
   it("stays on page 1 when nothing scrolls", () => {
     expect(focusedPageAt(0, 1000, 0, pages)).toBe(1);
   });
+  it("is the first page at the very top, even when several small pages are in view", () => {
+    const small = [{ start: 20, size: 180 }, { start: 220, size: 180 }, { start: 420, size: 180 }];
+    expect(focusedPageAt(0, 900, 0, small)).toBe(1);
+    expect(focusedPageAt(0, 500, 120, small)).toBe(1);
+    expect(focusedPageAt(120, 500, 120, small)).toBe(3);
+  });
 });
 
 describe("resolveDestination", () => {

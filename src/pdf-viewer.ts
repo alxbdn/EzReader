@@ -65,7 +65,8 @@ export function focusedPageAt(
   pages: readonly { start: number; size: number }[],
 ): number {
   if (pages.length === 0) return 1;
-  if (maxPos > 1 && pos >= maxPos - 1) return pages.length;
+  if (pos <= 1) return 1;
+  if (pos >= maxPos - 1) return pages.length;
   const line = pos + viewSize / 3;
   let best = 1;
   let bestDist = Infinity;
