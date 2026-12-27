@@ -58,6 +58,10 @@ export function buildRows(pageCount: number, columnCount: number, evenSpread = f
   return rows;
 }
 
+interface Destination { page: number; y: number | null }
+
+const DESTINATION_MARGIN = 16;
+
 export function focusedPageAt(
   pos: number,
   viewSize: number,
@@ -780,6 +784,7 @@ export class PdfViewer {
   private _openSeq = 0;
   private _currentPage = 1;
   private _focusedPage = 1;
+  private _destination: Destination | null = null;
   private _pageCount  = 0;
   private _scale      = CSS_UNITS;
   private _tools: ToolSelection = new ToolSelection();
@@ -824,6 +829,9 @@ export class PdfViewer {
 
   constructor(scrollEl: HTMLElement = document.getElementById("viewer-scroll") as HTMLElement) {
     this.scrollEl = scrollEl;
+    for (const input of ["wheel", "pointerdown", "keydown"]) {
+      scrollEl.addEventListener(input, () => { this._destination = null; }, { passive: true, capture: true });
+    }
     this._watchPixelRatio();
   }
 
@@ -985,6 +993,7 @@ export class PdfViewer {
     this.observer?.disconnect();
     this._visiblePages.clear();
     this._pageOffsets = null;
+    this._destination = null;
     this._scrollDir = 1;
     this._lastScrollPos = 0;
     if (this._scrollRaf) { cancelAnimationFrame(this._scrollRaf); this._scrollRaf = 0; }
@@ -1198,6 +1207,18 @@ export class PdfViewer {
       this._getPageOffsets(),
     );
     this._setCurrentAndFocusedPage(best);
+    if (this._destination && this._hasArrived(this._destination)) this._destination = null;
+  }
+
+  private _hasArrived({ page, y }: Destination): boolean {
+    const el = this.scrollEl;
+    const offset = this._getPageOffsets()[page - 1];
+    if (!offset) return true;
+    const horizontal = this._scrollMode === "horizontal";
+    const pos = horizontal ? el.scrollLeft : el.scrollTop;
+    const end = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+    const target = y === null ? offset.start : offset.start + y * offset.size - DESTINATION_MARGIN;
+    return Math.abs(pos - Math.max(0, Math.min(end, target))) <= 1;
   }
 
   private _queueRender(pageView: PdfPageView): void {
@@ -1299,6 +1320,7 @@ export class PdfViewer {
     const mark = pv.highlight(s.query, pv.pageNum === s.page ? s.index : -1);
     if (mark && s.scroll) {
       s.scroll = false;
+      this._destination = null;
       mark.scrollIntoView({ block: "center", inline: "nearest" });
     }
   }
@@ -1317,9 +1339,17 @@ export class PdfViewer {
   }
 
   goToPage(n: number, behavior: ScrollBehavior = "smooth"): void {
-    const clamped = Math.max(1, Math.min(n, this._pageCount));
-    this._setCurrentAndFocusedPage(clamped);
-    this.pageViews[clamped - 1]?.wrapper.scrollIntoView({ behavior, block: "start", inline: this._scrollMode === "horizontal" ? "start" : "nearest" });
+    this._travelTo({ page: Math.max(1, Math.min(n, this._pageCount)), y: null }, behavior);
+  }
+
+  private _travelTo(destination: Destination, behavior: ScrollBehavior): void {
+    const { page, y } = destination;
+    this._setCurrentAndFocusedPage(page);
+    this._destination = behavior === "smooth" && !this._hasArrived(destination) ? destination : null;
+    const wrapper = this.pageViews[page - 1]?.wrapper;
+    if (!wrapper) return;
+    if (y === null) wrapper.scrollIntoView({ behavior, block: "start", inline: this._scrollMode === "horizontal" ? "start" : "nearest" });
+    else this.scrollEl.scrollTo({ top: Math.max(0, wrapper.offsetTop + y * wrapper.offsetHeight - DESTINATION_MARGIN), behavior });
   }
 
   async goToDestination(dest: unknown): Promise<void> {
@@ -1338,11 +1368,7 @@ export class PdfViewer {
       }
       const [, vy] = vp.convertToViewportPoint(resolved.point[0], resolved.point[1]);
       if (vy > vp.height * 0.15 && vy < vp.height) {
-        this._setCurrentAndFocusedPage(resolved.page);
-        this.scrollEl.scrollTo({
-          top: Math.max(0, targetView.wrapper.offsetTop + vy - 16),
-          behavior: "smooth",
-        });
+        this._travelTo({ page: resolved.page, y: vy / vp.height }, "smooth");
         return;
       }
     }
@@ -1373,6 +1399,7 @@ export class PdfViewer {
     const step = this.columnCount === 2 && this._shownEvenSpread && this._currentPage === 1 ? 1 : this.columnCount;
     const target = this._currentPage + step;
     if (target <= this._pageCount) { this.goToPage(target); return; }
+    this._destination = null;
     const el = this.scrollEl;
     if (this._scrollMode === "horizontal") el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
     else el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -1489,6 +1516,7 @@ export class PdfViewer {
 
   reflow(options?: { preserveScroll?: boolean }): void {
     const savedPage = this._focusedPage;
+    const destination = this._destination;
     this._pageOffsets = null;
 
     if (this.pdfDoc && this.pageViews.length === this._pageCount) {
@@ -1524,7 +1552,9 @@ export class PdfViewer {
       this._pageOffsets = null;
       this.onLayoutChangedCb?.(this.pageViews);
       if (!options?.preserveScroll) {
-        if (anySizeChanged) {
+        if (destination) {
+          this._travelTo(destination, "instant");
+        } else if (anySizeChanged) {
           this.goToPage(savedPage, "instant");
         } else {
           this.scrollEl.scrollTop = savedScroll;
@@ -1537,7 +1567,7 @@ export class PdfViewer {
 
     this.buildLayout();
     if (!options?.preserveScroll) {
-      this.goToPage(savedPage, "instant");
+      this._travelTo(destination ?? { page: savedPage, y: null }, "instant");
     }
   }
 

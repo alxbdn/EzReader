@@ -698,3 +698,31 @@ test.describe("annotations", () => {
     await expect(rows).toHaveCount(3);
   });
 });
+
+test.describe("going to a page", () => {
+  test("a window that changes size on the way still ends at the page", async ({ page }) => {
+    await start(page, { doc: true });
+    await settle(page, 1000);
+    const scroller = page.locator("#viewer-scroll");
+    const distanceTo = (n: number) => scroller.evaluate((el, n) => {
+      const target = el.querySelectorAll(".page-wrapper")[n - 1]!;
+      const left = el.scrollHeight - el.clientHeight - el.scrollTop;
+      return Math.min(Math.abs(target.getBoundingClientRect().top - el.getBoundingClientRect().top), Math.abs(left));
+    }, n);
+    expect(await distanceTo(4)).toBeGreaterThan(500);
+    await scroller.evaluate((el) => {
+      const from = el.scrollTop;
+      const shrink = () => {
+        if (el.scrollTop === from) return;
+        el.removeEventListener("scroll", shrink);
+        el.style.maxWidth = `${el.clientWidth - 200}px`;
+      };
+      el.addEventListener("scroll", shrink);
+    });
+    await page.locator(".page-nav-input").fill("4");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => scroller.evaluate((el) => el.style.maxWidth)).not.toBe("");
+    await settle(page, 1500);
+    expect(await distanceTo(4)).toBeLessThan(2);
+  });
+});
