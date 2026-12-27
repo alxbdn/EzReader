@@ -18,7 +18,7 @@ export interface PageEditPort {
   refused(): boolean;
   pageCount(): number;
   currentPage(): number;
-  sourceName(): Promise<string | null>;
+  sourceName(): string | null;
   current(): Promise<DocState>;
   show(path: string): Promise<void>;
   pagesRearranged(slots: readonly PageSlot[]): void;
@@ -98,6 +98,8 @@ export class PageEditor {
   private undoStack: DocState[] = [];
   private redoStack: DocState[] = [];
   private running = false;
+  private idle: Promise<void> = Promise.resolve();
+  private becomeIdle: () => void = () => {};
 
   constructor(private readonly port: PageEditPort) {}
 
@@ -197,18 +199,37 @@ export class PageEditor {
 
   async runBusy<T>(body: () => Promise<T>): Promise<T | undefined> {
     if (this.running) return undefined;
-    this.running = true;
-    this.port.setBusy(true);
+    this.begin();
     try {
       return await body();
     } finally {
-      this.running = false;
-      this.port.setBusy(false);
+      this.end();
     }
   }
 
+  async whenIdle(): Promise<void> {
+    while (this.running) await this.idle;
+  }
+
+  async runWhenIdle<T>(body: () => Promise<T>): Promise<T> {
+    while (this.running) await this.idle;
+    return await this.runBusy(body) as T;
+  }
+
+  private begin(): void {
+    this.running = true;
+    this.idle = new Promise((done) => { this.becomeIdle = done; });
+    this.port.setBusy(true);
+  }
+
+  private end(): void {
+    this.running = false;
+    this.port.setBusy(false);
+    this.becomeIdle();
+  }
+
   private async applyPlan({ slots, keepPage, select }: PagePlan): Promise<boolean> {
-    const name = await this.port.sourceName();
+    const name = this.port.sourceName();
     if (!name) return false;
     const done = await this.apply((input) => this.port.rearrange(input, slots, name));
     if (!done) return false;
@@ -239,16 +260,14 @@ export class PageEditor {
   }
 
   private async run(kind: "pages" | "adjust", body: () => Promise<boolean>): Promise<boolean> {
-    this.running = true;
-    this.port.setBusy(true);
+    this.begin();
     try {
       return await body();
     } catch (err) {
       this.port.failed(kind, err);
       return false;
     } finally {
-      this.running = false;
-      this.port.setBusy(false);
+      this.end();
     }
   }
 }

@@ -18,7 +18,7 @@ function fakeDoc(opts: { refused?: boolean; pageCount?: number; page?: number; c
     refused: () => opts.refused ?? false,
     pageCount: () => state.pageCount,
     currentPage: () => state.page,
-    sourceName: async () => "doc.pdf",
+    sourceName: () => "doc.pdf",
     current: async () => ({ path: state.path, page: state.page, dirty: state.dirty, pageOrder: [] }),
     show: async (path) => { state.path = path; },
     pagesRearranged: () => {},

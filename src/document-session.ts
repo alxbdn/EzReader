@@ -386,7 +386,7 @@ export class ActiveDocument {
       refused: () => this.protection.refuse() || !this.view.toolbar.allowed(),
       pageCount: () => this.view.pageCount(),
       currentPage: () => this.view.currentPage(),
-      sourceName: async () => (this.session.sourcePath ? fileNameOf(this.session.sourcePath) : null),
+      sourceName: () => (this.session.sourcePath ? fileNameOf(this.session.sourcePath) : null),
       current: async () => ({
         path: await this.session.materialize(),
         page: this.view.currentPage(),
@@ -677,6 +677,7 @@ export class ActiveDocument {
   }
 
   async save(forceDialog: boolean): Promise<void> {
+    await this.pageEditor.whenIdle();
     const { msg, errText } = this.host.messages;
     const current = this.session.saveTarget;
     if (!current || this.protection.refuse()) return;
@@ -695,7 +696,7 @@ export class ActiveDocument {
     }
     this.view.toolbar.setSaving(true);
     try {
-      await this.session.saveTo(target);
+      await this.pageEditor.runWhenIdle(() => this.session.saveTo(target));
       if (dialog !== null) this.session.savedAs();
       this.bookmarks.savedTo(target);
       this.view.onSourceChange(target);

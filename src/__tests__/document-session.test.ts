@@ -520,6 +520,51 @@ describe("ActiveDocument lifecycle", () => {
     expect(h.files.has("/docs/copy.pdf")).toBe(true);
   });
 
+  it("saves the page change that was still running when the user pressed Save", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/report.pdf", { pages: 3 });
+    await h.doc.openPdf("/docs/report.pdf");
+    const rearrange = h.host.rearrangePages;
+    let finish = () => {};
+    h.host.rearrangePages = async (...args) => {
+      await new Promise<void>((done) => { finish = done; });
+      return rearrange(...args);
+    };
+
+    const deleting = h.doc.deletePages([1]);
+    const saving = h.doc.save(false);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(h.viewState.flashes).toEqual([]);
+    finish();
+    await Promise.all([deleting, saving]);
+
+    expect(h.files.get("/docs/report.pdf")?.pages).toBe(2);
+    expect(h.doc.isDirty).toBe(false);
+  });
+
+  it("takes no page change while a save writes the file", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/report.pdf", { pages: 3 });
+    await h.doc.openPdf("/docs/report.pdf");
+    h.doc.setFormValue("author", "Alex");
+    const write = h.host.saveAnnotated;
+    let finish: (() => void) | null = null;
+    h.host.saveAnnotated = async (...args) => {
+      await new Promise<void>((done) => { finish = done; });
+      return write(...args);
+    };
+    const saving = h.doc.save(false);
+    await vi.waitFor(() => expect(finish).not.toBeNull());
+    expect(h.viewState.sidebarBusy).toBe(true);
+    expect(await h.doc.deletePages([1])).toBe("skipped");
+    h.host.saveAnnotated = write;
+    finish!();
+    await saving;
+    expect(h.viewState.sidebarBusy).toBe(false);
+    expect(h.files.get("/docs/report.pdf")?.pages).toBe(3);
+    expect(await h.doc.deletePages([1])).toBe("done");
+  });
+
   it("renames in place on Save, preserves page, and recovers cleanly when target exists", async () => {
     const h = makeActiveDocumentHarness();
     h.putFile("/docs/draft.pdf", { pages: 5 });
