@@ -6,6 +6,7 @@
   const answers = {
     get_startup_args: () => ({ filePath: opts.startupFile ?? null, shouldPrint: false, unsaved: false }),
     get_page_count: () => opts.pages ?? 1,
+    can_print_html_to_pdf: () => opts.canPrintHtml ?? false,
     list_system_fonts: () => opts.fonts ?? [],
     open_for_display: () => ({ annotations: [], workingCopy: false }),
     strip_annotation_streams: () => false,

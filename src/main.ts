@@ -906,7 +906,7 @@ async function openEpub(path: string): Promise<void> {
     setWelcomeVisible(false);
   } catch (err) {
     const drm = err instanceof EpubError && err.kind === "drm";
-    showToast(drm ? msg("msgEpubDrm") : msg("msgEpubFailed", { err: errText(err) }), true);
+    showToast(drm ? msg("msgEpubDrm") : msg(/\.svg$/i.test(path) ? "msgImageFailed" : "msgEpubFailed", { err: errText(err) }), true);
   }
 }
 

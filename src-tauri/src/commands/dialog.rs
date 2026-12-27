@@ -36,14 +36,14 @@ pub fn open_pages_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
 pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
     let mut all = vec!["pdf"];
     all.extend(BOOK_EXTENSIONS);
-    all.extend(IMAGE_EXTENSIONS);
+    all.extend(readable_images());
     let result = app
         .dialog()
         .file()
         .add_filter("PDF, books and pictures", &all)
         .add_filter("PDF Files", &["pdf"])
         .add_filter("Books and comics", &BOOK_EXTENSIONS)
-        .add_filter("Images", &IMAGE_EXTENSIONS)
+        .add_filter("Images", &readable_images())
         .blocking_pick_file();
 
     let picked = result.map(filepath_to_string);
@@ -57,14 +57,14 @@ pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
 pub fn open_documents_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
     let mut all = vec!["pdf"];
     all.extend(BOOK_EXTENSIONS);
-    all.extend(IMAGE_EXTENSIONS);
+    all.extend(readable_images());
     let result = app
         .dialog()
         .file()
         .add_filter("PDF, books and pictures", &all)
         .add_filter("PDF Files", &["pdf"])
         .add_filter("Books and comics", &BOOK_EXTENSIONS)
-        .add_filter("Images", &IMAGE_EXTENSIONS)
+        .add_filter("Images", &readable_images())
         .blocking_pick_files();
     let picked: Vec<String> = result.unwrap_or_default().into_iter().map(filepath_to_string).collect();
     for path in &picked {
@@ -76,6 +76,10 @@ pub fn open_documents_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
 pub const BOOK_EXTENSIONS: [&str; 7] = ["epub", "cbz", "txt", "html", "htm", "md", "markdown"];
 
 pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
+fn readable_images() -> Vec<&'static str> {
+    [&IMAGE_EXTENSIONS[..], &["svg"]].concat()
+}
 
 #[tauri::command(async)]
 pub fn open_image_dialog(app: AppHandle) -> CmdResult<Option<String>> {

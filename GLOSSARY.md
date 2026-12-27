@@ -104,3 +104,7 @@ _Avoid_: HTML book, site
 **Markdown file**:
 A `.md` file shown as formatted text in the same reader as a **Web page**. Its headings make the contents list.
 _Avoid_: Note, Markdown document
+
+**SVG picture**:
+A `.svg` file shown sharp at every zoom in the same reader as a **Web page**, without scripts. Other pictures open as a new **Document**.
+_Avoid_: Drawing, vector file
