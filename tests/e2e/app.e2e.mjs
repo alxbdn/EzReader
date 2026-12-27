@@ -188,16 +188,16 @@ async function click(css) {
   await el.click();
 }
 
-async function answerSystemQuestions(answer) {
-  await driver.executeScript((answer) => {
+async function answerCommand(name, answer) {
+  await driver.executeScript((name, answer) => {
     const send = window.fetch;
-    window.systemQuestions = [];
+    window.answeredCommands ??= [];
     window.fetch = (url, options) => {
-      if (!decodeURIComponent(String(url)).includes("plugin:dialog|message")) return send(url, options);
-      window.systemQuestions.push(String(url));
+      if (!decodeURIComponent(String(url)).endsWith(`/${name}`)) return send(url, options);
+      window.answeredCommands.push(name);
       return Promise.resolve(new Response(JSON.stringify(answer), { headers: { "content-type": "application/json", "Tauri-Response": "ok" } }));
     };
-  }, answer);
+  }, name, answer);
 }
 
 function whyNotClickable(el) {
@@ -351,6 +351,210 @@ async function pdfInfo(path) {
   return info;
 }
 
+function makePdf(labels, chapters = []) {
+  const objects = [];
+  const add = (body) => objects.push(body);
+  const outlineStart = 4 + labels.length * 2;
+  add(`<< /Type /Catalog /Pages 2 0 R${chapters.length ? ` /Outlines ${outlineStart} 0 R` : ""} >>`);
+  add(`<< /Type /Pages /Count ${labels.length} /Kids [${labels.map((_, i) => `${4 + i * 2} 0 R`).join(" ")}] >>`);
+  add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  labels.forEach((label, i) => {
+    const text = `BT /F1 48 Tf 60 740 Td (${label}) Tj ET BT /F1 20 Tf 60 600 Td (Some words to mark on this page) Tj ET`;
+    add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`);
+    add(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
+  });
+  if (chapters.length) {
+    let next = outlineStart + 1;
+    const number = (entry) => ({ ...entry, id: next++, children: (entry.children ?? []).map(number) });
+    const tree = chapters.map(number);
+    const bodies = [];
+    const write = (entries, parent) => entries.forEach((entry, i) => {
+      const { id, title, page, children } = entry;
+      const links = [`/Title (${title})`, `/Parent ${parent} 0 R`, `/Dest [${4 + (page - 1) * 2} 0 R /Fit]`];
+      if (i > 0) links.push(`/Prev ${entries[i - 1].id} 0 R`);
+      if (i < entries.length - 1) links.push(`/Next ${entries[i + 1].id} 0 R`);
+      if (children.length) links.push(`/First ${children[0].id} 0 R /Last ${children.at(-1).id} 0 R /Count -${children.length}`);
+      bodies[id] = `<< ${links.join(" ")} >>`;
+      write(children, id);
+    });
+    write(tree, outlineStart);
+    add(`<< /Type /Outlines /First ${tree[0].id} 0 R /Last ${tree.at(-1).id} 0 R /Count ${tree.length} >>`);
+    for (let id = outlineStart + 1; id < next; id++) add(bodies[id]);
+  }
+  return writePdf(labels[0].toLowerCase(), objects);
+}
+
+function writePdf(name, objects) {
+  let file = "%PDF-1.7\n";
+  const offsets = objects.map((body, i) => {
+    const at = file.length;
+    file += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = file.length;
+  file += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`;
+  file += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  const path = join(work, `${String(++copies).padStart(3, "0")}-${name}.pdf`);
+  writeFileSync(path, file, "latin1");
+  return path;
+}
+
+function makeScan() {
+  const [width, height] = [150, 210];
+  const paper = Buffer.alloc(width * height, 0xdd);
+  for (let y = 30; y < 180; y += 16) for (let row = y; row < y + 4; row++) paper.fill(0x22, row * width + 20, row * width + 130);
+  const picture = paper.toString("latin1");
+  const draw = `q ${width} 0 0 ${height} 0 0 cm /Scan Do Q`;
+  return writePdf("scan", [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Scan 4 0 R >> >> /Contents 5 0 R >>`,
+    `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length ${picture.length} >>\nstream\n${picture}\nendstream`,
+    `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`,
+  ]);
+}
+
+async function readPdf(path, read) {
+  const task = getDocument({ data: new Uint8Array(readFileSync(path)), isEvalSupported: false, verbosity: 0 });
+  try {
+    const doc = await task.promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) pages.push(await read(await doc.getPage(i), doc));
+    return pages;
+  } finally {
+    await task.destroy();
+  }
+}
+
+function pageLabels(path) {
+  return readPdf(path, async (page) => (await page.getTextContent()).items[0]?.str ?? "");
+}
+
+function marksOn(path) {
+  return readPdf(path, async (page) => (await page.getAnnotations()).map((a) => a.subtype));
+}
+
+async function savedAs(what, path, expected, read) {
+  await ctrl("s");
+  let last;
+  try {
+    await until(what, async () => {
+      last = await read(path);
+      return JSON.stringify(last) === JSON.stringify(expected);
+    });
+  } catch {
+    assert.deepEqual(last, expected, what);
+  }
+}
+
+async function drag(from, to, start = {}, end = {}) {
+  await driver.actions({ async: true })
+    .move({ origin: from, ...start }).press()
+    .move({ origin: from, x: (start.x ?? 0) + 8, y: (start.y ?? 0) + 8, duration: 100 })
+    .move({ origin: to, ...end, duration: 300 })
+    .release().perform();
+}
+
+async function onPage(number, x, y) {
+  const page = await driver.findElement(By.css(`#viewer-scroll .page-wrapper[data-page='${number}']`));
+  const { width, height } = await page.getRect();
+  return { origin: page, x: Math.round(width * (x - 0.5)), y: Math.round(height * (y - 0.5)) };
+}
+
+async function dragOnPage(from, to, number = 1) {
+  await driver.actions({ async: true })
+    .move(await onPage(number, ...from)).press()
+    .move({ ...await onPage(number, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2), duration: 150 })
+    .move({ ...await onPage(number, ...to), duration: 150 })
+    .release().perform();
+}
+
+async function clickPage(x, y, number = 1) {
+  await driver.actions({ async: true }).move(await onPage(number, x, y)).click().perform();
+}
+
+async function pickTool(mode, group) {
+  await click(`[data-mode=${mode}]`);
+  await click(`[data-group=${group}]`);
+  await waitForStillPage();
+}
+
+async function pickOption(label) {
+  const found = await driver.executeScript((label) => {
+    const buttons = [...document.querySelectorAll(".opt-panel:not([hidden]) button")].filter((b) => b.getClientRects().length > 0);
+    const button = buttons.find((b) => b.textContent.trim() === label);
+    button?.click();
+    return !!button || buttons.map((b) => b.textContent.trim()).join(" | ");
+  }, label);
+  assert.equal(found, true, `${label}: ${found}`);
+}
+
+async function contextEntry(css, label) {
+  await driver.actions().contextClick(await driver.findElement(By.css(css))).perform();
+  await waitFor("the context menu", () => !document.querySelector(".ctx-menu").classList.contains("hidden"));
+  const found = await driver.executeScript((label) => {
+    const entries = [...document.querySelectorAll(".ctx-menu .menu-entry")];
+    const entry = entries.find((e) => e.firstChild.textContent === label && !e.disabled);
+    entry?.click();
+    return !!entry || entries.map((e) => `${e.firstChild.textContent}${e.disabled ? " (off)" : ""}`).join(" | ");
+  }, label);
+  assert.equal(found, true, `${label}: ${found}`);
+}
+
+async function waitForPages(count) {
+  await waitFor(`${count} pages`, (n) => document.querySelectorAll("#viewer-scroll .page-wrapper").length === n && document.querySelectorAll(".page-sidebar-thumb").length === n, 15000, count);
+}
+
+async function selectPage(number) {
+  const thumb = `.page-sidebar-thumb[data-page='${number}']`;
+  await driver.actions().move({ origin: await driver.findElement(By.css(thumb)) }).perform();
+  await click(`${thumb} .page-sidebar-check`);
+  await waitFor(`page ${number} to be selected`, (css) => document.querySelector(css).classList.contains("selected"), 5000, thumb);
+}
+
+function shownPage() {
+  return driver.executeScript(() => {
+    const view = document.getElementById("viewer-scroll").getBoundingClientRect();
+    return [...document.querySelectorAll("#viewer-scroll .page-wrapper")]
+      .findIndex((page) => page.getBoundingClientRect().bottom > view.top + 40) + 1;
+  });
+}
+
+function tabNames() {
+  return driver.executeScript(() => [...document.querySelectorAll(".side-tab[data-tab] .side-tab-name")].map((e) => e.textContent.replace(/^\d+-/, "")));
+}
+
+function activeTab() {
+  return driver.executeScript(() => document.querySelector(".side-tab.active .side-tab-name")?.textContent.replace(/^\d+-/, ""));
+}
+
+function listedAnnotations() {
+  return driver.executeScript(() => document.querySelectorAll(".studio-ann").length);
+}
+
+async function otherWindow() {
+  const here = await driver.getWindowHandle();
+  await until("a second window", async () => (await driver.getAllWindowHandles()).length === 2);
+  await driver.switchTo().window((await driver.getAllWindowHandles()).find((h) => h !== here));
+  await waitFor("the page to load", () => document.readyState === "complete" && !!document.querySelector(".menubar-item"));
+  return here;
+}
+
+async function releaseOutside(css, screen) {
+  await driver.executeScript((css, screen) => {
+    const el = document.querySelector(css);
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const fire = (target, type, clientX, clientY, at = { x: clientX, y: clientY }) =>
+      target.dispatchEvent(new PointerEvent(type, { pointerId: 7, button: 0, buttons: 1, clientX, clientY, screenX: at.x, screenY: at.y, bubbles: true }));
+    fire(el, "pointerdown", x, y);
+    fire(window, "pointermove", x, y + 30);
+    fire(window, "pointermove", -40, y + 60, screen);
+    fire(window, "pointerup", -40, y + 60, screen);
+  }, css, screen);
+}
+
 function makeEpub() {
   const para = "Il était une fois, au bord d'une rivière tranquille, un petit voyageur qui rêvait de voir le monde. ".repeat(6);
   const chapter = (title, extra = "") =>
@@ -432,8 +636,7 @@ describe("opening screen", () => {
       s.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await waitFor("French menus", () => document.querySelector("[data-menu-id=file]").textContent.trim() === "Fichier");
-    const open = await driver.findElement(By.css("#welcome-open-btn")).getText();
-    assert.match(open, /Ouvrir/);
+    await waitFor("a French button", () => /Ouvrir/.test(document.getElementById("welcome-open-btn").textContent));
   });
 });
 
@@ -921,9 +1124,9 @@ describe("tools", () => {
       .move({ origin: page, x: Math.round(-width * 0.45), y: Math.round(-height * 0.45) }).press()
       .move({ origin: page, x: Math.round(width * 0.3), y: Math.round(-height * 0.3), duration: 250 })
       .release().perform();
-    await answerSystemQuestions("Yes");
+    await answerCommand("plugin:dialog|message", "Yes");
     await ctrl("s");
-    await waitFor("the redaction question", () => window.systemQuestions.length === 1);
+    await waitFor("the redaction question", () => window.answeredCommands.length === 1);
     await until("the words to leave the file", async () => !/Page 1/.test((await pdfInfo(file)).text));
     assert.equal((await pdfInfo(file)).pages, 4);
   });
@@ -966,6 +1169,507 @@ describe("tools", () => {
     bytes[at] = "N".charCodeAt(0);
     writeFileSync(out, bytes);
     assert.equal((await accepted("inspect_pdf_signatures", { filePath: out }))[0].status, "modified");
+  });
+});
+
+describe("tour: tabs and windows", () => {
+  async function openTabs(...others) {
+    const first = makePdf(["Alpha", "Beta", "Gamma"]);
+    const between = others.map((label) => makePdf([label]));
+    const second = makePdf(["Delta", "Epsilon"]);
+    await launch(first, ...between, second);
+    await waitFor("the question", () => document.querySelectorAll(".choice-card").length === 2);
+    await click(".choice-card:first-child");
+    await waitFor("every tab", (n) => document.querySelectorAll(".side-tab[data-tab] .side-tab-close").length === n, 15000, 2 + others.length);
+    await waitForDocument(2);
+    return { first, second };
+  }
+
+  test("each tab keeps its own document and its unsaved changes", async () => {
+    const { first, second } = await openTabs();
+    assert.deepEqual(await tabNames(), ["alpha.pdf", "delta.pdf"]);
+    await driver.actions().keyDown(Key.CONTROL).sendKeys(Key.TAB).keyUp(Key.CONTROL).perform();
+    await waitForDocument(3);
+    assert.equal(await activeTab(), "alpha.pdf");
+    await drawRectangle();
+    await waitFor("the unsaved mark", () => document.querySelector(".side-tab.active").classList.contains("dirty"));
+
+    await click(".side-tab[data-tab]:last-child");
+    await waitForDocument(2);
+    assert.equal(await listedAnnotations(), 0);
+    await click(".side-tab[data-tab]:first-child");
+    await waitForDocument(3);
+    await until("the rectangle to be back", async () => (await listedAnnotations()) === 1);
+    await savedAs("the rectangle in the first file", first, [["Square"], [], []], marksOn);
+    assert.deepEqual(await marksOn(second), [[], []]);
+  });
+
+  test("dragging a tab changes the order", async () => {
+    await openTabs();
+    await drag(await driver.findElement(By.css(".side-tab[data-tab]:first-child")), await driver.findElement(By.css(".side-tab[data-tab]:last-child")), {}, { y: 10 });
+    await until("the new order", async () => (await tabNames()).join() === "delta.pdf,alpha.pdf");
+    assert.equal(await activeTab(), "alpha.pdf");
+    await waitForDocument(3);
+  });
+
+  test("a tab goes out into its own window with its unsaved changes, and Save writes the real file", async () => {
+    const { first } = await openTabs();
+    await click(".side-tab[data-tab]:first-child");
+    await waitForDocument(3);
+    await drawRectangle();
+    await until("the rectangle", async () => (await listedAnnotations()) === 1);
+    await releaseOutside(".side-tab.active", { x: 6000, y: 4000 });
+
+    const main = await otherWindow();
+    await waitForDocument(3);
+    assert.deepEqual(await tabNames(), ["alpha.pdf"]);
+    assert.deepEqual(await marksOn(first), [[], [], []], "nothing is saved by the move");
+    await savedAs("the rectangle in the first file", first, [["Square"], [], []], marksOn);
+    await driver.switchTo().window(main);
+    await until("one tab left", async () => (await tabNames()).join() === "delta.pdf");
+    await waitForDocument(2);
+  });
+
+  test("a tab goes into another window that is already open", async () => {
+    await openTabs("Zeta");
+    await releaseOutside(".side-tab.active", { x: 6000, y: 4000 });
+    const main = await otherWindow();
+    await waitForDocument(2);
+    const other = await driver.getWindowHandle();
+    const inside = await driver.executeScript(() => ({ x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 }));
+
+    await driver.switchTo().window(main);
+    await until("two tabs left", async () => (await tabNames()).join() === "alpha.pdf,zeta.pdf");
+    await click(".side-tab[data-tab]:last-child");
+    await waitForDocument(1);
+    await releaseOutside(".side-tab.active", inside);
+    await until("one tab left", async () => (await tabNames()).join() === "alpha.pdf");
+    assert.equal((await driver.getAllWindowHandles()).length, 2);
+    await driver.switchTo().window(other);
+    await until("both tabs", async () => (await tabNames()).join() === "delta.pdf,zeta.pdf");
+  });
+
+  test("a page dropped on the document opens in a new tab, and the file keeps it", async () => {
+    const file = makePdf(["Alpha", "Beta", "Gamma"]);
+    await launch(file);
+    await waitForDocument(3);
+    await waitForStillPage();
+    await drag(await driver.findElement(By.css(".page-sidebar-thumb[data-page='2'] .page-sidebar-frame")), await driver.findElement(By.id("viewer-scroll")));
+    await until("a second tab", async () => (await tabNames()).length === 2);
+    await waitForDocument(1);
+    assert.match(await activeTab(), /alpha \(page 2\)/);
+    assert.deepEqual(await pageLabels(file), ["Alpha", "Beta", "Gamma"]);
+  });
+
+  test("a page dragged out of the window opens in its own window", async () => {
+    const file = makePdf(["Alpha", "Beta", "Gamma"]);
+    await launch(file);
+    await waitForDocument(3);
+    await waitForStillPage();
+    await releaseOutside(".page-sidebar-thumb[data-page='3'] .page-sidebar-frame", { x: 6000, y: 4000 });
+    const main = await otherWindow();
+    await waitForDocument(1);
+    await waitFor("the words of page 3", () => /Gamma/.test(document.querySelector(".page-text-layer")?.textContent ?? ""));
+    await driver.switchTo().window(main);
+    await waitForDocument(3);
+  });
+});
+
+describe("tour: chapters", () => {
+  const chapters = [
+    { title: "Start", page: 1 },
+    { title: "Middle", page: 2, children: [{ title: "Detail", page: 3, children: [{ title: "Deep detail", page: 4 }] }] },
+    { title: "End", page: 5 },
+  ];
+  const labels = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+  const shownChapters = () => driver.executeScript(() => [...document.querySelectorAll(".sb-outline-item")].filter((e) => e.getClientRects().length > 0).map((e) => e.textContent));
+
+  async function clickChapter(title, part = ".sb-outline-item") {
+    await driver.executeScript((title, part) => [...document.querySelectorAll(".sb-outline-row")].find((r) => r.textContent.includes(title)).querySelector(part).click(), title, part);
+  }
+
+  async function openChapters(file) {
+    await launch(file);
+    await waitForDocument(5);
+    await waitForStillPage();
+    await click(".sb-outline");
+    await waitFor("the chapters", () => document.querySelectorAll(".sb-outline-item").length === 5);
+  }
+
+  test("branches open and close, and a chapter goes to its page", async () => {
+    await openChapters(makePdf(labels, chapters));
+    assert.deepEqual(await shownChapters(), ["Start", "Middle", "End"]);
+    await clickChapter("Middle", ".sb-outline-toggle");
+    assert.deepEqual(await shownChapters(), ["Start", "Middle", "Detail", "End"]);
+    await clickChapter("Detail", ".sb-outline-toggle");
+    assert.deepEqual(await shownChapters(), ["Start", "Middle", "Detail", "Deep detail", "End"]);
+
+    await clickChapter("Deep detail");
+    await until("page 4", async () => (await shownPage()) === 4);
+    await clickChapter("Start");
+    await until("page 1", async () => (await shownPage()) === 1);
+    await clickChapter("Middle", ".sb-outline-toggle");
+    assert.deepEqual(await shownChapters(), ["Start", "Middle", "End"]);
+    await click(".sb-outline");
+    await waitFor("the thumbnails", () => document.querySelector(".page-sidebar-thumb").getClientRects().length > 0);
+  });
+
+  test("Settings opens every branch at once", async () => {
+    await openChapters(makePdf(labels, chapters));
+    await ctrl(",");
+    await waitFor("the settings", () => !document.getElementById("settings-modal").classList.contains("hidden"));
+    await driver.executeScript(() => document.getElementById("settings-outline-expanded").click());
+    await driver.actions().sendKeys(Key.ESCAPE).perform();
+    await until("every chapter", async () => (await shownChapters()).length === 5);
+  });
+
+  test("chapters follow their pages when the order changes", async () => {
+    const file = makePdf(labels, chapters);
+    await launch(file);
+    await waitForDocument(5);
+    await waitForStillPage();
+    await selectPage(1);
+    await driver.executeScript(() => document.querySelector(".page-sidebar-list").focus());
+    await driver.actions().keyDown(Key.CONTROL).sendKeys(Key.ARROW_DOWN).keyUp(Key.CONTROL).perform();
+    await savedAs("Beta before Alpha", file, ["Beta", "Alpha", "Gamma", "Delta", "Epsilon"], pageLabels);
+    const targets = await readPdf(file, async (page, doc) => {
+      if (page.pageNumber > 1) return null;
+      const outline = await doc.getOutline();
+      const pageOf = async (entry) => (await doc.getPageIndex((typeof entry.dest === "string" ? await doc.getDestination(entry.dest) : entry.dest)[0])) + 1;
+      return [await pageOf(outline[0]), await pageOf(outline[1]), await pageOf(outline[1].items[0])];
+    });
+    assert.deepEqual(targets[0], [2, 1, 3]);
+  });
+});
+
+describe("tour: pages", () => {
+  let outputs;
+
+  before(() => {
+    outputs = mkdtempSync(join(tmpdir(), "ezreader-window-e2e-"));
+  });
+
+  after(() => {
+    rmSync(outputs, { recursive: true, force: true });
+  });
+
+  async function openLetters(...labels) {
+    const file = makePdf(labels);
+    await launch(file);
+    await waitForDocument(labels.length);
+    await waitForStillPage();
+    return file;
+  }
+
+  test("dragging a page changes the order, undo and redo follow, and Save writes it", async () => {
+    const file = await openLetters("Alpha", "Beta", "Gamma");
+    const thumb = (n) => driver.findElement(By.css(`.page-sidebar-thumb[data-page='${n}'] .page-sidebar-frame`));
+    const words = () => driver.executeScript(() => document.querySelector("#viewer-scroll .page-wrapper[data-page='1'] .page-text-layer")?.textContent ?? "");
+    const { height } = await (await thumb(1)).getRect();
+    await drag(await thumb(2), await thumb(1), {}, { y: -Math.round(height * 0.3) });
+    await until("Beta first", async () => /Beta/.test(await words()));
+    await ctrl("z");
+    await until("Alpha first again", async () => /Alpha/.test(await words()));
+    await ctrl("y");
+    await until("Beta first again", async () => /Beta/.test(await words()));
+    await savedAs("the new order", file, ["Beta", "Alpha", "Gamma"], pageLabels);
+  });
+
+  test("a PDF and a picture go in after the selected page", async () => {
+    const file = await openLetters("Alpha", "Beta");
+    const other = join(outputs, "other.pdf");
+    copyFileSync(makePdf(["Delta", "Epsilon"]), other);
+    await answerCommand("open_pages_dialog", [other]);
+    await selectPage(1);
+    await menuEntry("edit", /^Insert PDF/);
+    await waitForPages(4);
+    await savedAs("the pages of the other PDF", file, ["Alpha", "Delta", "Epsilon", "Beta"], pageLabels);
+
+    const picture = join(outputs, "picture.png");
+    const png = await driver.executeScript(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 60;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#c00";
+      ctx.fillRect(0, 0, 60, 60);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    writeFileSync(picture, Buffer.from(png, "base64"));
+    await answerCommand("open_images_dialog", [picture]);
+    await menuEntry("edit", /picture as a page/);
+    await waitForPages(5);
+    await ctrl("s");
+    await until("five pages in the file", async () => (await pageLabels(file)).length === 5);
+    const labels = await pageLabels(file);
+    const at = labels.indexOf("");
+    assert.deepEqual(labels.filter(Boolean), ["Alpha", "Delta", "Epsilon", "Beta"]);
+    assert.equal(await picturesOn(file, at + 1), 1);
+  });
+
+  test("Select all, Rotate left and Extract work on every selected page", async () => {
+    const file = await openLetters("Alpha", "Beta", "Gamma");
+    const turns = (path) => readPdf(path, (page) => page.rotate);
+    await menuEntry("edit", /select all pages/);
+    await waitFor("three selected pages", () => document.querySelectorAll(".page-sidebar-thumb.selected").length === 3);
+    await click(".sb-pill");
+    await waitFor("no selected page", () => document.querySelectorAll(".page-sidebar-thumb.selected").length === 0);
+    await selectPage(2);
+    await selectPage(3);
+    await click(".page-sidebar-thumb[data-page='2'] .page-sidebar-rotate");
+    await savedAs("two turned pages", file, [0, 270, 270], turns);
+
+    const out = join(outputs, "extract.pdf");
+    await answerCommand("save_pdf_dialog", out);
+    for (const n of [2, 3]) {
+      const selected = await driver.executeScript((n) => document.querySelector(`.page-sidebar-thumb[data-page='${n}']`).classList.contains("selected"), n);
+      if (!selected) await selectPage(n);
+    }
+    await menuEntry("edit", /extract selected/);
+    await until("the extracted file", async () => existsSync(out) && (await pageLabels(out).catch(() => [])).length === 2);
+    assert.deepEqual(await pageLabels(out), ["Beta", "Gamma"]);
+    assert.deepEqual(await pageLabels(file), ["Alpha", "Beta", "Gamma"]);
+  });
+
+  test("Split writes nothing into a folder that the user did not choose", async () => {
+    await openLetters("Alpha", "Beta", "Gamma");
+    const folder = join(outputs, "split");
+    mkdirSync(folder);
+    await answerCommand("pick_directory_dialog", folder);
+    await menuEntry("edit", /^split/);
+    await click("#split-modal input[value=custom]");
+    await driver.findElement(By.id("split-custom-input")).sendKeys("1-2, 3");
+    await click("#split-apply-btn");
+    assert.match(await toast(), /Split failed: .*opened or chose/);
+    assert.deepEqual(readdirSync(folder), []);
+  });
+});
+
+describe("tour: annotation tools", () => {
+  async function openToMark() {
+    const file = makePdf(["Alpha", "Beta"]);
+    await launch(file);
+    await waitForDocument(2);
+    return file;
+  }
+
+  test("the pencil draws freely and straight, and the eraser removes a stroke", async () => {
+    const file = await openToMark();
+    await pickTool("annotate", "pencil");
+    await pickOption("Freeform");
+    await dragOnPage([0.2, 0.4], [0.5, 0.45]);
+    await until("a stroke", async () => (await listedAnnotations()) === 1);
+    await pickOption("Straight");
+    await dragOnPage([0.2, 0.6], [0.6, 0.6]);
+    await until("a line", async () => (await listedAnnotations()) === 2);
+    await savedAs("a stroke and a line", file, [["Ink", "Ink"], []], marksOn);
+    await pickOption("Eraser");
+    await dragOnPage([0.4, 0.55], [0.4, 0.65]);
+    await until("the line to go", async () => (await listedAnnotations()) === 1);
+    await savedAs("only the stroke", file, [["Ink"], []], marksOn);
+  });
+
+  test("shapes: a rectangle, an ellipse and an arrow, with undo, redo and duplicate", async () => {
+    const file = await openToMark();
+    await pickTool("annotate", "shapes");
+    await pickOption("Rectangle");
+    await dragOnPage([0.2, 0.35], [0.4, 0.45]);
+    await pickOption("Ellipse");
+    await dragOnPage([0.5, 0.35], [0.7, 0.45]);
+    await pickOption("Arrow");
+    await dragOnPage([0.2, 0.6], [0.6, 0.7]);
+    await until("three shapes", async () => (await listedAnnotations()) === 3);
+    await menuEntry("edit", /^undo/);
+    await until("two shapes", async () => (await listedAnnotations()) === 2);
+    await menuEntry("edit", /^redo/);
+    await until("three shapes again", async () => (await listedAnnotations()) === 3);
+    await driver.actions().sendKeys(Key.ESCAPE).perform();
+    await waitForStillPage();
+    await clickPage(0.2, 0.4);
+    await menuEntry("edit", /^duplicate/);
+    await until("a copy", async () => (await listedAnnotations()) === 4);
+    await savedAs("four shapes", file, [["Square", "Circle", "Line", "Square"], []], marksOn);
+  });
+
+  test("highlight, underline and strike out the words", async () => {
+    const file = await openToMark();
+    await pickTool("annotate", "highlight");
+    for (const [style, y] of [["Highlight", 0.28], ["Underline", 0.28], ["Strikeout", 0.1]]) {
+      await pickOption(style);
+      const before = await listedAnnotations();
+      await dragOnPage([0.12, y], [style === "Highlight" ? 0.5 : 0.28, y]);
+      await until(style, async () => (await listedAnnotations()) !== before);
+    }
+    await ctrl("s");
+    await until("the marks in the file", async () => (await marksOn(file))[0].includes("StrikeOut"));
+    assert.ok((await marksOn(file))[0].every((m) => ["Highlight", "Underline", "StrikeOut"].includes(m)));
+  });
+
+  test("a sticky note keeps its words in the file", async () => {
+    const file = await openToMark();
+    await pickTool("annotate", "note");
+    await clickPage(0.5, 0.5);
+    await waitFor("the text cursor", () => document.activeElement?.isContentEditable || document.activeElement?.tagName === "TEXTAREA");
+    await driver.actions().sendKeys("Call the bank").perform();
+    await ctrl("s");
+    await until("the note in the file", async () => (await annotationTexts(file)).includes("Call the bank"));
+  });
+
+  test("a drawn signature goes on the page and stays ready for the next one", async () => {
+    const file = await openToMark();
+    await pickTool("annotate", "sign");
+    await click(".opt-panel:not([hidden]) .sig-new");
+    const canvas = await driver.wait(async () => driver.findElement(By.id("signature-canvas")), 5000);
+    await waitForStill("#signature-canvas");
+    await driver.actions({ async: true })
+      .move({ origin: canvas, x: -120, y: 20 }).press()
+      .move({ origin: canvas, x: 0, y: -40, duration: 200 })
+      .move({ origin: canvas, x: 120, y: 30, duration: 200 })
+      .release().perform();
+    await click("#sig-place-btn");
+    await clickPage(0.5, 0.6);
+    await until("the signature", async () => (await listedAnnotations()) === 1);
+    await waitFor("the saved signature", () => document.querySelectorAll(".sig-chip").length === 1);
+    const before = readFileSync(file).length;
+    await ctrl("s");
+    await until("a bigger file", async () => readFileSync(file).length > before);
+    const stored = await invoke("read_annotations", { filePath: file });
+    assert.deepEqual(stored.map((a) => [a.kind, a.page]), [["signature", 1]]);
+  });
+});
+
+describe("tour: editing tools", () => {
+  let outputs;
+
+  before(() => {
+    outputs = mkdtempSync(join(tmpdir(), "ezreader-window-e2e-"));
+  });
+
+  after(() => {
+    rmSync(outputs, { recursive: true, force: true });
+  });
+
+  async function openToEdit() {
+    const file = makePdf(["Alpha", "Beta"]);
+    await launch(file);
+    await waitForDocument(2);
+    return file;
+  }
+
+  test("Edit text replaces the words of the page", async () => {
+    const file = await openToEdit();
+    await pickTool("edit", "etext");
+    await clickPage(0.2, 0.1);
+    await waitFor("the text field", () => document.activeElement?.classList.contains("etext-input"));
+    await driver.actions().sendKeys("Omega", Key.ENTER).perform();
+    await ctrl("s");
+    await until("the new word", async () => /Omega/.test((await pdfInfo(file)).text));
+    assert.doesNotMatch((await pdfInfo(file)).text, /Alpha/);
+  });
+
+  test("stamps and a picture go on the page", async () => {
+    const file = await openToEdit();
+    await pickTool("edit", "stamp");
+    await click("[data-mark=check]");
+    await clickPage(0.3, 0.5);
+    await click("[data-mark=cross]");
+    await clickPage(0.6, 0.5);
+    await until("two stamps", async () => (await listedAnnotations()) === 2);
+    const picture = join(outputs, "picture.png");
+    const png = await driver.executeScript(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 60;
+      canvas.getContext("2d").fillRect(0, 0, 60, 60);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    writeFileSync(picture, Buffer.from(png, "base64"));
+    await answerCommand("open_image_dialog", picture);
+    await click("[data-group=image]");
+    await click(".opt-panel:not([hidden]) .opt-browse");
+    await until("the picture", async () => (await listedAnnotations()) === 3);
+    await ctrl("s");
+    await until("three annotations in the file", async () => (await invoke("read_annotations", { filePath: file })).length === 3);
+  });
+
+  test("Rotate turns this page, then every page", async () => {
+    const file = await openToEdit();
+    const turns = (path) => readPdf(path, (page) => page.rotate);
+    await pickTool("edit", "rotate");
+    await click("[data-scope=this]");
+    await click("[data-turn='1']");
+    await savedAs("page 1 turned", file, [90, 0], turns);
+    await click(".opt-panel:not([hidden]) [data-scope=all]");
+    await click("[data-turn='-1']");
+    await savedAs("both pages turned back", file, [0, 270], turns);
+  });
+
+  test("Redact finds and marks every place of a word", async () => {
+    const file = await openToEdit();
+    await pickTool("edit", "redact");
+    await driver.findElement(By.css(".redact-find-row input")).sendKeys("words", Key.ENTER);
+    await until("one mark per page", async () => (await listedAnnotations()) === 2);
+    await answerCommand("plugin:dialog|message", "Yes");
+    await ctrl("s");
+    await until("the word to leave the file", async () => !(await readPdf(file, async (page) => (await page.getTextContent()).items.map((i) => i.str).join(" "))).some((t) => /words/.test(t)));
+    assert.equal((await pageLabels(file)).length, 2);
+  });
+
+  test("Watermark writes a copy and leaves the file as it is", async () => {
+    const file = await openToEdit();
+    const before = readFileSync(file);
+    const out = join(outputs, "watermark.pdf");
+    await answerCommand("save_pdf_dialog", out);
+    await click("[data-mode=edit]");
+    await click("[data-tool=watermark]");
+    await waitFor("the preview", () => document.querySelector(".watermark-box .wm-page")?.dataset.ready === "true");
+    await driver.findElement(By.css(".watermark-box textarea")).sendKeys("a test");
+    await click(".watermark-box .btn-primary");
+    await until("the copy", async () => existsSync(out) && (await pageLabels(out).catch(() => [])).length === 2);
+    assert.deepEqual([await picturesOn(out, 1), await picturesOn(out, 2)], [1, 1]);
+    assert.deepEqual(readFileSync(file), before);
+  });
+
+  async function openSmallScan() {
+    const file = makeScan();
+    await launch(file);
+    await waitForDocument(1);
+    await click("[data-mode=edit]");
+    return file;
+  }
+
+  async function applyAdjustment(file) {
+    const before = readFileSync(file);
+    await driver.executeScript(() => document.activeElement?.blur());
+    await driver.actions().sendKeys(Key.ENTER).perform();
+    await waitFor("the adjust view to close", () => document.getElementById("adjust-view").hidden, 60000);
+    await ctrl("s");
+    await until("the new page in the file", async () => !readFileSync(file).equals(before));
+    assert.equal((await pdfInfo(file)).pages, 1);
+  }
+
+  test("Straighten stretches a scanned page from its corners", async () => {
+    const file = await openSmallScan();
+    const area = await visibleArea(file);
+    await click(".edit-tools [data-adjust=straighten]");
+    const corner = await driver.wait(async () => (await driver.findElements(By.css(".adj-corner")))[0], 10000);
+    await waitForStill(".adj-corner");
+    await driver.actions({ async: true })
+      .move({ origin: corner }).press()
+      .move({ origin: corner, x: 60, y: 60, duration: 250 })
+      .release().perform();
+    await applyAdjustment(file);
+    assert.deepEqual((await visibleArea(file)).map(Math.round), area);
+    assert.equal(await picturesOn(file, 1), 1);
+  });
+
+  test("Clean scan whitens the paper", async () => {
+    const file = await openSmallScan();
+    await click(".edit-tools [data-adjust=clean]");
+    await driver.wait(async () => (await driver.findElements(By.css(".adj-curtain-knob"))).length === 1, 20000);
+    await applyAdjustment(file);
+    await waitFor("white paper", () => {
+      const canvas = document.querySelector("#viewer-scroll .page-canvas");
+      return canvas.width > 0 && canvas.getContext("2d").getImageData(Math.round(canvas.width / 2), Math.round(canvas.height * 0.06), 1, 1).data[0] > 245;
+    });
   });
 });
 
