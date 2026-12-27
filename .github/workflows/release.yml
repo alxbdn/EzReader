@@ -260,6 +260,18 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
 
+  retry-macos:
+    needs: [macos, draft, reports]
+    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.macos.result) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Ask for another macOS attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run retry-macos.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   publish:
     needs: [draft, macos-attach, reports]
     runs-on: ubuntu-latest

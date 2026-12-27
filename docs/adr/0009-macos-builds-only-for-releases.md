@@ -10,3 +10,5 @@ The hosted macOS runners often never start a job. Pull requests stayed blocked a
 ## Consequences
 
 An error that only affects macOS is found during the release. It stops the release, and nothing is published.
+
+When no runner takes the macOS job, the release asks `retry-macos.yml` for another attempt, up to 30 times. A build that ran and failed is not retried.
