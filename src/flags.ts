@@ -35,6 +35,9 @@ const FLAGS: Record<string, string> = {
   bn: svg("0 0 10 6", `<rect width="10" height="6" fill="#006A4E"/><circle cx="4.5" cy="3" r="2" fill="#F42A41"/>`),
   ur: svg("0 0 3 2", `<rect width="3" height="2" fill="#01411C"/><rect width="0.75" height="2" fill="#ffffff"/><circle cx="1.9" cy="1" r="0.5" fill="#ffffff"/><circle cx="2.02" cy="0.9" r="0.42" fill="#01411C"/>`),
   id: svg("0 0 3 2", `<rect width="3" height="2" fill="#ffffff"/><rect width="3" height="1" fill="#CE1126"/>`),
+  sw: svg("0 0 30 20",
+    `<rect width="30" height="20" fill="#00A3DD"/><path d="M0,0H30L0,20Z" fill="#1EB53A"/>` +
+    `<path d="M-3,22 L33,-2" stroke="#FCD116" stroke-width="8"/><path d="M-3,22 L33,-2" stroke="#000000" stroke-width="5.4"/>`),
   tr: svg("0 0 30 20", `<rect width="30" height="20" fill="#E30A17"/><circle cx="11" cy="10" r="5" fill="#ffffff"/><circle cx="12.25" cy="10" r="4" fill="#E30A17"/><path d="${STAR}" transform="translate(17.2,10) rotate(-18) scale(2)" fill="#ffffff"/>`),
   vi: svg("0 0 30 20", `<rect width="30" height="20" fill="#DA251D"/><path d="${STAR}" transform="translate(15,10.5) scale(6)" fill="#FFFF00"/>`),
 };
@@ -42,15 +45,10 @@ FLAGS["mr"] = FLAGS["hi"]!;
 FLAGS["te"] = FLAGS["hi"]!;
 FLAGS["ta"] = FLAGS["hi"]!;
 
-export const FLAG_GLOBE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`;
-
 export function flagFor(lang: string): string | null {
   return FLAGS[lang] ?? null;
 }
 
 export function flagMarkup(lang: string): string {
-  const flag = flagFor(lang);
-  return flag
-    ? `<span class="lang-flag">${flag}</span>`
-    : `<span class="lang-flag lang-flag-globe">${FLAG_GLOBE}</span>`;
+  return `<span class="lang-flag">${flagFor(lang) ?? ""}</span>`;
 }

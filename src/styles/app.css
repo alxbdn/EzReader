@@ -2167,12 +2167,6 @@ kbd,
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 .lang-flag svg { display: block; }
-.lang-flag-globe {
-  align-items: center;
-  justify-content: center;
-  box-shadow: none;
-  color: var(--muted-foreground);
-}
 
 .lang-menu {
   position: absolute;
