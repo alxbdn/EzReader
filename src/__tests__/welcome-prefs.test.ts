@@ -66,8 +66,9 @@ describe("language picker", () => {
     expect(deps.setLanguage).not.toHaveBeenCalled();
   });
 
-  it("gives Arabic and Swahili a globe instead of a flag", () => {
-    expect(flagFor("ar")).toBeNull();
+  it("gives Arabic a flag of its own, and Swahili a globe", () => {
+    expect(flagFor("ar")).not.toBeNull();
+    expect(flagFor("ar")).not.toBe(flagFor("ur"));
     expect(flagFor("sw")).toBeNull();
     expect(flagFor("fr")).not.toBeNull();
   });
