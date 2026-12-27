@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -39,9 +40,12 @@ pub(crate) fn can_print_html_to_pdf() -> bool {
     cfg!(any(windows, target_os = "linux"))
 }
 
+static TEMP_COUNT: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) fn temp_path(name: &str) -> PathBuf {
+    let count = TEMP_COUNT.fetch_add(1, Ordering::Relaxed);
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    std::env::temp_dir().join(format!("ezreader-{}-{n:x}-{name}", crate::tempfiles::tag()))
+    std::env::temp_dir().join(format!("ezreader-{}-{n:x}-{count:x}-{name}", crate::tempfiles::tag()))
 }
 
 pub(crate) fn file_url(path: &Path) -> Result<url::Url, String> {
@@ -244,6 +248,15 @@ mod tests {
         assert!(a.starts_with(std::env::temp_dir()));
         assert_eq!(file_url(&a).unwrap().scheme(), "file");
         assert_eq!(can_print_html_to_pdf(), cfg!(any(windows, target_os = "linux")));
+    }
+
+    #[test]
+    fn temporary_pages_never_share_a_name() {
+        let threads: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(|| (0..5000).map(|_| temp_path("book-0.html")).collect::<Vec<_>>()))
+            .collect();
+        let paths: std::collections::HashSet<_> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+        assert_eq!(paths.len(), 8 * 5000);
     }
 
     #[test]
