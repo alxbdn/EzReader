@@ -43,6 +43,7 @@ async function startDriver() {
     XDG_CACHE_HOME: join(profile, "cache"),
     LOCALAPPDATA: join(profile, "local"),
     EZREADER_RECOVERY_DIR: recoveryDir(),
+    MESA_SHADER_CACHE_DIR: join(work, "shaders"),
   };
   for (const dir of [env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.LOCALAPPDATA]) mkdirSync(dir, { recursive: true });
   const log = openSync(join(SHOTS, `driver-${profiles}.log`), "w");
