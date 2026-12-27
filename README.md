@@ -141,7 +141,8 @@ A right click offers what fits where you click: on a file in the side panel (ren
 - **Crash recovery**: if EzReader or your computer stops before you save, EzReader offers to restore your changes at the next start
 - Open files by dropping them onto the window
 - **Books and comics**: read DRM-free `.epub` books, `.cbz` comics (one page at a time, a click turns the page), and `.txt` files chapter by chapter, with their table of contents, adjustable text size and the light or dark theme. Your place in each book is remembered. Save a book as PDF (Windows and Linux): A5 pages, with its table of contents as bookmarks
-- **Web pages**: open `.html` files in their own layout, zoom, search and save them as PDF (Windows and Linux). Scripts do not run and nothing loads from the internet. Your browser stays the default program for web pages, and you can choose EzReader in the default apps settings of your system
+- **Web pages**: open `.html` files in their own layout, with their headings as a contents list, zoom, search and save them as PDF (Windows and Linux). Scripts do not run and nothing loads from the internet. Your browser stays the default program for web pages, and you can choose EzReader in the default apps settings of your system
+- **Markdown files**: read `.md` files as formatted text, with tables, task lists and colored code, in the light or dark theme. The headings make a contents tree that you can fold. Search, zoom and save as PDF (Windows and Linux). Pictures show as their description, unless the file contains them
 
 ### Annotate
 

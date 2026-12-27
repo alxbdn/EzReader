@@ -100,3 +100,7 @@ _Avoid_: E-book, document
 **Web page**:
 An HTML file shown in its own layout, without scripts. It is not a **Book**: it has no pages.
 _Avoid_: HTML book, site
+
+**Markdown file**:
+A `.md` file shown as formatted text in the same reader as a **Web page**. Its headings make the contents list.
+_Avoid_: Note, Markdown document

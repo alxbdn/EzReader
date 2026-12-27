@@ -1,15 +1,18 @@
 import type { BookReader, BookReaderDeps } from "./books";
 import { openBook } from "./books";
-import { ResourceUrls, type Book } from "./epub-book";
+import { ContentsTree } from "./contents-tree";
+import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
 import type { Translations } from "./i18n";
-import { ICON_CLOSE, ICON_EXPORT } from "./icons";
+import { ICON_CLOSE, ICON_EXPORT, ICON_TOC } from "./icons";
 import { SearchPill } from "./search-pill";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
-import { ThemeSwitch, ZoomControl } from "./view-controls";
+import { isDarkTheme, ThemeSwitch, ZoomControl } from "./view-controls";
 import { wheelFactor } from "./view-zoom";
 
 const ZOOM_KEY = "ezreader.web.zoom";
+const TOC_KEY = "ezreader.web.toc";
+const HEADING_REACH = 48;
 
 const UNSTYLED_CSS = `
 body { box-sizing: border-box; max-width: 48rem; margin: 0 auto; padding: 2rem 1.5rem; font: 1rem/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
@@ -46,11 +49,15 @@ export class WebPageReader implements BookReader {
   private scale = storedZoom();
   private urls = new ResourceUrls();
   private noResults = "No results";
+  private headings: (Element | null)[] = [];
+  private picked: number | null = null;
 
   private readonly zoom = new ZoomControl({
     wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
     set: (percent) => this.setZoom(percent / 100),
   }, { min: MIN_ZOOM, max: MAX_ZOOM });
+  private readonly tocBtn = button(ICON_TOC);
+  private readonly contents = new ContentsTree((entry) => this.goToEntry(entry));
   private readonly pdfBtn = button(ICON_EXPORT);
   private readonly closeBtn = button(ICON_CLOSE);
   private readonly theme: ThemeSwitch;
@@ -64,12 +71,14 @@ export class WebPageReader implements BookReader {
     this.theme = new ThemeSwitch((dark) => deps.themeToggled(dark));
     this.pdfBtn.hidden = true;
 
+    this.tocBtn.classList.add("tb-square");
+
     const actions = document.createElement("div");
     actions.className = "toolbar-segment epub-actions";
     actions.append(this.pdfBtn);
     const left = document.createElement("div");
     left.className = "epub-bar-side";
-    left.append(this.zoom.el, actions);
+    left.append(this.tocBtn, this.zoom.el, actions);
     const divider = document.createElement("span");
     divider.className = "epub-divider";
     const right = document.createElement("div");
@@ -81,8 +90,18 @@ export class WebPageReader implements BookReader {
 
     this.frame.className = "web-page-frame";
     this.frame.setAttribute("referrerpolicy", "no-referrer");
-    root.append(bar, this.frame);
+    const body = document.createElement("div");
+    body.className = "epub-body";
+    body.append(this.contents.el, this.frame);
+    root.append(bar, body);
+    this.setTocOpen(localStorage.getItem(TOC_KEY) !== "0");
+    new MutationObserver(() => this.applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
+    this.tocBtn.addEventListener("click", () => {
+      const open = this.contents.el.hidden === true;
+      this.setTocOpen(open);
+      localStorage.setItem(TOC_KEY, open ? "1" : "0");
+    });
     this.pdfBtn.addEventListener("click", () => deps.convertRequested());
     this.closeBtn.addEventListener("click", () => deps.closeRequested());
     this.search.onSearch((query) => this.showCount(query, this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0)));
@@ -99,9 +118,11 @@ export class WebPageReader implements BookReader {
   setConverting(busy: boolean): void { this.pdfBtn.disabled = busy; }
 
   applyTranslations(t: Translations): void {
+    this.tocBtn.title = t.ttEpubToc ?? "Contents";
+    this.contents.setTitle(t.epubToc ?? "Contents");
     this.pdfBtn.title = t.ttEpubToPdf ?? "Save as PDF…";
     this.closeBtn.title = `${t.wcClose ?? "Close"} (Ctrl+W)`;
-    for (const b of [this.pdfBtn, this.closeBtn]) b.setAttribute("aria-label", b.title);
+    for (const b of [this.tocBtn, this.pdfBtn, this.closeBtn]) b.setAttribute("aria-label", b.title);
     this.noResults = t.sbSearchNone ?? "No results";
     this.zoom.applyTranslations(t);
     this.theme.applyTranslations(t);
@@ -116,6 +137,8 @@ export class WebPageReader implements BookReader {
     this.book = book;
     this.path = path;
     this.root.hidden = false;
+    this.showContents(book);
+    this.frame.classList.toggle("follows-theme", book.followsTheme === true);
     this.deps.titleChanged(this.title);
 
     await new Promise<void>((resolve) => {
@@ -131,10 +154,14 @@ export class WebPageReader implements BookReader {
       style.textContent = css;
       root.querySelector("head")?.append(style);
     }
-    doc.replaceChild(root, doc.documentElement);
+    for (const { name, value } of Array.from(root.attributes)) doc.documentElement.setAttribute(name, value);
+    doc.documentElement.replaceChildren(...Array.from(root.childNodes));
+    this.applyTheme();
+    this.headings = book.info.toc.map((entry) => this.target(doc, entry.fragment));
     this.matches.attach(doc);
     this.listen(doc);
     this.setZoom(this.scale);
+    this.markCurrent();
     this.frame.contentWindow?.focus();
   }
 
@@ -142,6 +169,8 @@ export class WebPageReader implements BookReader {
     if (!this.book) return;
     this.opened++;
     this.book = null;
+    this.headings = [];
+    this.picked = null;
     this.search.close();
     this.matches.attach(null);
     this.frame.removeAttribute("srcdoc");
@@ -164,6 +193,7 @@ export class WebPageReader implements BookReader {
     const key = e.key === " " ? (e.shiftKey ? "PageUp" : "PageDown") : e.key;
     const distance = SCROLL_KEYS[key];
     if (!distance) return false;
+    this.picked = null;
     view.scrollBy(0, distance(view));
     return true;
   }
@@ -199,6 +229,8 @@ export class WebPageReader implements BookReader {
       if (this.handleShortcut(e)) e.preventDefault();
       else if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape" || /^F\d/.test(e.key)) this.deps.forwardKey(e);
     });
+    for (const type of ["pointerdown", "wheel", "keydown"]) doc.addEventListener(type, () => { this.picked = null; }, { passive: true });
+    doc.addEventListener("scroll", () => this.markCurrent(), { passive: true });
     doc.addEventListener("wheel", (e) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
@@ -207,8 +239,49 @@ export class WebPageReader implements BookReader {
   }
 
   private goTo(doc: Document, fragment: string): void {
-    const el = fragment ? doc.querySelector(`[id="${CSS.escape(fragment)}"], [name="${CSS.escape(fragment)}"]`) : null;
-    (el ?? doc.documentElement).scrollIntoView();
+    (this.target(doc, fragment) ?? doc.documentElement).scrollIntoView();
+  }
+
+  private target(doc: Document, fragment: string): Element | null {
+    return fragment ? doc.querySelector(`[id="${CSS.escape(fragment)}"], [name="${CSS.escape(fragment)}"]`) : null;
+  }
+
+  private goToEntry(entry: TocEntry): void {
+    const doc = this.frame.contentDocument;
+    if (!this.book || !doc) return;
+    this.picked = this.book.info.toc.indexOf(entry);
+    this.goTo(doc, entry.fragment);
+    this.markCurrent();
+  }
+
+  private markCurrent(): void {
+    const page = this.frame.contentDocument?.scrollingElement;
+    if (!page || this.headings.length === 0) return;
+    if (this.picked !== null) {
+      this.contents.setCurrent(this.picked);
+      return;
+    }
+    const atEnd = page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2;
+    const next = atEnd ? -1 : this.headings.findIndex((h) => h !== null && h.getBoundingClientRect().top > HEADING_REACH * this.scale);
+    this.contents.setCurrent(next < 0 ? this.headings.length - 1 : Math.max(0, next - 1));
+  }
+
+  private showContents(book: Book): void {
+    const { toc } = book.info;
+    this.contents.show(toc);
+    this.contents.el.classList.toggle("empty", toc.length === 0);
+    this.tocBtn.hidden = toc.length === 0;
+  }
+
+  private setTocOpen(open: boolean): void {
+    this.contents.el.hidden = !open;
+    this.tocBtn.classList.toggle("active", open);
+    this.tocBtn.setAttribute("aria-pressed", String(open));
+  }
+
+  private applyTheme(): void {
+    const page = this.frame.contentDocument?.documentElement;
+    if (this.book?.followsTheme && page) page.dataset["theme"] = isDarkTheme() ? "dark" : "light";
   }
 
   private setZoom(scale: number): void {

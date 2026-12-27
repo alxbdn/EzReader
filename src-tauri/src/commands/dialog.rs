@@ -73,7 +73,7 @@ pub fn open_documents_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
     Ok(picked)
 }
 
-pub const BOOK_EXTENSIONS: [&str; 5] = ["epub", "cbz", "txt", "html", "htm"];
+pub const BOOK_EXTENSIONS: [&str; 7] = ["epub", "cbz", "txt", "html", "htm", "md", "markdown"];
 
 pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 

@@ -7,4 +7,4 @@ A web page also keeps its own layout and scrolls. It does not use the A4 pages o
 ## Consequences
 
 - Scripts, forms, and files next to the page do not load. A page that needs them looks incomplete.
-- Web pages have no bookmarks, contents list or saved position.
+- Web pages have no bookmarks or saved position.

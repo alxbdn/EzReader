@@ -3,11 +3,11 @@ import { CbzBook } from "./book-cbz";
 import { HtmlBook, TextBook } from "./book-text";
 import type { Translations } from "./i18n";
 
-export const BOOK_EXTENSIONS = ["epub", "cbz", "txt", "html", "htm"] as const;
+export const BOOK_EXTENSIONS = ["epub", "cbz", "txt", "html", "htm", "md", "markdown"] as const;
 
 const BOOK = new RegExp(`\\.(${BOOK_EXTENSIONS.join("|")})$`, "i");
 
-const WEB_PAGE = /\.html?$/i;
+const SCROLLING = /\.(html?|md|markdown)$/i;
 
 export interface BookReaderDeps {
   openUrl(url: string): void;
@@ -32,8 +32,8 @@ export interface BookReader {
   applyTranslations(t: Translations): void;
 }
 
-export function isWebPage(path: string): boolean {
-  return WEB_PAGE.test(path);
+export function isScrollingPage(path: string): boolean {
+  return SCROLLING.test(path);
 }
 
 export function isBookPath(path: string): boolean {
@@ -47,6 +47,8 @@ export async function openBook(path: string, bytes: Uint8Array): Promise<Book> {
     case "txt": return TextBook.open(bytes);
     case "html":
     case "htm": return HtmlBook.open(bytes);
+    case "md":
+    case "markdown": return (await import("./markdown-book")).MarkdownBook.open(bytes);
     default: return EpubBook.open(bytes);
   }
 }
