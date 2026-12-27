@@ -12,11 +12,12 @@ import { matchesShortcut, type KeyPress } from "./shortcuts";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import {
   ICON_INFO,
-  ICON_MORE,
+  ICON_TOOLBOX,
+  ICON_ACTUAL_SIZE,
   ICON_PRESENT,
-  ICON_EYE,
-  ICON_PEN,
-  ICON_EDIT_TEXT,
+  ICON_MODE_READ,
+  ICON_MODE_ANNOTATE,
+  ICON_MODE_EDIT,
   ICON_SIDEBAR,
   ICON_SAVE,
   ICON_UNDO,
@@ -52,6 +53,7 @@ export type ToolbarEvent =
   | { type: "zoom-set"; scale: number }
   | { type: "zoom-reset" }
   | { type: "zoom-real" }
+  | { type: "zoom-wheel"; px: number }
   | { type: "columns"; n: number | null; even?: boolean }
   | { type: "scroll-mode"; mode: "vertical" | "horizontal" }
   | { type: "info" }
@@ -138,7 +140,7 @@ export class Toolbar {
   private mode: AppMode = "read";
   private pointer: PointerMode = "select";
   private modeBtns: HTMLButtonElement[] = [];
-  private pointerBtns: HTMLButtonElement[] = [];
+  private pointerBtn!: HTMLButtonElement;
   private zoom!: ZoomControl;
   readonly brightness = new BrightnessButton();
   private pages!: PagesButton;
@@ -192,6 +194,7 @@ export class Toolbar {
     this.setProtected(this.locked);
     const shift = t.kbdShift ?? "Shift";
     for (const [el, raw] of this.shortcutEls) el.textContent = raw.replace("Shift", shift);
+    this.syncPointerBtn();
     this.zoom.applyTranslations(t);
     this.pages.applyTranslations(t);
     this.themeSwitch.applyTranslations(t);
@@ -342,13 +345,6 @@ export class Toolbar {
     const d = document.createElement("div");
     d.className = "toolbar-sep";
     return d;
-  }
-
-  private pointerSegment(): HTMLElement {
-    const seg = this.segment(...this.pointerBtns);
-    seg.classList.add("pointer-seg");
-    seg.setAttribute("role", "group");
-    return seg;
   }
 
   private segment(...children: HTMLElement[]): HTMLElement {
@@ -645,27 +641,17 @@ export class Toolbar {
     this.reg(redo, undefined, "ttRedo");
     redo.addEventListener("click", () => this.emit({ type: "redo" }));
 
-    const pointerDefs: [PointerMode, string, keyof Translations, string][] = [
-      ["hand", ICON_HAND, "ttHand", "Hand: drag to move around"],
-      ["select", ICON_POINTER, "ttSelectText", "Select text"],
-    ];
-    this.pointerBtns = pointerDefs.map(([mode, icon, tt, fb]) => {
-      const b = this.btn(icon, fb, "icon-btn");
-      b.dataset["pointer"] = mode;
-      this.reg(b, undefined, tt);
-      b.addEventListener("click", () => this.setPointerMode(mode));
-      return b;
-    });
-    this.syncPointerBtns();
+    this.pointerBtn = this.btn("", "", "icon-btn tb-square tb-toggle tb-pointer");
+    this.pointerBtn.addEventListener("click", () => this.setPointerMode(this.pointer === "hand" ? "select" : "hand"));
+    this.syncPointerBtn();
 
     this.zoom = new ZoomControl({
-      step: (dir) => this.emit({ type: dir === 1 ? "zoom-in" : "zoom-out" }),
+      wheel: (px) => this.emit({ type: "zoom-wheel", px }),
       set: (percent) => {
         const scale = percent / 100 * CSS_UNITS;
         this.updateZoom(scale);
         this.emit({ type: "zoom-set", scale });
       },
-      real: () => this.emit({ type: "zoom-real" }),
     }, { min: MIN_SCALE, max: MAX_SCALE });
 
     this.reg(this.brightness.button, undefined, "settingsBrightness");
@@ -675,22 +661,11 @@ export class Toolbar {
     });
 
     const modeDefs: [AppMode, keyof Translations, string, string][] = [
-      ["read", "modeRead", "Read", ICON_EYE], ["annotate", "modeAnnotate", "Annotate", ICON_PEN], ["edit", "modeEdit", "Edit", ICON_EDIT_TEXT],
+      ["read", "modeRead", "Read", ICON_MODE_READ], ["annotate", "modeAnnotate", "Annotate", ICON_MODE_ANNOTATE], ["edit", "modeEdit", "Edit", ICON_MODE_EDIT],
     ];
     this.modeBtns = modeDefs.map(([mode, key, fb, icon]) => {
-      const b = document.createElement("button");
-      b.className = "mode-btn";
+      const b = this.btn(icon, fb, "mode-btn");
       b.dataset["mode"] = mode;
-      const ic = document.createElement("span");
-      ic.className = "mode-icon";
-      ic.innerHTML = icon;
-      ic.setAttribute("aria-hidden", "true");
-      const label = document.createElement("span");
-      label.className = "mode-label";
-      label.textContent = fb;
-      b.title = fb;
-      b.append(ic, label);
-      this.reg(label, key);
       this.reg(b, undefined, key);
       b.addEventListener("click", () => this.setMode(mode));
       return b;
@@ -698,7 +673,7 @@ export class Toolbar {
     const modeSeg = this.segment(...this.modeBtns);
     modeSeg.classList.add("mode-segment");
 
-    this.moreBtn = this.btn(ICON_MORE, "More tools", "icon-btn tb-square tb-more");
+    this.moreBtn = this.btn(ICON_TOOLBOX, "More tools", "icon-btn tb-square tb-more");
     this.reg(this.moreBtn, undefined, "ttMore");
     this.moreBtn.setAttribute("aria-haspopup", "menu");
     this.moreBtn.setAttribute("aria-expanded", "false");
@@ -733,12 +708,12 @@ export class Toolbar {
     this.lockEntry.classList.add("more-lock");
     this.infoEntry = moreEntry(ICON_INFO, "Document info", "ttInfo", { type: "info" });
     this.moreMenu.append(
-      moreEntry(ICON_EXPORT, "Export or convert…", "moreExport", { type: "export" }),
       moreEntry(ICON_COMPRESS_LAYERS, "Compress…", "moreCompress", { type: "compress" }),
       this.lockEntry,
       moreSep,
-      this.infoEntry,
+      moreEntry(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
       moreEntry(ICON_PRESENT, "Present", "menuPresent", { type: "present" }, "F5"),
+      this.infoEntry,
     );
     this.setupMoreMenu();
     const moreWrap = document.createElement("div");
@@ -755,12 +730,16 @@ export class Toolbar {
     this._i18nTitle.delete(this.lockBtn);
     this.lockBtn.classList.add("tb-lock");
     this.infoBtn = action(ICON_INFO, "Document info", "ttInfo", { type: "info" });
+    const exportBtn = action(ICON_EXPORT, "Export or convert (pictures, Word, Excel…)", "ttExport", { type: "export" });
+    exportBtn.classList.add("tb-square", "tb-export");
+    const realBtn = action(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" });
+    realBtn.classList.add("tb-real");
     const actions = this.segment(
-      action(ICON_EXPORT, "Export or convert (pictures, Word, Excel…)", "ttExport", { type: "export" }),
       action(ICON_COMPRESS_LAYERS, "Compress PDF", "ttCompress", { type: "compress" }),
       this.lockBtn,
       this.brightness.el,
       this.pages.el,
+      realBtn,
       action(ICON_PRESENT, "Present (F5)", "ttPresent", { type: "present" }),
       this.infoBtn,
     );
@@ -775,14 +754,14 @@ export class Toolbar {
 
     const right = document.createElement("div");
     right.className = "toolbar-group tb-right";
-    right.append(moreWrap, this.themeSwitch.el, this.search.el);
+    right.append(moreWrap, this.search.el, this.themeSwitch.el);
 
     const left = document.createElement("div");
     left.className = "toolbar-group tb-left";
     left.append(
       this.sidebarBtn, modeSeg, this.sep(),
-      this.saveBtn, this.segment(undo, redo), this.sep(),
-      this.pointerSegment(),
+      this.saveBtn, exportBtn, this.segment(undo, redo), this.sep(),
+      this.pointerBtn,
       this.zoom.el,
       actions,
     );
@@ -850,8 +829,8 @@ export class Toolbar {
   }
 
   private fitMainRow(main: HTMLElement): void {
-    const levels = ["tb-fold", "tb-compact", "tb-compact-2", "tb-compact-3", "tb-compact-4", "tb-compact-5"];
-    const searchOpen = [250, 250, 190, 160, 120, 120, 120];
+    const levels = ["tb-no-real", "tb-fold", "tb-dense", "tb-no-pages", "tb-no-brightness"];
+    const searchOpen = [250, 250, 190, 160, 120, 120];
     const pill = this.search.el;
     const open = pill.classList.contains("open");
     const [left, right] = Array.from(main.children) as HTMLElement[];
@@ -894,14 +873,17 @@ export class Toolbar {
       this.pointer = mode;
       this.emit({ type: "pointer-mode", mode });
     }
-    this.syncPointerBtns();
+    this.syncPointerBtn();
   }
 
-  private syncPointerBtns(): void {
-    for (const b of this.pointerBtns) {
-      const on = b.dataset["pointer"] === this.pointer;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", String(on));
-    }
+  private syncPointerBtn(): void {
+    const hand = this.pointer === "hand";
+    const b = this.pointerBtn;
+    if (b.dataset["pointer"] !== this.pointer) b.innerHTML = hand ? ICON_HAND : ICON_POINTER;
+    b.dataset["pointer"] = this.pointer;
+    b.title = hand
+      ? this._lastT?.ttHand ?? "Hand mode. Click to switch to text selection"
+      : this._lastT?.ttSelectText ?? "Text selection mode. Click to switch to the hand";
+    b.setAttribute("aria-label", b.title);
   }
 }

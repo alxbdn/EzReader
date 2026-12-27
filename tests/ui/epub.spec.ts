@@ -70,7 +70,7 @@ test.describe("EPUB reader", () => {
     await openBook(page);
     const toc = reader(page).locator(".epub-toc");
     await expect(toc).toBeHidden();
-    await reader(page).locator(".epub-bar-side .tb-square").click();
+    await reader(page).locator(".epub-bar-side:first-child .tb-square").click();
     await expect(toc).toBeVisible();
     await expect(toc.locator(".epub-toc-entry")).toHaveText(["One", "Two", "Two, later", "Three"]);
     await expect(toc.locator(".epub-toc-entry.current")).toHaveText("One");
@@ -85,7 +85,7 @@ test.describe("EPUB reader", () => {
     await expect(frame(page).getByText("Later in chapter 3")).toBeInViewport();
     await expect(toc.locator(".epub-toc-entry.current")).toHaveText("Three");
 
-    await reader(page).locator(".epub-bar-side .tb-square").click();
+    await reader(page).locator(".epub-bar-side:first-child .tb-square").click();
     await expect(toc).toBeHidden();
     expect(await page.evaluate(() => localStorage.getItem("ezreader.epub.toc"))).toBe("0");
   });
@@ -97,11 +97,11 @@ test.describe("EPUB reader", () => {
     await expect(position(page)).toHaveText(/^1 \//);
   });
 
-  test("zoom the page: fit by default, 1:1 is a real A4 sheet", async ({ page }) => {
+  test("zoom the page: fit by default, 100 % is a real A4 sheet", async ({ page }) => {
     await openBook(page);
     const fit = await zoomLabel(page).textContent();
     expect(Number.parseInt(fit ?? "", 10)).toBeLessThan(100);
-    await reader(page).locator(".tb-real").click();
+    await zoomLabel(page).click();
     await expect(zoomLabel(page)).toHaveText("100 %");
     await expect.poll(() => reader(page).locator(".epub-sheet").evaluate((el) => el.clientWidth)).toBe(794);
     await page.keyboard.press("Control+=");
@@ -153,7 +153,7 @@ test.describe("EPUB reader", () => {
 
     await page.keyboard.press("Home");
     await expect(reader(page).locator(".epub-ribbon")).toHaveCount(0);
-    await reader(page).locator(".epub-bar-side .tb-square").click();
+    await reader(page).locator(".epub-bar-side:first-child .tb-square").click();
     const row = reader(page).locator(".epub-mark-row");
     await expect(row).toHaveCount(1);
     await expect(row.locator(".epub-mark-page")).toHaveText("3");
