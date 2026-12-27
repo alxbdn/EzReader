@@ -581,12 +581,17 @@ export class ActiveDocument {
   }
 
   async openPdf(path: string, password?: string | null): Promise<void> {
+    await this.openFile(path, password ?? null, () => {});
+  }
+
+  private async openFile(path: string, password: string | null, opened: () => void): Promise<void> {
     this.rememberPlace();
     this.placeReady = false;
     this.session.forgetName();
     this.annotations.apply();
     if (password) {
       await this.openProtected(path, password);
+      if (this.session.isOpen) opened();
       return;
     }
     try {
@@ -596,6 +601,7 @@ export class ActiveDocument {
       this.sourceOpened(path);
       this.protection.sync();
       this.setDirty(false);
+      opened();
       this.resumeReading(path);
       await this.view.afterOpen();
       await this.view.refreshInfo();
@@ -603,6 +609,7 @@ export class ActiveDocument {
       const why = String(err);
       if (why.includes("PasswordException") || why.includes("password")) {
         await this.openProtected(path);
+        if (this.session.isOpen) opened();
       } else {
         this.host.ui.notify(this.host.messages.msg("msgOpenFailed", { err: why }), true);
       }
@@ -630,8 +637,13 @@ export class ActiveDocument {
   async openTransferred(t: StartupArgs): Promise<void> {
     const file = t.filePath;
     if (!file) return;
-    await this.openPdf(file, t.password ?? null);
-    if (!this.session.isOpen) return;
+    await this.openFile(file, t.password ?? null, () => this.takeOver(t));
+    if (this.session.isOpen && t.page) {
+      this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
+    }
+  }
+
+  private takeOver(t: StartupArgs): void {
     if (t.unsaved) {
       this.session.markUnsavedCopy();
       this.bookmarks.detachFromFile();
@@ -645,9 +657,6 @@ export class ActiveDocument {
       this.protection.sync();
     }
     this.setDirty(!!(t.dirty || t.unsaved));
-    if (t.page) {
-      this.view.goToPage(Math.min(t.page, this.view.pageCount()), true);
-    }
   }
 
   async toTransfer(): Promise<{ args: StartupArgs; name: string | null }> {

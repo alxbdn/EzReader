@@ -803,6 +803,15 @@ describe("ActiveDocument bookmarks and source", () => {
     expect(h.viewState.currentPage).toBe(1);
   });
 
+  it("knows the real name and file of a moved tab while the window still adjusts to the document", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/tmp/current.pdf");
+    let shown: unknown = null;
+    h.view.afterOpen = async () => { shown = [h.doc.displayName, h.doc.saveTarget, h.doc.isDirty]; };
+    await h.doc.openTransferred({ filePath: "/tmp/current.pdf", shouldPrint: false, dirty: true, savePath: "/docs/long.pdf" });
+    expect(shown).toEqual(["long.pdf", "/docs/long.pdf", true]);
+  });
+
   it("shows the saved bookmarks and names the source on the first open", async () => {
     stored.set("ezreader.pdf.marks:/docs/a.pdf", "[2]");
     const h = makeActiveDocumentHarness();

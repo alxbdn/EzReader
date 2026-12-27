@@ -1236,7 +1236,7 @@ async function openTransferred(t: StartupArgs): Promise<void> {
     const open = docs.showing(file);
     if (open) { await docs.switchTo(open.id); return; }
   }
-  await docs.inNewTab(() => activeDoc.openTransferred(t), fileNameOf(file));
+  await docs.inNewTab(() => activeDoc.openTransferred(t), fileNameOf(t.savePath ?? file));
 }
 
 void (async () => {
