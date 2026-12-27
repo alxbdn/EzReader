@@ -23,7 +23,7 @@ async function openPlan(page: Page, svg = PLAN, storage: Record<string, string> 
 test.describe("SVG pictures", () => {
   test("fit the window without running scripts or loading anything", async ({ page }) => {
     const outside: string[] = [];
-    page.on("request", (r) => { if (r.url().includes("example.org")) outside.push(r.url()); });
+    page.on("request", (r) => { if (!["", "127.0.0.1"].includes(new URL(r.url()).hostname)) outside.push(r.url()); });
     await openPlan(page);
     await expect(picture(page)).toBeVisible();
     await expect.poll(() => picture(page).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
