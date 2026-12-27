@@ -27,11 +27,11 @@ const windowOf = (id: string, x: number, y: number, width: number, height: numbe
 
 const picture = (body: string) => `<svg class="choice-picture" viewBox="0 0 192 118" aria-hidden="true">${body}</svg>`;
 
-const TABS_PICTURE = picture(
+export const TABS_PICTURE = picture(
   windowOf("oc-tabs", 18, 14, 156, 90, 46, tab(23, 21, 36, false) + tab(23, 38, 36, true), 96),
 );
 
-const WINDOWS_PICTURE = picture(
+export const WINDOWS_PICTURE = picture(
   windowOf("oc-back", 12, 12, 128, 76, 38, tab(17, 19, 28, true), 72)
   + windowOf("oc-front", 52, 30, 128, 76, 38, tab(57, 37, 28, true), 112),
 );

@@ -521,7 +521,9 @@ export class PageSidebar {
     this.outlineBtn.disabled = this.thumbs.length === 0;
   }
 
-  private setOutlineMode(on: boolean): void {
+  get outlineShown(): boolean { return this.outlineMode; }
+
+  setOutlineMode(on: boolean): void {
     this.outlineMode = on;
     this.outlineBtn.classList.toggle("active", on);
     this.outlineBtn.setAttribute("aria-pressed", String(on));
