@@ -1014,7 +1014,6 @@ describe("menus", () => {
       return !!e;
     });
     assert.ok(rotate, "a Rotate entry");
-    await sleep(800);
     await ctrl("s");
     assert.match(await toast(), /Saved/);
     const info = await pdfInfo(file);
