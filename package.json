@@ -20,6 +20,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "highlight.js": "^11.13.0",
+    "marked": "^18.4.4",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {

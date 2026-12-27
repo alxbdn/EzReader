@@ -139,7 +139,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { ViewZoom } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
 import { WebPageReader } from "./web-page-reader";
-import { isWebPage, type BookReader, type BookReaderDeps } from "./books";
+import { isScrollingPage, type BookReader, type BookReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -902,7 +902,7 @@ async function openEpub(path: string): Promise<void> {
   try {
     const res = await fetch(convertFileSrc(path));
     if (!res.ok) throw new Error(res.statusText || String(res.status));
-    await (isWebPage(path) ? webPageReader : epubReader).open(path, new Uint8Array(await res.arrayBuffer()));
+    await (isScrollingPage(path) ? webPageReader : epubReader).open(path, new Uint8Array(await res.arrayBuffer()));
     setWelcomeVisible(false);
   } catch (err) {
     const drm = err instanceof EpubError && err.kind === "drm";
