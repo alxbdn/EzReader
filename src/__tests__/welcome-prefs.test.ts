@@ -66,10 +66,9 @@ describe("language picker", () => {
     expect(deps.setLanguage).not.toHaveBeenCalled();
   });
 
-  it("gives Arabic and Swahili a globe instead of a flag", () => {
-    expect(flagFor("ar")).toBeNull();
-    expect(flagFor("sw")).toBeNull();
-    expect(flagFor("fr")).not.toBeNull();
+  it("gives every language a flag", () => {
+    expect(LANGUAGES.filter((l) => !flagFor(l.code)).map((l) => l.code)).toEqual([]);
+    expect(flagFor("ar")).not.toBe(flagFor("ur"));
   });
 });
 
