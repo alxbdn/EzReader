@@ -486,10 +486,10 @@ function typingInField(): boolean {
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 }
 
-const FORM_FIELD_COMMANDS: ReadonlySet<string> = new Set(["open", "save", "save-as", "print", "find"]);
+const FIELD_COMMANDS: ReadonlySet<string> = new Set(["open", "save", "save-as", "print", "find"]);
 
-function inFormField(): boolean {
-  return !!document.activeElement?.matches(".form-field");
+function inPageOrToolField(): boolean {
+  return !!document.activeElement?.closest(".form-field, .opt-panel");
 }
 
 function copyableSelection(): Annotation | null {
@@ -1854,7 +1854,7 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
   const command = toolbar.commandForKey(e);
-  if (typingInField() && !(command && inFormField() && FORM_FIELD_COMMANDS.has(command.type))) return;
+  if (typingInField() && !(command && inPageOrToolField() && FIELD_COMMANDS.has(command.type))) return;
 
   const ctrl  = e.ctrlKey || e.metaKey;
   const shift = e.shiftKey;
