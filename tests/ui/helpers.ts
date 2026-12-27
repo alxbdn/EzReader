@@ -7,6 +7,7 @@ export async function settle(page: Page, ms = 250) {
 export async function dismiss(page: Page) {
   for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
   await page.evaluate(() => {
+    for (const step of [".tour-choice", ".tour-next", ".tour-skip"]) document.querySelector<HTMLButtonElement>(step)?.click();
     for (const m of document.querySelectorAll(".modal-backdrop:not(.hidden)")) {
       const close = m.querySelector<HTMLButtonElement>("[id$=close-btn], [id$=cancel-btn], .modal-header .icon-btn, .btn:not(.btn-primary)");
       close?.click();

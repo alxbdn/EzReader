@@ -47,6 +47,7 @@ export type ToolbarEvent =
   | { type: "identify-copy" }
   | { type: "password" }
   | { type: "ocr" }
+  | { type: "tour" }
   | { type: "rotate"; pages?: number[]; quarterTurns: number }
   | { type: "zoom-in" }
   | { type: "zoom-out" }
@@ -117,7 +118,7 @@ interface MenuDef {
 }
 
 const GUARDED = new Set<ToolbarEvent["type"]>([
-  "open", "save", "save-as", "export", "compress", "password", "ocr", "print", "settings", "split", "rotate",
+  "open", "save", "save-as", "export", "compress", "password", "ocr", "tour", "print", "settings", "split", "rotate",
   "insert-blank", "insert-pdf", "insert-image", "insert-image-page", "extract-pages", "present",
 ]);
 
@@ -437,6 +438,8 @@ export class Toolbar {
           { label: "menuIdentify", command: { type: "identify-copy" }, requiresDoc: true },
           null,
           { label: "menuOcr", command: { type: "ocr" } },
+          null,
+          { label: "tourMenu", command: { type: "tour" }, requiresDoc: true },
         ],
       },
     ];

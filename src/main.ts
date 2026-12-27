@@ -16,7 +16,7 @@ import { WatermarkModal } from "./watermark-modal";
 import { IdentifyModal } from "./identify-modal";
 import { setUpCopyTracking } from "./copy-tracking";
 import { AdjustView, DEFAULT_CLEAN_OPTIONS, type PageSetting } from "./adjust-view";
-import { Toolbar } from "./toolbar";
+import { Toolbar, type AppMode } from "./toolbar";
 import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
 import { ExportModal } from "./export-modal";
@@ -34,6 +34,7 @@ import { saveChangesDialog } from "./confirm-dialog";
 import { askWhatToClose } from "./close-choice";
 import { offerRecovery } from "./recovery-offer";
 import { OpeningChoice } from "./opening-choice";
+import { WelcomeTour, type TourStep } from "./welcome-tour";
 import { PageSidebar } from "./page-sidebar";
 import { DocSearch } from "./doc-search";
 import { PdfSearch } from "./pdf-search";
@@ -257,7 +258,10 @@ const activeDoc = new ActiveDocument(
       viewerScroll.scrollTop = snapshot.scrollTop;
       viewerScroll.scrollLeft = snapshot.scrollLeft;
     },
-    afterOpen: () => showOpenedDocument(),
+    afterOpen: async () => {
+      await showOpenedDocument();
+      void offerTour();
+    },
     refreshInfo: async () => {
       if (infoPanel.isOpen) await showInfo();
     },
@@ -967,6 +971,10 @@ settingsModal.onChange(s => {
   applyLanguage(s.language);
 });
 
+let startupSettled: () => void = () => {};
+const startupDone = new Promise<void>((resolve) => { startupSettled = resolve; });
+let printingOnly = false;
+
 (async () => {
   try {
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
@@ -1005,6 +1013,8 @@ settingsModal.onChange(s => {
     if (!startup.shouldPrint) await offerUnsavedChanges();
   } catch {
     reveal();
+  } finally {
+    startupSettled();
   }
 })();
 
@@ -1028,6 +1038,7 @@ async function offerUnsavedChanges(): Promise<void> {
 async function openStartupFile(startup: StartupArgs): Promise<void> {
   const file = startup.filePath!;
   if (startup.shouldPrint) {
+    printingOnly = true;
     autoFitWindow = false;
     document.getElementById("toolbar-container")!.style.display = "none";
     document.getElementById("status-bar")!.style.display = "none";
@@ -1175,7 +1186,89 @@ const openingChoice = new OpeningChoice({
   hasChoice: (path) => (activeDoc.isOpen || docs.count > 0) && !openReader() && openKind(path) !== "epub" && !docs.showing(path),
 });
 
+function layOutPages(columns: number | null, even: boolean, scroll: "vertical" | "horizontal"): void {
+  if (columns !== viewer.forcedColumns || even !== viewer.evenSpread) viewer.setColumns(columns, even);
+  if (scroll !== viewer.scrollMode) viewer.setScrollMode(scroll);
+  toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+}
+
+const tourStage = {
+  before: null as { mode: AppMode; columns: number | null; even: boolean; scroll: "vertical" | "horizontal"; page: number; panel: boolean; outline: boolean } | null,
+
+  enter(): void {
+    if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
+    workbench.clearActiveTool();
+    this.before = {
+      mode: toolbar.currentMode,
+      columns: viewer.forcedColumns,
+      even: viewer.evenSpread,
+      scroll: viewer.scrollMode,
+      page: viewer.currentPage,
+      panel: pageSidebar.visible,
+      outline: pageSidebar.outlineShown,
+    };
+    layOutPages(1, false, "vertical");
+    viewer.goToPage(this.before.page, "instant");
+  },
+
+  show(step: TourStep): void {
+    if (!this.before) return;
+    const { mode, panel, outline } = this.before;
+    toolbar.setBlocker(null);
+    toolbar.setMode(step === "annotate" || step === "edit" ? step : mode);
+    toolbar.setBlocker(() => tour.nudge());
+    const panelStep = step === "panel" || step === "chapters";
+    const wantsPanel = panelStep || panel;
+    const wantsOutline = panelStep ? step === "chapters" : outline;
+    pageSidebar.setOutlineExpanded(step === "chapters" || settingsModal.getSettings().outlineExpanded);
+    if (pageSidebar.visible !== wantsPanel) pageSidebar.setVisible(wantsPanel);
+    if (pageSidebar.outlineShown !== wantsOutline) pageSidebar.setOutlineMode(wantsOutline);
+  },
+
+  leave(): void {
+    const { before } = this;
+    if (!before) return;
+    this.show("end");
+    this.before = null;
+    toolbar.setBlocker(null);
+    layOutPages(before.columns, before.even, before.scroll);
+    viewer.goToPage(before.page, "instant");
+  },
+};
+
+const tour: WelcomeTour = new WelcomeTour({
+  texts: () => getTranslations(settingsModal.getSettings().language),
+  openingMode: () => {
+    const { openingMode, openingChosen } = loadSettings();
+    return openingChosen ? openingMode : null;
+  },
+  chooseOpening: (mode) => settingsModal.setOpeningMode(mode),
+  isDefaultReader: isDefaultPdfReader,
+  setDefaultReader: async () => {
+    await registerPdfHandler();
+    await registerPrintVerb();
+    await openDefaultAppsSettings();
+    await welcomePrefs.refresh();
+  },
+  confirmsDefaultReader: !isMac && !isLinux,
+  quickLookAvailable: async () => {
+    const { available, enabled } = await quickLookState();
+    return available && enabled;
+  },
+  canEdit: () => !toolbar.isReadOnly,
+  stage: tourStage,
+});
+
+async function offerTour(): Promise<void> {
+  if (navigator.webdriver || printingOnly || appWindow.label !== "main") return;
+  await startupDone;
+  if (!viewer.isLoaded() || openReader() || !toolbar.allowed()) return;
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  await tour.offer();
+}
+
 async function openExternally(paths: string[]): Promise<void> {
+  await tour.closed;
   const mode = await openingChoice.modeFor(paths);
   for (const path of paths) {
     if (mode === "tabs") {
@@ -1597,6 +1690,10 @@ toolbar.on(async (e) => {
 
     case "ocr":
       ocrModal.open();
+      break;
+
+    case "tour":
+      if (viewer.isLoaded()) await tour.start();
       break;
 
     case "password":
@@ -2348,6 +2445,7 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
 (async () => {
   try {
     await appWindow.onDragDropEvent(async (event) => {
+      if (tour.isOpen) return;
       const p = event.payload;
       const at = "position" in p ? { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio } : null;
       const onTabs = !!at && sideTabs.contains(at.x, at.y);

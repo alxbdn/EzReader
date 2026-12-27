@@ -120,6 +120,8 @@ gh attestation verify <downloaded file> --repo alxbdn/EzReader
 
 EzReader opens on a home screen that sums up what it does: annotate and sign, arrange pages, protect and redact, convert and compress, and preview PDFs with Quick look. Once a file is open, it has three modes, picked from the toolbar: **Read**, **Annotate** and **Edit**. The side panel (open files and page thumbnails) and the File, Edit, View and Tools menus are available in all of them.
 
+The first PDF you open starts a short **welcome tour**: choose where new files open, then see the annotate and edit tools, the side panel and the chapters in place. You can replay it from **Tools > Welcome tour**.
+
 A right click offers what fits where you click: on a file in the side panel (rename, close, close the others), on page thumbnails (rotate, insert a blank page, save as a new PDF, delete), on a page (copy the selected text, hand or select tool, zoom, print) or on the zoom level (fits, actual size, common levels).
 
 ### Read
@@ -202,7 +204,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - 20 interface languages, switched instantly: English, Français, 中文, हिन्दी, Español, العربية, বাংলা, Русский, Português, اردو, Bahasa Indonesia, Deutsch, 日本語, Kiswahili, मराठी, తెలుగు, Türkçe, தமிழ், Tiếng Việt, 한국어
 - On Windows, set EzReader as the default PDF viewer from Settings, no administrator rights needed
 - On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
-- Quick look, like on macOS: turn it on in Settings, then select a PDF in File Explorer and press Space to preview it (Windows setup and Store versions)
+- Quick look, like on macOS: select a PDF in File Explorer and press Space to preview it. It is on by default and starts with Windows; turn it off in Settings (Windows setup and Store versions)
 - Print from the command line: `ezreader.exe --print file.pdf`
 - Make a PDF without opening a window, like Chrome or Edge headless: `ezreader --headless --print-to-pdf=out.pdf page.html`. See [docs/command-line.md](docs/command-line.md)
 
