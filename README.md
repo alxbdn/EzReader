@@ -125,7 +125,7 @@ A right click offers what fits where you click: on a file in the side panel (ren
 ### Read
 
 - Sharp rendering at any zoom, powered by PDF.js
-- Zoom with the small up and down arrows beside the zoom level, or Ctrl+wheel around the mouse. Click the level to type any percentage; right-click it for fit to width or height, actual size and common levels. Actual size (1:1, calibrated to your screen) also has its own button while the window is wide enough
+- Zoom with the wheel over the zoom level, or Ctrl+wheel around the mouse. Click the level to go back to 100 %, double-click it to type any percentage; right-click it for fit to width or height, actual size and common levels. Actual size (1:1, calibrated to your screen) also has its own button while the window is wide enough
 - **Page brightness**: dim glaring white pages from the toolbar, 1 % at a time down to 40 %. Only the screen changes, never the file
 - Full screen (F11)
 - One, two or three pages per row, with vertical or horizontal scrolling

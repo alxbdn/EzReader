@@ -6,6 +6,7 @@ import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
+import { wheelFactor } from "./view-zoom";
 import {
   A4, MAX_ZOOM, MIN_ZOOM, PaginatedBook, decodePosition, encodePosition, fitScale, parseSpread, parseZoom, stepZoom,
   type ReadingPosition, type Zoom,
@@ -104,9 +105,8 @@ export class EpubReader implements BookReader {
     left.className = "epub-bar-side";
     this.tocBtn = button("icon-btn tb-square", ICON_TOC);
     this.zoom = new ZoomControl({
-      step: (dir) => this.zoomStep(dir),
+      wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
       set: (percent) => this.setZoom(percent / 100),
-      real: () => this.setZoom(1),
     }, { min: MIN_ZOOM, max: MAX_ZOOM });
     this.pdfBtn = button("icon-btn", ICON_EXPORT);
     this.pdfBtn.hidden = true;
@@ -134,7 +134,7 @@ export class EpubReader implements BookReader {
     this.closeBtn = button("icon-btn", ICON_CLOSE);
     const divider = document.createElement("span");
     divider.className = "epub-divider";
-    right.append(this.theme.el, this.search.el, divider, this.closeBtn);
+    right.append(this.search.el, this.theme.el, divider, this.closeBtn);
     this.bar.append(left, pill, right);
 
     const body = document.createElement("div");

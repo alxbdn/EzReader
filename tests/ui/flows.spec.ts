@@ -163,6 +163,55 @@ test.describe("document", () => {
     expect(cut).toEqual([]);
   });
 
+  test("export stays beside save, and actual size folds before the toolbox shows", async ({ page }) => {
+    await start(page, { doc: true });
+    const seen = new Set<string>();
+    for (let width = 1200; width >= 720; width -= 8) {
+      await page.setViewportSize({ width, height: 860 });
+      await settle(page, 30);
+      const state = await page.evaluate(() => {
+        const shown = (selector: string) => document.querySelector<HTMLElement>(selector)!.offsetWidth > 0;
+        const save = document.querySelector(".tb-save")!;
+        return { exportBesideSave: save.nextElementSibling!.classList.contains("tb-export") && shown(".tb-export"), real: shown(".tb-real"), more: shown(".tb-more") };
+      });
+      expect(state.exportBesideSave, `${width}`).toBe(true);
+      expect(state.real && state.more, `${width}`).toBe(false);
+      seen.add(`${state.real}-${state.more}`);
+    }
+    expect([...seen]).toEqual(["true-false", "false-false", "false-true"]);
+  });
+
+  test("one button switches between text selection and the hand", async ({ page }) => {
+    await start(page, { doc: true });
+    const pointer = page.locator(".tb-pointer");
+    await expect(pointer).toHaveAttribute("data-pointer", "select");
+    await pointer.click();
+    await expect(pointer).toHaveAttribute("data-pointer", "hand");
+    await expect(pointer).toHaveAttribute("title", /^Hand mode/);
+    await pointer.click();
+    await expect(pointer).toHaveAttribute("data-pointer", "select");
+  });
+
+  test("the zoom level follows the wheel, resets on click and takes a typed value", async ({ page }) => {
+    await start(page, { doc: true });
+    const label = page.locator("#context-toolbar .zoom-label");
+    const level = async () => Number.parseInt((await label.textContent())!, 10);
+    await label.click();
+    await expect(label).toHaveText("100 %");
+    await page.mouse.wheel(0, -100);
+    await expect.poll(level).toBeGreaterThan(100);
+    await settle(page, 400);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(level).toBeLessThan(100);
+    await settle(page, 400);
+    await label.click();
+    await expect(label).toHaveText("100 %");
+    await label.dblclick();
+    await page.locator("#context-toolbar .zoom-input").fill("150");
+    await page.keyboard.press("Enter");
+    await expect(label).toHaveText("150 %");
+  });
+
   test("more tools menu", async ({ page }) => {
     await start(page, { doc: true });
     const more = page.locator(".tb-more");
@@ -176,7 +225,7 @@ test.describe("document", () => {
       await settle(page, 300);
       await dismiss(page);
     }
-    await page.setViewportSize({ width: 760, height: 860 });
+    await page.setViewportSize({ width: 720, height: 860 });
     await expect(more).toBeVisible();
     await expect(inline.first()).toBeHidden();
     await expect(page.locator(".tb-actions .tb-pages")).toBeVisible();

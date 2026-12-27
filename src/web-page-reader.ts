@@ -7,6 +7,7 @@ import { ICON_CLOSE, ICON_EXPORT } from "./icons";
 import { SearchPill } from "./search-pill";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 import { ThemeSwitch, ZoomControl } from "./view-controls";
+import { wheelFactor } from "./view-zoom";
 
 const ZOOM_KEY = "ezreader.web.zoom";
 
@@ -47,9 +48,8 @@ export class WebPageReader implements BookReader {
   private noResults = "No results";
 
   private readonly zoom = new ZoomControl({
-    step: (dir) => this.zoomStep(dir),
+    wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
     set: (percent) => this.setZoom(percent / 100),
-    real: () => this.setZoom(1),
   }, { min: MIN_ZOOM, max: MAX_ZOOM });
   private readonly pdfBtn = button(ICON_EXPORT);
   private readonly closeBtn = button(ICON_CLOSE);
@@ -74,7 +74,7 @@ export class WebPageReader implements BookReader {
     divider.className = "epub-divider";
     const right = document.createElement("div");
     right.className = "epub-bar-side epub-bar-right";
-    right.append(this.theme.el, this.search.el, divider, this.closeBtn);
+    right.append(this.search.el, this.theme.el, divider, this.closeBtn);
     const bar = document.createElement("div");
     bar.className = "epub-bar";
     bar.append(left, right);

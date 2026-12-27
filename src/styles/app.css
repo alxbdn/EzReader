@@ -520,81 +520,26 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 }
 .mode-btn:hover { color: var(--foreground); }
 .mode-btn { display: inline-flex; align-items: center; gap: 6px; }
-.mode-icon { display: none; }
-.mode-icon svg { width: 16px; height: 16px; display: block; }
-.zoom-stack { display: flex; flex-direction: column; width: 18px; height: 28px; }
-.zoom-stack-btn {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-.zoom-stack-btn svg { width: 11px; height: 11px; }
-.zoom-stack-btn:hover { background: var(--accent); color: var(--foreground); }
-.tb-compact .mode-btn { padding: 0 8px; }
-.tb-compact .mode-icon { display: inline-flex; }
-.tb-compact .mode-label { display: none; }
-.tb-compact-2 { gap: 5px; }
-.tb-compact-2 .tb-left > .toolbar-sep { display: none; }
-.tb-compact-2 .toolbar-group.tb-left { gap: 5px; }
-.tb-compact-3 .tb-actions .tb-pages { display: none; }
-.tb-compact-4 .tb-real { display: none; }
-.tb-compact-5 .tb-actions .brightness-wrap { display: none; }
+.mode-btn svg { width: 16px; height: 16px; display: block; }
+.mode-segment .mode-btn { padding: 0 8px; }
+
+.tb-no-real .tb-real { display: none; }
+.tb-dense { gap: 5px; }
+.tb-dense .tb-left > .toolbar-sep { display: none; }
+.tb-dense .toolbar-group.tb-left { gap: 5px; }
+.tb-no-pages .tb-actions .tb-pages { display: none; }
+.tb-no-brightness .tb-actions .brightness-wrap { display: none; }
 
 .tb-main:not(.tb-fold) .tb-more-wrap { display: none; }
 .tb-fold .tb-actions > :not(.brightness-wrap):not(.tb-pages) { display: none; }
 .tb-actions .icon-btn.tb-lock.on { color: #16a34a; }
 :root[data-theme="dark"] .tb-actions .icon-btn.tb-lock.on { color: #4ade80; }
 
-.pointer-seg .icon-btn { opacity: 0.55; transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease; }
-.pointer-seg .icon-btn:hover { opacity: 0.85; }
-.pointer-seg .icon-btn.active {
-  opacity: 1;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  box-shadow: none;
-}
-
-.theme-switch {
-  position: relative;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 64px;
-  height: 34px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-.theme-switch:hover { border-color: var(--input); }
-.theme-switch-icon { position: relative; z-index: 1; display: inline-flex; transition: color 160ms ease; }
-.theme-switch-icon svg { width: 15px; height: 15px; display: block; }
-.theme-switch:not(.on) .theme-switch-icon.sun,
-.theme-switch.on .theme-switch-icon.moon { color: var(--foreground); }
-.theme-switch-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  background: var(--background);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-  transition: transform 180ms ease-out;
-}
-.theme-switch.on .theme-switch-knob { transform: translateX(30px); }
+.tb-toggle { flex-shrink: 0; }
+.tb-toggle svg { animation: tb-toggle-in 160ms ease-out; }
+@keyframes tb-toggle-in { from { opacity: 0; transform: scale(0.7); } }
 @media (prefers-reduced-motion: reduce) {
-  .theme-switch-knob, .pointer-seg .icon-btn { transition: none; }
+  .tb-toggle svg { animation: none; }
 }
 .mode-btn.active { background: var(--primary); color: var(--primary-foreground); }
 .mode-segment .mode-btn.active { background: #E53935; color: #ffffff; }
@@ -936,7 +881,7 @@ html.eyedropping, html.eyedropping * { cursor: url("data:image/svg+xml,%3Csvg xm
   display: flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 17px;
+  border-radius: var(--radius);
   background: var(--muted);
   overflow: hidden;
   transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease;
@@ -957,7 +902,7 @@ html.eyedropping, html.eyedropping * { cursor: url("data:image/svg+xml,%3Csvg xm
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 16px;
+  border-radius: calc(var(--radius) - 1px);
   background: transparent;
   color: var(--foreground);
   cursor: pointer;
@@ -3359,7 +3304,6 @@ body.mac .titlebar-logo { display: none !important; }
 }
 
 .tb-more-wrap { position: relative; display: inline-flex; }
-.icon-btn.tb-square.tb-more { border-radius: 999px; }
 .icon-btn.tb-square.tb-more.open { background: var(--accent); }
 .tb-more-menu {
   top: calc(100% + 6px);

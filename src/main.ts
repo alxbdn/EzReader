@@ -1557,6 +1557,10 @@ toolbar.on(async (e) => {
       await applyDefaultZoom();
       break;
 
+    case "zoom-wheel":
+      zoom.wheelBy(e.px, viewerCenter());
+      break;
+
     case "zoom-set":
       await zoom.set(e.scale);
       break;
@@ -2027,7 +2031,7 @@ document.addEventListener("contextmenu", (e: MouseEvent) => {
   let items: ContextItem[] = [];
   const tab = target?.closest<HTMLElement>(".side-tab[data-tab]");
   const thumb = target?.closest<HTMLElement>(".page-sidebar-thumb");
-  if (target?.closest(".zoom-label, .zoom-stack") && viewer.isLoaded()) {
+  if (target?.closest(".zoom-label") && viewer.isLoaded()) {
     items = zoomMenu();
   } else if (tab) {
     items = tabMenu(Number(tab.dataset["tab"]));

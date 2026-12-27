@@ -1,5 +1,5 @@
 import type { Translations } from "./i18n";
-import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_MOON, ICON_PAGES_1, ICON_PAGES_2, ICON_PAGES_2_EVEN, ICON_SUN } from "./icons";
+import { ICON_MOON, ICON_PAGES_1, ICON_PAGES_2, ICON_PAGES_2_EVEN, ICON_SUN } from "./icons";
 
 export type Spread = "1" | "2-odd" | "2-even";
 
@@ -55,18 +55,14 @@ export class PagesButton {
 }
 
 export interface ZoomActions {
-  step(dir: 1 | -1): void;
+  wheel(px: number): void;
   set(percent: number): void;
-  real(): void;
 }
 
 export class ZoomControl {
   readonly el = document.createElement("div");
   readonly label = button("zoom-label", "100 %");
   private readonly input = document.createElement("input");
-  private readonly up = button("zoom-stack-btn", ICON_CHEVRON_UP);
-  private readonly down = button("zoom-stack-btn", ICON_CHEVRON_DOWN);
-  private readonly realBtn = button("icon-btn text-icon-btn tb-real", "1:1");
   private percent = 100;
 
   constructor(private readonly actions: ZoomActions, private readonly range: { min: number; max: number }) {
@@ -75,21 +71,21 @@ export class ZoomControl {
     this.input.className = "zoom-input";
     this.input.hidden = true;
     this.input.inputMode = "numeric";
-    const stack = document.createElement("span");
-    stack.className = "zoom-stack";
-    stack.append(this.up, this.down);
-    this.el.append(this.label, this.input, stack, this.realBtn);
+    this.el.append(this.label, this.input);
 
-    this.label.addEventListener("click", () => this.startEdit());
+    this.el.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const px = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      if (px !== 0) actions.wheel(px);
+    }, { passive: false });
+    this.label.addEventListener("click", () => actions.set(100));
+    this.label.addEventListener("dblclick", () => this.startEdit());
     this.input.addEventListener("keydown", (e) => {
       e.stopPropagation();
       if (e.key === "Enter") { this.commit(); this.endEdit(); }
       else if (e.key === "Escape") this.endEdit();
     });
     this.input.addEventListener("blur", () => this.endEdit());
-    this.up.addEventListener("click", () => actions.step(1));
-    this.down.addEventListener("click", () => actions.step(-1));
-    this.realBtn.addEventListener("click", () => actions.real());
     this.applyTranslations(null);
   }
 
@@ -99,12 +95,8 @@ export class ZoomControl {
   }
 
   applyTranslations(t: Translations | null): void {
-    this.label.title = text(t, "ttZoomLabel", "Click to type a zoom level (Ctrl+0 resets it)");
+    this.label.title = text(t, "ttZoomLabel", "Scroll to zoom\nClick for 100 % · Double-click to type a level");
     this.input.title = text(t, "ttZoomInput", "Zoom (free input)");
-    this.up.title = text(t, "ttZoomIn", "Zoom in (Ctrl++)");
-    this.down.title = text(t, "ttZoomOut", "Zoom out (Ctrl+−)");
-    this.realBtn.title = text(t, "ttRealSize", "Real size (1:1)");
-    for (const b of [this.up, this.down, this.realBtn]) b.setAttribute("aria-label", b.title);
   }
 
   private startEdit(): void {
@@ -130,31 +122,31 @@ export class ZoomControl {
 }
 
 export class ThemeSwitch {
-  readonly el = button("theme-switch", "");
+  readonly el = button("icon-btn tb-square tb-toggle theme-switch", "");
+  private t: Translations | null = null;
+  private dark: boolean | null = null;
 
   constructor(onToggle: (dark: boolean) => void) {
-    this.el.setAttribute("role", "switch");
-    this.el.innerHTML =
-      `<span class="theme-switch-icon sun" aria-hidden="true">${ICON_SUN}</span>` +
-      `<span class="theme-switch-icon moon" aria-hidden="true">${ICON_MOON}</span>` +
-      `<span class="theme-switch-knob" aria-hidden="true"></span>`;
     this.el.addEventListener("click", () => onToggle(!isDarkTheme()));
-    this.sync();
     if (typeof MutationObserver !== "undefined") {
       new MutationObserver(() => this.sync()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
-    this.applyTranslations(null);
+    this.sync();
   }
 
   sync(): void {
     const dark = isDarkTheme();
-    this.el.classList.toggle("on", dark);
-    this.el.setAttribute("aria-checked", String(dark));
+    if (dark !== this.dark) this.el.innerHTML = dark ? ICON_MOON : ICON_SUN;
+    this.dark = dark;
+    this.el.title = dark
+      ? text(this.t, "ttToLightTheme", "Dark theme. Click to switch to light")
+      : text(this.t, "ttToDarkTheme", "Light theme. Click to switch to dark");
+    this.el.setAttribute("aria-label", this.el.title);
   }
 
   applyTranslations(t: Translations | null): void {
-    this.el.title = text(t, "ttDarkTheme", "Dark theme");
-    this.el.setAttribute("aria-label", this.el.title);
+    this.t = t;
+    this.sync();
   }
 }
 

@@ -14,6 +14,10 @@ export function snapZoom(current: number, dir: 1 | -1): number {
   return [...ZOOM_LEVELS].reverse().find((z) => z < current - 0.005) ?? ZOOM_LEVELS[0];
 }
 
+export function wheelFactor(px: number): number {
+  return Math.min(1.25, Math.max(0.8, Math.exp(-px * 0.0015)));
+}
+
 export interface ZoomableView {
   isLoaded(): boolean;
   readonly scale: number;
@@ -110,7 +114,7 @@ export class ViewZoom {
   wheelBy(px: number, anchor: Point): void {
     if (!this.view.isLoaded()) return;
     const w = this.wheel;
-    w.factor *= Math.min(1.25, Math.max(0.8, Math.exp(-px * 0.0015)));
+    w.factor *= wheelFactor(px);
     w.anchor = anchor;
     w.settleMs = Math.abs(px) < 50 ? WHEEL_SETTLE_SMOOTH_MS : WHEEL_SETTLE_NOTCH_MS;
     if (this.mode !== "none") this.setMode("none");
