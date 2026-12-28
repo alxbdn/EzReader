@@ -9,6 +9,7 @@ ignore = [
     { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6, reached through tauri-plugin-single-instance on Linux" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6, reached through tauri-plugin-single-instance on Linux" },
     { id = "RUSTSEC-2026-0724", reason = "local denial of service on D-Bus, fixed only in zbus 6.9, which tauri-plugin-single-instance 2.5.5 cannot use; Linux only, exposes no data" },
+    { id = "RUSTSEC-2024-0436", reason = "paste, a build-time macro that is archived as finished, reached through the matrix and tokenizer libraries of the read aloud helper" },
 ]
 
 [licenses]

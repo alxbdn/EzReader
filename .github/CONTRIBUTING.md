@@ -56,7 +56,7 @@ CI runs the tests on Windows, the security checks (npm audit, cargo deny, CodeQL
 - Keep functions small and named after what they do for the user.
 - The interface follows a sober, less-is-more design: one accent color, no decoration that does not help the user.
 - Interface text exists in 20 languages: add each new string to every language in `src/i18n.ts`.
-- No telemetry, no network calls, no AI features: EzReader works entirely offline.
+- No telemetry and no network calls: EzReader works entirely offline. A feature that needs a model (text recognition, Read aloud) runs it on the user's computer.
 
 ## Developer Certificate of Origin
 

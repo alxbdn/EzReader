@@ -2,6 +2,9 @@
 !define EZ_SHELL_DLL_SOURCE "${__FILEDIR__}\..\shell-ext\target\release\ezreader_shell.dll"
 !define EZ_QUICK_LOOK "ezreader-quicklook.exe"
 !define EZ_QUICK_LOOK_SOURCE "${__FILEDIR__}\..\shell-ext\target\release\ezreader-quicklook.exe"
+!define EZ_VOICE "ezreader-voice.exe"
+!define EZ_VOICE_SOURCE "${__FILEDIR__}\..\voice\target\release\ezreader-voice.exe"
+!define EZ_VOICES_SOURCE "${__FILEDIR__}\..\voice\pack"
 !define EZ_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define EZ_RUN_VALUE "EzReader Quick Look"
 !define EZ_WEB_PROGID "com.ezreader.app.html"
@@ -35,12 +38,18 @@
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro EZ_STOP_QUICK_LOOK
   !insertmacro EZ_MOVE_SHELL_DLL_ASIDE
+  !insertmacro EZ_MOVE_ASIDE "${EZ_VOICE}"
+  RMDir /r "$INSTDIR\voices"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   SetOutPath $INSTDIR
   File "${EZ_SHELL_DLL_SOURCE}"
   File "${EZ_QUICK_LOOK_SOURCE}"
+  File "${EZ_VOICE_SOURCE}"
+  SetOutPath "$INSTDIR\voices"
+  File /x stamp.txt "${EZ_VOICES_SOURCE}\*.*"
+  SetOutPath $INSTDIR
   ReadRegStr $0 HKCU "${EZ_RUN_KEY}" "${EZ_RUN_VALUE}"
   ${If} $0 != ""
     WriteRegStr HKCU "${EZ_RUN_KEY}" "${EZ_RUN_VALUE}" '"$INSTDIR\${EZ_QUICK_LOOK}"'
@@ -84,6 +93,8 @@
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   !insertmacro EZ_MOVE_SHELL_DLL_ASIDE
   !insertmacro EZ_STOP_QUICK_LOOK
+  !insertmacro EZ_MOVE_ASIDE "${EZ_VOICE}"
+  RMDir /r "$INSTDIR\voices"
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "${EZ_RUN_KEY}" "${EZ_RUN_VALUE}"
     DeleteRegKey HKCU "Software\Classes\${EZ_WEB_PROGID}"

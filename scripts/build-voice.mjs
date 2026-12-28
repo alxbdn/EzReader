@@ -1,0 +1,83 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import list from "../src-tauri/voice/originals.json" with { type: "json" };
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const crate = join(root, "src-tauri", "voice");
+const originals = join(crate, "originals");
+const pack = join(crate, "pack");
+const stamp = join(pack, "stamp.txt");
+const release = join(crate, "target", "release");
+const exe = (name) => join(release, process.platform === "win32" ? `${name}.exe` : name);
+
+export function originalUrl(repository, file) {
+  return `https://huggingface.co/${repository}/resolve/${file.revision}/${file.path}`;
+}
+
+export function packStamp(sources) {
+  const hash = createHash("sha256");
+  for (const text of sources) hash.update(text.replaceAll("\r\n", "\n")).update("\0");
+  return hash.digest("hex");
+}
+
+export async function sha256(path) {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(path), hash);
+  return hash.digest("hex");
+}
+
+export async function fetchOriginal(repository, file, folder, get = fetch) {
+  const target = join(folder, file.name);
+  if (existsSync(target) && (await sha256(target)) === file.sha256) return "kept";
+  const partial = `${target}.part`;
+  const answer = await get(originalUrl(repository, file));
+  if (!answer.ok) throw new Error(`${file.name}: the download answered ${answer.status}`);
+  await pipeline(Readable.fromWeb(answer.body), createWriteStream(partial));
+  if ((await sha256(partial)) !== file.sha256) {
+    rmSync(partial);
+    throw new Error(`${file.name}: the download does not match its checksum`);
+  }
+  renameSync(partial, target);
+  return "downloaded";
+}
+
+function currentStamp() {
+  try {
+    return readFileSync(stamp, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function run(command, args) {
+  const result = spawnSync(command, args, { cwd: root, stdio: "inherit" });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`);
+}
+
+async function main() {
+  const manifest = join(crate, "Cargo.toml");
+  run("cargo", ["build", "--release", "--locked", "--manifest-path", manifest, "--config", join(crate, "avx2.toml")]);
+  if (process.env.TAURI_ENV_DEBUG === "true") {
+    console.log("Debug build: the voice files are not needed.");
+    return;
+  }
+  const sources = ["NOTICE.txt", "originals.json", "src/bin/pack.rs", "src/language.rs", "src/pack.rs"].map((name) => join(crate, name));
+  const wanted = packStamp(sources.map((path) => readFileSync(path, "utf8")));
+  if (currentStamp() !== wanted) {
+    mkdirSync(originals, { recursive: true });
+    for (const file of list.files) console.log(`${file.name}: ${await fetchOriginal(list.repository, file, originals)}`);
+    rmSync(stamp, { force: true });
+    run(exe("ezreader-voice-pack"), [originals, pack]);
+    copyFileSync(join(crate, "NOTICE.txt"), join(pack, "NOTICE.txt"));
+    writeFileSync(stamp, wanted);
+  }
+  run(exe("ezreader-voice"), ["--check", "--voices", pack]);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

@@ -91,7 +91,7 @@ The welcome screen shows whether your version is up to date: a green check, or a
 
 ### Download the files
 
-Prefer to download? **[Get the latest release](https://github.com/alxbdn/EzReader/releases/latest)**, about 6 MB for the Windows installer, and pick the file for your system.
+Prefer to download? **[Get the latest release](https://github.com/alxbdn/EzReader/releases/latest)** and pick the file for your system.
 
 | System | File | What it is |
 |--------|------|------------|
