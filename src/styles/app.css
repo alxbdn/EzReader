@@ -355,6 +355,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
   outline: none;
 }
 
+.menu-entry[hidden] { display: none; }
+
 .menu-entry:disabled {
   opacity: 0.45;
   cursor: default;
@@ -985,6 +987,7 @@ html.eyedropping, html.eyedropping * { cursor: url("data:image/svg+xml,%3Csvg xm
 }
 
 .toolbar-segment .icon-btn { width: 28px; border-radius: var(--radius-sm); }
+.toolbar-segment .icon-btn[hidden] { display: none; }
 
 .toolbar-sep {
   width: 1px;
@@ -3919,6 +3922,21 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   white-space: nowrap;
   transform: translateX(-50%);
   animation: read-aloud-in 0.16s ease-out;
+}
+#viewer-area { position: relative; }
+#viewer-scroll { anchor-name: --pages; }
+.read-aloud-bar.over-pages {
+  position-anchor: --pages;
+  left: anchor(center, 50%);
+  bottom: calc(anchor(bottom, 0px) + 24px);
+}
+.spoken-mark {
+  position: absolute;
+  z-index: 0;
+  border-radius: 2px;
+  background: rgba(229, 57, 53, 0.16);
+  mix-blend-mode: multiply;
+  pointer-events: none;
 }
 .read-aloud-bar[hidden], .read-aloud-menu[hidden] { display: none; }
 @keyframes read-aloud-in {

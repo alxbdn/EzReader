@@ -1,4 +1,5 @@
 import { splitSentences } from "./sentences";
+import { spokenText } from "./spoken-text";
 
 export const READ_ALOUD_HIGHLIGHT = "ez-read-aloud";
 export const READ_ALOUD_CSS = `::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .16); color: inherit; }`;
@@ -55,8 +56,7 @@ export function sentencesIn(root: Element, language: string): DomSentence[] {
       const [first, last] = [pieceAt(from, start), pieceAt(from, end - 1)];
       range.setStart(first.node, start - first.start);
       range.setEnd(last.node, end - last.start);
-      const spoken = text.slice(start, end).replace(/\u00ad/g, "").replace(/\s+/g, " ");
-      sentences.push({ text: spoken, endsParagraph: i === spans.length - 1, range });
+      sentences.push({ text: spokenText(text.slice(start, end)), endsParagraph: i === spans.length - 1, range });
     });
   };
 

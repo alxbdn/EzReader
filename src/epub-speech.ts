@@ -25,9 +25,13 @@ export class EpubSpeech implements SpeechSource {
   constructor(
     private readonly doc: Document,
     private readonly pages: SpokenPages,
-    readonly declaredLanguage: string | null,
+    private readonly bookLanguage: string | null,
     private readonly revealed: () => void,
   ) {}
+
+  async declaredLanguage(): Promise<string | null> {
+    return this.bookLanguage;
+  }
 
   async sample(): Promise<string> {
     let text = "";
@@ -95,7 +99,7 @@ export class EpubSpeech implements SpeechSource {
     let found = this.sections.get(section);
     if (!found) {
       const el = this.pages.sectionElements[section]!;
-      found = sentencesIn(el, el.lang || this.declaredLanguage || "en").map((sentence, index) => ({ ...sentence, section, index }));
+      found = sentencesIn(el, el.lang || this.bookLanguage || "en").map((sentence, index) => ({ ...sentence, section, index }));
       this.sections.set(section, found);
     }
     return found;

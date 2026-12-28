@@ -9,7 +9,7 @@ export interface Sentence {
 }
 
 export interface SpeechSource {
-  readonly declaredLanguage: string | null;
+  declaredLanguage(): Promise<string | null>;
   sample(): Promise<string>;
   visible(): Promise<Sentence | null>;
   next(sentence: Sentence): Promise<Sentence | null>;
@@ -71,10 +71,10 @@ export class ReadAloud {
     this.setState("starting");
     const superseded = () => session !== this.session;
     try {
-      const [first, sample] = [await source.visible(), await source.sample()];
+      const first = await source.visible();
+      const language = first && documentLanguage(await source.declaredLanguage(), await source.sample());
       if (superseded()) return "superseded";
       if (!first) return this.giveUp("no-text");
-      const language = documentLanguage(source.declaredLanguage, sample);
       if (language === "other") return this.giveUp("unsupported-language");
       this._language = language ?? this.fallbackLanguage();
       this.player = this.openPlayer();

@@ -50,9 +50,10 @@ function sound(id: number, seconds: number): ArrayBuffer {
 class FakeSource implements SpeechSource {
   shown: (string | null)[] = [];
   readonly sentences: Sentence[];
-  constructor(texts: string[], readonly declaredLanguage: string | null = "fr", private readonly text = FRENCH, private readonly start = 0) {
+  constructor(texts: string[], private readonly declared: string | null = "fr", private readonly text = FRENCH, private readonly start = 0) {
     this.sentences = texts.map((t) => ({ text: t, endsParagraph: false }));
   }
+  async declaredLanguage() { return this.declared; }
   async sample() { return this.text; }
   async visible() { return this.sentences[this.start] ?? null; }
   async next(s: Sentence) { return this.sentences[this.sentences.indexOf(s) + 1] ?? null; }
