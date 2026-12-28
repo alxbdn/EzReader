@@ -6,7 +6,6 @@ export interface TextSpan {
 const SHORT_FORMS: Record<string, readonly string[]> = {
   en: ["mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "no", "vol", "fig", "p", "pp", "chap", "ch", "ed", "jr", "sr", "inc", "ltd"],
   fr: ["m", "mm", "mme", "mlle", "dr", "me", "pr", "st", "ste", "cf", "etc", "p", "pp", "chap", "vol", "fig", "art", "av", "apr", "éd", "ibid", "op", "cit", "n"],
-  es: ["sr", "sra", "sres", "srta", "dr", "dra", "d", "dña", "ud", "uds", "p", "pp", "pág", "págs", "cap", "vol", "fig", "art", "núm", "etc", "ej", "av"],
 };
 
 const ITEM_NUMBER = /^\s*\(?(?:\d{1,3}|[ivxlcIVXLC]{1,6}|\p{L})[.)]\s*$/u;

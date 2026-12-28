@@ -1,5 +1,5 @@
 use ezreader_voice::language::Language;
-use ezreader_voice::pack::{tokenizer_file, voice_file, weights_file, COMMON_FILE};
+use ezreader_voice::pack::{tokenizer_file, voice_file, weights_file};
 use ezreader_voice::Result;
 use half::{bf16, f16};
 use ptts::loader::{is_unused_by_tts_model, remap_key, SPEAKER_PROJ_WEIGHT};
@@ -15,11 +15,6 @@ const QUANTIZER_OUTPUT: &str = "mimi.quantizer.output_proj";
 const SMALL_TEXT_TABLE: (&str, &str) = ("flow_lm.conditioner.proj.weight", "flow_lm.conditioner.output_proj.weight");
 const VOICE_START: &str = "flow_lm.bos_before_voice";
 
-struct Weight {
-    shape: Vec<usize>,
-    stored: QTensor,
-}
-
 fn main() {
     let folders: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let outcome = match folders.as_slice() {
@@ -34,31 +29,13 @@ fn main() {
 
 fn write_pack(originals: &Path, pack: &Path) -> Result<()> {
     std::fs::create_dir_all(pack)?;
-    let mut weights: HashMap<Language, BTreeMap<String, Weight>> = HashMap::new();
     for language in Language::ALL {
-        weights.insert(language, read_weights(&originals.join(format!("{}.safetensors", language.code())))?);
+        let weights = read_weights(&originals.join(format!("{}.safetensors", language.code())))?;
+        std::fs::write(pack.join(weights_file(language)), serialize(&weights)?)?;
         std::fs::copy(originals.join(tokenizer_file(language)), pack.join(tokenizer_file(language)))?;
         for voice in language.voices() {
             let name = voice_file(language, voice);
             write_voice(&originals.join(format!("{name}.safetensors")), &pack.join(name))?;
-        }
-    }
-    let common = same_weights(&weights[&Language::French], &weights[&Language::Spanish])?;
-    let mut common_part: Option<Vec<u8>> = None;
-    for language in Language::ALL {
-        let shared: &[String] = if language.shares_weights() { &common } else { &[] };
-        let (own, tail) = serialize(&weights[&language], shared)?;
-        std::fs::write(pack.join(weights_file(language)), own)?;
-        if !language.shares_weights() {
-            continue;
-        }
-        match &common_part {
-            Some(expected) if *expected != tail => return Err("the common weights are not the same".into()),
-            Some(_) => {}
-            None => {
-                std::fs::write(pack.join(COMMON_FILE), &tail)?;
-                common_part = Some(tail);
-            }
         }
     }
     Ok(())
@@ -69,7 +46,7 @@ fn is_needed(name: &str) -> bool {
     !unused && name != SPEAKER_PROJ_WEIGHT && name != VOICE_START
 }
 
-fn read_weights(path: &Path) -> Result<BTreeMap<String, Weight>> {
+fn read_weights(path: &Path) -> Result<BTreeMap<String, QTensor>> {
     let mut weights = BTreeMap::new();
     for (name, tensor) in safetensors::load_from_file(path, &CPU)? {
         let Some(name) = remap_key(&name).filter(|name| is_needed(name)) else { continue };
@@ -85,9 +62,9 @@ fn read_weights(path: &Path) -> Result<BTreeMap<String, Weight>> {
             QTensor::quantize_f32(&values, &shape, GgmlDType::Q8_0)?
         } else {
             let short: Vec<bf16> = values.iter().map(|&value| bf16::from_f32(value)).collect();
-            QTensor::new(QStorage::Cpu(Box::new(short)), shape.clone())?
+            QTensor::new(QStorage::Cpu(Box::new(short)), shape)?
         };
-        weights.insert(name, Weight { shape: shape.dims().to_vec(), stored });
+        weights.insert(name, stored);
     }
     Ok(weights)
 }
@@ -101,29 +78,11 @@ fn to_f32(tensor: &TypedTensor<CpuDevice>) -> Result<Vec<f32>> {
     })
 }
 
-fn same_weights(first: &BTreeMap<String, Weight>, second: &BTreeMap<String, Weight>) -> Result<Vec<String>> {
-    let mut names = Vec::new();
-    for (name, weight) in first {
-        let Some(other) = second.get(name) else { continue };
-        if weight.shape == other.shape && weight.stored.data()? == other.stored.data()? {
-            names.push(name.clone());
-        }
-    }
-    Ok(names)
-}
-
-fn serialize(weights: &BTreeMap<String, Weight>, shared: &[String]) -> Result<(Vec<u8>, Vec<u8>)> {
-    let own = weights.iter().filter(|(name, _)| !shared.contains(name));
-    let common = shared.iter().filter_map(|name| weights.get_key_value(name));
-    let ordered: Vec<(&str, &QTensor)> =
-        own.chain(common).map(|(name, weight)| (name.as_str(), &weight.stored)).collect();
+fn serialize(weights: &BTreeMap<String, QTensor>) -> Result<Vec<u8>> {
+    let ordered: Vec<(&str, &QTensor)> = weights.iter().map(|(name, weight)| (name.as_str(), weight)).collect();
     let mut file = Cursor::new(Vec::new());
     gguf_file::write(&mut file, &[], &ordered)?;
-    let mut bytes = file.into_inner();
-    let common_size: usize =
-        shared.iter().map(|name| weights[name].stored.storage_size_in_bytes().next_multiple_of(32)).sum();
-    let tail = bytes.split_off(bytes.len() - common_size);
-    Ok((bytes, tail))
+    Ok(file.into_inner())
 }
 
 fn write_voice(original: &Path, target: &Path) -> Result<()> {

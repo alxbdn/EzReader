@@ -72,7 +72,7 @@ async function main() {
   if (currentStamp() !== wanted) {
     mkdirSync(originals, { recursive: true });
     for (const file of list.files) console.log(`${file.name}: ${await fetchOriginal(list.repository, file, originals)}`);
-    rmSync(stamp, { force: true });
+    rmSync(pack, { recursive: true, force: true });
     run(exe("ezreader-voice-pack"), [originals, pack]);
     copyFileSync(join(crate, "NOTICE.txt"), join(pack, "NOTICE.txt"));
     writeFileSync(stamp, wanted);

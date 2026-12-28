@@ -1,4 +1,4 @@
-export const READING_LANGUAGES = ["fr", "en", "es"] as const;
+export const READING_LANGUAGES = ["fr", "en"] as const;
 export type ReadingLanguage = (typeof READING_LANGUAGES)[number];
 
 const COMMON_WORDS = {

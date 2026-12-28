@@ -66,7 +66,7 @@ describe("ReadAloudBar", () => {
     await bar.toggle();
     expect(notes).toEqual([
       ["There is no text to read aloud here.", false],
-      ["Read aloud speaks French, English and Spanish.", false],
+      ["Read aloud speaks French and English.", false],
       ["The voice stopped. Start Read aloud again.", true],
     ]);
     expect(bar.el.hidden).toBe(true);
@@ -91,21 +91,21 @@ describe("ReadAloudBar", () => {
     expect(press(" ")).toBe(false);
   });
 
-  it("moves through the voice menu with the keyboard and gives the focus back", async () => {
+  it("moves through the language menu with the keyboard and gives the focus back", async () => {
     await bar.toggle();
-    const voice = titled("Voice");
+    const voice = titled("Document language");
     voice.click();
     const entries = [...bar.el.querySelectorAll<HTMLButtonElement>(".menu-entry")];
-    expect(entries.map((e) => e.textContent)).toEqual(["Estelle", "Lola", "French", "English", "Spanish"]);
+    expect(entries.map((e) => e.textContent)).toEqual(["French · Estelle", "English · Jane"]);
     expect(document.activeElement).toBe(entries[0]);
     entries[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    expect(document.activeElement).toBe(entries[4]);
-    entries[4]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(entries[1]);
+    entries[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(entries[0]);
     entries[1]!.click();
-    expect(voice.textContent).toBe("Lola");
+    expect(voice.textContent).toBe("Jane");
     expect(document.activeElement).toBe(voice);
-    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ voice: "lola" }));
+    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "en", voice: "jane" }));
   });
 
   it("speaks the language of the app", () => {

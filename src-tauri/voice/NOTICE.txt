@@ -13,7 +13,6 @@ and the weights were stored with fewer bits.
 Voices
   Estelle  recorded by Kyutai (CC0)
   Jane     VCTK Corpus, University of Edinburgh (CC BY 4.0)
-  Lola     published by Kyutai with Pocket TTS (CC BY 4.0)
 
 Kyutai does not allow the use of these models to imitate a person without their
 consent, to mislead people about what they hear, or for any unlawful purpose.

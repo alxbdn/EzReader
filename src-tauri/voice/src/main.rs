@@ -9,10 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 
 const MOST_THREADS: usize = 4;
-const CHECK_TEXT: [(Language, &str); 3] = [
+const CHECK_TEXT: [(Language, &str); 2] = [
     (Language::English, "EzReader can read this page aloud."),
     (Language::French, "EzReader peut lire cette page à voix haute."),
-    (Language::Spanish, "EzReader puede leer esta página en voz alta."),
 ];
 
 fn main() {

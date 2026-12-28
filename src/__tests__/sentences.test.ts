@@ -11,7 +11,6 @@ describe("splitSentences", () => {
   it.each([
     ["en", "Mr. Smith met Dr. Jones. They talked."],
     ["fr", "M. Dupont a vu Mme. Leroy. Ils ont parlé."],
-    ["es", "El Sr. Pérez vio a la Dra. Ruiz. Hablaron."],
   ])("keeps a title with its name in %s", (language, text) => {
     expect(cut(text, language)).toHaveLength(2);
   });
