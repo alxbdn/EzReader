@@ -1,5 +1,5 @@
 import { documentLanguage, type ReadingLanguage } from "./reading-language";
-import { savedSpeed, saveSpeed, type Voice, VOICES } from "./reading-voices";
+import { savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice } from "./reading-voices";
 import { readSound, type VoiceHost, type VoiceMessage } from "./speaker";
 import { type AudioOutput, VoicePlayer, WebAudioOutput } from "./voice-player";
 
@@ -49,6 +49,7 @@ export class ReadAloud {
   private ended = false;
   private _state: ReadingState = "stopped";
   private _language: ReadingLanguage = "en";
+  private _voice: Voice = savedVoice("en");
   private _speed = savedSpeed();
 
   constructor(
@@ -61,7 +62,7 @@ export class ReadAloud {
   get state(): ReadingState { return this._state; }
   get active(): boolean { return this._state !== "stopped"; }
   get language(): ReadingLanguage { return this._language; }
-  get voice(): Voice { return VOICES[this._language]; }
+  get voice(): Voice { return this._voice; }
   get speed(): number { return this._speed; }
 
   async start(source: SpeechSource): Promise<StartOutcome> {
@@ -77,6 +78,7 @@ export class ReadAloud {
       if (!first) return this.giveUp("no-text");
       if (language === "other") return this.giveUp("unsupported-language");
       this._language = language ?? this.fallbackLanguage();
+      this._voice = savedVoice(this._language);
       this.player = this.openPlayer();
       await this.inTurn(() => superseded() ? Promise.resolve() : this.host.startVoice((message) => { if (!superseded()) this.receive(message); }));
       if (superseded()) return "superseded";
@@ -141,8 +143,10 @@ export class ReadAloud {
     this.events.changed();
   }
 
-  setLanguage(language: ReadingLanguage): void {
+  setVoice(language: ReadingLanguage, voice: Voice): void {
     this._language = language;
+    this._voice = voice;
+    saveVoice(language, voice);
     if (this.current) this.playFrom(this.current);
     this.events.changed();
   }
@@ -190,7 +194,7 @@ export class ReadAloud {
     this.queue.push({ id, sentence });
     this.player?.expect(id, sentence.endsParagraph ? PARAGRAPH_PAUSE : SENTENCE_PAUSE);
     this.host
-      .say({ id, language: this._language, voice: this.voice, text: sentence.text })
+      .say({ id, language: this._language, voice: this._voice, text: sentence.text })
       .catch((error: unknown) => this.receive({ type: "error", id, message: String(error) }));
   }
 

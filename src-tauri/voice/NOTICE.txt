@@ -12,7 +12,10 @@ and the weights were stored with fewer bits.
 
 Voices
   Estelle  recorded by Kyutai (CC0)
-  Jane     VCTK Corpus, University of Edinburgh (CC BY 4.0)
+  Alex     Unmute Voice Donation Project, donation 2181 (CC0), made into a
+           voice for EzReader. The name is not the name of the donor.
+  Jane     VCTK Corpus, University of Edinburgh, speaker p339 (CC BY 4.0)
+  Charles  VCTK Corpus, University of Edinburgh, speaker p254 (CC BY 4.0)
 
 Kyutai does not allow the use of these models to imitate a person without their
 consent, to mislead people about what they hear, or for any unlawful purpose.

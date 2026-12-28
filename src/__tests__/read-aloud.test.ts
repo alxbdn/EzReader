@@ -162,10 +162,27 @@ describe("ReadAloud", () => {
 
   it("says the sentence again with the voice of the new language", async () => {
     await reading.start(new FakeSource(["Un.", "Deux."]));
-    reading.setLanguage("en");
+    reading.setVoice("en", "jane");
     expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "jane", language: "en" });
-    reading.setLanguage("fr");
+    reading.setVoice("fr", "estelle");
     expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "estelle", language: "fr" });
+  });
+
+  it("remembers the voice of each language for the next reading", async () => {
+    await reading.start(new FakeSource(["Un."]));
+    reading.setVoice("en", "charles");
+    reading.setVoice("fr", "alex");
+    reading.stop();
+    await reading.start(new FakeSource(["One."], "en", "One."));
+    expect(host.said.at(-1)).toMatchObject({ language: "en", voice: "charles" });
+    await reading.start(new FakeSource(["Un."]));
+    expect(host.said.at(-1)).toMatchObject({ language: "fr", voice: "alex" });
+  });
+
+  it("reads with the first voice when the saved one is unknown", async () => {
+    localStorage.setItem("ezreader.readAloud.voice.fr", "charles");
+    await reading.start(new FakeSource(["Un."]));
+    expect(host.said.at(-1)).toMatchObject({ language: "fr", voice: "estelle" });
   });
 
   it("goes faster at once and remembers the speed", async () => {

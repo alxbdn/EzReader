@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src-tauri/voice/pack
-          key: voices-${{ hashFiles('src-tauri/voice/originals.json', 'src-tauri/voice/NOTICE.txt', 'src-tauri/voice/src/bin/pack.rs', 'src-tauri/voice/src/language.rs', 'src-tauri/voice/src/pack.rs') }}
+          key: voices-${{ hashFiles('src-tauri/voice/originals.json', 'src-tauri/voice/recorded/*', 'src-tauri/voice/NOTICE.txt', 'src-tauri/voice/src/bin/pack.rs', 'src-tauri/voice/src/language.rs', 'src-tauri/voice/src/pack.rs') }}
 
       - name: Extract version from tag
         id: version

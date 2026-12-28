@@ -18,7 +18,7 @@ describe("voice files", () => {
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
   it("pins every original to a revision and a checksum", () => {
-    expect(list.files).toHaveLength(6);
+    expect(list.files).toHaveLength(7);
     for (const { name, revision, sha256 } of list.files) {
       expect(revision, name).toMatch(/^[0-9a-f]{40}$/);
       expect(sha256, name).toMatch(/^[0-9a-f]{64}$/);

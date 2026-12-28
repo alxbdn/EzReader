@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -10,6 +10,7 @@ import list from "../src-tauri/voice/originals.json" with { type: "json" };
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const crate = join(root, "src-tauri", "voice");
 const originals = join(crate, "originals");
+const recorded = join(crate, "recorded");
 const pack = join(crate, "pack");
 const stamp = join(pack, "stamp.txt");
 const release = join(crate, "target", "release");
@@ -68,12 +69,13 @@ async function main() {
     return;
   }
   const sources = ["NOTICE.txt", "originals.json", "src/bin/pack.rs", "src/language.rs", "src/pack.rs"].map((name) => join(crate, name));
-  const wanted = packStamp(sources.map((path) => readFileSync(path, "utf8")));
+  const voices = await Promise.all(readdirSync(recorded).sort().map(async (name) => `${name} ${await sha256(join(recorded, name))}`));
+  const wanted = packStamp([...sources.map((path) => readFileSync(path, "utf8")), ...voices]);
   if (currentStamp() !== wanted) {
     mkdirSync(originals, { recursive: true });
     for (const file of list.files) console.log(`${file.name}: ${await fetchOriginal(list.repository, file, originals)}`);
     rmSync(pack, { recursive: true, force: true });
-    run(exe("ezreader-voice-pack"), [originals, pack]);
+    run(exe("ezreader-voice-pack"), [originals, recorded, pack]);
     copyFileSync(join(crate, "NOTICE.txt"), join(pack, "NOTICE.txt"));
     writeFileSync(stamp, wanted);
   }
