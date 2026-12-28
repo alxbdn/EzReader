@@ -8,7 +8,7 @@ const SHORT_FORMS: Record<string, readonly string[]> = {
   fr: ["m", "mm", "mme", "mlle", "dr", "me", "pr", "st", "ste", "cf", "etc", "p", "pp", "chap", "vol", "fig", "art", "av", "apr", "éd", "ibid", "op", "cit", "n"],
 };
 
-const ITEM_NUMBER = /^\s*\(?(?:\d{1,3}|[ivxlcIVXLC]{1,6}|\p{L})[.)]\s*$/u;
+const ITEM_NUMBER = /^\s*\(?(?:\d{1,3}(?:\.\d{1,3})*|[ivxlcIVXLC]{1,6}|\p{L})[.)]\s*$/u;
 
 const LONGEST_SENTENCE = 420;
 

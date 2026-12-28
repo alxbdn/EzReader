@@ -1,4 +1,6 @@
+import { raisedFigures } from "./spoken-text";
 import { bodySize, type TextRun } from "./text-layout";
+import { isTitleLabel } from "./title-label";
 
 export interface Line {
   runs: TextRun[];
@@ -28,6 +30,7 @@ export interface Paragraph {
 export interface PageEdge {
   key: string;
   y: number;
+  size: number;
 }
 
 const SAME_ROW = 0.5;
@@ -40,6 +43,7 @@ const EDGE_ROWS = 2;
 const EDGE_ZONE = 0.15;
 const EDGE_TOLERANCE = 8;
 const HEADING_SIZE = 1.15;
+const TITLE_NUMBER_SIZE = 1.4;
 const SMALL_PRINT = 0.93;
 const LONG_PARAGRAPH = 80;
 const SENTENCE_END = /[.!?…:;][)\]"'»”’\s]*$/u;
@@ -92,10 +96,11 @@ export function rowsOf(runs: readonly TextRun[]): Line[][] {
 }
 
 export function pageEdges(rows: readonly Line[][], height: number): PageEdge[] {
-  return edgeRows(rows, height).map((row) => ({ key: edgeKey(row), y: rowY(row) }));
+  return edgeRows(rows, height).map((row) => ({ key: edgeKey(row), y: rowY(row), size: rowSize(row) }));
 }
 
 const rowY = (row: readonly Line[]): number => row[0]!.y;
+const rowSize = (row: readonly Line[]): number => Math.max(...row.map((line) => line.size));
 const edgeKey = (row: readonly Line[]): string => row.map(lineText).join(" ").toLowerCase().replace(/\d+/g, "#");
 
 function edgeRows(rows: readonly Line[][], height: number): Line[][] {
@@ -104,10 +109,11 @@ function edgeRows(rows: readonly Line[][], height: number): Line[][] {
 }
 
 export function withoutFurniture(rows: readonly Line[][], height: number, neighbours: readonly PageEdge[]): Line[][] {
+  const body = bodySize(rows.flat().flatMap((line) => line.runs));
   const furniture = new Set(edgeRows(rows, height).filter((row) => {
-    if (PAGE_NUMBER.test(row.map(lineText).join(" "))) return true;
+    if (PAGE_NUMBER.test(row.map(lineText).join(" "))) return rows.length === 1 || rowSize(row) < body * TITLE_NUMBER_SIZE;
     const key = edgeKey(row);
-    return neighbours.some((edge) => edge.key === key && Math.abs(edge.y - rowY(row)) <= EDGE_TOLERANCE);
+    return neighbours.some((edge) => edge.key === key && Math.abs(edge.size - rowSize(row)) < 1 && Math.abs(edge.y - rowY(row)) <= EDGE_TOLERANCE);
   }));
   return rows.filter((row) => !furniture.has(row));
 }
@@ -172,15 +178,23 @@ function withoutNotes(rows: readonly Line[][], body: number, height: number): Li
   return [...rows];
 }
 
+function isRaised(run: TextRun, line: Line): boolean {
+  return run.size < line.size * 0.85 && run.y < line.y - line.size * 0.12;
+}
+
+function isPower(run: TextRun, line: Line, before: string): boolean {
+  return /^\s*\d{1,2}\s*$/.test(run.str) && isRaised(run, line) && /[\p{L}\d)]$/u.test(before);
+}
+
 function isNoteReference(run: TextRun, line: Line, before: string): boolean {
-  return NOTE_MARK.test(run.str) && run.size < line.size * 0.85 && run.y < line.y - line.size * 0.12 && /(?:\p{L}{3}|[.,;:!?»”")\]])\s*$/u.test(before);
+  return NOTE_MARK.test(run.str) && isRaised(run, line) && /(?:\p{L}{3}|[.,;:!?»”")\]])\s*$/u.test(before);
 }
 
 class ParagraphWriter {
   text = "";
   pieces: Piece[] = [];
 
-  constructor(readonly size: number, readonly heading: boolean) {}
+  constructor(readonly size: number, readonly heading: boolean, public font: string | null) {}
 
   add(row: readonly Line[]): void {
     if (/\p{L}[-\u00ad‐]$/u.test(this.text) && /^\p{Ll}/u.test(lineText(row[0]!))) {
@@ -197,7 +211,7 @@ class ParagraphWriter {
         if (isNoteReference(run, line, this.text)) continue;
         if (run.x - right > line.size * WORD_GAP && right > -Infinity && !/\s$/.test(this.text) && !/^\s/.test(run.str)) this.text += " ";
         const start = this.text.length;
-        this.text += run.str;
+        this.text += isPower(run, line, this.text) ? raisedFigures(run.str) : run.str;
         this.pieces.push({ start, end: this.text.length, x: run.x, y: run.y, width: run.width, size: run.size });
         right = run.x + run.width;
       }
@@ -210,7 +224,18 @@ class ParagraphWriter {
   }
 }
 
-function paragraphsIn(rows: readonly Line[][], body: number, step: number): Paragraph[] {
+function fontOf(row: readonly Line[]): string | null {
+  const fonts = new Set(row.flatMap((line) => line.runs).filter((run) => /[\p{L}\d]/u.test(run.str)).map((run) => run.font ?? null));
+  return fonts.size === 1 ? [...fonts][0]! : null;
+}
+
+function mainFont(lines: readonly Line[]): string | null {
+  const share = new Map<string, number>();
+  for (const { font, str } of lines.flatMap((line) => line.runs)) if (font) share.set(font, (share.get(font) ?? 0) + str.length);
+  return [...share].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+function paragraphsIn(rows: readonly Line[][], body: number, step: number, bodyFont: string | null): Paragraph[] {
   const [left, right] = [Math.min(...rows.map((row) => row[0]!.x)), Math.max(...rows.map((row) => row[row.length - 1]!.right))];
   const out: ParagraphWriter[] = [];
   const cells = (row: readonly Line[]) => row.some((line, i) => i > 0 && line.x - row[i - 1]!.right > line.size * CELL_GAP);
@@ -219,6 +244,8 @@ function paragraphsIn(rows: readonly Line[][], body: number, step: number): Para
     const before = rows[i - 1];
     const current = out[out.length - 1];
     const size = Math.max(...row.map((l) => l.size));
+    const font = fontOf(row);
+    const endsEarly = row[row.length - 1]!.right < right - (right - left) * 0.12;
     const heading = size >= body * HEADING_SIZE && charactersIn(row) < 200;
     const starts = () => {
       if (!before || !current) return true;
@@ -226,14 +253,21 @@ function paragraphsIn(rows: readonly Line[][], body: number, step: number): Para
       const last = before[before.length - 1]!;
       const endedEarly = last.right < right - Math.max(3 * last.size, (right - left) * 0.12) && SENTENCE_END.test(current.text);
       const indented = line.x > left + size * 0.8 && before[0]!.x <= left + size * 0.4 && line.x < left + size * 5 && SENTENCE_END.test(current.text);
+      const titleBefore = current.font !== null && current.font !== bodyFont && font === bodyFont
+        && !SENTENCE_END.test(current.text) && !/^\P{L}*\p{Ll}/u.test(lineText(line)) && last.right < right - (right - left) * 0.12;
+      const titleHere = font !== null && font !== bodyFont && current.font === bodyFont && endsEarly && SENTENCE_END.test(current.text);
       return heading !== current.heading
+        || titleBefore || titleHere
+        || (isTitleLabel(current.text) && (heading || (current.font !== null && current.font !== bodyFont)))
         || Math.abs(size - current.size) > Math.max(size, current.size) * 0.15
         || gap > Math.max(step * 1.35, size * 1.6)
         || endedEarly || indented || cells(row) || cells(before)
         || LIST_ITEM.test(lineText(line) + " ");
     };
-    if (starts()) out.push(new ParagraphWriter(size, heading));
-    out[out.length - 1]!.add(row);
+    if (starts()) out.push(new ParagraphWriter(size, heading, font));
+    const writer = out[out.length - 1]!;
+    if (writer.font !== font) writer.font = null;
+    writer.add(row);
   });
   return out.map((writer) => writer.done(body));
 }
@@ -268,11 +302,12 @@ export function readingOrder(rows: readonly Line[][], height: number): Paragraph
   if (lines.length === 0) return [];
   const body = bodySize(lines.flatMap((line) => line.runs));
   const columns = columnsInOrder(rows, body * COLUMN_GAP).map((column) => withoutNotes(column, body, height)).filter((column) => column.length > 0);
+  const bodyFont = mainFont(lines);
   const steps = columns.flatMap((column) => column.slice(1).map((row, i) => rowY(row) - rowY(column[i]!))).filter((step) => step > 0);
   const step = median(steps) || body * 1.2;
   const paragraphs: Paragraph[] = [];
   for (const column of columns) {
-    const added = paragraphsIn(column, body, step);
+    const added = paragraphsIn(column, body, step, bodyFont);
     const resumes = resumption(paragraphs, added);
     if (resumes) {
       const [next] = added.splice(resumes.to, 1);

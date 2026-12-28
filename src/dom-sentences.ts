@@ -1,5 +1,6 @@
 import { splitSentences } from "./sentences";
-import { spokenText } from "./spoken-text";
+import { raisedFigures, spokenText } from "./spoken-text";
+import { isTitleLabel } from "./title-label";
 
 export const READ_ALOUD_HIGHLIGHT = "ez-read-aloud";
 export const READ_ALOUD_CSS = `::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .16); color: inherit; }`;
@@ -11,6 +12,8 @@ const INLINE = new Set([
 ]);
 const NOTE_REFERENCE = /\b(?:doc-)?noteref\b/;
 const NOTE_MARK = /^\s*[[(]?(?:\d{1,3}|\p{L}|[*†‡§]+)[\])]?\s*$/u;
+
+const TITLE = "h1, h2, h3, h4, h5, h6";
 
 interface Piece {
   node: Text;
@@ -28,6 +31,10 @@ function isNoteReference(el: Element): boolean {
   const raised = el.localName === "sup" && el.querySelector("a") !== null;
   const link = el.localName === "a" && (el.parentElement?.localName === "sup" || el.firstElementChild?.localName === "sup");
   return (raised || link) && NOTE_MARK.test(el.textContent ?? "");
+}
+
+function isPower(parent: Node, before: string): boolean {
+  return (parent as Element).localName === "sup" && /[\p{L}\d)]$/u.test(before) && /^\d{1,2}$/.test(parent.textContent?.trim() ?? "");
 }
 
 function isHidden(el: Element): boolean {
@@ -66,11 +73,12 @@ export function sentencesIn(root: Element, language: string): DomSentence[] {
         const text = node as Text;
         if (!text.data) continue;
         pieces.push({ node: text, start: paragraph.length });
-        paragraph += text.data;
+        paragraph += isPower(parent, paragraph) ? raisedFigures(text.data) : text.data;
       } else if (node.nodeType === 1) {
         const el = node as Element;
         if (el.localName === "br") {
-          paragraph += " ";
+          if (isTitleLabel(paragraph) && el.closest(TITLE)) flush();
+          else paragraph += " ";
           continue;
         }
         const inline = flowsInLine(el);

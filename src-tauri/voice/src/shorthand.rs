@@ -1,5 +1,5 @@
 use crate::language::Language;
-use crate::numbers::in_words;
+use crate::numbers::{english_year, in_words, one_by_one, ordinal};
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
@@ -10,6 +10,25 @@ struct Shorthand {
     reading: Reading,
 }
 
+const MONTHS: &str = "January|February|March|April|May|June|July|August|September|October|November|December";
+const SHORT_MONTHS: [(&str, &str); 12] = [
+    ("Jan", "January"),
+    ("Feb", "February"),
+    ("Mar", "March"),
+    ("Apr", "April"),
+    ("Jun", "June"),
+    ("Jul", "July"),
+    ("Aug", "August"),
+    ("Sept", "September"),
+    ("Sep", "September"),
+    ("Oct", "October"),
+    ("Nov", "November"),
+    ("Dec", "December"),
+];
+const FEMININE: &str = "page|fois|heure|minute|seconde|semaine|journée|année|personne|femme|fille|ligne|partie|figure|\
+question|réponse|section|table|voiture|maison|ville|image|lettre|tonne|étape|étoile|marche|pièce|place|porte|voix|chose|\
+\\p{L}+(?:tion|sion|ité|ette|ance|ence)";
+
 static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     compile(&[
         (r"\bpp\.\s*(\d)", |c| format!("pages {}", &c[1])),
@@ -19,33 +38,114 @@ static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
         (r"\b([Vv])ol\.\s*(\w)", |c| format!("{}olume {}", &c[1], &c[2])),
         (r"\b[Nn]o\.\s*(\d)", |c| format!("number {}", &c[1])),
         (r"\s*&\s*", |_| " and ".into()),
+        (r"(\p{Nd})\s*>\s*(\p{Nd})", |c| format!("{} greater than {}", &c[1], &c[2])),
+        (r"(\d)\^\{?(\d+)\}?", |c| format!("{} to the power of {}", &c[1], &c[2])),
+        (r"(\d)\s*([apAP])\.?[mM]\b\.?", |c| format!("{} {}M", &c[1], c[2].to_uppercase())),
+        (r"\b(\d{1,2}):00\s([AP]M)\b", |c| format!("{} {}", &c[1], &c[2])),
+        (r"\b(\d{1,2}):00\b", |c| format!("{} o'clock", &c[1])),
+        (r"\b(\d{1,2}):0([1-9])\b", |c| format!("{} oh {}", &c[1], &c[2])),
+        (r"\b(\d{1,2}):([1-5]\d)\b", |c| format!("{} {}", &c[1], &c[2])),
+        (r"\b(\d{1,2}):(\d)\b", |c| format!("{} to {}", &c[1], &c[2])),
+        (r"\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\.?\s(\d)", |c| format!("{} {}", month(&c[1]), &c[2])),
+        (r"(\d)\s(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\b\.?", |c| format!("{} {}", &c[1], month(&c[2]))),
+        (r"(\d)\s?%", |c| format!("{} percent", &c[1])),
+        (r"(^|[^\w.$€£])(\d[\d,]*)\.(\d+)($|[^\w.]|\.($|\D))", |c| {
+            format!("{}{} point {}{}", &c[1], &c[2], one_by_one(&c[3], Language::English), &c[4])
+        }),
+        (r"\b(\d{4})-(\d{2})-(\d{2})\b", |c| english_date(&c[2], &c[3], &c[1])),
+        (r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", |c| match (number(&c[1]), number(&c[2])) {
+            (1..=12, 13..=31) => english_date(&c[1], &c[2], &c[3]),
+            (13..=31, 1..=12) => english_date(&c[2], &c[1], &c[3]),
+            _ => format!("{}, {}, {}", &c[1], &c[2], &c[3]),
+        }),
+        (r"\b(MONTHS)\s(\d{1,2})(?:st|nd|rd|th)?\b(,?\s\d{4}\b)?", |c| {
+            format!(
+                "{} {}{}",
+                &c[1],
+                ordinal(number(&c[2]), Language::English),
+                c.get(3).map_or("", |year| year.as_str())
+            )
+        }),
+        (r"\b(?:([Tt]he)\s)?(\d{1,2})(?:st|nd|rd|th)?\s(?:of\s)?(MONTHS)\b", |c| {
+            let the = c.get(1).map_or("the", |the| the.as_str());
+            format!("{the} {} of {}", ordinal(number(&c[2]), Language::English), &c[3])
+        }),
+        (r"\b(\d{1,4})(?:st|nd|rd|th)\b", |c| ordinal(number(&c[1]), Language::English)),
+        (r"\b(1\d|20)(\d)0s\b", |c| plural_tens(&english_year(number(&format!("{}{}0", &c[1], &c[2]))))),
+        (r"['’]?\b([2-9]0)s\b", |c| plural_tens(&in_words(number(&c[1]), Language::English))),
+        (r"(^|[^\w/.-])(\d{1,4})\s?[–-]\s?(\d{1,4})($|[^\w/–-])", |c| {
+            let (from, to) = (&c[2], &c[3]);
+            let grows = number(from) < number(to) && (from.len() == to.len() || to.len() <= 3 && from.len() < to.len());
+            let short_year = from.len() == 4 && to.len() == 2;
+            let word = if grows || short_year { "to" } else { "-" };
+            let gap = if word == "to" { " " } else { "" };
+            format!("{}{from}{gap}{word}{gap}{to}{}", &c[1], &c[4])
+        }),
+        (r"\b24/7\b", |_| "24 7".into()),
+        (r"(^|[^\d/])(\d{1,3})/(\d{1,3})($|[^\d/])", |c| {
+            format!("{}{}{}", &c[1], english_fraction(number(&c[2]), number(&c[3])), &c[4])
+        }),
+        (r"\(?\b(\d{3})\)?[\s.-](\d{3})[.-](\d{4})\b", |c| spelled_groups(&[&c[1], &c[2], &c[3]])),
+        (r"([$€£])1($|[^\d.,]|[.,]\D)", |c| format!("one {}{}", currency(&c[1]), &c[2])),
+        (r"(^|[^\w$€£.,])(1[1-9]\d\d|10[1-9]\d|20\d\d)($|[^\w.,%€]|[.,]($|\D))", |c| {
+            format!("{}{}{}", &c[1], english_year(number(&c[2])), &c[3])
+        }),
     ])
 });
 
 static FRENCH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     compile(&[
-        (r"\b([01]?\d|2[0-3])\s?(?:h|H|:)\s?([0-5]\d)\b", |c| french_time(&c[1], &c[2])),
+        (r"\bav\.\s?J\.?-?\s?C\.?", |_| "avant Jésus-Christ".into()),
+        (r"\bapr\.\s?J\.?-?\s?C\.?", |_| "après Jésus-Christ".into()),
+        (r"(\d\s?[hH]\s?(?:[0-5]\d)?)\s?[–-]\s?(\d{1,2}\s?[hH])", |c| format!("{} à {}", &c[1], &c[2])),
+        (r"\b([01]?\d|2[0-3])\s?(?:h|H|:)\s?([0-5]\d)(?:\s?min(?:utes)?)?\b", |c| french_time(&c[1], &c[2])),
         (r"\b([01]?\d|2[0-3])\s?h\b", |c| french_time(&c[1], "00")),
-        (r"\b1er\b", |_| "premier".into()),
+        (r"\b1\s?er\b", |_| "premier".into()),
         (r"\b1(?:re|ère)\b", |_| "première".into()),
-        (r"\b(\d{1,4})(?:e|è|ème|eme)\b", |c| french_ordinal(number(&c[1]))),
+        (r"\b2nd(e?)\b", |c| format!("second{}", &c[1])),
+        (r"\b(\d{1,4})(?:es|e|è|èmes?|emes?)\b", |c| ordinal(number(&c[1]), Language::French)),
         (r"\bpp\.\s*(\d)", |c| format!("pages {}", &c[1])),
         (r"\bp\.\s*(\d)", |c| format!("page {}", &c[1])),
         (r"\b([Cc])hap\.\s*(\w)", |c| format!("{}hapitre {}", &c[1], &c[2])),
         (r"\b([Ff])ig\.\s*(\d)", |c| format!("{}igure {}", &c[1], &c[2])),
         (r"\b([Aa])rt\.\s*(\w)", |c| format!("{}rticle {}", &c[1], &c[2])),
         (r"\b([Vv])ol\.\s*(\w)", |c| format!("{}olume {}", &c[1], &c[2])),
-        (r"\b[Nn][°ºo]\s*(\d)", |c| format!("numéro {}", &c[1])),
+        (r"\bN(?:os|°s|ᵒˢ)\s*(\d)", |c| format!("Numéros {}", &c[1])),
+        (r"\bn(?:os|°s|ᵒˢ)\s*(\d)", |c| format!("numéros {}", &c[1])),
+        (r"\bN[°ºo]\s*(\d)", |c| format!("Numéro {}", &c[1])),
+        (r"\bn[°ºo]\s*(\d)", |c| format!("numéro {}", &c[1])),
         (r"\b[Cc]f\.\s*(\w)", |c| format!("voir {}", &c[1])),
         (r"(\d)\s*%", |c| format!("{} pour cent", &c[1])),
         (r"\s*&\s*", |_| " et ".into()),
+        (r"\s<\s*(\d)", |c| format!(" inférieur à {}", &c[1])),
+        (r"\s>\s*(\d)", |c| format!(" supérieur à {}", &c[1])),
+        (r"(\d)\^\{?(\d+)\}?", |c| format!("{} puissance {}", &c[1], &c[2])),
+        (r"(\d),(\d{4,})\b", |c| format!("{} virgule {}", &c[1], one_by_one(&c[2], Language::French))),
+        (r"\b(\d{4})-(\d{2})-(\d{2})\b", |c| format!("{}/{}/{}", &c[3], &c[2], &c[1])),
+        (r"\b0(\d)[\s.](\d\d)[\s.](\d\d)[\s.](\d\d)[\s.](\d\d)\b", |c| {
+            format!("zéro {}, {}, {}, {}, {}", &c[1], &c[2], &c[3], &c[4], &c[5])
+        }),
+        (r"\b(\d{1,3})\.(\d{3})\.(\d{3})\b", |c| format!("{}{}{}", &c[1], &c[2], &c[3])),
+        (r"(^|[^\d/])(\d{1,3})/(\d{1,3})($|[^\d/])", |c| {
+            format!("{}{}{}", &c[1], french_fraction(number(&c[2]), number(&c[3])), &c[4])
+        }),
+        (r"½\s(tasse|heure|journée|page|bouteille|livre)", |c| format!("une demi-{}", &c[1])),
+        (r"(^|[^\d\s,.-]\s?|[^\d\s]\s)1\s?([€$£])", |c| format!("{}un {}", &c[1], currency(&c[2]))),
+        (r"(^|[^\d\s,./-]\s?|[^\d\s]\s|\d[\d\s]*)1\s(FEMININE)(s?)\b", |c| french_feminine(c)),
     ])
 });
+
+pub fn starts_with_month(text: &str) -> bool {
+    MONTHS.split('|').any(|month| text.starts_with(month))
+}
 
 fn compile(entries: &[(&str, Reading)]) -> Vec<Shorthand> {
     entries
         .iter()
-        .map(|&(pattern, reading)| Shorthand { pattern: Regex::new(pattern).expect("valid pattern"), reading })
+        .map(|&(pattern, reading)| {
+            let pattern = pattern.replace("MONTHS", MONTHS).replace("FEMININE", FEMININE);
+            Shorthand { pattern: Regex::new(&pattern).expect("valid pattern"), reading }
+        })
         .collect()
 }
 
@@ -76,15 +176,70 @@ fn french_time(hours: &str, minutes: &str) -> String {
     }
 }
 
-fn french_ordinal(n: u64) -> String {
-    let words = in_words(n, Language::French);
-    let stem = words.strip_suffix('e').or_else(|| words.strip_suffix('s').filter(|_| n >= 80)).unwrap_or(&words);
-    let stem = match stem.strip_suffix("neuf") {
-        Some(start) => format!("{start}neuv"),
-        None if stem.ends_with("cinq") => format!("{stem}u"),
-        None => stem.to_string(),
-    };
-    format!("{stem}ième")
+fn french_feminine(c: &Captures) -> String {
+    let before = &c[1];
+    let digits: String = format!("{before}1").chars().filter(char::is_ascii_digit).collect();
+    let (count, plural) = (number(&digits), !c[3].is_empty());
+    let numbered = digits.len() == 1;
+    if numbered && plural || !numbered && (count % 100 == 11 || !plural) || digits.len() > 12 {
+        return c[0].to_string();
+    }
+    let kept: String = if numbered { before.to_string() } else { String::new() };
+    format!("{kept}{}e {}{}", in_words(count, Language::French), &c[2], &c[3])
+}
+
+fn french_fraction(top: u64, bottom: u64) -> String {
+    let count = in_words(top, Language::French);
+    let s = if top > 1 { "s" } else { "" };
+    match (top, bottom) {
+        (1, 2) => "un demi".to_string(),
+        (1 | 2, 3) => format!("{count} tiers"),
+        (1 | 3, 4) => format!("{count} quart{s}"),
+        (1..=9, 5 | 6 | 8 | 10 | 100) if top < bottom => {
+            format!("{count} {}{s}", ordinal(bottom, Language::French))
+        }
+        _ => format!("{top} sur {bottom}"),
+    }
+}
+
+fn english_fraction(top: u64, bottom: u64) -> String {
+    let count = in_words(top, Language::English);
+    let s = if top > 1 { "s" } else { "" };
+    match (top, bottom) {
+        (1, 2) => "one half".to_string(),
+        (1 | 3, 4) => format!("{count} quarter{s}"),
+        (1..=9, 3 | 5 | 6 | 8 | 10 | 100) if top < bottom => {
+            format!("{count} {}{s}", ordinal(bottom, Language::English))
+        }
+        _ => format!("{top} over {bottom}"),
+    }
+}
+
+fn english_date(month: &str, day: &str, year: &str) -> String {
+    match MONTHS.split('|').nth((number(month) as usize).wrapping_sub(1)) {
+        Some(name) => format!("{name} {}, {year}", number(day)),
+        None => format!("{year}, {month}, {day}"),
+    }
+}
+
+fn month(short: &str) -> &'static str {
+    SHORT_MONTHS.iter().find(|(name, _)| *name == short).map_or("", |(_, name)| name)
+}
+
+fn plural_tens(words: &str) -> String {
+    words.strip_suffix('y').map_or_else(|| format!("{words}s"), |stem| format!("{stem}ies"))
+}
+
+fn currency(sign: &str) -> &'static str {
+    match sign {
+        "€" => "euro",
+        "£" => "pound",
+        _ => "dollar",
+    }
+}
+
+fn spelled_groups(groups: &[&str]) -> String {
+    groups.iter().map(|digits| one_by_one(digits, Language::English)).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
@@ -109,6 +264,21 @@ mod tests {
             ("n° 7", "numéro 7"),
             ("25 %", "25 pour cent"),
             ("Dupont & fils", "Dupont et fils"),
+            ("de 10h30-12h", "de dix heures trente à douze heures"),
+            ("1 h 30 min", "une heure trente"),
+            ("la 2nde guerre", "la seconde guerre"),
+            ("Nos 5 et 6", "Numéros 5 et 6"),
+            ("p < 0,05", "p inférieur à 0,05"),
+            ("2021-05-03", "03/05/2021"),
+            ("1.234.567 habitants", "1234567 habitants"),
+            ("3/4 et 1/2", "trois quarts et un demi"),
+            ("7/20", "7 sur 20"),
+            ("06 12 34 56 78", "zéro 6, 12, 34, 56, 78"),
+            ("10^6", "10 puissance 6"),
+            ("en 52 av. J.-C.", "en 52 avant Jésus-Christ"),
+            ("Ça coûte 1 €", "Ça coûte un euro"),
+            ("il y a 1 page et 21 pages", "il y a une page et vingt et une pages"),
+            ("11 pages", "11 pages"),
         ] {
             assert_eq!(expand(written, French), read);
         }
@@ -118,6 +288,28 @@ mod tests {
     fn english_shorthand_is_read_in_full() {
         assert_eq!(expand("Fig. 2, p. 12", English), "Figure 2, page 12");
         assert_eq!(expand("pp. 3 & 4", English), "pages 3 and 4");
+        for (written, read) in [
+            ("on July 14, 1789", "on July fourteenth, seventeen eighty-nine"),
+            ("on 14 July 1789", "on the fourteenth of July seventeen eighty-nine"),
+            ("on the 14th of July", "on the fourteenth of July"),
+            ("07/14/1789", "July fourteenth, seventeen eighty-nine"),
+            ("2021-05-03", "May third, twenty twenty-one"),
+            ("Dec. 25", "December twenty-fifth"),
+            ("In 1905, in 2005.", "In nineteen oh five, in two thousand five."),
+            ("1914-1918", "nineteen fourteen to nineteen eighteen"),
+            ("the 1980s and the '90s", "the nineteen eighties and the nineties"),
+            ("the 19th century", "the nineteenth century"),
+            ("pages 9-12", "pages 9 to 12"),
+            ("a score of 3-1", "a score of 3-1"),
+            ("3/4 cup, 1/2", "three quarters cup, one half"),
+            ("open 24/7", "open 24 7"),
+            ("at 9:05, at 10:30 a.m.", "at 9 oh 5, at 10 30 AM"),
+            ("7:00 PM", "7 PM"),
+            ("555-123-4567", "five five five, one two three, four five six seven"),
+            ("$1 or $1500", "one dollar or $1500"),
+        ] {
+            assert_eq!(expand(written, English), read);
+        }
     }
 
     #[test]
