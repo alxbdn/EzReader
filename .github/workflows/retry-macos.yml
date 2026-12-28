@@ -46,7 +46,7 @@ jobs:
             fi
             latest="$id"
             [[ "$status" == "completed" ]] || { echo "Run $id ($ref): still $status"; continue; }
-            [[ "$conclusion" == "failure" || "$conclusion" == "cancelled" ]] || continue
+            [[ "$conclusion" == "failure" ]] || { echo "Run $id ($ref): $conclusion, left alone"; continue; }
             if (( attempt >= MAX_ATTEMPTS )); then
               echo "::warning::Run $id ($ref): $attempt attempts already, not retried"; continue
             fi
