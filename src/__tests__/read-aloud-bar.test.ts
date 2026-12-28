@@ -11,7 +11,7 @@ const quiet = { now: 0, play() {}, silence() {}, pause() {}, resume() {}, close(
 function source(texts: string[], sample = FRENCH, declaredLanguage: string | null = "fr"): SpeechSource {
   const sentences: Sentence[] = texts.map((text) => ({ text, endsParagraph: true }));
   return {
-    declaredLanguage,
+    declaredLanguage: async () => declaredLanguage,
     sample: async () => sample,
     visible: async () => sentences[0] ?? null,
     next: async (s) => sentences[sentences.indexOf(s) + 1] ?? null,
@@ -110,7 +110,7 @@ describe("ReadAloudBar", () => {
 
   it("speaks the language of the app", () => {
     bar.applyTranslations(TRANSLATIONS["fr"]!);
-    expect(bar.toggleButton.title).toBe("Lecture à voix haute");
+    expect(bar.toggleButton.title).toBe("Lecture à voix haute (Ctrl+Maj+U)");
     expect(titled("Phrase suivante")).not.toBeNull();
   });
 });

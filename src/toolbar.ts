@@ -15,6 +15,7 @@ import {
   ICON_TOOLBOX,
   ICON_ACTUAL_SIZE,
   ICON_PRESENT,
+  ICON_READ_ALOUD,
   ICON_MODE_READ,
   ICON_MODE_ANNOTATE,
   ICON_MODE_EDIT,
@@ -60,6 +61,7 @@ export type ToolbarEvent =
   | { type: "info" }
   | { type: "fullscreen" }
   | { type: "present" }
+  | { type: "read-aloud" }
   | { type: "fit-width" }
   | { type: "fit-height" }
   | { type: "mode-change"; mode: AppMode }
@@ -103,6 +105,7 @@ type EventHandler = (e: ToolbarEvent) => void;
 interface MenuItemDef {
   label: keyof Translations;
   appMenu?: boolean;
+  voices?: boolean;
   shortcut?: string;
   command: ToolbarEvent;
   action: () => void;
@@ -133,6 +136,7 @@ export class Toolbar {
   private dropdowns = new Map<string, HTMLElement>();
   private menuButtons = new Map<string, HTMLButtonElement>();
   private docMenuEntries: [HTMLButtonElement, readonly OpenReader[]][] = [];
+  private voiceEntries: HTMLElement[] = [];
   private docLoaded = false;
   private reader: OpenReader | null = null;
   private markEntries = new Map<string, HTMLButtonElement>();
@@ -153,6 +157,7 @@ export class Toolbar {
   private lockEntry!: HTMLButtonElement;
   private lockBtn!: HTMLButtonElement;
   private infoBtn!: HTMLButtonElement;
+  private actions!: HTMLElement;
   private themeSwitch!: ThemeSwitch;
   private idleParts: HTMLElement[] = [];
   private lockTexts = { on: "Remove the password…", off: "Protect with a password…" };
@@ -173,7 +178,7 @@ export class Toolbar {
       document.body.classList.add("mac");
       const welcomeKeys = document.querySelector(".welcome-shortcut");
       if (welcomeKeys) welcomeKeys.innerHTML = "<kbd>⌘</kbd> <kbd>O</kbd>";
-      this.macMenu = new MacMenu(this.getMenuDefs(), getTranslations("en"));
+      this.macMenu = new MacMenu(this.getMenuDefs().map((menu) => ({ ...menu, items: menu.items.filter((item) => !item?.voices) })), getTranslations("en"));
     }
     this.buildContextToolbar();
     this.setupMenuInteraction();
@@ -320,6 +325,14 @@ export class Toolbar {
     if (!loaded) this.search.close();
   }
 
+  addReadAloud(button: HTMLButtonElement): void {
+    this.actions.insertBefore(button, this.infoBtn);
+  }
+
+  showReadAloud(available: boolean): void {
+    for (const entry of this.voiceEntries) entry.hidden = !available;
+  }
+
   setReader(reader: OpenReader | null): void {
     this.reader = reader;
     this.syncDocMenu();
@@ -438,6 +451,7 @@ export class Toolbar {
           { label: "menuIdentify", command: { type: "identify-copy" }, requiresDoc: true },
           null,
           { label: "menuOcr", command: { type: "ocr" } },
+          { label: "ttReadAloud", shortcut: "Ctrl+Shift+U", command: { type: "read-aloud" }, requiresDoc: true, readers: ["book"], voices: true },
           null,
           { label: "tourMenu", command: { type: "tour" }, requiresDoc: true },
         ],
@@ -514,6 +528,11 @@ export class Toolbar {
           action();
         });
 
+        if (item.voices) {
+          entry.hidden = true;
+          this.voiceEntries.push(entry);
+        }
+
         if (item.requiresDoc) {
           entry.disabled = true;
           this.docMenuEntries.push([entry, item.readers ?? []]);
@@ -560,7 +579,7 @@ export class Toolbar {
       if (!this.activeMenuId) return;
 
       const dropdown = this.dropdowns.get(this.activeMenuId)!;
-      const entries = Array.from(dropdown.querySelectorAll<HTMLButtonElement>(".menu-entry:not(:disabled)"));
+      const entries = Array.from(dropdown.querySelectorAll<HTMLButtonElement>(".menu-entry:not(:disabled, [hidden])"));
       const currentIdx = entries.indexOf(document.activeElement as HTMLButtonElement);
 
       if (e.key === "Escape") {
@@ -613,7 +632,7 @@ export class Toolbar {
       }
     });
 
-    const first = dropdown.querySelector<HTMLButtonElement>(".menu-entry:not(:disabled)");
+    const first = dropdown.querySelector<HTMLButtonElement>(".menu-entry:not(:disabled, [hidden])");
     first?.focus();
   }
 
@@ -710,12 +729,16 @@ export class Toolbar {
     this.lockEntry = moreEntry(ICON_UNLOCK, this.lockTexts.off, null, { type: "password" });
     this.lockEntry.classList.add("more-lock");
     this.infoEntry = moreEntry(ICON_INFO, "Document info", "ttInfo", { type: "info" });
+    const readAloudEntry = moreEntry(ICON_READ_ALOUD, "Read aloud", "ttReadAloud", { type: "read-aloud" }, "Ctrl+Shift+U");
+    readAloudEntry.hidden = true;
+    this.voiceEntries.push(readAloudEntry);
     this.moreMenu.append(
       moreEntry(ICON_COMPRESS_LAYERS, "Compress…", "moreCompress", { type: "compress" }),
       this.lockEntry,
       moreSep,
       moreEntry(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
       moreEntry(ICON_PRESENT, "Present", "menuPresent", { type: "present" }, "F5"),
+      readAloudEntry,
       this.infoEntry,
     );
     this.setupMoreMenu();
@@ -747,6 +770,7 @@ export class Toolbar {
       this.infoBtn,
     );
     actions.classList.add("tb-actions");
+    this.actions = actions;
 
     this.themeSwitch = new ThemeSwitch((dark) => this.emit({ type: "theme", dark }));
     this.syncThemeMark();
@@ -789,7 +813,7 @@ export class Toolbar {
     this.moreMenu.classList.add("open");
     this.moreBtn.classList.add("open");
     this.moreBtn.setAttribute("aria-expanded", "true");
-    this.moreMenu.querySelector<HTMLButtonElement>(".menu-entry:not(:disabled)")?.focus();
+    this.moreMenu.querySelector<HTMLButtonElement>(".menu-entry:not(:disabled, [hidden])")?.focus();
   }
 
   private closeMoreMenu(): void {
@@ -807,7 +831,7 @@ export class Toolbar {
     });
     window.addEventListener("blur", () => this.closeMoreMenu());
     this.moreMenu.addEventListener("keydown", (e) => {
-      const entries = Array.from(this.moreMenu.querySelectorAll<HTMLButtonElement>(".menu-entry:not(:disabled)"));
+      const entries = Array.from(this.moreMenu.querySelectorAll<HTMLButtonElement>(".menu-entry:not(:disabled, [hidden])"));
       const at = entries.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === "Escape") {
         this.closeMoreMenu();

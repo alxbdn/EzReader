@@ -1,0 +1,149 @@
+import type { Page } from "@playwright/test";
+import { expect, start, test } from "./fixture";
+import { harbourPaper } from "./pdf-file";
+
+interface Spoken { language: string; voice: string; text: string }
+
+const viewer = (page: Page) => page.locator("#viewer-area");
+const bar = (page: Page) => viewer(page).getByRole("toolbar", { name: "Read aloud" });
+const speaker = (page: Page) => page.locator("#context-toolbar .tb-actions").getByRole("button", { name: "Read aloud" });
+const marks = (page: Page) => page.locator("#viewer-scroll .spoken-mark");
+const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__?: Spoken[] }).__EZ_SPOKEN__ ?? []);
+const next = (page: Page) => bar(page).getByRole("button", { name: "Next sentence" }).click();
+const lastSpoken = async (page: Page, back: number) => (await spoken(page)).at(back)?.text;
+
+async function openPaper(page: Page, stub: Record<string, unknown> = {}) {
+  await start(page, {
+    stub: { startupFile: "/docs/harbour.pdf", pages: 2, readAloud: true, secondsPerSentence: 60, ...stub },
+    files: { "harbour.pdf": harbourPaper() },
+  });
+  await expect(page.locator("#viewer-scroll .page-wrapper")).toHaveCount(2);
+  await expect(page.locator("#viewer-scroll .page-text-layer span").first()).toBeAttached();
+}
+
+test.describe("Read aloud in a PDF", () => {
+  test("has no button and no menu item without the voices", async ({ page }) => {
+    await openPaper(page, { readAloud: false });
+    await expect(speaker(page)).toBeHidden();
+    await page.locator(".menubar-item", { hasText: "Tools" }).click();
+    await expect(page.locator(".menu-entry", { hasText: "Compress" }).first()).toBeVisible();
+    await expect(page.locator(".menu-dropdown .menu-entry", { hasText: "Read aloud" })).toBeHidden();
+  });
+
+  test("lets the arrow keys go over the hidden menu items", async ({ page }) => {
+    await openPaper(page, { readAloud: false });
+    await page.setViewportSize({ width: 720, height: 860 });
+    await page.locator(".tb-more").click();
+    const last = page.locator(".tb-more-menu .menu-entry").last();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
+    await expect(last).toBeFocused();
+    await page.keyboard.press("Escape");
+    await page.locator(".menubar-item", { hasText: "Tools" }).click();
+    const tour = page.locator(".menu-entry", { hasText: "Welcome tour" });
+    for (let i = 0; i < 9 && !(await tour.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("ArrowDown");
+    await expect(tour).toBeFocused();
+  });
+
+  test("reads the columns in order, without the header, the page numbers and the notes", async ({ page }) => {
+    await openPaper(page, { secondsPerSentence: 0.05 });
+    await speaker(page).click();
+    await expect.poll(async () => (await spoken(page)).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(11);
+    await expect(bar(page)).toBeHidden({ timeout: 20_000 });
+    expect((await spoken(page)).map((s) => s.text)).toEqual([
+      "The lights of the harbour",
+      "The old lighthouse stood at the end of the pier, white and silent.",
+      "Every ship knew its lamp and every sailor trusted its steady turning light.",
+      "The keeper climbed the stairs at dusk.",
+      "He counted the steps to stay awake and wrote the number down in a small red book that nobody else could read.",
+      "On stormy nights the bell rang as well.",
+      "Its sound went further than the lamp when the fog covered the whole bay.",
+      "Fishermen used it to find the entrance of the channel between the two rocks.",
+      "One evening the lamp went dark because the oil had not been delivered to the island for more than three weeks and nobody had thought to warn the keeper.",
+      "The ships waited outside until morning.",
+      "The town never forgot that long night.",
+    ]);
+    await expect(marks(page)).toHaveCount(0);
+  });
+
+  test("marks the sentence line by line and across two pages", async ({ page }) => {
+    await openPaper(page);
+    await speaker(page).click();
+    await expect(marks(page)).toHaveCount(1);
+    await next(page);
+    await expect(marks(page)).toHaveCount(2);
+    const line = page.locator("#viewer-scroll .page-text-layer span", { hasText: "The old lighthouse stood" });
+    const [mark, text] = [await marks(page).first().boundingBox(), await line.boundingBox()];
+    expect(Math.abs(mark!.x - text!.x)).toBeLessThan(4);
+    expect(Math.abs(mark!.width - text!.width)).toBeLessThan(8);
+    expect(Math.abs(mark!.y + mark!.height / 2 - (text!.y + text!.height / 2))).toBeLessThan(6);
+    for (let i = 0; i < 7; i++) await next(page);
+    await expect(page.locator('.page-wrapper[data-page="1"] .spoken-mark')).toHaveCount(3);
+    await expect(page.locator('.page-wrapper[data-page="2"] .spoken-mark')).toHaveCount(1);
+  });
+
+  test("starts from the sentence that is clicked", async ({ page }) => {
+    await openPaper(page);
+    await speaker(page).click();
+    await expect(marks(page)).toHaveCount(1);
+    await page.locator("#viewer-scroll .page-text-layer span", { hasText: "The keeper climbed" }).click();
+    await expect.poll(async () => (await spoken(page)).map((s) => s.text)).toContain("The keeper climbed the stairs at dusk.");
+    await expect(marks(page)).toHaveCount(1);
+  });
+
+  test("brings the sentence into view, away from the bar", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openPaper(page);
+    await speaker(page).click();
+    await expect(marks(page)).toHaveCount(1);
+    for (let i = 0; i < 10; i++) await next(page);
+    await expect.poll(async () => lastSpoken(page, -1)).toBe("The town never forgot that long night.");
+    const mark = page.locator('.page-wrapper[data-page="2"] .spoken-mark');
+    await expect(mark).toHaveCount(1);
+    await expect(mark).toBeInViewport({ ratio: 1 });
+    const [box, barBox] = [await mark.boundingBox(), await bar(page).boundingBox()];
+    expect(box!.y + box!.height).toBeLessThan(barBox!.y);
+  });
+
+  test("keeps the mark on the text after a zoom", async ({ page }) => {
+    await openPaper(page);
+    await speaker(page).click();
+    await expect(marks(page)).toHaveCount(1);
+    const before = await marks(page).first().boundingBox();
+    await page.keyboard.press("Control++");
+    await expect.poll(async () => (await marks(page).first().boundingBox())!.width).toBeGreaterThan(before!.width);
+  });
+
+  test("starts with Ctrl+Shift+U, pauses with Space and stops with Escape", async ({ page }) => {
+    await openPaper(page);
+    await page.keyboard.press("Control+Shift+U");
+    await expect(bar(page)).toBeVisible();
+    await expect(marks(page)).toHaveCount(1);
+    await page.keyboard.press("Space");
+    await expect(bar(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(bar(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toBeHidden();
+    await expect(marks(page)).toHaveCount(0);
+  });
+
+  test("starts from the Tools menu and stops when the document closes", async ({ page }) => {
+    await openPaper(page);
+    await page.locator(".menubar-item", { hasText: "Tools" }).click();
+    await page.locator(".menu-dropdown .menu-entry", { hasText: "Read aloud" }).click();
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press("Control+w");
+    await expect(page.locator("#welcome-screen")).toBeVisible();
+    await expect(bar(page)).toBeHidden();
+  });
+
+  test("keeps the bar in the middle of the pages", async ({ page }) => {
+    await openPaper(page);
+    await speaker(page).click();
+    await expect(bar(page)).toBeVisible();
+    await page.waitForTimeout(250);
+    const [pages, box] = [await page.locator("#viewer-scroll").boundingBox(), await bar(page).boundingBox()];
+    expect(Math.abs(box!.x + box!.width / 2 - (pages!.x + pages!.width / 2))).toBeLessThan(2);
+    expect(box!.y + box!.height).toBeLessThan(pages!.y + pages!.height);
+  });
+});

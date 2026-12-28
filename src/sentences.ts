@@ -9,12 +9,14 @@ const SHORT_FORMS: Record<string, readonly string[]> = {
   es: ["sr", "sra", "sres", "srta", "dr", "dra", "d", "dña", "ud", "uds", "p", "pp", "pág", "págs", "cap", "vol", "fig", "art", "núm", "etc", "ej", "av"],
 };
 
+const ITEM_NUMBER = /^\s*\(?(?:\d{1,3}|[ivxlcIVXLC]{1,6}|\p{L})[.)]\s*$/u;
+
 const LONGEST_SENTENCE = 420;
 
 function endsWithShortForm(text: string, language: string): boolean {
-  const word = /(?:^|[\s(«"'’])([\p{L}.]+)\.\s*$/u.exec(text)?.[1]?.toLowerCase();
+  const word = /(?:^|[\s(«"'’])([\p{L}.]+)\.\s*$/u.exec(text)?.[1];
   if (!word) return false;
-  return (SHORT_FORMS[language] ?? []).includes(word) || /^\p{L}$/u.test(word);
+  return (SHORT_FORMS[language] ?? []).includes(word.toLowerCase()) || /^\p{Lu}$/u.test(word);
 }
 
 function carriesOn(text: string): boolean {
@@ -49,7 +51,8 @@ export function splitSentences(text: string, language: string): TextSpan[] {
   segments.forEach(({ index, segment }, i) => {
     const end = index + segment.length;
     const next = segments[i + 1]?.segment ?? "";
-    if (next && (endsWithShortForm(text.slice(start, end), language) || carriesOn(next))) return;
+    const soFar = text.slice(start, end);
+    if (next && (endsWithShortForm(soFar, language) || ITEM_NUMBER.test(soFar) || carriesOn(next))) return;
     const span = trimmed(text, start, end);
     if (span) spans.push(...cutLong(text, span));
     start = end;

@@ -97,8 +97,10 @@ export class ReadAloudBar {
 
   get active(): boolean { return this.reading.active; }
 
-  async detect(): Promise<void> {
-    this.toggleButton.hidden = !(await this.deps.host.readAloudAvailable().catch(() => false));
+  async detect(): Promise<boolean> {
+    const available = await this.deps.host.readAloudAvailable().catch(() => false);
+    this.toggleButton.hidden = !available;
+    return available;
   }
 
   async toggle(): Promise<void> {
@@ -149,6 +151,7 @@ export class ReadAloudBar {
     this.toggleButton.classList.toggle("active", active);
     this.toggleButton.setAttribute("aria-pressed", String(active));
     label(this.toggleButton, this.text("ttReadAloud"));
+    this.toggleButton.title += ` (Ctrl+${this.t?.kbdShift ?? "Shift"}+U)`;
     label(this.back, this.text("ttReadAloudPrev"));
     label(this.forward, this.text("ttReadAloudNext"));
     label(this.close, this.text("ttReadAloudStop"));

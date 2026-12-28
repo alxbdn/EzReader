@@ -47,9 +47,9 @@ export class WebAudioOutput implements AudioOutput {
     this.playing.clear();
   }
 
-  pause(): void { void this.context.suspend(); }
-  resume(): void { void this.context.resume(); }
-  close(): void { void this.context.close(); }
+  pause(): void { this.context.suspend().catch(() => {}); }
+  resume(): void { this.context.resume().catch(() => {}); }
+  close(): void { this.context.close().catch(() => {}); }
 }
 
 export class VoicePlayer {

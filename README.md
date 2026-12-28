@@ -205,7 +205,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - 20 interface languages, switched instantly: English, Français, 中文, हिन्दी, Español, العربية, বাংলা, Русский, Português, اردو, Bahasa Indonesia, Deutsch, 日本語, Kiswahili, मराठी, తెలుగు, Türkçe, தமிழ், Tiếng Việt, 한국어
 - On Windows, set EzReader as the default PDF viewer from Settings, no administrator rights needed
 - On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
-- Read aloud (Windows setup and Store versions): a natural voice reads your books in French, English or Spanish and marks each sentence. The voices run on your computer, also without a connection
+- Read aloud (Windows setup and Store versions): a natural voice reads your PDFs and books in French, English or Spanish and marks each sentence. The voices run on your computer, also without a connection
 - Quick look, like on macOS: select a PDF in File Explorer and press Space to preview it. It is on by default and starts with Windows; turn it off in Settings (Windows setup and Store versions)
 - Print from the command line: `ezreader.exe --print file.pdf`
 - Make a PDF without opening a window, like Chrome or Edge headless: `ezreader --headless --print-to-pdf=out.pdf page.html`. See [docs/command-line.md](docs/command-line.md)

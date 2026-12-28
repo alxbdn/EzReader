@@ -216,7 +216,7 @@ test.describe("document", () => {
     await start(page, { doc: true });
     const more = page.locator(".tb-more");
     const menu = page.locator(".tb-more-menu");
-    const inline = page.locator(".tb-actions .icon-btn");
+    const inline = page.locator(".tb-actions .icon-btn:not([hidden])");
     await expect(inline).toHaveCount(7);
     await expect(inline.first()).toBeVisible();
     await expect(more).toBeHidden();
@@ -242,11 +242,12 @@ test.describe("document", () => {
     await more.click();
     await page.mouse.click(300, 400);
     await expect(menu).not.toHaveClass(/open/);
-    const count = await menu.locator(".menu-entry").count();
+    const entries = menu.locator(".menu-entry:not([hidden])");
+    const count = await entries.count();
     expect(count).toBe(5);
     for (let i = 0; i < count; i++) {
       await more.click();
-      await menu.locator(".menu-entry").nth(i).click();
+      await entries.nth(i).click();
       await expect(menu).not.toHaveClass(/open/);
       await settle(page, 300);
       await dismiss(page);
