@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import list from "../src-tauri/voice/originals.json" with { type: "json" };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const crate = join(root, "src-tauri", "voice");
@@ -45,6 +46,14 @@ export async function fetchOriginal(repository, file, folder, get = fetch) {
   return "downloaded";
 }
 
+function currentStamp() {
+  try {
+    return readFileSync(stamp, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: root, stdio: "inherit" });
   if (result.error) throw result.error;
@@ -60,8 +69,7 @@ async function main() {
   }
   const sources = ["NOTICE.txt", "originals.json", "src/bin/pack.rs", "src/language.rs", "src/pack.rs"].map((name) => join(crate, name));
   const wanted = packStamp(sources.map((path) => readFileSync(path, "utf8")));
-  if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== wanted) {
-    const list = JSON.parse(readFileSync(join(crate, "originals.json"), "utf8"));
+  if (currentStamp() !== wanted) {
     mkdirSync(originals, { recursive: true });
     for (const file of list.files) console.log(`${file.name}: ${await fetchOriginal(list.repository, file, originals)}`);
     rmSync(stamp, { force: true });
