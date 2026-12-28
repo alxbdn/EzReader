@@ -42,26 +42,6 @@ static FRENCH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     ])
 });
 
-static SPANISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
-    compile(&[
-        (r"\b([01]?\d|2[0-3]):([0-5]\d)\b", |c| spanish_time(&c[1], &c[2])),
-        (r"\b(\d{1,2})\.?(?:º|°|er)", |c| spanish_ordinal(&c[1], 'o')),
-        (r"\b(\d{1,2})\.?ª", |c| spanish_ordinal(&c[1], 'a')),
-        (r"\b(?:pp|págs)\.\s*(\d)", |c| format!("páginas {}", &c[1])),
-        (r"\b(?:p|pág)\.\s*(\d)", |c| format!("página {}", &c[1])),
-        (r"\b([Cc])ap\.\s*(\w)", |c| format!("{}apítulo {}", &c[1], &c[2])),
-        (r"\b([Ff])ig\.\s*(\d)", |c| format!("{}igura {}", &c[1], &c[2])),
-        (r"\b([Aa])rt\.\s*(\w)", |c| format!("{}rtículo {}", &c[1], &c[2])),
-        (r"\b([Vv])ol\.\s*(\w)", |c| format!("{}olumen {}", &c[1], &c[2])),
-        (r"\b[Nn](?:\.º|º|°|úm\.)\s*(\d)", |c| format!("número {}", &c[1])),
-        (r"(\d)\s*%", |c| format!("{} por ciento", &c[1])),
-        (r"\s*&\s*", |_| " y ".into()),
-    ])
-});
-
-const SPANISH_ORDINALS: [&str; 10] =
-    ["primer", "segund", "tercer", "cuart", "quint", "sext", "séptim", "octav", "noven", "décim"];
-
 fn compile(entries: &[(&str, Reading)]) -> Vec<Shorthand> {
     entries
         .iter()
@@ -73,7 +53,6 @@ pub fn expand(text: &str, language: Language) -> String {
     let shorthands = match language {
         Language::English => &ENGLISH,
         Language::French => &FRENCH,
-        Language::Spanish => &SPANISH,
     };
     shorthands.iter().fold(text.to_string(), |text, shorthand| {
         shorthand.pattern.replace_all(&text, |captures: &Captures| (shorthand.reading)(captures)).into_owned()
@@ -108,26 +87,10 @@ fn french_ordinal(n: u64) -> String {
     format!("{stem}ième")
 }
 
-fn spanish_time(hours: &str, minutes: &str) -> String {
-    let feminine = |n: u64| in_words(n, Language::Spanish).replace("uno", "una");
-    match number(minutes) {
-        0 => feminine(number(hours)),
-        minutes => format!("{} y {}", feminine(number(hours)), in_words(minutes, Language::Spanish)),
-    }
-}
-
-fn spanish_ordinal(digits: &str, ending: char) -> String {
-    let n = number(digits);
-    match SPANISH_ORDINALS.get((n as usize).wrapping_sub(1)) {
-        Some(stem) => format!("{stem}{ending}"),
-        None => in_words(n, Language::Spanish),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Language::{English, French, Spanish};
+    use Language::{English, French};
 
     #[test]
     fn french_shorthand_is_read_in_full() {
@@ -148,19 +111,6 @@ mod tests {
             ("Dupont & fils", "Dupont et fils"),
         ] {
             assert_eq!(expand(written, French), read);
-        }
-    }
-
-    #[test]
-    fn spanish_shorthand_is_read_in_full() {
-        for (written, read) in [
-            ("a las 10:30", "a las diez y treinta"),
-            ("a la 1:00", "a la una"),
-            ("el 3º y la 2.ª", "el tercero y la segunda"),
-            ("pág. 12", "página 12"),
-            ("25%", "25 por ciento"),
-        ] {
-            assert_eq!(expand(written, Spanish), read);
         }
     }
 

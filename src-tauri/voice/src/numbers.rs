@@ -33,58 +33,10 @@ const FR_SMALL: [&str; 20] = [
 const FR_TENS: [&str; 10] =
     ["", "", "vingt", "trente", "quarante", "cinquante", "soixante", "soixante", "quatre-vingt", "quatre-vingt"];
 
-const ES_SMALL: [&str; 30] = [
-    "cero",
-    "uno",
-    "dos",
-    "tres",
-    "cuatro",
-    "cinco",
-    "seis",
-    "siete",
-    "ocho",
-    "nueve",
-    "diez",
-    "once",
-    "doce",
-    "trece",
-    "catorce",
-    "quince",
-    "dieciséis",
-    "diecisiete",
-    "dieciocho",
-    "diecinueve",
-    "veinte",
-    "veintiuno",
-    "veintidós",
-    "veintitrés",
-    "veinticuatro",
-    "veinticinco",
-    "veintiséis",
-    "veintisiete",
-    "veintiocho",
-    "veintinueve",
-];
-const ES_TENS: [&str; 10] =
-    ["", "", "veinte", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"];
-const ES_HUNDREDS: [&str; 10] = [
-    "",
-    "ciento",
-    "doscientos",
-    "trescientos",
-    "cuatrocientos",
-    "quinientos",
-    "seiscientos",
-    "setecientos",
-    "ochocientos",
-    "novecientos",
-];
-
 pub fn in_words(number: u64, language: Language) -> String {
     match language {
         Language::English => english(number),
         Language::French => french(number, true),
-        Language::Spanish => spanish(number),
     }
 }
 
@@ -151,44 +103,6 @@ fn french(n: u64, last: bool) -> String {
     }
 }
 
-fn spanish_before_noun(n: u64) -> String {
-    let words = spanish(n);
-    if let Some(stem) = words.strip_suffix("veintiuno") {
-        return format!("{stem}veintiún");
-    }
-    match words.strip_suffix("uno") {
-        Some(stem) => format!("{stem}un"),
-        None => words,
-    }
-}
-
-fn spanish(n: u64) -> String {
-    match n {
-        0..=29 => ES_SMALL[n as usize].to_string(),
-        30..=99 => {
-            let tens = ES_TENS[(n / 10) as usize];
-            match n % 10 {
-                0 => tens.to_string(),
-                unit => format!("{tens} y {}", ES_SMALL[unit as usize]),
-            }
-        }
-        100 => "cien".to_string(),
-        101..=999 => scaled(n, 100, |h| ES_HUNDREDS[h as usize].to_string(), spanish),
-        1_000..=999_999 => scaled(
-            n,
-            1_000,
-            |k| if k == 1 { "mil".to_string() } else { format!("{} mil", spanish_before_noun(k)) },
-            spanish,
-        ),
-        _ => scaled(
-            n,
-            1_000_000,
-            |m| if m == 1 { "un millón".to_string() } else { format!("{} millones", spanish_before_noun(m)) },
-            spanish,
-        ),
-    }
-}
-
 fn digits_in_words(digits: &str, language: Language) -> String {
     let readable = digits.len() <= LONGEST_NUMBER && (digits.len() == 1 || !digits.starts_with('0'));
     if let (true, Ok(number)) = (readable, digits.parse()) {
@@ -206,25 +120,8 @@ fn separator_word(separator: char, language: Language) -> Option<&'static str> {
         ('.', Language::English) => Some("point"),
         (',', Language::French) => Some("virgule"),
         ('.', Language::French) => Some("point"),
-        (',', Language::Spanish) => Some("coma"),
-        ('.', Language::Spanish) => Some("punto"),
         _ => None,
     }
-}
-
-fn agree_with_noun(number: u64, noun: &str, words: String, language: Language) -> String {
-    let ends_in_one = number % 10 == 1 && number % 100 != 11;
-    let is_word = noun.chars().next().is_some_and(char::is_alphabetic);
-    if language != Language::Spanish || !ends_in_one || !is_word || noun.chars().count() < 3 {
-        return words;
-    }
-    if noun.ends_with('a') || noun.ends_with("as") {
-        return words.strip_suffix('o').map_or(words.clone(), |stem| format!("{stem}a"));
-    }
-    if noun.ends_with('o') || noun.ends_with("os") {
-        return spanish_before_noun(number);
-    }
-    words
 }
 
 pub fn spell_digits(text: &str, language: Language) -> String {
@@ -244,20 +141,11 @@ pub fn spell_digits(text: &str, language: Language) -> String {
         loop {
             let end = chars[i..].iter().position(|c| !c.is_ascii_digit()).map_or(chars.len(), |n| i + n);
             let digits: String = chars[i..end].iter().collect();
-            let mut words = if parts > 0 && language == Language::English {
+            let words = if parts > 0 && language == Language::English {
                 one_by_one(&digits, language)
             } else {
                 digits_in_words(&digits, language)
             };
-            if parts == 0 {
-                let noun: String = match chars.get(end) {
-                    Some(' ') => chars[end + 1..].iter().take_while(|c| c.is_alphabetic()).collect(),
-                    _ => String::new(),
-                };
-                if let Ok(number) = digits.parse::<u64>() {
-                    words = agree_with_noun(number, &noun, words, language);
-                }
-            }
             out.push_str(&words);
             parts += 1;
             i = end;
@@ -282,7 +170,7 @@ pub fn spell_digits(text: &str, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Language::{English, French, Spanish};
+    use Language::{English, French};
 
     #[test]
     fn french_numbers_follow_the_written_rules() {
@@ -312,27 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn spanish_numbers_follow_the_written_rules() {
-        let cases = [
-            (16, "dieciséis"),
-            (21, "veintiuno"),
-            (31, "treinta y uno"),
-            (100, "cien"),
-            (101, "ciento uno"),
-            (555, "quinientos cincuenta y cinco"),
-            (1_000, "mil"),
-            (1_999, "mil novecientos noventa y nueve"),
-            (21_000, "veintiún mil"),
-            (31_000, "treinta y un mil"),
-            (1_000_000, "un millón"),
-            (2_500_000, "dos millones quinientos mil"),
-        ];
-        for (number, words) in cases {
-            assert_eq!(in_words(number, Spanish), words, "{number}");
-        }
-    }
-
-    #[test]
     fn english_numbers_follow_the_written_rules() {
         let cases = [
             (13, "thirteen"),
@@ -353,7 +220,6 @@ mod tests {
             ("3,5 et 2.1", French, "trois virgule cinq et deux point un"),
             ("agent 007", French, "agent zéro zéro sept"),
             ("A4", French, "A quatre"),
-            ("1 página y 21 libros", Spanish, "una página y veintiún libros"),
             ("3.14", English, "three point one four"),
             ("1, 2, 3", English, "one, two, three"),
         ];

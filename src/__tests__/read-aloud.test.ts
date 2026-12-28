@@ -160,14 +160,12 @@ describe("ReadAloud", () => {
     expect(source.shown.at(-1)).toBe("Trois.");
   });
 
-  it("says the sentence again with the new voice and keeps the choice", async () => {
+  it("says the sentence again with the voice of the new language", async () => {
     await reading.start(new FakeSource(["Un.", "Deux."]));
-    reading.setVoice("lola");
-    expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "lola", language: "fr" });
     reading.setLanguage("en");
     expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "jane", language: "en" });
     reading.setLanguage("fr");
-    expect(reading.voice).toBe("lola");
+    expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "estelle", language: "fr" });
   });
 
   it("goes faster at once and remembers the speed", async () => {

@@ -1,6 +1,6 @@
 # Read aloud voices ship with the app
 
-Read aloud speaks French, English and Spanish with the Pocket TTS models of Kyutai. The text of a document must not leave the computer ([0001](0001-documents-never-leave-the-computer.md)), so the models run on the computer. The Windows installer contains them, and Read aloud works at the first click without a download.
+Read aloud speaks French and English with the Pocket TTS models of Kyutai. The text of a document must not leave the computer ([0001](0001-documents-never-leave-the-computer.md)), so the models run on the computer. The Windows installer contains them, and Read aloud works at the first click without a download.
 
 A separate program, `ezreader-voice.exe`, runs the models. EzReader starts it when the user clicks Read aloud and talks to it through its standard input and output. It opens no network port and contains no network code.
 
@@ -13,8 +13,8 @@ A separate program, `ezreader-voice.exe`, runs the models. EzReader starts it wh
 
 ## Consequences
 
-- The installer grows from about 5 MB to about 230 MB. The updater therefore waits up to one hour for a download.
-- The models are not in Git. `npm run build:voice` downloads them once from Hugging Face at a fixed revision, checks their SHA-256, removes the parts that EzReader does not use and stores the large weights in 8 bits. The French and Spanish models have 20 MB in common, which are stored once.
+- The installer grows from about 5 MB to about 120 MB. The updater therefore waits up to one hour for a download.
+- The models are not in Git. `npm run build:voice` downloads them once from Hugging Face at a fixed revision, checks their SHA-256, removes the parts that EzReader does not use and stores the large weights in 8 bits.
 - A release build fails if a voice is missing or does not speak. Development builds work without the voices.
 - The voices are under CC BY 4.0. `voices/NOTICE.txt` names their authors and must stay next to them.
 - Linux and macOS do not have Read aloud yet.

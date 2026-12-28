@@ -74,7 +74,7 @@ test.describe("Read aloud in a book", () => {
     await expect(position(page)).toHaveText(/^2 \//);
   });
 
-  test("changes the speed, the voice and the language", async ({ page }) => {
+  test("changes the speed and the language", async ({ page }) => {
     await openBook(page);
     await speaker(page).click();
     const speed = bar(page).getByRole("button", { name: /^Reading speed/ });
@@ -85,10 +85,7 @@ test.describe("Read aloud in a book", () => {
     const voice = bar(page).locator("[aria-haspopup]");
     await expect(voice).toHaveText("Jane");
     await voice.click();
-    await expect(bar(page).getByRole("menuitemradio", { checked: true })).toHaveText(["Jane", "English"]);
-    await bar(page).getByRole("menuitemradio", { name: "Lola" }).click();
-    await expect(voice).toHaveText("Lola");
-    await voice.click();
+    await expect(bar(page).getByRole("menuitemradio", { checked: true })).toHaveText("English · Jane");
     await page.keyboard.press("Escape");
     await expect(bar(page).getByRole("menu")).toBeHidden();
     await voice.click();

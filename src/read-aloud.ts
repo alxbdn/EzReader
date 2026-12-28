@@ -1,5 +1,5 @@
 import { documentLanguage, type ReadingLanguage } from "./reading-language";
-import { savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice } from "./reading-voices";
+import { savedSpeed, saveSpeed, type Voice, VOICES } from "./reading-voices";
 import { readSound, type VoiceHost, type VoiceMessage } from "./speaker";
 import { type AudioOutput, VoicePlayer, WebAudioOutput } from "./voice-player";
 
@@ -61,7 +61,7 @@ export class ReadAloud {
   get state(): ReadingState { return this._state; }
   get active(): boolean { return this._state !== "stopped"; }
   get language(): ReadingLanguage { return this._language; }
-  get voice(): Voice { return savedVoice(this._language); }
+  get voice(): Voice { return VOICES[this._language]; }
   get speed(): number { return this._speed; }
 
   async start(source: SpeechSource): Promise<StartOutcome> {
@@ -141,25 +141,16 @@ export class ReadAloud {
     this.events.changed();
   }
 
-  setVoice(voice: Voice): void {
-    saveVoice(this._language, voice);
-    this.restartSentence();
-  }
-
   setLanguage(language: ReadingLanguage): void {
     this._language = language;
-    this.restartSentence();
+    if (this.current) this.playFrom(this.current);
+    this.events.changed();
   }
 
   private inTurn(change: () => Promise<void>): Promise<void> {
     const done = this.helper.then(change);
     this.helper = done.catch(() => {});
     return done;
-  }
-
-  private restartSentence(): void {
-    if (this.current) this.playFrom(this.current);
-    this.events.changed();
   }
 
   private openPlayer(): VoicePlayer {

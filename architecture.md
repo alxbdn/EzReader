@@ -56,7 +56,7 @@ The same crate builds `ezreader-quicklook.exe`, the quick-look helper. It is on 
 
 A separate program (`ezreader-voice.exe`) that turns text into speech with [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) on the processor ([why](docs/adr/0014-read-aloud-voices-ship-with-the-app.md)). It reads one JSON request per line on its standard input (`speak`, `cancel`) and answers with a JSON line, followed by the 16-bit samples when the line announces audio (`protocol.rs`). It stops when its input closes.
 
-- `shorthand.rs`, `numbers.rs` and `text.rs` write a sentence the way it is said ("p. 12", "10h30", "25 %"), because the French and Spanish models cannot read digits.
+- `shorthand.rs`, `numbers.rs` and `text.rs` write a sentence the way it is said ("p. 12", "10h30", "25 %"), because the French model cannot read digits.
 - `engine.rs` runs the model and sends the sound while it is made. `pack.rs` reads the voice files.
 - `scripts/build-voice.mjs` (`npm run build:voice`) builds the helper, then makes the voice files in `src-tauri/voice/pack/` from the models listed in `originals.json`, and checks that every voice speaks. The setup .exe and the Store package put them in `voices/` next to the app.
 

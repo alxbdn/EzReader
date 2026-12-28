@@ -53,7 +53,7 @@ fn end_like_a_sentence(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Language::{English, French, Spanish};
+    use Language::{English, French};
 
     #[test]
     fn spoken_text_ends_like_a_sentence() {
@@ -79,7 +79,6 @@ mod tests {
         for (text, language) in [
             ("En 1984, il avait 35 ans et 12,50 € en poche.", French),
             ("Le 14/07/1789, 25 % des 1 200 pages (p. 12).", French),
-            ("En 1605, 350 páginas y el 25 % de 1.200 libros.", Spanish),
         ] {
             let spoken = spoken_form(text, language);
             assert!(!spoken.contains(|c: char| c.is_ascii_digit()), "{spoken}");

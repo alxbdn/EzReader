@@ -22,11 +22,10 @@ const EN = {
   ttReadAloudPlay: "Play (Space)",
   ttReadAloudPause: "Pause (Space)",
   ttReadAloudSpeed: "Reading speed",
-  readAloudVoice: "Voice",
   readAloudLanguage: "Document language",
   ttReadAloudStop: "Stop reading (Esc)",
   msgReadAloudNoText: "There is no text to read aloud here.",
-  msgReadAloudLanguage: "Read aloud speaks French, English and Spanish.",
+  msgReadAloudLanguage: "Read aloud speaks French and English.",
   msgReadAloudFailed: "The voice stopped. Start Read aloud again.",
 } satisfies Partial<Translations>;
 
@@ -162,7 +161,7 @@ export class ReadAloudBar {
     this.speed.title = this.text("ttReadAloudSpeed");
     this.speed.setAttribute("aria-label", `${this.text("ttReadAloudSpeed")} ${speed}×`);
     this.voice.innerHTML = `<span>${VOICE_NAMES[voice]}</span>${ICON_CHEVRON_UP}`;
-    this.voice.title = this.text("readAloudVoice");
+    this.voice.title = this.text("readAloudLanguage");
     if (!active) this.openMenu(false);
     else if (!this.menu.hidden) this.fillMenu();
   }
@@ -177,20 +176,15 @@ export class ReadAloudBar {
   }
 
   private fillMenu(): void {
-    const { language, voice } = this.reading;
+    const { language } = this.reading;
     const names = new Intl.DisplayNames([document.documentElement.lang || "en"], { type: "language" });
     const languageName = (code: ReadingLanguage) => {
       const name = names.of(code) ?? code;
       return name.charAt(0).toLocaleUpperCase() + name.slice(1);
     };
-    const line = document.createElement("div");
-    line.className = "menu-sep";
     this.menu.replaceChildren(
-      this.title(this.text("readAloudVoice")),
-      ...VOICES[language].map((v) => this.entry(VOICE_NAMES[v], v === voice, () => this.reading.setVoice(v))),
-      line,
       this.title(this.text("readAloudLanguage")),
-      ...READING_LANGUAGES.map((l) => this.entry(languageName(l), l === language, () => this.reading.setLanguage(l))),
+      ...READING_LANGUAGES.map((l) => this.entry(`${languageName(l)} · ${VOICE_NAMES[VOICES[l]]}`, l === language, () => this.reading.setLanguage(l))),
     );
   }
 

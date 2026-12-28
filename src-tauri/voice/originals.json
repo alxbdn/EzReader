@@ -20,12 +20,6 @@
       "sha256": "2a57602b94f5b1811ba0b9820f49ae9e490d5f14b5e3cd1aafd66e5524146bdf"
     },
     {
-      "name": "en.lola.voice.safetensors",
-      "path": "languages/english_7m_2026-10/embeddings/lola.safetensors",
-      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
-      "sha256": "d2e1f79ecdff45b3acac8d3b224a340548078f73f524e5d023eb9658be8afcb3"
-    },
-    {
       "name": "fr.safetensors",
       "path": "languages/french/model.safetensors",
       "revision": "1e08e6a23401048648a9fdcfde2f89348215c2a7",
@@ -42,30 +36,6 @@
       "path": "languages/french/embeddings/estelle.safetensors",
       "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
       "sha256": "d9efd55657f74ba9483caec23f9fd1d155e121b058feef86af3760d54ea8aa15"
-    },
-    {
-      "name": "fr.lola.voice.safetensors",
-      "path": "languages/french/embeddings/lola.safetensors",
-      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
-      "sha256": "751ff3e4cf0a917cf520e8ece16960d588b350b2dcb7463ce5c2ea1d4ee1666a"
-    },
-    {
-      "name": "es.safetensors",
-      "path": "languages/spanish/model.safetensors",
-      "revision": "1e08e6a23401048648a9fdcfde2f89348215c2a7",
-      "sha256": "c4988ff376692f2ab1e85b17350755b08f16e49c0b5f0de8b271efa9abd71de7"
-    },
-    {
-      "name": "es.tokenizer.json",
-      "path": "languages/spanish/tokenizer.json",
-      "revision": "4e1e0a3e611c51c0b4ed8174fc10f32a54644303",
-      "sha256": "9ade09bbdc64ab2b59952b90773fa0890b780ece4fd5aef0d36a00c6ad5f0531"
-    },
-    {
-      "name": "es.lola.voice.safetensors",
-      "path": "languages/spanish/embeddings/lola.safetensors",
-      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
-      "sha256": "967b8f08639345ff5ad1a912a5542fe421518c3f80b87d52078c6726348ab1e7"
     }
   ]
 }

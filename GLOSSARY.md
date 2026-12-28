@@ -116,7 +116,7 @@ A **Voice** speaks the text of a **Document** or a **Book**, from the page on sc
 _Avoid_: Text-to-speech, narration, audiobook
 
 **Voice**:
-One of the speakers of **Read aloud**: Estelle, Jane or Lola. A voice speaks one or more languages.
+One of the speakers of **Read aloud**: Estelle for French and Jane for English.
 _Avoid_: Speaker, model
 
 **Document language**:

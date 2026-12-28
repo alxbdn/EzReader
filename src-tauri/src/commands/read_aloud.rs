@@ -10,6 +10,7 @@ use tauri::Manager;
 
 const PROGRAM: &str = "ezreader-voice.exe";
 const VOICES: &str = "voices";
+const VOICE_FILE: &str = "fr.weights";
 const MOST_AUDIO_BYTES: usize = 1 << 20;
 
 #[derive(Default)]
@@ -141,7 +142,7 @@ fn relay(mut output: impl BufRead, send: &impl Fn(InvokeResponseBody) -> bool) -
 
 fn program_in(folder: &Path, voices: &Path) -> Option<(PathBuf, PathBuf)> {
     let program = folder.join(PROGRAM);
-    (program.is_file() && voices.join("common.weights").is_file()).then(|| (program, voices.to_owned()))
+    (program.is_file() && voices.join(VOICE_FILE).is_file()).then(|| (program, voices.to_owned()))
 }
 
 fn installed_program() -> Option<(PathBuf, PathBuf)> {
@@ -272,7 +273,7 @@ mod tests {
         std::fs::create_dir_all(&voices).unwrap();
         std::fs::write(folder.join(PROGRAM), b"").unwrap();
         assert_eq!(program_in(&folder, &voices), None);
-        std::fs::write(voices.join("common.weights"), b"").unwrap();
+        std::fs::write(voices.join(VOICE_FILE), b"").unwrap();
         assert_eq!(program_in(&folder, &voices), Some((folder.join(PROGRAM), voices)));
         let _ = std::fs::remove_dir_all(folder);
     }
