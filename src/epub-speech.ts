@@ -1,0 +1,103 @@
+import { caretAt, type DomSentence, paintSentence, sentencesIn } from "./dom-sentences";
+import type { Sentence, SpeechSource } from "./read-aloud";
+
+export interface SpokenPages {
+  readonly sectionElements: readonly HTMLElement[];
+  readonly currentPosition: { section: number } | null;
+  readonly firstVisiblePage: number;
+  readonly visiblePages: readonly number[];
+  rangePage(range: Range): number;
+  showPage(page: number): void;
+}
+
+interface EpubSentence extends DomSentence {
+  readonly section: number;
+  readonly index: number;
+}
+
+const SAMPLE_CHARACTERS = 6000;
+const CLICK_SLACK = 4;
+
+export class EpubSpeech implements SpeechSource {
+  private readonly sections = new Map<number, EpubSentence[]>();
+  private shown: EpubSentence | null = null;
+
+  constructor(
+    private readonly doc: Document,
+    private readonly pages: SpokenPages,
+    readonly declaredLanguage: string | null,
+    private readonly revealed: () => void,
+  ) {}
+
+  async sample(): Promise<string> {
+    let text = "";
+    for (let i = this.currentSection; i < this.pages.sectionElements.length && text.length < SAMPLE_CHARACTERS; i++) {
+      text += ` ${this.sentences(i).map((sentence) => sentence.text).join(" ")}`;
+    }
+    return text.slice(0, SAMPLE_CHARACTERS);
+  }
+
+  async visible(): Promise<Sentence | null> {
+    const section = this.currentSection;
+    const page = this.pages.firstVisiblePage;
+    return this.sentences(section).find((sentence) => this.pages.rangePage(sentence.range) >= page) ?? this.firstFrom(section + 1, 1);
+  }
+
+  async next(sentence: Sentence): Promise<Sentence | null> {
+    const { section, index } = sentence as EpubSentence;
+    return this.sentences(section)[index + 1] ?? this.firstFrom(section + 1, 1);
+  }
+
+  async previous(sentence: Sentence): Promise<Sentence | null> {
+    const { section, index } = sentence as EpubSentence;
+    return this.sentences(section)[index - 1] ?? this.firstFrom(section - 1, -1);
+  }
+
+  show(sentence: Sentence | null, jumped = false): void {
+    const next = sentence as EpubSentence | null;
+    const follows = jumped || !this.shown || this.isVisible(this.shown);
+    this.shown = next;
+    paintSentence(this.doc, next?.range ?? null);
+    if (!next || !follows || this.isVisible(next)) return;
+    this.pages.showPage(this.pages.rangePage(next.range));
+    this.revealed();
+  }
+
+  at(x: number, y: number): Sentence | null {
+    const caret = caretAt(this.doc, x, y);
+    const element = caret?.node instanceof Element ? caret.node : caret?.node.parentElement;
+    const section = this.pages.sectionElements.findIndex((el) => el.contains(element ?? null));
+    if (!caret || section < 0) return null;
+    const found = this.sentences(section).find(({ range }) => range.comparePoint(caret.node, caret.offset) <= 0);
+    const hit = Array.from(found?.range.getClientRects() ?? []).some(
+      (r) => x >= r.left - CLICK_SLACK && x <= r.right + CLICK_SLACK && y >= r.top - CLICK_SLACK && y <= r.bottom + CLICK_SLACK,
+    );
+    return hit ? found! : null;
+  }
+
+  private get currentSection(): number {
+    return this.pages.currentPosition?.section ?? 0;
+  }
+
+  private isVisible(sentence: EpubSentence): boolean {
+    return this.pages.visiblePages.includes(this.pages.rangePage(sentence.range));
+  }
+
+  private firstFrom(section: number, direction: 1 | -1): EpubSentence | null {
+    for (let i = section; i >= 0 && i < this.pages.sectionElements.length; i += direction) {
+      const sentences = this.sentences(i);
+      if (sentences.length > 0) return sentences[direction === 1 ? 0 : sentences.length - 1]!;
+    }
+    return null;
+  }
+
+  private sentences(section: number): EpubSentence[] {
+    let found = this.sections.get(section);
+    if (!found) {
+      const el = this.pages.sectionElements[section]!;
+      found = sentencesIn(el, el.lang || this.declaredLanguage || "en").map((sentence, index) => ({ ...sentence, section, index }));
+      this.sections.set(section, found);
+    }
+    return found;
+  }
+}

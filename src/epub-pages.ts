@@ -1,5 +1,6 @@
 import type { BookInfo, Chapter, TocEntry } from "./epub-book";
 import type { Spread } from "./view-controls";
+import { READ_ALOUD_CSS } from "./dom-sentences";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 
 export const A4 = { width: 794, height: 1123 } as const;
@@ -490,6 +491,7 @@ export class PaginatedBook {
   private readonly matches = new TextMatches((match) => this.showPage(this.rangePage(match)));
 
   get isMounted(): boolean { return this.doc !== null; }
+  get sectionElements(): readonly HTMLElement[] { return this.sections; }
   get toc(): readonly TocEntry[] { return this.tocEntries; }
   get pageCount(): number { return this.count; }
   get spread(): Spread { return this.currentSpread; }
@@ -551,6 +553,7 @@ export class PaginatedBook {
     for (const css of new Set(chapters.flatMap((c) => c.styles))) addStyle(css);
     addStyle(READER_CSS);
     addStyle(MATCH_CSS);
+    addStyle(READ_ALOUD_CSS);
     if (options.clean) addStyle(CLEAN_CSS);
 
     const pictures = chapters.map((c) => c.picture === true);
@@ -1013,7 +1016,7 @@ export class PaginatedBook {
     return Math.max(0, this.slotOf(el) - this.lead);
   }
 
-  private rangePage(r: Range): number {
+  rangePage(r: Range): number {
     const rect =
       typeof r.getClientRects === "function"
         ? (r.getClientRects()[0] ?? r.getBoundingClientRect())
