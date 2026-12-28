@@ -151,12 +151,16 @@ pub fn run() {
             WindowEvent::Focused(focused) => {
                 window.state::<launch::LaunchState>().focus_window(window.label(), *focused)
             }
-            WindowEvent::Destroyed => window.state::<launch::LaunchState>().destroy_window(window.label()),
+            WindowEvent::Destroyed => {
+                window.state::<launch::LaunchState>().destroy_window(window.label());
+                window.state::<commands::read_aloud::ReadAloud>().stop_window(window.label());
+            }
             _ => {}
         })
         .manage(launch::LaunchState::new(startup))
         .manage(commands::compress::CompressCancel::default())
         .manage(commands::update::PendingUpdate::default())
+        .manage(commands::read_aloud::ReadAloud::default())
         .invoke_handler(tauri::generate_handler![
             commands::pdf::list_system_fonts,
             commands::pdf::list_pdf_fonts,
@@ -224,6 +228,11 @@ pub fn run() {
             commands::recovery::discard_recovery,
             commands::quick_look::quick_look_state,
             commands::quick_look::set_quick_look,
+            commands::read_aloud::read_aloud_available,
+            commands::read_aloud::start_voice,
+            commands::read_aloud::say,
+            commands::read_aloud::cancel_speech,
+            commands::read_aloud::stop_voice,
             commands::update::check_for_update,
             commands::update::install_update,
             commands::update::prepare_update,
@@ -244,6 +253,7 @@ pub fn run() {
                 open_from_finder(_app, urls);
             }
             if let tauri::RunEvent::Exit = event {
+                _app.state::<commands::read_aloud::ReadAloud>().stop();
                 tempfiles::remove_own();
                 if let Some(store) = _app.try_state::<recovery::RecoveryStore>() {
                     store.close();

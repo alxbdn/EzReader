@@ -7,7 +7,7 @@
 **A fast, lightweight PDF reader and editor for Windows, macOS and Linux.**
 
 Read, annotate, sign, edit, reorganize, compress and protect your PDFs.<br>
-Everything runs on your computer: no account, no subscription, no AI, no telemetry.
+Everything runs on your computer: no account, no subscription, no cloud, no telemetry.
 
 [![Release](https://img.shields.io/github/v/release/alxbdn/EzReader?style=flat-square&label=release&color=c4314b)](https://github.com/alxbdn/EzReader/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/alxbdn/EzReader/total?style=flat-square&label=downloads)](https://github.com/alxbdn/EzReader/releases)
@@ -205,6 +205,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - 20 interface languages, switched instantly: English, Français, 中文, हिन्दी, Español, العربية, বাংলা, Русский, Português, اردو, Bahasa Indonesia, Deutsch, 日本語, Kiswahili, मराठी, తెలుగు, Türkçe, தமிழ், Tiếng Việt, 한국어
 - On Windows, set EzReader as the default PDF viewer from Settings, no administrator rights needed
 - On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
+- Read aloud (Windows setup and Store versions): a natural voice reads your books in French, English or Spanish and marks each sentence. The voices run on your computer, also without a connection
 - Quick look, like on macOS: select a PDF in File Explorer and press Space to preview it. It is on by default and starts with Windows; turn it off in Settings (Windows setup and Store versions)
 - Print from the command line: `ezreader.exe --print file.pdf`
 - Make a PDF without opening a window, like Chrome or Edge headless: `ezreader --headless --print-to-pdf=out.pdf page.html`. See [docs/command-line.md](docs/command-line.md)
@@ -215,7 +216,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 
 EzReader never sends your documents or your usage anywhere. Full details in the [privacy policy](.github/PRIVACY.md).
 
-- No account, no AI, no telemetry
+- No account, no cloud, no telemetry
 - One request on its own: the latest version number, from GitHub, at startup
 - PDFs open in a locked-down viewer: document scripts never run, and the page cannot reach the network
 - The app only reads and writes the files you open or pick in a dialog

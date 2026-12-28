@@ -144,7 +144,7 @@ import { isScrollingPage, type BookReader, type BookReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf } from "./tauri-bridge";
+import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf, voiceHost } from "./tauri-bridge";
 import { bookToPdf } from "./epub-pdf";
 import { setInflateFallback } from "./epub-zip";
 import { formatDate } from "./date-format";
@@ -840,8 +840,10 @@ const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
   ...readerDeps("book"),
   spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
   infoRequested: () => toggleBookInfo(),
-  notify: (text) => showToast(text),
+  notify: (text, isError) => showToast(text, isError),
+  voiceHost,
 });
+void epubReader.readAloud.detect();
 const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
 const readers: readonly BookReader[] = [epubReader, webPageReader];
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);

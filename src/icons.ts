@@ -54,6 +54,11 @@ export const ICON_LAYER_DOWN = lucide(`<path d="M12 5v14"/><path d="m19 12-7 7-7
 export const ICON_PRESENT = lucide(`<path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/>`);
 export const ICON_CHEVRON_LEFT = lucide(`<path d="m15 18-6-6 6-6"/>`);
 export const ICON_CHEVRON_RIGHT = lucide(`<path d="m9 18 6-6-6-6"/>`);
+export const ICON_READ_ALOUD = lucide(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`);
+export const ICON_PLAY = lucide(`<path d="m7 4 13 8-13 8z" fill="currentColor"/>`);
+export const ICON_PAUSE = lucide(`<path d="M8 5v14M16 5v14" stroke-width="4"/>`);
+export const ICON_SENTENCE_BACK = lucide(`<path d="M19 20 9 12l10-8z" fill="currentColor"/><path d="M5 19V5"/>`);
+export const ICON_SENTENCE_FORWARD = lucide(`<path d="m5 4 10 8-10 8z" fill="currentColor"/><path d="M19 5v14"/>`);
 export const ICON_CLOSE = lucide(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`);
 export const ICON_FULLSCREEN = lucide(`<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>`);
 export const ICON_FULLSCREEN_EXIT = lucide(`<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>`);

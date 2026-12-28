@@ -4,6 +4,9 @@ import type { Translations } from "./i18n";
 import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
 import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
+import { EpubSpeech } from "./epub-speech";
+import { ReadAloudBar } from "./read-aloud-bar";
+import type { VoiceHost } from "./speaker";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import { wheelFactor } from "./view-zoom";
@@ -15,7 +18,8 @@ import {
 export interface EpubReaderDeps extends BookReaderDeps {
   spreadChanged(spread: Spread): void;
   infoRequested(): void;
-  notify(text: string): void;
+  notify(text: string, isError?: boolean): void;
+  voiceHost: VoiceHost;
 }
 
 const ZOOM_KEY = "ezreader.epub.zoom";
@@ -68,6 +72,7 @@ export class EpubReader implements BookReader {
   private wheelDelta = 0;
   private wheelLock = 0;
   private t: Translations | null = null;
+  private speech: EpubSpeech | null = null;
 
   private readonly bar: HTMLElement;
   private readonly tocBtn: HTMLButtonElement;
@@ -83,6 +88,7 @@ export class EpubReader implements BookReader {
   private readonly infoBtn: HTMLButtonElement;
   private readonly theme: ThemeSwitch;
   readonly search = new SearchPill();
+  readonly readAloud: ReadAloudBar;
   private readonly closeBtn: HTMLButtonElement;
   private readonly toc_: HTMLElement;
   private readonly marksTitle: HTMLElement;
@@ -116,7 +122,12 @@ export class EpubReader implements BookReader {
     this.infoBtn = button("icon-btn", ICON_INFO);
     const actions = document.createElement("div");
     actions.className = "toolbar-segment epub-actions";
-    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.brightness.el, this.pages.el, this.infoBtn);
+    this.readAloud = new ReadAloudBar({
+      host: this.deps.voiceHost,
+      notify: (message, isError) => this.deps.notify(message, isError),
+      source: () => this.openSpeech(),
+    });
+    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.readAloud.toggleButton, this.brightness.el, this.pages.el, this.infoBtn);
     left.append(this.tocBtn, this.zoom.el, actions);
 
     const pill = document.createElement("div");
@@ -163,7 +174,7 @@ export class EpubReader implements BookReader {
     this.ribbons.className = "epub-ribbons";
     this.sheet.append(this.frame, this.ribbons);
     this.stage.append(this.sheet);
-    body.append(this.toc_, this.stage);
+    body.append(this.toc_, this.stage, this.readAloud.el);
     root.append(this.bar, body);
 
     this.tocBtn.addEventListener("click", () => this.setTocOpen(this.toc_.hidden === true));
@@ -240,6 +251,7 @@ export class EpubReader implements BookReader {
     const input = this.search.el.querySelector("input");
     input?.setAttribute("placeholder", text(t, "epubSearchPlaceholder", "Search in the book…"));
     input?.setAttribute("aria-label", text(t, "epubSearchPlaceholder", "Search in the book…"));
+    this.readAloud.applyTranslations(t);
     this.showMarkState();
     this.renderMarks();
   }
@@ -285,6 +297,7 @@ export class EpubReader implements BookReader {
   close(): void {
     if (!this.book) return;
     this.savePosition();
+    this.readAloud.stop();
     this.book = null;
     this.loadSeq++;
     this.chapters = [];
@@ -343,6 +356,7 @@ export class EpubReader implements BookReader {
 
   handleKey(e: KeyboardEvent): boolean {
     if (!this.book) return false;
+    if (this.readAloud.handleKey(e)) return true;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -391,6 +405,7 @@ export class EpubReader implements BookReader {
   private async render(at: ReadingPosition | null): Promise<void> {
     const book = this.book;
     if (!book) return;
+    this.readAloud.stop();
     const seq = ++this.loadSeq;
     await new Promise<void>((resolve) => {
       this.frame.addEventListener("load", () => resolve(), { once: true });
@@ -510,10 +525,22 @@ export class EpubReader implements BookReader {
     if (target?.closest?.("button, input, select, textarea, label")) return;
     const sel = this.frame.contentWindow?.getSelection();
     if (sel && !sel.isCollapsed) return;
+    const sentence = this.readAloud.active ? this.speech?.at(e.clientX, e.clientY) : null;
+    if (sentence) {
+      this.readAloud.reading.readFrom(sentence);
+      return;
+    }
     const width = A4.width * (this.spread === "1" ? 1 : 2);
     const edge = A4.width * 0.3;
     if (e.clientX < edge) this.turn(-1);
     else if (e.clientX > width - edge) this.turn(1);
+  }
+
+  private openSpeech(): EpubSpeech | null {
+    const doc = this.frame.contentDocument;
+    if (!this.book || !doc || !this.paginated.isMounted) return null;
+    this.speech = new EpubSpeech(doc, this.paginated, this.book.info.language || null, () => this.afterNavigation());
+    return this.speech;
   }
 
   private runSearch(query: string): void {

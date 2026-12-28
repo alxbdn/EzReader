@@ -108,3 +108,17 @@ _Avoid_: Note, Markdown document
 **SVG picture**:
 A `.svg` file shown sharp at every zoom in the same reader as a **Web page**, without scripts. Other pictures open as a new **Document**.
 _Avoid_: Drawing, vector file
+
+### Read aloud
+
+**Read aloud**:
+A **Voice** speaks the text of a **Book**, from the page on screen to the end, and the sentence it speaks is marked.
+_Avoid_: Text-to-speech, narration, audiobook
+
+**Voice**:
+One of the speakers of **Read aloud**: Estelle, Jane or Lola. A voice speaks one or more languages.
+_Avoid_: Speaker, model
+
+**Document language**:
+The language in which **Read aloud** speaks. EzReader guesses it from the text, and the person can change it.
+_Avoid_: Interface language (that is the language of the menus)

@@ -112,3 +112,23 @@ export function layoutBook(): Buffer {
     ...Object.fromEntries(ids.map((id) => [`OEBPS/${id}.xhtml`, parts[id as keyof typeof parts]])),
   });
 }
+
+export function storyBook(): Buffer {
+  const story = [
+    ["The old lighthouse stood at the end of the pier, white and silent.", "Every evening, Marianne climbed the one hundred and twenty-eight steps to light the lamp, and then she watched the boats come home."],
+    ["That evening, however, one ship was missing.", "Where had it gone?"],
+    ["She waited for a long time with her hands on the cold rail.", "The wind had turned, and the sea already smelled of rain."],
+    ["Far away, a light appeared at last between two waves.", "Marianne counted the flashes, as her father had taught her."],
+  ].map((sentences) => `<p>${sentences.join(" ")}</p>`).join("\n");
+  const chapterOf = (title: string) => page(`<h1>${title}</h1>${story}`);
+  return zip({
+    mimetype: "application/epub+zip",
+    "META-INF/container.xml": `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    "OEBPS/content.opf": `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The last keeper</dc:title><dc:language>en</dc:language></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>`,
+    "OEBPS/nav.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">The pier</a></li><li><a href="c2.xhtml">The light</a></li></ol></nav></body></html>`,
+    "OEBPS/c1.xhtml": chapterOf("The pier"),
+    "OEBPS/c2.xhtml": chapterOf("The light"),
+  });
+}

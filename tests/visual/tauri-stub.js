@@ -42,6 +42,22 @@
     "plugin:window|current_monitor": () => null,
   };
 
+  let voice = null;
+  const secondsOf = opts.secondsPerSentence ?? 0.6;
+  window.__EZ_SPOKEN__ = [];
+  Object.assign(answers, {
+    read_aloud_available: () => opts.readAloud ?? false,
+    start_voice: ({ messages }) => { voice = messages; },
+    stop_voice: () => { voice = null; },
+    say: ({ id, language, voice: name, text }) => {
+      window.__EZ_SPOKEN__.push({ language, voice: name, text });
+      const sound = new ArrayBuffer(4 + Math.round(secondsOf * 24_000) * 2);
+      new DataView(sound).setUint32(0, id, true);
+      voice?.onmessage(sound);
+      voice?.onmessage({ type: "done", id });
+    },
+  });
+
   window.__EZ_CALLS__ = [];
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },

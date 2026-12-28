@@ -6,6 +6,7 @@ import type { TextDoc } from "./text-layout";
 import type { DocFormat } from "./export-modal";
 import type { OcrLanguage, OcrResult } from "./ocr-modal";
 import type { FormFieldValue, StoredAnnotation } from "./models";
+import type { SpokenRequest, VoiceHost, VoiceMessage } from "./speaker";
 import type { RecoveredDocument, RecoveryState } from "./recovery";
 
 export interface DisplayCopy {
@@ -223,6 +224,11 @@ export interface IpcCommands {
   inflate_raw: { args: Uint8Array; result: ArrayBuffer };
   can_print_html_to_pdf: { args: undefined; result: boolean };
   export_book_pdf: { args: BookPdfExportArgs & { progress: Channel<number> }; result: void };
+  read_aloud_available: { args: undefined; result: boolean };
+  start_voice: { args: { messages: Channel<VoiceMessage> }; result: void };
+  say: { args: SpokenRequest & Record<string, unknown>; result: void };
+  cancel_speech: { args: { through: number }; result: void };
+  stop_voice: { args: undefined; result: void };
   open_file_in_new_window: { args: { path: string }; result: void };
   get_startup_args: { args: undefined; result: StartupArgs };
   check_pdf_association: { args: undefined; result: boolean };
@@ -420,6 +426,18 @@ export async function exportBookPdf(request: BookPdfExportArgs, done: (n: number
   progress.onmessage = done;
   return call("export_book_pdf", { ...request, progress });
 }
+
+export const voiceHost: VoiceHost = {
+  readAloudAvailable: () => call("read_aloud_available"),
+  startVoice: (onMessage) => {
+    const messages = new Channel<VoiceMessage>();
+    messages.onmessage = onMessage;
+    return call("start_voice", { messages });
+  },
+  say: (request) => call("say", { ...request }),
+  cancelSpeech: (through) => call("cancel_speech", { through }),
+  stopVoice: () => call("stop_voice"),
+};
 
 export async function openFileInNewWindow(path: string): Promise<void> {
   return call("open_file_in_new_window", { path });
