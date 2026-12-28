@@ -20,6 +20,12 @@
       "sha256": "2a57602b94f5b1811ba0b9820f49ae9e490d5f14b5e3cd1aafd66e5524146bdf"
     },
     {
+      "name": "en.charles.voice.safetensors",
+      "path": "languages/english_7m_2026-10/embeddings/charles.safetensors",
+      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
+      "sha256": "4c0aec178988fc211d043b28913bc7650b0c5d78a1c429e9e621fa382aa0ae6c"
+    },
+    {
       "name": "fr.safetensors",
       "path": "languages/french/model.safetensors",
       "revision": "1e08e6a23401048648a9fdcfde2f89348215c2a7",

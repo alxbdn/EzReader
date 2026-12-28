@@ -15,6 +15,7 @@ A separate program, `ezreader-voice.exe`, runs the models. EzReader starts it wh
 
 - The installer grows from about 5 MB to about 120 MB. The updater therefore waits up to one hour for a download.
 - The models are not in Git. `npm run build:voice` downloads them once from Hugging Face at a fixed revision, checks their SHA-256, removes the parts that EzReader does not use and stores the large weights in 8 bits.
+- One voice is in Git, in `src-tauri/voice/recorded/`, because Kyutai has no French man among its ready-made voices. The part of the model that turns a recording into a voice is only given to people with a Hugging Face account, so the build cannot make it. `fr.alex.voice` comes from `voice-donations/2181_enhanced.wav` of `kyutai/tts-voices` (1.12 s to 9.2 s), with `pocket-tts export-voice` 3.3.0 and the French model at revision `3e82814a68665eec246ff649b14c71331f955c06`. Only add a recording whose speaker agreed to this use.
 - A release build fails if a voice is missing or does not speak. Development builds work without the voices.
-- The voices are under CC BY 4.0. `voices/NOTICE.txt` names their authors and must stay next to them.
+- The models are under CC BY 4.0, the voices under CC BY 4.0 or CC0. `voices/NOTICE.txt` names their authors and must stay next to them.
 - Linux and macOS do not have Read aloud yet.

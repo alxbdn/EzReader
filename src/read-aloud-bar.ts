@@ -22,7 +22,7 @@ const EN = {
   ttReadAloudPlay: "Play (Space)",
   ttReadAloudPause: "Pause (Space)",
   ttReadAloudSpeed: "Reading speed",
-  readAloudLanguage: "Document language",
+  readAloudVoice: "Voice",
   ttReadAloudStop: "Stop reading (Esc)",
   msgReadAloudNoText: "There is no text to read aloud here.",
   msgReadAloudLanguage: "Read aloud speaks French and English.",
@@ -161,7 +161,7 @@ export class ReadAloudBar {
     this.speed.title = this.text("ttReadAloudSpeed");
     this.speed.setAttribute("aria-label", `${this.text("ttReadAloudSpeed")} ${speed}×`);
     this.voice.innerHTML = `<span>${VOICE_NAMES[voice]}</span>${ICON_CHEVRON_UP}`;
-    this.voice.title = this.text("readAloudLanguage");
+    this.voice.title = this.text("readAloudVoice");
     if (!active) this.openMenu(false);
     else if (!this.menu.hidden) this.fillMenu();
   }
@@ -176,15 +176,16 @@ export class ReadAloudBar {
   }
 
   private fillMenu(): void {
-    const { language } = this.reading;
+    const { voice: current } = this.reading;
     const names = new Intl.DisplayNames([document.documentElement.lang || "en"], { type: "language" });
     const languageName = (code: ReadingLanguage) => {
       const name = names.of(code) ?? code;
       return name.charAt(0).toLocaleUpperCase() + name.slice(1);
     };
     this.menu.replaceChildren(
-      this.title(this.text("readAloudLanguage")),
-      ...READING_LANGUAGES.map((l) => this.entry(`${languageName(l)} · ${VOICE_NAMES[VOICES[l]]}`, l === language, () => this.reading.setLanguage(l))),
+      this.title(this.text("readAloudVoice")),
+      ...READING_LANGUAGES.flatMap((language) => VOICES[language].map((voice) =>
+        this.entry(`${languageName(language)} · ${VOICE_NAMES[voice]}`, voice === current, () => this.reading.setVoice(language, voice)))),
     );
   }
 

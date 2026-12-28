@@ -74,7 +74,7 @@ test.describe("Read aloud in a book", () => {
     await expect(position(page)).toHaveText(/^2 \//);
   });
 
-  test("changes the speed and the language", async ({ page }) => {
+  test("changes the speed and the voice", async ({ page }) => {
     await openBook(page);
     await speaker(page).click();
     const speed = bar(page).getByRole("button", { name: /^Reading speed/ });
@@ -89,9 +89,14 @@ test.describe("Read aloud in a book", () => {
     await page.keyboard.press("Escape");
     await expect(bar(page).getByRole("menu")).toBeHidden();
     await voice.click();
-    await bar(page).getByRole("menuitemradio", { name: "French" }).click();
-    await expect(voice).toHaveText("Estelle");
-    await expect.poll(async () => (await spoken(page)).slice(-1)[0]!.language).toBe("fr");
+    await bar(page).getByRole("menuitemradio", { name: "French · Alex" }).click();
+    await expect(voice).toHaveText("Alex");
+    await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "alex" });
+    await voice.click();
+    await bar(page).getByRole("menuitemradio", { name: "English · Charles" }).click();
+    await bar(page).getByRole("button", { name: "Stop reading (Esc)" }).click();
+    await speaker(page).click();
+    await expect(voice).toHaveText("Charles");
   });
 
   test("stops when the book closes", async ({ page }) => {

@@ -91,21 +91,32 @@ describe("ReadAloudBar", () => {
     expect(press(" ")).toBe(false);
   });
 
-  it("moves through the language menu with the keyboard and gives the focus back", async () => {
+  it("moves through the voice menu with the keyboard and gives the focus back", async () => {
     await bar.toggle();
-    const voice = titled("Document language");
+    const voice = titled("Voice");
     voice.click();
     const entries = [...bar.el.querySelectorAll<HTMLButtonElement>(".menu-entry")];
-    expect(entries.map((e) => e.textContent)).toEqual(["French · Estelle", "English · Jane"]);
+    expect(entries.map((e) => e.textContent)).toEqual(["French · Estelle", "French · Alex", "English · Jane", "English · Charles"]);
     expect(document.activeElement).toBe(entries[0]);
     entries[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    expect(document.activeElement).toBe(entries[1]);
-    entries[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(entries[3]);
+    entries[3]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(entries[0]);
-    entries[1]!.click();
+    entries[2]!.click();
     expect(voice.textContent).toBe("Jane");
     expect(document.activeElement).toBe(voice);
     expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "en", voice: "jane" }));
+  });
+
+  it("marks only the voice that reads", async () => {
+    await bar.toggle();
+    const marked = () => [...bar.el.querySelectorAll(".menu-entry.marked")].map((e) => e.textContent);
+    titled("Voice").click();
+    expect(marked()).toEqual(["French · Estelle"]);
+    bar.el.querySelectorAll<HTMLButtonElement>(".menu-entry")[1]!.click();
+    titled("Voice").click();
+    expect(marked()).toEqual(["French · Alex"]);
+    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "fr", voice: "alex" }));
   });
 
   it("speaks the language of the app", () => {

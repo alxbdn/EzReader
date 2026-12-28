@@ -116,9 +116,9 @@ A **Voice** speaks the text of a **Document** or a **Book**, from the page on sc
 _Avoid_: Text-to-speech, narration, audiobook
 
 **Voice**:
-One of the speakers of **Read aloud**: Estelle for French and Jane for English.
+One of the speakers of **Read aloud**: Estelle and Alex for French, Jane and Charles for English.
 _Avoid_: Speaker, model
 
 **Document language**:
-The language in which **Read aloud** speaks. EzReader guesses it from the text, and the person can change it.
+The language in which **Read aloud** speaks. EzReader guesses it from the text, and the person changes it with the **Voice**.
 _Avoid_: Interface language (that is the language of the menus)

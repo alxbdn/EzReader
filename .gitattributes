@@ -1,4 +1,5 @@
 * text=auto
 *.pdf binary
 *.onnx binary
+*.voice binary
 src-tauri/ocr-models/dict.txt -text

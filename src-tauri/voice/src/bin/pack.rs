@@ -18,8 +18,8 @@ const VOICE_START: &str = "flow_lm.bos_before_voice";
 fn main() {
     let folders: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let outcome = match folders.as_slice() {
-        [originals, pack] => write_pack(originals, pack),
-        _ => Err("usage: ezreader-voice-pack <originals folder> <pack folder>".into()),
+        [originals, recorded, pack] => write_pack(originals, recorded, pack),
+        _ => Err("usage: ezreader-voice-pack <originals folder> <recorded voices folder> <pack folder>".into()),
     };
     if let Err(error) = outcome {
         eprintln!("{error}");
@@ -27,7 +27,7 @@ fn main() {
     }
 }
 
-fn write_pack(originals: &Path, pack: &Path) -> Result<()> {
+fn write_pack(originals: &Path, recorded: &Path, pack: &Path) -> Result<()> {
     std::fs::create_dir_all(pack)?;
     for language in Language::ALL {
         let weights = read_weights(&originals.join(format!("{}.safetensors", language.code())))?;
@@ -35,7 +35,12 @@ fn write_pack(originals: &Path, pack: &Path) -> Result<()> {
         std::fs::copy(originals.join(tokenizer_file(language)), pack.join(tokenizer_file(language)))?;
         for voice in language.voices() {
             let name = voice_file(language, voice);
-            write_voice(&originals.join(format!("{name}.safetensors")), &pack.join(name))?;
+            let ready = recorded.join(&name);
+            if ready.is_file() {
+                std::fs::copy(ready, pack.join(name))?;
+            } else {
+                write_voice(&originals.join(format!("{name}.safetensors")), &pack.join(name))?;
+            }
         }
     }
     Ok(())
