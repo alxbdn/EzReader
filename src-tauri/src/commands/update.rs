@@ -642,9 +642,7 @@ mod store {
     }
 
     fn context() -> Result<StoreContext, String> {
-        unsafe {
-            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
-        }
+        crate::winrt::keep_loaded();
         StoreContext::GetDefault().map_err(msg)
     }
 

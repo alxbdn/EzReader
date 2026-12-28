@@ -50,7 +50,6 @@ windows = { version = "0.62", features = [
   "Storage_Streams",
   "Win32_System_Com",
   "Win32_System_Recovery",
-  "Win32_System_WinRT",
   "Win32_UI_Shell",
 ] }
 

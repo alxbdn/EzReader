@@ -81,14 +81,8 @@ mod engine {
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
 
-    fn init() {
-        unsafe {
-            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
-        }
-    }
-
     pub fn languages() -> Result<Vec<OcrLanguage>, String> {
-        init();
+        crate::winrt::keep_loaded();
         let list = OcrEngine::AvailableRecognizerLanguages().map_err(|e| e.message())?;
         Ok(list
             .into_iter()
@@ -101,7 +95,7 @@ mod engine {
     }
 
     pub fn recognize(bytes: &[u8], language: Option<&str>) -> Result<OcrResult, String> {
-        init();
+        crate::winrt::keep_loaded();
         let engine = match language.filter(|t| !t.is_empty()) {
             Some(tag) => {
                 let lang = Language::CreateLanguage(&HSTRING::from(tag)).map_err(|e| e.message())?;
