@@ -39,6 +39,14 @@ describe("sentencesIn", () => {
     expect(spoken(html).map((s) => s.text)).toEqual(["He left."]);
   });
 
+  it("keeps a power as a power", () => {
+    expect(spoken("<p>About 10<sup>6</sup> grains on 3 km<sup>2</sup>.</p>").map((s) => s.text)).toEqual(["About 10⁶ grains on 3 km²."]);
+  });
+
+  it("reads the number of a chapter apart from its title", () => {
+    expect(spoken("<h1>Chapter 1<br>The long<br>night</h1>").map((s) => s.text)).toEqual(["Chapter 1", "The long night"]);
+  });
+
   it("reads a raised ordinal", () => {
     expect(spoken("<p>Le 2<sup>e</sup> jour.</p>", "fr").map((s) => s.text)).toEqual(["Le 2e jour."]);
   });

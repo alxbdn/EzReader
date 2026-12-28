@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import { hasRealText } from "./live-text";
+import { mendLetters } from "./mend-letters";
 import type { OcrResult } from "./ocr-modal";
 import type { Sentence, SpeechSource } from "./read-aloud";
 import { guessReadingLanguage, readingLanguage } from "./reading-language";
@@ -63,12 +64,12 @@ export function runsOf(items: readonly unknown[], transform: readonly number[]):
   const [ta, tb, tc, td, te, tf] = transform as [number, number, number, number, number, number];
   return items.flatMap((item): TextRun[] => {
     if (!(item as TextItem).str?.trim()) return [];
-    const { str, width, transform: m } = item as TextItem;
+    const { str, width, fontName, transform: m } = item as TextItem;
     const [a, b, , , e, f] = m as [number, number, number, number, number, number];
     const [dx, dy] = [ta * a + tc * b, tb * a + td * b];
     const size = Math.hypot(dx, dy);
     if (dx <= 0 || Math.abs(dy) > dx * MAX_SLANT) return [];
-    return [{ str, x: ta * e + tc * f + te, y: tb * e + td * f + tf, width, size }];
+    return [{ str: mendLetters(str), font: fontName, x: ta * e + tc * f + te, y: tb * e + td * f + tf, width, size }];
   });
 }
 

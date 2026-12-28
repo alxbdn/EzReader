@@ -4,6 +4,7 @@ export interface TextRun {
   y: number;
   width: number;
   size: number;
+  font?: string;
 }
 
 export interface TextCell { text: string; x: number; col: number }

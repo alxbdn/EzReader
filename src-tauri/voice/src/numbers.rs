@@ -1,6 +1,7 @@
 use crate::language::Language;
 
 const LONGEST_NUMBER: usize = 12;
+const LONGEST_FRENCH_DECIMALS: usize = 3;
 
 const EN_SMALL: [&str; 20] = [
     "zero",
@@ -103,6 +104,58 @@ fn french(n: u64, last: bool) -> String {
     }
 }
 
+pub fn ordinal(number: u64, language: Language) -> String {
+    match (number, language) {
+        (1, Language::French) => "premier".to_string(),
+        (_, Language::French) => french_ordinal(number),
+        (_, Language::English) => english_ordinal(number),
+    }
+}
+
+pub fn ordinal_feminine(number: u64, language: Language) -> String {
+    match (number, language) {
+        (1, Language::French) => "première".to_string(),
+        _ => ordinal(number, language),
+    }
+}
+
+fn french_ordinal(number: u64) -> String {
+    let words = french(number, true);
+    let stem = words.strip_suffix('e').or_else(|| words.strip_suffix('s').filter(|_| number >= 80)).unwrap_or(&words);
+    let stem = match stem.strip_suffix("neuf") {
+        Some(start) => format!("{start}neuv"),
+        None if stem.ends_with("cinq") => format!("{stem}u"),
+        None => stem.to_string(),
+    };
+    format!("{stem}ième")
+}
+
+fn english_ordinal(number: u64) -> String {
+    let words = english(number);
+    let last = words.rfind([' ', '-']).map_or(0, |at| at + 1);
+    let (start, end) = words.split_at(last);
+    let end = match end {
+        "one" => "first".to_string(),
+        "two" => "second".to_string(),
+        "three" => "third".to_string(),
+        "five" => "fifth".to_string(),
+        "eight" => "eighth".to_string(),
+        "nine" => "ninth".to_string(),
+        "twelve" => "twelfth".to_string(),
+        _ => end.strip_suffix('y').map_or_else(|| format!("{end}th"), |stem| format!("{stem}ieth")),
+    };
+    format!("{start}{end}")
+}
+
+pub fn english_year(year: u64) -> String {
+    match (year / 100, year % 100) {
+        (hundreds @ (10..=19 | 21..=99), 0) if hundreds % 10 != 0 => format!("{} hundred", english(hundreds)),
+        (hundreds @ (11..=19 | 21..=29), rest @ 1..=9) => format!("{} oh {}", english(hundreds), english(rest)),
+        (hundreds @ 10..=29, rest @ 10..=99) => format!("{} {}", english(hundreds), english(rest)),
+        _ => english(year),
+    }
+}
+
 fn digits_in_words(digits: &str, language: Language) -> String {
     let readable = digits.len() <= LONGEST_NUMBER && (digits.len() == 1 || !digits.starts_with('0'));
     if let (true, Ok(number)) = (readable, digits.parse()) {
@@ -111,7 +164,19 @@ fn digits_in_words(digits: &str, language: Language) -> String {
     one_by_one(digits, language)
 }
 
-fn one_by_one(digits: &str, language: Language) -> String {
+fn decimals_in_words(digits: &str, language: Language) -> String {
+    if language == Language::English || digits.len() > LONGEST_FRENCH_DECIMALS {
+        return one_by_one(digits, language);
+    }
+    let zeros = digits.len() - digits.trim_start_matches('0').len();
+    match digits.split_at(zeros) {
+        (_, "") => one_by_one(digits, language),
+        ("", rest) => digits_in_words(rest, language),
+        (zeros, rest) => format!("{} {}", one_by_one(zeros, language), digits_in_words(rest, language)),
+    }
+}
+
+pub fn one_by_one(digits: &str, language: Language) -> String {
     digits.chars().filter_map(|c| c.to_digit(10)).map(|d| in_words(d.into(), language)).collect::<Vec<_>>().join(" ")
 }
 
@@ -141,11 +206,8 @@ pub fn spell_digits(text: &str, language: Language) -> String {
         loop {
             let end = chars[i..].iter().position(|c| !c.is_ascii_digit()).map_or(chars.len(), |n| i + n);
             let digits: String = chars[i..end].iter().collect();
-            let words = if parts > 0 && language == Language::English {
-                one_by_one(&digits, language)
-            } else {
-                digits_in_words(&digits, language)
-            };
+            let words =
+                if parts > 0 { decimals_in_words(&digits, language) } else { digits_in_words(&digits, language) };
             out.push_str(&words);
             parts += 1;
             i = end;
@@ -214,12 +276,46 @@ mod tests {
     }
 
     #[test]
+    fn ordinals_follow_the_written_rules() {
+        for (number, french, english) in [
+            (1, "premier", "first"),
+            (5, "cinquième", "fifth"),
+            (9, "neuvième", "ninth"),
+            (12, "douzième", "twelfth"),
+            (20, "vingtième", "twentieth"),
+            (21, "vingt et unième", "twenty-first"),
+            (80, "quatre-vingtième", "eightieth"),
+            (100, "centième", "one hundredth"),
+        ] {
+            assert_eq!(ordinal(number, French), french);
+            assert_eq!(ordinal(number, English), english);
+        }
+    }
+
+    #[test]
+    fn english_years_are_read_in_pairs() {
+        for (year, words) in [
+            (1066, "ten sixty-six"),
+            (1789, "seventeen eighty-nine"),
+            (1900, "nineteen hundred"),
+            (1905, "nineteen oh five"),
+            (2000, "two thousand"),
+            (2005, "two thousand five"),
+            (2024, "twenty twenty-four"),
+        ] {
+            assert_eq!(english_year(year), words);
+        }
+    }
+
+    #[test]
     fn no_digit_is_left_for_the_model_to_guess() {
         let cases = [
             ("en 1984, page 12.", French, "en mille neuf cent quatre-vingt-quatre, page douze."),
             ("3,5 et 2.1", French, "trois virgule cinq et deux point un"),
             ("agent 007", French, "agent zéro zéro sept"),
             ("A4", French, "A quatre"),
+            ("3,14159", French, "trois virgule un quatre un cinq neuf"),
+            ("1,075", French, "un virgule zéro soixante-quinze"),
             ("3.14", English, "three point one four"),
             ("1, 2, 3", English, "one, two, three"),
         ];

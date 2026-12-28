@@ -74,6 +74,29 @@ describe("readingOrder", () => {
     expect(order).toEqual([`The bell rang all night for the ships. ${LEFT.join(" ")}`]);
   });
 
+  it("does not mix a bold title of the same size with the text under it", () => {
+    const font = (runs: TextRun[], name: string) => runs.map((r) => ({ ...r, font: name }));
+    const order = texts([
+      ...font(lines(50, 100, LEFT), "body"),
+      ...font([run("2.1 Methods", 50, 139)], "bold"),
+      ...font(lines(50, 152, RIGHT), "body"),
+    ]);
+    expect(order).toEqual([LEFT.join(" "), "2.1 Methods", RIGHT.join(" ")]);
+  });
+
+  it("keeps a line in italics in its paragraph", () => {
+    const [first, second, third] = LEFT;
+    expect(texts([{ ...run(first!, 50, 100), font: "body" }, { ...run(second!, 50, 113), font: "italic" }, { ...run(third!, 50, 126), font: "body" }])).toEqual([LEFT.join(" ")]);
+  });
+
+  it("reads the number of a chapter apart from its title", () => {
+    expect(texts([run("CHAPTER 4", 50, 80, 20), run("The long night", 50, 104, 20), ...lines(50, 160, LEFT)])).toEqual(["CHAPTER 4", "The long night", LEFT.join(" ")]);
+  });
+
+  it("keeps a power as a power", () => {
+    expect(texts([run("It weighs 10", 50, 100), run("6", 110, 96, 6), run("kg in all", 116, 100)])).toEqual(["It weighs 10⁶ kg in all"]);
+  });
+
   it("knows where each word is on the page", () => {
     const [paragraph] = read([run("One line", 50, 100), run("and more", 50, 113)]);
     expect(paragraph!.pieces.map((p) => [paragraph!.text.slice(p.start, p.end), p.x, p.y])).toEqual([["One line", 50, 100], ["and more", 50, 113]]);
@@ -87,6 +110,11 @@ describe("withoutFurniture", () => {
 
   it("drops the page number and the header that comes back", () => {
     expect(kept(2, [1, 3])).toEqual(LEFT);
+  });
+
+  it("keeps the large number of a chapter", () => {
+    const rows = rowsOf([run("4", 300, 60, 30), ...lines(50, 200, LEFT)]);
+    expect(withoutFurniture(rows, HEIGHT, [])).toEqual(rows);
   });
 
   it("keeps a first line that no other page has", () => {
