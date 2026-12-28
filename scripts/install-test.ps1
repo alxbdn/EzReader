@@ -77,6 +77,19 @@ function Test-Launch($start, $name) {
     Start-Sleep -Seconds 1
 }
 
+function Test-InPackage($family, $program, $arguments) {
+    $report = Join-Path $work "in-package.txt"
+    Remove-Item $report -ErrorAction SilentlyContinue
+    Invoke-CommandInDesktopPackage -PackageFamilyName $family -AppId "App" -Command "cmd.exe" `
+        -Args "/s /c `"(`"$program`" $arguments && echo exit-ok || echo exit-failed) > `"$report`" 2>&1`""
+    $lines = @()
+    for ($i = 0; $i -lt 120 -and -not ($lines -match '^exit-'); $i++) {
+        Start-Sleep -Seconds 1
+        $lines = @(Get-Content $report -ErrorAction SilentlyContinue)
+    }
+    $lines | Out-Host
+    return [bool]($lines -match '^exit-ok')
+}
 $previous = Get-PreviousRelease
 if ($previous) { Write-Host "Previous release: $($previous.Tag)" } else { Write-Warning "No previous release found: the upgrade steps are skipped." }
 
@@ -165,9 +178,8 @@ if ($pkg) {
     Check (Test-Path (Join-Path $pkg.InstallLocation "ezreader_shell.dll")) "the Explorer add-in is in the package"
     Check (Test-Path (Join-Path $pkg.InstallLocation "ezreader-quicklook.exe")) "the quick-look helper is in the package"
     $voice = Join-Path $pkg.InstallLocation "ezreader-voice.exe"
-    & $voice --check | Out-Host
-    Check ($LASTEXITCODE -eq 0) "every read aloud voice of the package speaks"
     $family = $pkg.PackageFamilyName
+    Check (Test-InPackage $family $voice "--check") "every read aloud voice of the package speaks"
     Test-Launch { Start-Process "explorer.exe" "shell:AppsFolder\$family!App" } "the Store app"
 }
 
