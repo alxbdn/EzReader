@@ -22,6 +22,7 @@ mod startup {
     }
 
     fn startup_task() -> Result<windows::ApplicationModel::StartupTask, String> {
+        crate::winrt::keep_loaded();
         windows::ApplicationModel::StartupTask::GetAsync(&windows::core::HSTRING::from(TASK_ID))
             .and_then(|op| op.join())
             .map_err(|e| e.message())

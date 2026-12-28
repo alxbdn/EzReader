@@ -23,6 +23,8 @@ mod tempfiles;
 #[cfg(test)]
 mod test_util;
 mod webview_print;
+#[cfg(windows)]
+mod winrt;
 
 use tauri::{DragDropEvent, Manager, WindowEvent};
 
