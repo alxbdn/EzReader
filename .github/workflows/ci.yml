@@ -41,6 +41,7 @@ jobs:
           workspaces: |
             src-tauri
             src-tauri/shell-ext
+            src-tauri/voice
 
       - name: Install frontend dependencies
         run: npm ci
@@ -65,6 +66,12 @@ jobs:
           cargo fmt --manifest-path src-tauri/shell-ext/Cargo.toml --check
           cargo test --manifest-path src-tauri/shell-ext/Cargo.toml
           cargo clippy --manifest-path src-tauri/shell-ext/Cargo.toml --all-targets -- -D warnings
+
+      - name: Read aloud helper checks
+        run: |
+          cargo fmt --manifest-path src-tauri/voice/Cargo.toml --check
+          cargo test --manifest-path src-tauri/voice/Cargo.toml
+          cargo clippy --manifest-path src-tauri/voice/Cargo.toml --all-targets -- -D warnings
 
   coverage:
     name: Coverage

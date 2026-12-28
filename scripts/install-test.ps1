@@ -104,6 +104,12 @@ $pdfShellEx = "HKCU:\Software\Classes\.pdf\ShellEx"
 function Get-Default($key) { (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)' }
 Check (Test-Path $shellDll) "the Explorer add-in is in the install folder"
 Check (Test-Path (Join-Path (Split-Path $shellDll) "ezreader-quicklook.exe")) "the quick-look helper is in the install folder"
+$voice = Join-Path (Split-Path $shellDll) "ezreader-voice.exe"
+Check (Test-Path $voice) "the read aloud helper is in the install folder"
+if (Test-Path $voice) {
+    & $voice --check | Out-Host
+    Check ($LASTEXITCODE -eq 0) "every read aloud voice speaks"
+}
 Check ((Get-Default "$pdfShellEx\{e357fccd-a995-4576-b01f-234630154e96}") -eq $thumbClsid) "PDF thumbnails are registered"
 Check ((Get-Default "$pdfShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}") -eq $previewClsid) "the PDF preview handler is registered"
 Check ((Get-Default "HKCU:\Software\Classes\CLSID\$thumbClsid\InprocServer32") -eq $shellDll) "the thumbnail class points to the add-in"
@@ -116,6 +122,7 @@ Check ($null -eq (Get-NsisInstall)) "EzReader is gone from Installed apps"
 if ($exe) {
     for ($i = 0; $i -lt 15 -and (Test-Path $exe.FullName); $i++) { Start-Sleep -Seconds 1 }
     Check (-not (Test-Path $exe.FullName)) "the program file was removed"
+    Check (-not (Test-Path (Join-Path (Split-Path $shellDll) "voices"))) "the read aloud voices were removed"
 }
 Check (-not (Test-Path "$pdfShellEx\{e357fccd-a995-4576-b01f-234630154e96}")) "PDF thumbnails are unregistered"
 Check (-not (Test-Path "HKCU:\Software\Classes\CLSID\$previewClsid")) "the PDF preview handler is unregistered"
@@ -157,6 +164,9 @@ if ($pkg) {
     Check (Test-Path (Join-Path $pkg.InstallLocation "EzReader.exe")) "EzReader.exe is in the package"
     Check (Test-Path (Join-Path $pkg.InstallLocation "ezreader_shell.dll")) "the Explorer add-in is in the package"
     Check (Test-Path (Join-Path $pkg.InstallLocation "ezreader-quicklook.exe")) "the quick-look helper is in the package"
+    $voice = Join-Path $pkg.InstallLocation "ezreader-voice.exe"
+    & $voice --check | Out-Host
+    Check ($LASTEXITCODE -eq 0) "every read aloud voice of the package speaks"
     $family = $pkg.PackageFamilyName
     Test-Launch { Start-Process "explorer.exe" "shell:AppsFolder\$family!App" } "the Store app"
 }

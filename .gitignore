@@ -5,6 +5,8 @@ public/
 
 src-tauri/target/
 src-tauri/gen/
+src-tauri/voice/originals/
+src-tauri/voice/pack/
 *.rs.bk
 *.rlib
 

@@ -216,6 +216,9 @@ fn curl_get(version: &str, max_secs: u32) -> Command {
     cmd
 }
 
+const ANSWER_SECONDS: u32 = 15;
+const DOWNLOAD_SECONDS: u32 = 3600;
+
 fn latest_url(channel: Channel) -> &'static str {
     match channel {
         Channel::Dmg | Channel::Homebrew => MAC_LATEST_URL,
@@ -224,7 +227,7 @@ fn latest_url(channel: Channel) -> &'static str {
 }
 
 fn fetch_latest(channel: Channel, version: &str) -> Result<Release, String> {
-    let out = curl_get(version, 15)
+    let out = curl_get(version, ANSWER_SECONDS)
         .args(["-H", "Accept: application/vnd.github+json", latest_url(channel)])
         .output()
         .map_err(|e| format!("could not run curl ({e})"))?;
@@ -236,7 +239,7 @@ fn fetch_latest(channel: Channel, version: &str) -> Result<Release, String> {
 
 fn download(asset: &Asset, dest: &Path, version: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(dest);
-    let out = curl_get(version, 900)
+    let out = curl_get(version, DOWNLOAD_SECONDS)
         .arg("-o")
         .arg(dest)
         .arg(&asset.browser_download_url)

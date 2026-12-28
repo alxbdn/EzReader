@@ -51,6 +51,14 @@ A separate DLL (`ezreader_shell.dll`) that Explorer loads: a thumbnail provider 
 
 The same crate builds `ezreader-quicklook.exe`, the quick-look helper. It is on by default (*Settings* turns it off) and starts with Windows (a `Run` value for the setup version, a startup task for the Store version). It follows the focus with `SetWinEventHook` and claims Space with `RegisterHotKey` only while File Explorer's file list has focus ([why](docs/adr/0008-quick-look-does-not-hook-the-keyboard.md)); it then reads Explorer's selection (`IShellWindows`) and, for a PDF, opens a window that reuses the preview pane's page column. Any other selection gets its Space back. `ezreader-quicklook.exe --preview <file>` opens the window for one file, for testing.
 
+## Read aloud helper (`src-tauri/voice/`)
+
+A separate program (`ezreader-voice.exe`) that turns text into speech with [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) on the processor ([why](docs/adr/0014-read-aloud-voices-ship-with-the-app.md)). It reads one JSON request per line on its standard input (`speak`, `cancel`) and answers with a JSON line, followed by the 16-bit samples when the line announces audio (`protocol.rs`). It stops when its input closes.
+
+- `shorthand.rs`, `numbers.rs` and `text.rs` write a sentence the way it is said ("p. 12", "10h30", "25 %"), because the French and Spanish models cannot read digits.
+- `engine.rs` runs the model and sends the sound while it is made. `pack.rs` reads the voice files.
+- `scripts/build-voice.mjs` (`npm run build:voice`) builds the helper, then makes the voice files in `src-tauri/voice/pack/` from the models listed in `originals.json`, and checks that every voice speaks. The setup .exe and the Store package put them in `voices/` next to the app.
+
 ## Data flow
 
 1. The user opens a file (dialog, drag and drop, command line). The back end records it in the grants and returns its bytes; PDF.js renders it.
@@ -70,6 +78,7 @@ The same crate builds `ezreader-quicklook.exe`, the quick-look helper. It is on 
 | Interface flows in a browser (coverage) | `tests/ui/` | `npm run test:ui` (Playwright, Tauri stubbed) |
 | Rust unit tests | `#[cfg(test)]` modules next to the code | `cargo test` |
 | Explorer add-in | `src-tauri/shell-ext/` | `cargo test --manifest-path src-tauri/shell-ext/Cargo.toml` (Windows) |
+| Read aloud helper | `src-tauri/voice/` | `cargo test --manifest-path src-tauri/voice/Cargo.toml` |
 | Hostile input and PDF corpus | `src-tauri/src/hostile_input_tests.rs`, `corpus_tests.rs` | `cargo test` |
 | End-to-end on the real app | `tests/e2e/` | `npm run test:e2e` |
 | Visual regression | `tests/visual/` | `npm run test:visual` |

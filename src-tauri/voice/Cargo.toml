@@ -1,0 +1,41 @@
+[package]
+name = "ezreader-voice"
+version = "1.0.0"
+description = "Read aloud helper for EzReader: turns text into speech on this computer"
+license = "MIT"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+name = "ezreader_voice"
+
+[[bin]]
+name = "ezreader-voice"
+path = "src/main.rs"
+
+[[bin]]
+name = "ezreader-voice-pack"
+path = "src/bin/pack.rs"
+
+[dependencies]
+half = "2.7"
+ptts = { version = "0.10.2", features = ["hf"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+xn = "0.2.16"
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

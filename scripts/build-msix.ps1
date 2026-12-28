@@ -85,6 +85,15 @@ if (-not (Test-Path $quickLook)) {
     exit 1
 }
 Copy-Item $quickLook "$PackageDir\" -Force
+$voice = ".\src-tauri\voice\target\release\ezreader-voice.exe"
+$voices = ".\src-tauri\voice\pack"
+if (-not (Test-Path $voice) -or -not (Test-Path "$voices\stamp.txt")) {
+    Write-Error "Read aloud voices not found: $voices (run npm run build:voice)"
+    exit 1
+}
+Copy-Item $voice "$PackageDir\" -Force
+Copy-Item $voices "$PackageDir\voices" -Recurse -Force
+Remove-Item "$PackageDir\voices\stamp.txt"
 
 Write-Host "Copying icons..." -ForegroundColor Yellow
 $iconFiles = @(

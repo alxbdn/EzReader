@@ -44,6 +44,12 @@ jobs:
         with:
           manifest-path: src-tauri/Cargo.toml
           command: check advisories licenses bans sources
+      - name: Advisories, licenses and sources of the read aloud helper
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: src-tauri/voice/Cargo.toml
+          arguments: --all-features --config src-tauri/deny.toml
+          command: check advisories licenses bans sources
 
   codeql:
     name: SAST - CodeQL (${{ matrix.language }})
