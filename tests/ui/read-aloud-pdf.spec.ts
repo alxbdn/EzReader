@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
-import { harbourPaper } from "./pdf-file";
+import { garbledPaper, harbourPaper } from "./pdf-file";
 
 interface Spoken { language: string; voice: string; text: string }
 
@@ -111,6 +111,21 @@ test.describe("Read aloud in a PDF", () => {
     const before = await marks(page).first().boundingBox();
     await page.keyboard.press("Control++");
     await expect.poll(async () => (await marks(page).first().boundingBox())!.width).toBeGreaterThan(before!.width);
+  });
+
+  test("reads the picture of a page whose text is garbled", async ({ page }) => {
+    const word = (text: string, i: number, y: number) => ({ text, x: 0.1 + i * 0.09, y, w: 0.08, h: 0.012 });
+    const lines = ["The old lighthouse stood", "at the end."].map((text, n) => ({ text, words: text.split(" ").map((w, i) => word(w, i, 0.165 + n * 0.02)) }));
+    await start(page, {
+      stub: { startupFile: "/docs/old.pdf", pages: 1, readAloud: true, secondsPerSentence: 60, recognized: { text: "The old lighthouse stood at the end.", lines, language: "en-US" } },
+      files: { "old.pdf": garbledPaper() },
+    });
+    const layer = page.locator("#viewer-scroll .page-text-layer");
+    await expect(layer.locator(".ocr-line")).toHaveCount(2);
+    await expect(layer).toHaveText(/^\s*The old lighthouse stood\s*at the end\.\s*$/);
+    await speaker(page).click();
+    await expect.poll(() => lastSpoken(page, 0)).toBe("The old lighthouse stood at the end.");
+    await expect(marks(page)).toHaveCount(2);
   });
 
   test("starts with Ctrl+Shift+U, pauses with Space and stops with Escape", async ({ page }) => {

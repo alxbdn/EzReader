@@ -20,6 +20,7 @@ import { Toolbar, type AppMode } from "./toolbar";
 import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
 import { ExportModal } from "./export-modal";
+import { recognizeInItsLanguage } from "./ocr-language";
 import { OcrModal, savedLanguage as ocrLanguage } from "./ocr-modal";
 import { readPages } from "./ocr-pages";
 import { PasswordModal } from "./password-modal";
@@ -156,7 +157,8 @@ let guardRegistering = false;
 
 const viewerScroll = document.getElementById("viewer-scroll")!;
 const viewer = new PdfViewer();
-viewer.liveText.setRecognizer((data) => ocrImage(data, ocrLanguage()));
+const recognizePage = recognizeInItsLanguage(ocrImage, ocrLanguages);
+viewer.liveText.setRecognizer((data) => recognizePage(data, ocrLanguage()));
 const toolbar = new Toolbar();
 const passwordModal = new PasswordModal();
 const settingsModal = new SettingsModal();

@@ -58,6 +58,7 @@ A separate program (`ezreader-voice.exe`) that turns text into speech with [Pock
 
 - `text.rs` writes a sentence the way it is said, because the models only know ordinary prose: a digit, a title in capitals or an unknown character spoils the rest of the sentence. `roman.rs` reads "Chapitre IV" and "Louis XIV", `capitals.rs` titles in capitals, `units.rs` "5 km/h", `shorthand.rs` dates, times, fractions and abbreviations, and `numbers.rs` writes the digits that are left.
 - Broken characters are mended before that, in the app (`src/mend-letters.ts`): accents stored apart from their letter, and the joined letters of Calibri. *Microsoft Print to PDF* stores the number of the glyph instead of the letters, so "cette" comes out as "ceƩe".
+- Some PDFs have no table from glyph numbers to letters: they look right, but their text is noise. `src/garbled-text.ts` finds such a page. Read aloud, search and text selection then use the recognized picture of the page, as for a scan. `src/ocr-language.ts` recognizes a page again when its text shows that the first language was wrong.
 - `engine.rs` runs the model and sends the sound while it is made. `pack.rs` reads the voice files.
 - `scripts/build-voice.mjs` (`npm run build:voice`) builds the helper, then makes the voice files in `src-tauri/voice/pack/` from the models listed in `originals.json`, and checks that every voice speaks. The setup .exe and the Store package put them in `voices/` next to the app.
 

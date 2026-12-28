@@ -47,7 +47,7 @@ function answers(png: string) {
     list_printers: () => ({ printers: ["Office printer"], defaultPrinter: "Office printer" }),
     estimate_compression: () => ({ originalBytes: 1500000, losslessBytes: 900000, balancedBytes: 600000, maximumBytes: 300000 }),
     compress_pdf: () => ({ originalBytes: 1500000, compressedBytes: 500000, reachedTarget: true }),
-    ocr_image: () => ({ text: "Hello", lines: [{ text: "Hello", words: [{ text: "Hello", x: 0, y: 0, w: 10, h: 2 }] }], language: "en-US" }),
+    ocr_image: () => (window as unknown as { __EZ_STUB__?: { recognized?: unknown } }).__EZ_STUB__?.recognized ?? ({ text: "Hello", lines: [{ text: "Hello", words: [{ text: "Hello", x: 0, y: 0, w: 10, h: 2 }] }], language: "en-US" }),
     convert_text: () => undefined,
     extract_pages_to_temp: () => "/tmp/doc (page 1).pdf",
     move_tab: () => "window",

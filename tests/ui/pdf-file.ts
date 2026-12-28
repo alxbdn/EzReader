@@ -34,6 +34,14 @@ function column(x: number, y: number, lines: readonly string[]): TextAt[] {
   return lines.map((text, i) => ({ x, y: y + i * 16, size: 11, text }));
 }
 
+export function garbledPaper(): Buffer {
+  const moved = (text: string) => [...text].filter((c) => c !== " ").map((c) => String.fromCharCode(c.charCodeAt(0) - 29)).join("");
+  return pdfFile([column(54, 140, [
+    "The old lighthouse stood at the end of the pier, white and silent.",
+    "Every ship knew its lamp and every sailor trusted its light.",
+  ].map(moved))]);
+}
+
 export function harbourPaper(): Buffer {
   const header = (n: number): TextAt[] => [
     { x: 54, y: 36, size: 9, text: "Harbour Studies" },
