@@ -10,7 +10,7 @@ import {
 } from "./reading-order";
 import { splitSentences } from "./sentences";
 import { spokenText } from "./spoken-text";
-import type { TextRun } from "./text-layout";
+import { bodySize, type TextRun } from "./text-layout";
 
 export interface PageBox {
   page: number;
@@ -57,6 +57,10 @@ const MAX_EMPTY_PAGES = 10;
 const MAX_SLANT = 0.17;
 const ASCENT = 0.92;
 const LINE_BOX = 1.2;
+const TALL_LETTER = 0.74;
+const SMALL_LETTER = 0.54;
+const BELOW_LINE = 0.2;
+const SIZE_NOISE = 0.12;
 const CLICK_SLACK = 0.004;
 const EMPTY: PageText = { rows: [], width: 1, height: 1, scanned: false };
 
@@ -73,18 +77,23 @@ export function runsOf(items: readonly unknown[], transform: readonly number[]):
   });
 }
 
+const median = (values: number[]): number => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0;
+const tallness = (word: string): number => (/[^acegmnopqrsuvwxyzæœç.,;:…_-]/u.test(word) ? TALL_LETTER : SMALL_LETTER);
+const depth = (word: string): number => (/[gjpqyçQ()[\],;]/u.test(word) ? BELOW_LINE : 0);
+
 export function scannedRuns(result: OcrResult, width: number, height: number): TextRun[] {
-  return result.lines.flatMap(({ words }) => {
-    const bottoms = words.map((w) => w.y + w.h).sort((a, b) => a - b);
-    const sizes = words.map((w) => w.h).sort((a, b) => a - b);
-    const baseline = (bottoms[bottoms.length >> 1] ?? 0) * height;
-    const size = (sizes[sizes.length >> 1] ?? 0) * height;
-    return words.map((w) => ({ str: w.text, x: w.x * width, y: baseline, width: w.w * width, size }));
+  const lines = result.lines.filter(({ words }) => words.length > 0).map(({ words }) => {
+    const size = median(words.map((w) => (w.h * height) / (tallness(w.text) + depth(w.text))));
+    const y = median(words.map((w) => (w.y + w.h) * height - depth(w.text) * size));
+    return words.map((w) => ({ str: w.text, x: w.x * width, y, width: w.w * width, size }));
   });
+  const body = bodySize(lines.flat());
+  return lines.flat().map((run) => (Math.abs(run.size - body) <= body * SIZE_NOISE ? { ...run, size: body } : run));
 }
 
 export class PdfSpeech implements SpeechSource {
   private readonly texts = new Map<number, Promise<PageText>>();
+  private readonly rows = new Map<number, Promise<Line[][]>>();
   private readonly paragraphs = new Map<number, Promise<Paragraph[]>>();
   private readonly sentences = new Map<number, Promise<PdfSentence[]>>();
   private shown: PdfSentence | null = null;
@@ -164,29 +173,37 @@ export class PdfSpeech implements SpeechSource {
       const proxy = await this.doc.getPage(page);
       const { width, height, transform } = proxy.getViewport({ scale: 1 });
       const { items } = await proxy.getTextContent();
-      return { rows: rowsOf(runsOf(items, transform)), width, height, scanned: !hasRealText(items) };
+      const scanned = !hasRealText(items);
+      return { rows: scanned ? [] : rowsOf(runsOf(items, transform)), width, height, scanned };
     });
   }
 
-  private async edgesOf(page: number): Promise<PageEdge[]> {
-    const { rows, height } = await this.textOf(page);
-    return pageEdges(rows, height);
+  private rowsOn(page: number): Promise<Line[][]> {
+    return this.remembered(this.rows, page, [], async () => {
+      const { rows, width, height, scanned } = await this.textOf(page);
+      if (!scanned) return rows;
+      const result = await this.readScan(await this.doc.getPage(page));
+      return result ? rowsOf(scannedRuns(result, width, height)) : [];
+    });
+  }
+
+  private async edgesOf(page: number, scanned: boolean): Promise<PageEdge[]> {
+    const text = await this.textOf(page);
+    return text.scanned === scanned ? pageEdges(await this.rowsOn(page), text.height) : [];
   }
 
   private paragraphsOn(page: number): Promise<Paragraph[]> {
     return this.remembered(this.paragraphs, page, [], async () => {
-      const { rows, width, height, scanned } = await this.textOf(page);
-      if (scanned) {
-        const result = await this.readScan(await this.doc.getPage(page));
-        return result ? readingOrder(withoutFurniture(rowsOf(scannedRuns(result, width, height)), height, []), height) : [];
-      }
-      const neighbours = await Promise.all(NEIGHBOURS.map((step) => this.edgesOf(page + step)));
+      const { height, scanned } = await this.textOf(page);
+      const rows = await this.rowsOn(page);
+      if (rows.length === 0) return [];
+      const neighbours = await Promise.all(NEIGHBOURS.map((step) => this.edgesOf(page + step, scanned)));
       return readingOrder(withoutFurniture(rows, height, neighbours.flat()), height);
     });
   }
 
   private async runsOver(page: number): Promise<Resumption | null> {
-    if ((await this.textOf(page)).scanned || (await this.textOf(page + 1)).scanned) return null;
+    if ((await this.textOf(page)).scanned !== (await this.textOf(page + 1)).scanned) return null;
     return resumption(await this.paragraphsOn(page), await this.paragraphsOn(page + 1));
   }
 

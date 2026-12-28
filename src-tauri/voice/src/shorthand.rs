@@ -32,7 +32,9 @@ question|réponse|section|table|voiture|maison|ville|image|lettre|tonne|étape|�
 static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     compile(&[
         (r"\bpp\.\s*(\d)", |c| format!("pages {}", &c[1])),
-        (r"\bp\.\s*(\d)", |c| format!("page {}", &c[1])),
+        (r"\b(?:p\.\s*|p\s)(\d)", |c| format!("page {}", &c[1])),
+        (r"\b([Cc]f\.?|[Ss]ee) p(\d)", |c| format!("{} page {}", &c[1], &c[2])),
+        (r"\b[Cc]f(?:\.\s*|\s)(\w)", |c| format!("see {}", &c[1])),
         (r"\b([Cc])hap\.\s*(\w)", |c| format!("{}hapter {}", &c[1], &c[2])),
         (r"\b([Ff])ig\.\s*(\d)", |c| format!("{}igure {}", &c[1], &c[2])),
         (r"\b([Vv])ol\.\s*(\w)", |c| format!("{}olume {}", &c[1], &c[2])),
@@ -105,7 +107,7 @@ static FRENCH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
         (r"\b2nd(e?)\b", |c| format!("second{}", &c[1])),
         (r"\b(\d{1,4})(?:es|e|è|èmes?|emes?)\b", |c| ordinal(number(&c[1]), Language::French)),
         (r"\bpp\.\s*(\d)", |c| format!("pages {}", &c[1])),
-        (r"\bp\.\s*(\d)", |c| format!("page {}", &c[1])),
+        (r"\bp(?:\.\s*|\s?)(\d{1,4})\b", |c| format!("page {}", &c[1])),
         (r"\b([Cc])hap\.\s*(\w)", |c| format!("{}hapitre {}", &c[1], &c[2])),
         (r"\b([Ff])ig\.\s*(\d)", |c| format!("{}igure {}", &c[1], &c[2])),
         (r"\b([Aa])rt\.\s*(\w)", |c| format!("{}rticle {}", &c[1], &c[2])),
@@ -114,7 +116,7 @@ static FRENCH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
         (r"\bn(?:os|°s|ᵒˢ)\s*(\d)", |c| format!("numéros {}", &c[1])),
         (r"\bN[°ºo]\s*(\d)", |c| format!("Numéro {}", &c[1])),
         (r"\bn[°ºo]\s*(\d)", |c| format!("numéro {}", &c[1])),
-        (r"\b[Cc]f\.\s*(\w)", |c| format!("voir {}", &c[1])),
+        (r"\b[Cc]f(?:\.\s*|\s)(\w)", |c| format!("voir {}", &c[1])),
         (r"(\d)\s*%", |c| format!("{} pour cent", &c[1])),
         (r"\s*&\s*", |_| " et ".into()),
         (r"\s<\s*(\d)", |c| format!(" inférieur à {}", &c[1])),
@@ -261,6 +263,8 @@ mod tests {
             ("le 21e", "le vingt et unième"),
             ("le 80e", "le quatre-vingtième"),
             ("cf. p. 12", "voir page 12"),
+            ("(cf p91 pour les huiles)", "(voir page 91 pour les huiles)"),
+            ("(cf p 91)", "(voir page 91)"),
             ("n° 7", "numéro 7"),
             ("25 %", "25 pour cent"),
             ("Dupont & fils", "Dupont et fils"),
@@ -288,6 +292,7 @@ mod tests {
     fn english_shorthand_is_read_in_full() {
         assert_eq!(expand("Fig. 2, p. 12", English), "Figure 2, page 12");
         assert_eq!(expand("pp. 3 & 4", English), "pages 3 and 4");
+        assert_eq!(expand("(cf p91), see p 12", English), "(see page 91), see page 12");
         for (written, read) in [
             ("on July 14, 1789", "on July fourteenth, seventeen eighty-nine"),
             ("on 14 July 1789", "on the fourteenth of July seventeen eighty-nine"),

@@ -126,6 +126,24 @@ describe("PdfSpeech", () => {
     expect(marked[0]!.y).toBeGreaterThan(0.19);
   });
 
+  it("reads the picture of the pages when their text is garbled, without what each page repeats", async () => {
+    const line = (y: number, sentence: string) => ({
+      text: sentence,
+      words: sentence.split(" ").map((word, i) => ({ text: word, x: 0.1 + i * 0.08, y: /[bdhklt]/i.test(word) ? y : y + 0.003, w: 0.07, h: (/[bdhklt]/i.test(word) ? 0.0111 : 0.0081) + (/[gpy,]/.test(word) ? 0.003 : 0) })),
+    });
+    const scans = [
+      [line(0.1, "The keeper went up"), line(0.12, "some stairs at dusk."), line(0.14, "He saw no ship and"), line(0.92, "Harbour Studies"), line(0.94, "1")],
+      [line(0.1, "went back to bed."), line(0.12, "Morning came at last."), line(0.92, "Harbour Studies"), line(0.94, "2")],
+    ];
+    readScan.mockImplementation((page: { pageNumber: number }) => Promise.resolve({ text: "", language: "en", lines: scans[page.pageNumber - 1] }));
+    const garbled = text("\u0001\u0002\u0003\u0004 \u0005\u0006\u0007\u0008", "\u000e\u000f!\u0010\u0011");
+    expect(await all(speechOf([garbled, garbled]))).toEqual(["The keeper went up some stairs at dusk.", "He saw no ship and went back to bed.", "Morning came at last."]);
+  });
+
+  it("says nothing when garbled text cannot be recognized", async () => {
+    expect(await all(speechOf([text("\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000e")]))).toEqual([]);
+  });
+
   it("gives the declared language and a sample of the text", async () => {
     const speech = speechOf([text("One is first."), text("Two is second.")], { Language: "fr-FR" });
     expect(await speech.declaredLanguage()).toBe("fr-FR");
@@ -150,6 +168,17 @@ describe("runsOf", () => {
 });
 
 describe("scannedRuns", () => {
+  it("gives lines of one size the same size, with or without tall letters", () => {
+    const lines = [
+      [{ text: "sous", x: 0, y: 0.1, w: 0.1, h: 0.0081 }, { text: "un", x: 0.2, y: 0.1, w: 0.1, h: 0.0081 }],
+      [{ text: "Il", x: 0, y: 0.12, w: 0.1, h: 0.0111 }, { text: "était", x: 0.2, y: 0.12, w: 0.1, h: 0.0111 }],
+      [{ text: "page", x: 0, y: 0.143, w: 0.1, h: 0.0111 }, { text: "jaune", x: 0.2, y: 0.14, w: 0.1, h: 0.0141 }],
+    ].map((words) => ({ text: "", words }));
+    const runs = scannedRuns({ text: "", language: "fr", lines }, 600, 1000);
+    expect(new Set(runs.map((r) => r.size)).size).toBe(1);
+    expect(runs[0]!.size).toBeCloseTo(15, 0);
+  });
+
   it("puts the words of a line on one baseline", () => {
     const words = [{ text: "a", x: 0, y: 0.1, w: 0.1, h: 0.02 }, { text: "p", x: 0.2, y: 0.105, w: 0.1, h: 0.02 }];
     const runs = scannedRuns({ text: "", language: "en", lines: [{ text: "a p", words }] }, 100, 1000);

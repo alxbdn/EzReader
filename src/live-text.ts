@@ -1,18 +1,16 @@
 import type { PDFPageProxy } from "pdfjs-dist";
+import { isGarbled } from "./garbled-text";
 import type { OcrResult } from "./ocr-modal";
 
 const MIN_TEXT_CHARS = 8;
 const OCR_LONG_SIDE = 2400;
 
+const textOf = (items: readonly unknown[]): string =>
+  items.map((item) => (item as { str?: unknown }).str).filter((str) => typeof str === "string").join("").replace(/\s+/g, "");
+
 export function hasRealText(items: readonly unknown[]): boolean {
-  let n = 0;
-  for (const it of items) {
-    const s = (it as { str?: unknown }).str;
-    if (typeof s !== "string") continue;
-    n += s.replace(/\s+/g, "").length;
-    if (n >= MIN_TEXT_CHARS) return true;
-  }
-  return false;
+  const text = textOf(items);
+  return text.length >= MIN_TEXT_CHARS && !isGarbled(text);
 }
 
 export interface PlacedWord {

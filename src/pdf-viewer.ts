@@ -10,6 +10,7 @@ import { ToolSelection } from "./annotation-editor";
 import { AnnotationSession } from "./annotation-session";
 import { CSS_UNITS, MIN_SCALE, MAX_SCALE } from "./models";
 import { openUrl } from "./tauri-bridge";
+import { isGarbled } from "./garbled-text";
 import { LiveText, hasRealText, layoutOcr, renderOcrLayer } from "./live-text";
 import { syncPageRibbon } from "./bookmarks";
 
@@ -489,6 +490,7 @@ export class PdfPageView {
       ctx.font = `${size}px sans-serif`;
       return ctx.measureText(text).width;
     };
+    if (isGarbled(this.textLayer.textContent ?? "")) this.textLayer.replaceChildren();
     renderOcrLayer(this.textLayer, layoutOcr(result, viewport.width, viewport.height, measure));
   }
 

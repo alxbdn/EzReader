@@ -19,6 +19,9 @@ describe("hasRealText", () => {
   it("is true once a few letters are there", () => {
     expect(hasRealText([{ str: "Hello" }, { str: " world" }])).toBe(true);
   });
+  it("is false for glyph numbers in place of letters", () => {
+    expect(hasRealText([{ str: "\u0006\u0012 \u0019" }, { str: "\u0019\u0006\u0019!\u0001 J" }, { str: "\u0013\u000f" }])).toBe(false);
+  });
   it("ignores marked-content items without a string", () => {
     expect(hasRealText([{ type: "beginMarkedContent" }, { str: "abc" }])).toBe(false);
   });

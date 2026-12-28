@@ -112,6 +112,11 @@ describe("withoutFurniture", () => {
     expect(kept(2, [1, 3])).toEqual(LEFT);
   });
 
+  it("drops the footer above a page number and a stamp", () => {
+    const stamped = (n: number, body: string[]) => rowsOf([...lines(50, 200, body), run("Harbour Studies", 50, 740, 8), run(String(n), 300, 760, 8), run("Copy made for the museum", 300, 785, 6)]);
+    expect(withoutFurniture(stamped(1, LEFT), HEIGHT, pageEdges(stamped(2, RIGHT), HEIGHT)).map((row) => row[0]!.runs[0]!.str)).toEqual(LEFT);
+  });
+
   it("keeps the large number of a chapter", () => {
     const rows = rowsOf([run("4", 300, 60, 30), ...lines(50, 200, LEFT)]);
     expect(withoutFurniture(rows, HEIGHT, [])).toEqual(rows);
