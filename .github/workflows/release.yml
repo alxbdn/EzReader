@@ -262,7 +262,7 @@ jobs:
 
   retry-macos:
     needs: [macos, draft, reports]
-    if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), needs.macos.result) }}
+    if: ${{ always() && needs.draft.result == 'success' && needs.macos.result != 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
