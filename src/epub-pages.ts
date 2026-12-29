@@ -492,6 +492,7 @@ export class PaginatedBook {
 
   get isMounted(): boolean { return this.doc !== null; }
   get sectionElements(): readonly HTMLElement[] { return this.sections; }
+  get sectionStarts(): readonly number[] { return this.starts; }
   get toc(): readonly TocEntry[] { return this.tocEntries; }
   get pageCount(): number { return this.count; }
   get spread(): Spread { return this.currentSpread; }

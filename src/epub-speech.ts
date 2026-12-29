@@ -1,8 +1,10 @@
 import { caretAt, type DomSentence, paintSpoken, READ_ALOUD_HIGHLIGHT, sentencesIn, SPOKEN_WORD_HIGHLIGHT } from "./dom-sentences";
+import type { SpokenPages } from "./audio-export";
 import type { Sentence, SpeechSource } from "./read-aloud";
 
-export interface SpokenPages {
+export interface BookPages {
   readonly sectionElements: readonly HTMLElement[];
+  readonly sectionStarts: readonly number[];
   readonly currentPosition: { section: number } | null;
   readonly firstVisiblePage: number;
   readonly visiblePages: readonly number[];
@@ -18,21 +20,34 @@ interface EpubSentence extends DomSentence {
 const SAMPLE_CHARACTERS = 6000;
 const CLICK_SLACK = 4;
 
-export class EpubSpeech implements SpeechSource {
+export class EpubSpeech implements SpeechSource, SpokenPages {
   private readonly sections = new Map<number, EpubSentence[]>();
+  private readonly byPage = new Map<number, Map<number, EpubSentence[]>>();
   private shown: EpubSentence | null = null;
   private words: Range[] = [];
   private word: Range | null = null;
 
   constructor(
     private readonly doc: Document,
-    private readonly pages: SpokenPages,
+    private readonly pages: BookPages,
     private readonly bookLanguage: string | null,
     private readonly revealed: () => void,
   ) {}
 
   async declaredLanguage(): Promise<string | null> {
     return this.bookLanguage;
+  }
+
+  async printedText(page: number): Promise<string> {
+    return (await this.sentencesOn(page)).map((sentence) => sentence.text).join(" ");
+  }
+
+  async sentencesOn(page: number): Promise<Sentence[]> {
+    const starts = this.pages.sectionStarts;
+    return starts.flatMap((start, section) => {
+      const end = starts[section + 1] ?? Infinity;
+      return start < page && end >= page - 1 ? this.pagesOf(section).get(page - 1) ?? [] : [];
+    });
   }
 
   async sample(): Promise<string> {
@@ -115,6 +130,21 @@ export class EpubSpeech implements SpeechSource {
       if (sentences.length > 0) return sentences[direction === 1 ? 0 : sentences.length - 1]!;
     }
     return null;
+  }
+
+  private pagesOf(section: number): Map<number, EpubSentence[]> {
+    let found = this.byPage.get(section);
+    if (!found) {
+      found = new Map();
+      for (const sentence of this.sentences(section)) {
+        const page = this.pages.rangePage(sentence.range);
+        const there = found.get(page);
+        if (there) there.push(sentence);
+        else found.set(page, [sentence]);
+      }
+      this.byPage.set(section, found);
+    }
+    return found;
   }
 
   private sentences(section: number): EpubSentence[] {

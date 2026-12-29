@@ -206,7 +206,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - On Windows, set EzReader as the default PDF viewer from Settings, no administrator rights needed
 - On Windows (setup and Store versions), File Explorer shows page 1 of each PDF as its icon, and the pages in the preview pane (Alt+P)
 - Read aloud (Windows setup and Store versions): a natural voice, a woman or a man, reads your PDFs and books in French, English, Spanish, German, Italian, Portuguese or Dutch and marks each word as it is said. The voices run on your computer, also without a connection
-- Save a PDF as an MP3 file read by one of these voices, to listen to it on a phone or in a car: choose the pages, the voice and the speed, and keep reading while EzReader makes the file (Windows setup and Store versions)
+- Save a PDF or a book as an MP3 file read by one of these voices, to listen to it on a phone or in a car: choose the pages, the voice and the speed, and keep reading while EzReader makes the file (Windows setup and Store versions)
 - Quick look, like on macOS: select a PDF in File Explorer and press Space to preview it. It is on by default and starts with Windows; turn it off in Settings (Windows setup and Store versions)
 - Print from the command line: `ezreader.exe --print file.pdf`
 - Make a PDF without opening a window, like Chrome or Edge headless: `ezreader --headless --print-to-pdf=out.pdf page.html`. See [docs/command-line.md](docs/command-line.md)

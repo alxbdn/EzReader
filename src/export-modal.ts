@@ -24,7 +24,8 @@ const DOC_KIND: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", rtf: 
 
 export type ExportRequest =
   | { kind: "pages"; format: Exclude<ExportFormat, "mp3">; pages: number[]; dpi: number; annotations: boolean }
-  | { kind: "audio"; pages: number[]; choice: VoiceChoice };
+  | { kind: "audio"; pages: number[]; choice: VoiceChoice }
+  | { kind: "book" };
 
 const DPIS: [number, "expDpiLight" | "expDpiScreen" | "expDpiPrint", string][] = [
   [96, "expDpiLight", "96 dpi · light"],
@@ -44,8 +45,12 @@ export class ExportModal extends Modal {
   private stem = "document";
   private handlers: ((r: ExportRequest) => void)[] = [];
 
-  private pdfPane: HTMLElement;
-  private formatBtns = new Map<ExportFormat, HTMLButtonElement>();
+  private book: { canConvert: boolean } | null = null;
+  private formatBtns: [ExportFormat, HTMLButtonElement][] = [];
+  private documentFormats: HTMLElement[];
+  private bookFormats: HTMLElement;
+  private bookPdf: HTMLButtonElement;
+  private optionsRow: HTMLElement;
   private pagesInput: HTMLInputElement;
   private dpiField: HTMLElement;
   private dpiSelect: HTMLSelectElement;
@@ -60,7 +65,7 @@ export class ExportModal extends Modal {
   constructor() {
     super("export-box", "expTitle", "Export & convert", "expOk", "Export", ICON_EXPORT);
 
-    this.pdfPane = this.el("div", "ez-pane");
+    const pane = this.el("div", "ez-pane");
     const fmtLabel = this.el("span", "ez-label", "expPictures", "Pictures & PDF");
     const grid = this.el("div", "ez-grid3");
     const card = (f: ExportFormat, label: string, sub: string, subKey: Key, labelKey?: Key): HTMLButtonElement => {
@@ -70,7 +75,7 @@ export class ExportModal extends Modal {
       if (labelKey) this.text(name, labelKey, label); else name.textContent = label;
       b.append(name, this.el("span", "ez-card-sub", subKey, sub));
       b.addEventListener("click", () => { this.format = f; this.refresh(); });
-      this.formatBtns.set(f, b);
+      this.formatBtns.push([f, b]);
       return b;
     };
     grid.append(
@@ -90,7 +95,11 @@ export class ExportModal extends Modal {
     );
     this.audioSection = this.el("div", "ez-pane");
     this.audioSection.append(this.el("span", "ez-label", "expAudio", "Audio"), card("mp3", "MP3", "Read by a voice", "expMp3Sub"));
-    const row = this.el("div", "ez-row2");
+    this.documentFormats = [fmtLabel, grid, docLabel, docGrid];
+    this.bookFormats = this.el("div", "ez-row2");
+    this.bookPdf = card("pdf", "PDF", "The whole book", "expBookPdfSub");
+    this.bookFormats.append(this.bookPdf, card("mp3", "MP3", "Read by a voice", "expMp3Sub"));
+    const row = this.optionsRow = this.el("div", "ez-row2");
     const pagesField = this.el("label", "ez-field");
     pagesField.append(this.el("span", "ez-label", "expPages", "Pages"));
     this.pagesInput = this.el("input", "ez-input");
@@ -132,10 +141,10 @@ export class ExportModal extends Modal {
     this.keep.checked = true;
     this.keep.addEventListener("change", () => this.refresh());
     this.keepRow = keep.row;
-    this.pdfPane.append(fmtLabel, grid, docLabel, docGrid, this.audioSection, row, keep.row);
+    pane.append(...this.documentFormats, this.audioSection, this.bookFormats, row, keep.row);
 
     this.summary = this.el("div", "ez-summary");
-    this.body.append(this.pdfPane, this.summary);
+    this.body.append(pane, this.summary);
     this.okBtn.addEventListener("click", () => this.confirm());
     const listen = this.el("button", "btn ez-listen");
     listen.type = "button";
@@ -149,10 +158,21 @@ export class ExportModal extends Modal {
   onExport(cb: (r: ExportRequest) => void): void { this.handlers.push(cb); }
 
   open(pageCount: number, stem: string, audio: AudioSource | null = null): void {
+    this.book = null;
+    if (!audio && this.format === "mp3") this.format = "png";
+    this.start(pageCount, stem, audio);
+  }
+
+  openBook(book: { pageCount: number; stem: string; canConvert: boolean }, audio: AudioSource): void {
+    this.book = book;
+    if (this.format !== "mp3") this.format = book.canConvert ? "pdf" : "mp3";
+    this.start(book.pageCount, book.stem, audio);
+  }
+
+  private start(pageCount: number, stem: string, audio: AudioSource | null): void {
     this.pageCount = pageCount;
     this.stem = stem;
     this.pagesInput.value = "";
-    if (!audio && this.format === "mp3") this.format = "png";
     this.audio.open(audio);
     this.refresh();
     this.show();
@@ -169,6 +189,11 @@ export class ExportModal extends Modal {
 
   private confirm(): void {
     if (this.okBtn.disabled) return;
+    if (this.book && this.format === "pdf") {
+      this.close();
+      for (const h of this.handlers) h({ kind: "book" });
+      return;
+    }
     const pages = this.pages();
     if (!pages) return;
     const { choice } = this.audio;
@@ -207,9 +232,15 @@ export class ExportModal extends Modal {
     for (const [f, b] of this.formatBtns) b.classList.toggle("active", f === this.format);
     const doc = isDocFormat(this.format);
     const mp3 = this.format === "mp3";
+    const book = this.book !== null;
+    const wholeBook = book && !mp3;
+    for (const el of this.documentFormats) el.hidden = book;
+    this.bookFormats.hidden = !book;
+    this.bookPdf.hidden = !this.book?.canConvert;
     this.dpiField.hidden = this.format === "pdf" || doc || mp3;
-    this.keepRow.hidden = doc || mp3;
-    this.audioSection.hidden = !this.audio.available;
+    this.keepRow.hidden = book || doc || mp3;
+    this.optionsRow.hidden = wholeBook;
+    this.audioSection.hidden = book || !this.audio.available;
     for (const field of this.audioFields) field.hidden = !mp3;
     this.listenLabel.textContent = this.audio.state === "stopped" ? this.tr("expAudioListen", "Listen to a sample") : this.tr("expAudioStop", "Stop");
     this.audio.render();
@@ -217,6 +248,11 @@ export class ExportModal extends Modal {
     this.pagesInput.placeholder = this.tr("expAllPages", "All ({n})").replace("{n}", String(this.pageCount));
 
     this.summary.classList.remove("error");
+    if (wholeBook) {
+      this.okBtn.disabled = false;
+      this.summary.textContent = this.tr("expBookPdfSummary", "1 PDF file ({name}) with the whole book.").replace("{name}", `${this.stem}.pdf`);
+      return;
+    }
     const pages = this.pages();
     if (!pages) {
       this.summary.textContent = this.tr("expBadPages", "Pages: type for example 1-3, 5 (the document has {n}).").replace("{n}", String(this.pageCount));

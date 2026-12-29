@@ -1,6 +1,5 @@
 import { AudioCard } from "./audio-card";
 import type { Backend, Feedback } from "./backend";
-import type { DocumentSession } from "./document-session";
 import { errorCode } from "./errors";
 import { fileNameOf } from "./file-paths";
 import type { Messages } from "./messages";
@@ -29,11 +28,14 @@ export interface AudioSource {
   silence(): void;
 }
 
-export interface AudioExportDeps {
-  session: Pick<DocumentSession, "materialize">;
-  onScreen(): SpokenPages | null;
-  withPages<T>(path: string, use: (pages: SpokenPages) => Promise<T>): Promise<T>;
+export interface SpokenDocument {
+  readonly onScreen: SpokenPages;
+  read<T>(use: (pages: SpokenPages) => Promise<T>): Promise<T>;
   quiet(): Promise<void>;
+}
+
+export interface AudioExportDeps {
+  document(): SpokenDocument | null;
   language(): string;
   host: VoiceHost & AudioHost;
   backend: Pick<Backend, "saveAsDialog">;
@@ -108,19 +110,19 @@ export class AudioExport implements AudioSource {
   get busy(): boolean { return this.stopJob !== null; }
 
   async survey(pages: number[]): Promise<Survey> {
-    const source = this.d.onScreen();
+    const source = this.d.document()?.onScreen;
     return source ? survey(source, pages) : { language: null, letters: null };
   }
 
   async listen(pages: number[], choice: VoiceChoice, changed: (state: ReadingState) => void): Promise<void> {
     this.silence();
     const asked = ++this.asked;
-    const source = this.d.onScreen();
-    if (!source) return;
+    const document = this.d.document();
+    if (!document) return;
     this.listener = changed;
     changed("starting");
-    const sentences = await firstSentences(source, pages, lettersIn(SAMPLE_SECONDS, choice.language, choice.speed)).catch(() => []);
-    await this.d.quiet();
+    const sentences = await firstSentences(document.onScreen, pages, lettersIn(SAMPLE_SECONDS, choice.language, choice.speed)).catch(() => []);
+    await document.quiet();
     if (asked !== this.asked) return;
     const outcome = await this.reading.startWith(choice, new Sample(sentences));
     if (outcome === "no-text") this.d.ui.notify(this.d.messages.msg("msgReadAloudNoText"));
@@ -138,6 +140,8 @@ export class AudioExport implements AudioSource {
     const { msg, errText } = this.d.messages;
     const { ui, backend, host } = this.d;
     if (this.busy) return ui.notify(msg("msgAudioBusy"), true);
+    const document = this.d.document();
+    if (!document) return;
     let stopped = false;
     this.stopJob = () => { stopped = true; };
     let card: AudioCard | null = null;
@@ -146,7 +150,7 @@ export class AudioExport implements AudioSource {
       if (!out) return;
       const name = fileNameOf(out);
       card = new AudioCard(name, this.d.language, () => this.stop());
-      const sentences = await this.gather(pages, card, () => stopped);
+      const sentences = await this.gather(document, pages, card, () => stopped);
       if (stopped) return;
       if (sentences.length === 0) return ui.notify(msg("msgReadAloudNoText"), true);
       this.stopJob = () => {
@@ -167,9 +171,8 @@ export class AudioExport implements AudioSource {
     this.stopJob?.();
   }
 
-  private async gather(pages: readonly number[], card: AudioCard, stopped: () => boolean): Promise<Sentence[]> {
-    const path = await this.d.session.materialize({ annotations: false });
-    return this.d.withPages(path, async (source) => {
+  private gather(document: SpokenDocument, pages: readonly number[], card: AudioCard, stopped: () => boolean): Promise<Sentence[]> {
+    return document.read(async (source) => {
       const found: Sentence[] = [];
       for (const [i, page] of pages.entries()) {
         if (stopped()) break;

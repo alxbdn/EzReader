@@ -12,16 +12,20 @@ function open(): { modal: ExportModal; requests: ExportRequest[] } {
   return { modal, requests };
 }
 
-const card = (modal: ExportModal, label: string): HTMLButtonElement =>
-  [...modal.box.querySelectorAll<HTMLButtonElement>(".ez-card")].find((b) => b.querySelector(".ez-card-label")?.textContent === label)!;
+const card = (modal: ExportModal, label: string): HTMLButtonElement => {
+  const all = [...modal.box.querySelectorAll<HTMLButtonElement>(".ez-card")].filter((b) => b.querySelector(".ez-card-label")?.textContent === label);
+  return all.find((b) => !b.closest("[hidden]")) ?? all[0]!;
+};
+
+const cards = (modal: ExportModal) =>
+  [...modal.box.querySelectorAll(".ez-card-label")].filter((e) => !e.closest("[hidden]")).map((e) => e.textContent);
 
 const dpiField = (modal: ExportModal): HTMLElement => modal.box.querySelector("option[value='300']")!.closest("label")!;
 
 describe("export dialog: convert", () => {
   it("offers Word, Excel, RTF, HTML, Text and XML next to the pictures", () => {
     const { modal } = open();
-    const labels = [...modal.box.querySelectorAll(".ez-card-label")].map((e) => e.textContent);
-    expect(labels).toEqual(["PNG", "JPEG", "PDF", "Word", "Excel", "RTF", "HTML", "Text", "XML", "MP3"]);
+    expect(cards(modal)).toEqual(["PNG", "JPEG", "PDF", "Word", "Excel", "RTF", "HTML", "Text", "XML"]);
   });
 
   it("converts the text of the chosen pages, without picture options", () => {
@@ -106,5 +110,52 @@ describe("export dialog: MP3", () => {
     source.silence.mockClear();
     modal.close();
     expect(source.silence).toHaveBeenCalled();
+  });
+});
+
+describe("export dialog: a book", () => {
+  function openBook(canConvert = true) {
+    document.body.innerHTML = "";
+    localStorage.clear();
+    const source = { busy: false, survey: vi.fn(async () => ({ language: "fr", letters: 60_480 }) as Survey), listen: vi.fn(async () => {}), silence: vi.fn() } satisfies AudioSource;
+    const modal = new ExportModal();
+    const requests: ExportRequest[] = [];
+    modal.onExport((r) => requests.push(r));
+    modal.openBook({ pageCount: 3, stem: "Candide", canConvert }, source);
+    return { modal, requests, source, summary: () => modal.box.querySelector(".ez-summary")!.textContent };
+  }
+  const pages = (modal: ExportModal) => modal.box.querySelector<HTMLInputElement>("input[type=text]")!;
+
+  it("offers a PDF of the whole book or an MP3 of its pages", () => {
+    const { modal, requests, summary } = openBook();
+    expect(cards(modal)).toEqual(["PDF", "MP3"]);
+    pages(modal).value = "9";
+    card(modal, "PDF").click();
+    expect(pages(modal).closest("[hidden]")).not.toBeNull();
+    expect(summary()).toBe("1 PDF file (Candide.pdf) with the whole book.");
+    modal.okBtn.click();
+    expect(requests).toEqual([{ kind: "book" }]);
+  });
+
+  it("saves the chosen pages as MP3", () => {
+    const { modal, requests } = openBook();
+    card(modal, "MP3").click();
+    pages(modal).value = "2-3";
+    modal.okBtn.click();
+    expect(requests).toMatchObject([{ kind: "audio", pages: [2, 3] }]);
+  });
+
+  it("offers only the MP3 where books cannot become PDFs", () => {
+    const { modal, summary } = openBook(false);
+    expect(cards(modal)).toEqual(["MP3"]);
+    expect(summary()).toContain("Candide.mp3");
+  });
+
+  it("gives a document its own formats back", () => {
+    const { modal } = openBook();
+    modal.close();
+    modal.open(4, "report");
+    expect(cards(modal)).toHaveLength(9);
+    expect(modal.box.querySelector(".ez-summary")!.textContent).toContain("1 PDF file with 4 page(s).");
   });
 });

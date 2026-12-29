@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { setUpCompress } from "../compress-flow";
+import type { AudioExport } from "../audio-export";
 import { setUpExport } from "../export-flow";
 import { createMessages } from "../messages";
 import { CommandError } from "../errors";
@@ -151,5 +152,40 @@ describe("Export flow", () => {
     expect(backend.extractText).toHaveBeenCalledWith("/tmp/bare.pdf", [1], "report");
     expect(backend.convertText).not.toHaveBeenCalled();
     expect(toasts).toEqual([{ text: messages.msg("msgNoTextFound"), isError: true }]);
+  });
+
+  describe("of an open book", () => {
+    const setUp = (hasText: boolean, audio: AudioExport | null) => {
+      const { modal, run } = exportModal();
+      const openBook = vi.fn();
+      const book = { stem: "Candide", pageCount: 3, hasText, canConvert: true, toPdf: vi.fn(async () => {}) };
+      const flow = setUpExport({
+        session: fakeSession({ isOpen: false }), viewer: { ...viewer, isLoaded: () => false }, modal: Object.assign(modal, { openBook }),
+        audio: () => audio, book: () => book, pendingRename: () => null, messages, ui: fakeFeedback().ui, backend: fakeBackend().backend,
+      });
+      return { flow, run, book, openBook };
+    };
+    const audio = { run: vi.fn(async () => {}) } as unknown as AudioExport;
+
+    it("asks for the format, then saves the book as PDF or MP3", async () => {
+      const { flow, run, book, openBook } = setUp(true, audio);
+      flow.open();
+      expect(openBook).toHaveBeenCalledWith(book, audio);
+      expect(book.toPdf).not.toHaveBeenCalled();
+      const choice = { language: "fr", voice: "alex", speed: 1 } as const;
+      run({ kind: "audio", pages: [1, 2], choice });
+      await settle();
+      expect(audio.run).toHaveBeenCalledWith([1, 2], choice, "Candide");
+      run({ kind: "book" });
+      await settle();
+      expect(book.toPdf).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([["without voices", true, null], ["without text", false, audio]] as const)("saves a book %s as PDF at once", (_, hasText, voices) => {
+      const { flow, book, openBook } = setUp(hasText, voices);
+      flow.open();
+      expect(openBook).not.toHaveBeenCalled();
+      expect(book.toPdf).toHaveBeenCalledTimes(1);
+    });
   });
 });

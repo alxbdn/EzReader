@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import { sentencesIn } from "../dom-sentences";
-import { EpubSpeech, type SpokenPages } from "../epub-speech";
+import { EpubSpeech, type BookPages } from "../epub-speech";
 
 const spoken = (html: string, language = "en") => {
   document.body.innerHTML = `<section>${html}</section>`;
@@ -71,8 +71,9 @@ describe("EpubSpeech", () => {
       <section><p data-page="3">Four.</p><p data-page="4">Five.</p></section>`;
     page = 0;
     turned = [];
-    const pages: SpokenPages = {
+    const pages: BookPages = {
       sectionElements: Array.from(document.querySelectorAll("section")),
+      sectionStarts: [0, 2, 3],
       get currentPosition() { return { section: page < 2 ? 0 : page < 3 ? 1 : 2 }; },
       get firstVisiblePage() { return page; },
       get visiblePages() { return [page]; },
@@ -134,6 +135,24 @@ describe("EpubSpeech", () => {
     expect(turned).toEqual([]);
     speech.show(two, true);
     expect(turned).toEqual([0]);
+  });
+
+  it("gives the text of each page of the book", async () => {
+    const pages = [];
+    for (let n = 1; n <= 6; n++) pages.push(await speech.printedText(n));
+    expect(pages).toEqual(["One. Two.", "Three.", "", "Four.", "Five.", ""]);
+    expect((await speech.sentencesOn(1)).map((s) => s.endsParagraph)).toEqual([false, true]);
+  });
+
+  it("joins the chapters that share a page", async () => {
+    document.body.innerHTML = `<section><p data-page="0">One.</p></section><section><p data-page="0">Two.</p></section><section><p data-page="0">Three.</p><p data-page="1">Four.</p></section>`;
+    const shared: BookPages = {
+      sectionElements: Array.from(document.querySelectorAll("section")), sectionStarts: [0, 0, 0],
+      currentPosition: null, firstVisiblePage: 0, visiblePages: [0], showPage: () => {},
+      rangePage: (range) => Number(range.startContainer.parentElement!.dataset["page"]),
+    };
+    const book = new EpubSpeech(document, shared, "en", () => {});
+    expect([await book.printedText(1), await book.printedText(2)]).toEqual(["One. Two. Three.", "Four."]);
   });
 
   it("gives a sample from the chapter on screen", async () => {
