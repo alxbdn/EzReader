@@ -2499,7 +2499,7 @@ label.settings-row { cursor: pointer; }
 .audio-card .ez-bar { height: 4px; }
 .audio-card .ez-bar-fill { background: var(--primary); }
 body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-panel.collapsed:not([hidden])) .audio-card { right: 60px; }
-body:has(#viewer-area > .read-aloud-panel:not(.collapsed, [hidden])) .audio-card { right: 12px; width: 240px; }
+body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-panel:not(.collapsed):not([hidden])) .audio-card { right: 12px; width: 240px; }
 body:has(.audio-card) .toast { bottom: 160px; }
 @media (prefers-reduced-motion: reduce) { .audio-card { animation: none; } }
 

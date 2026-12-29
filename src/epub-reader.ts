@@ -73,6 +73,8 @@ export class EpubReader implements BookReader {
   private wheelLock = 0;
   private t: Translations | null = null;
   private speech: EpubSpeech | null = null;
+  private canConvert = false;
+  private voices = false;
 
   private readonly bar: HTMLElement;
   private readonly tocBtn: HTMLButtonElement;
@@ -220,7 +222,30 @@ export class EpubReader implements BookReader {
   get spreadState(): Spread { return this.spread; }
   get pageCount(): number { return this.paginated.pageCount; }
 
-  setCanConvert(can: boolean): void { this.pdfBtn.hidden = !can; }
+  get hasText(): boolean { return this.chapters.some((chapter) => !chapter.picture); }
+
+  setCanConvert(can: boolean): void {
+    this.canConvert = can;
+    this.showExport();
+  }
+
+  setVoices(available: boolean): void {
+    this.voices = available;
+    this.showExport();
+  }
+
+  textOnScreen(): EpubSpeech | null {
+    const doc = this.frame.contentDocument;
+    if (!this.book || !doc || !this.paginated.isMounted) return null;
+    return new EpubSpeech(doc, this.paginated, this.book.info.language || null, () => this.afterNavigation());
+  }
+
+  private showExport(): void {
+    const audio = this.voices && this.hasText;
+    this.pdfBtn.hidden = !this.canConvert && !audio;
+    this.pdfBtn.title = audio ? text(this.t, "menuExport", "Export…") : text(this.t, "ttEpubToPdf", "Save as PDF…");
+    this.pdfBtn.setAttribute("aria-label", this.pdfBtn.title);
+  }
 
   setConverting(busy: boolean): void {
     this.pdfBtn.disabled = busy;
@@ -233,13 +258,13 @@ export class EpubReader implements BookReader {
     this.prevBtn.title = text(t, "ttEpubPrev", "Previous page (←)");
     this.nextBtn.title = text(t, "ttEpubNext", "Next page (→)");
     this.closeBtn.title = text(t, "ttEpubClose", "Close book (Ctrl+W)");
-    this.pdfBtn.title = text(t, "ttEpubToPdf", "Save as PDF…");
+    this.showExport();
     this.cleanBtn.title = text(t, "ttEpubClean", "Clean formatting");
     this.infoBtn.title = text(t, "ttInfo", "Document info");
     this.brightness.setTitle(text(t, "settingsBrightness", "Page brightness"));
     this.tocTitle.textContent = text(t, "epubToc", "Contents");
     this.marksTitle.textContent = text(t, "epubBookmarks", "Bookmarks");
-    for (const b of [this.tocBtn, this.prevBtn, this.nextBtn, this.pdfBtn, this.cleanBtn, this.infoBtn, this.closeBtn]) {
+    for (const b of [this.tocBtn, this.prevBtn, this.nextBtn, this.cleanBtn, this.infoBtn, this.closeBtn]) {
       b.setAttribute("aria-label", b.title);
     }
     if (t) {
@@ -291,6 +316,7 @@ export class EpubReader implements BookReader {
       if (seq !== this.loadSeq) return;
     }
     this.chapters = chapters;
+    this.showExport();
     await this.render(decodePosition(load(POS_KEY + path)));
   }
 
@@ -537,9 +563,7 @@ export class EpubReader implements BookReader {
   }
 
   private openSpeech(): EpubSpeech | null {
-    const doc = this.frame.contentDocument;
-    if (!this.book || !doc || !this.paginated.isMounted) return null;
-    this.speech = new EpubSpeech(doc, this.paginated, this.book.info.language || null, () => this.afterNavigation());
+    this.speech = this.textOnScreen();
     return this.speech;
   }
 

@@ -68,10 +68,8 @@ describe("AudioExport", () => {
     const { ui, toasts } = fakeFeedback();
     const quiet = vi.fn(async () => {});
     const audio = new AudioExport({
-      session: { materialize: vi.fn(async () => "/tmp/bare.pdf") },
-      onScreen: () => source,
-      withPages: (_path, use) => use(source),
-      quiet, language: () => "en", host, backend, messages, ui,
+      document: () => ({ onScreen: source, read: (use) => use(source), quiet }),
+      language: () => "en", host, backend, messages, ui,
       openOutput: () => ({ now: 0, play() {}, silence() {}, pause() {}, resume() {}, close() {} }),
     });
     return { audio, toasts, backend, quiet };

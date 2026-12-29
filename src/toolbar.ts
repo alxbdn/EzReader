@@ -381,7 +381,7 @@ export class Toolbar {
           { label: "btnSave", shortcut: "Ctrl+S", command: { type: "save" }, requiresDoc: true },
           { label: "menuSaveAs", shortcut: "Ctrl+Shift+S", command: { type: "save-as" }, requiresDoc: true },
           null,
-          { label: "menuExport", command: { type: "export" }, requiresDoc: true },
+          { label: "menuExport", command: { type: "export" }, requiresDoc: true, readers: isMac ? [] : ["book"] },
           { label: "menuPrintDialog", shortcut: "Ctrl+P", command: { type: "print" }, requiresDoc: true },
           null,
           { label: "menuSettingsDialog", shortcut: "Ctrl+,", command: { type: "settings" }, appMenu: true },

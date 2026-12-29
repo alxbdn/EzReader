@@ -6,6 +6,14 @@ import { textLength } from "./text-layout";
 import type { Messages } from "./messages";
 import { fileNameOf, withFileName } from "./file-paths";
 
+export interface OpenBook {
+  readonly stem: string;
+  readonly pageCount: number;
+  readonly hasText: boolean;
+  readonly canConvert: boolean;
+  toPdf(): Promise<void>;
+}
+
 export interface ExportDeps {
   session: Pick<DocumentSession, "isOpen" | "saveTarget" | "materialize">;
   viewer: {
@@ -15,6 +23,7 @@ export interface ExportDeps {
   };
   modal: ExportModal;
   audio?: () => AudioExport | null;
+  book?: () => OpenBook | null;
   pendingRename(): string | null;
   messages: Messages;
   ui: Feedback;
@@ -40,6 +49,9 @@ export function setUpExport(d: ExportDeps): ExportFlow {
 
   const run = async (req: ExportRequest): Promise<void> => {
     try {
+      const book = d.book?.();
+      if (book) return await (req.kind === "audio" ? d.audio?.()?.run(req.pages, req.choice, book.stem) : book.toPdf());
+      if (req.kind === "book") return;
       if (!d.session.isOpen || !d.viewer.isLoaded()) return;
       if (req.kind === "audio") return await d.audio?.()?.run(req.pages, req.choice, docStem());
       if (isDocFormat(req.format)) {
@@ -86,7 +98,13 @@ export function setUpExport(d: ExportDeps): ExportFlow {
   d.modal.onExport((req) => void run(req));
 
   return {
-    open: () => { if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, docStem(), d.audio?.()); },
+    open: () => {
+      const book = d.book?.();
+      const audio = d.audio?.();
+      if (book && audio && book.hasText) d.modal.openBook(book, audio);
+      else if (book) void book.toPdf();
+      else if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, docStem(), audio);
+    },
     docStem,
   };
 }

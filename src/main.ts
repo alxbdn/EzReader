@@ -1,7 +1,8 @@
 import { createMessages } from "./messages";
 import { setUpCompress } from "./compress-flow";
 import { DerivedFiles } from "./derived-files";
-import { AudioExport } from "./audio-export";
+import { AudioExport, type SpokenDocument } from "./audio-export";
+import type { ReadAloudPanel } from "./read-aloud-panel";
 import { setUpExport } from "./export-flow";
 import { LiveText } from "./live-text";
 import { withPdfFile } from "./pdf-file-render";
@@ -611,17 +612,32 @@ const { openWatermark, openIdentify } = setUpCopyTracking({
 });
 
 let canReadAloud = false;
+let canConvertBooks = false;
+
+function hush(panel: ReadAloudPanel): Promise<void> {
+  panel.stop();
+  return panel.reading.atRest;
+}
+
+function spokenPdf(): SpokenDocument | null {
+  const onScreen = pdfReadAloud.textOnScreen();
+  return onScreen && {
+    onScreen,
+    read: async (use) => withPdfFile(await activeDoc.materialize({ annotations: false }), (doc) => {
+      const scans = new LiveText(readScannedText);
+      return use(pdfReadAloud.textOf(doc, (page) => scans.read(page, page.rotate, () => true)));
+    }),
+    quiet: () => hush(pdfReadAloud.panel),
+  };
+}
+
+function spokenBook(): SpokenDocument | null {
+  const onScreen = epubReader.textOnScreen();
+  return onScreen && { onScreen, read: (use) => use(onScreen), quiet: () => hush(epubReader.readAloud) };
+}
+
 const audioExport = new AudioExport({
-  session: activeDoc,
-  onScreen: () => pdfReadAloud.textOnScreen(),
-  withPages: (path, use) => withPdfFile(path, (doc) => {
-    const scans = new LiveText(readScannedText);
-    return use(pdfReadAloud.textOf(doc, (page) => scans.read(page, page.rotate, () => true)));
-  }),
-  quiet: () => {
-    pdfReadAloud.panel.stop();
-    return pdfReadAloud.panel.reading.atRest;
-  },
+  document: () => (openReader() ? spokenBook() : spokenPdf()),
   language: () => settingsModal.getSettings().language,
   host: { ...voiceHost, ...audioHost },
   backend: tauriBackend,
@@ -634,6 +650,16 @@ const exportFlow = setUpExport({
   viewer,
   modal: exportModal,
   audio: () => (canReadAloud ? audioExport : null),
+  book: () => {
+    const reader = openReader();
+    return reader ? {
+      stem: bookStem(reader),
+      pageCount: epubReader.pageCount,
+      hasText: reader === epubReader && epubReader.hasText,
+      canConvert: canConvertBooks,
+      toPdf: convertEpubToPdf,
+    } : null;
+  },
   pendingRename: () => activeDoc.pendingName,
   messages,
   ui: feedback,
@@ -858,7 +884,7 @@ const readerDeps = (kind: OpenReader): BookReaderDeps => ({
     }
   },
   closeRequested: () => closeEpub(),
-  convertRequested: () => void convertEpubToPdf(),
+  convertRequested: () => openExport(),
   forwardKey: (e) => {
     document.dispatchEvent(new KeyboardEvent("keydown", {
       key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true,
@@ -886,6 +912,7 @@ const pdfReadAloud = new PdfReadAloud({
 });
 void pdfReadAloud.panel.detect().then((available) => {
   canReadAloud = available;
+  epubReader.setVoices(available);
   toolbar.showReadAloud(available);
 });
 const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
@@ -912,15 +939,22 @@ function toggleBookInfo(): void {
   bookInfoOpen = true;
 }
 
-void canPrintHtmlToPdf().then((can) => readers.forEach((r) => r.setCanConvert(can))).catch(() => {});
+void canPrintHtmlToPdf().then((can) => {
+  canConvertBooks = can;
+  readers.forEach((r) => r.setCanConvert(can));
+}).catch(() => {});
+
+function bookStem(reader: BookReader): string {
+  return reader.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Book";
+}
 
 let convertingEpub = false;
 
 async function convertEpubToPdf(): Promise<void> {
   const reader = openReader();
   const book = reader?.current;
-  if (!reader || !book || convertingEpub) return;
-  const out = await savePdfDialog(`${reader.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Book"}.pdf`);
+  if (!reader || !book || convertingEpub || !canConvertBooks) return;
+  const out = await savePdfDialog(`${bookStem(reader)}.pdf`);
   if (!out) return;
   convertingEpub = true;
   reader.setConverting(true);
