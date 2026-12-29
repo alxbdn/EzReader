@@ -42,57 +42,65 @@
             </svg>
           </div>
           <h1 class="welcome-title">EzReader</h1>
-          <p class="welcome-tagline" data-i18n="welcomeTagline">Read, annotate, sign and edit your Files</p>
+          <p class="welcome-tagline" data-i18n="welcomeTagline">Listen to, read, sign and edit your files</p>
           <button id="welcome-open-btn" class="welcome-cta">
             <svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M10.4287 1.08398C10.5111 1.02905 10.608 0.999824 10.707 1H14.7L15 1.3V5.293C15 5.39194 14.9706 5.48864 14.9156 5.57088C14.8606 5.65311 14.7824 5.71718 14.691 5.75498C14.5996 5.79277 14.499 5.80259 14.402 5.78319C14.3049 5.76379 14.2159 5.71605 14.146 5.646L12.973 4.473L12.692 4.192L9.067 7.817C8.94923 7.93347 8.79034 7.99888 8.6247 7.99907C8.45907 7.99925 8.30003 7.93421 8.182 7.818C8.06518 7.70036 7.99962 7.54129 7.99962 7.3755C7.99962 7.20971 8.06518 7.05065 8.182 6.933L11.807 3.308L10.353 1.854C10.2829 1.78407 10.2351 1.6949 10.2158 1.59779C10.1964 1.50068 10.2063 1.40001 10.2442 1.30854C10.2821 1.21707 10.3464 1.13891 10.4287 1.08398ZM7.81694 2.06694C7.69973 2.18415 7.54076 2.25 7.375 2.25H2.85L2.25 2.85V13.15L2.85 13.75H13.15L13.75 13.15V8.625C13.75 8.45924 13.8158 8.30027 13.9331 8.18306C14.0503 8.06585 14.2092 8 14.375 8C14.5408 8 14.6997 8.06585 14.8169 8.18306C14.9342 8.30027 15 8.45924 15 8.625V13C15 13.5304 14.7893 14.0391 14.4142 14.4142C14.0391 14.7893 13.5304 15 13 15H3C2.46957 15 1.96086 14.7893 1.58579 14.4142C1.21071 14.0391 1 13.5304 1 13V3C1 2.46957 1.21071 1.96086 1.58579 1.58579C1.96086 1.21071 2.46957 1 3 1H7.375C7.54076 1 7.69973 1.06585 7.81694 1.18306C7.93415 1.30027 8 1.45924 8 1.625C8 1.79076 7.93415 1.94973 7.81694 2.06694Z" fill="currentColor"/></svg>
-            <span data-i18n="welcomeOpen">Open a PDF</span>
+            <span data-i18n="welcomeOpen">Open a file</span>
           </button>
           <p class="welcome-hint">
             <span data-i18n="welcomeDropHint">Drop a file to begin</span>
             <span class="welcome-shortcut"><kbd>Ctrl</kbd>+<kbd>O</kbd></span>
           </p>
-          <p class="welcome-features-heading" data-i18n="welcomeFeatHeading">What you can do with EzReader</p>
           <div class="welcome-features">
             <div class="welcome-feature">
-              <div class="welcome-feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg></div>
+              <div class="welcome-art" data-art="listen" aria-hidden="true"></div>
               <div class="welcome-feature-text">
-                <span class="welcome-feature-title" data-i18n="welcomeCardAnnotate">Annotate &amp; sign</span>
-                <span class="welcome-feature-desc" data-i18n="welcomeCardAnnotateDesc">Highlight, draw, add notes and sign with your own hand.</span>
+                <span class="welcome-feature-title" data-i18n="welcomeCardListen">Listen to your ebooks</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardListenDesc">A natural voice reads your books and PDFs.</span>
               </div>
             </div>
             <div class="welcome-feature">
-              <div class="welcome-feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></div>
-              <div class="welcome-feature-text">
-                <span class="welcome-feature-title" data-i18n="welcomeCardPages">Arrange pages</span>
-                <span class="welcome-feature-desc" data-i18n="welcomeCardPagesDesc">Reorder, rotate, delete, merge or split by dragging thumbnails.</span>
-              </div>
-            </div>
-            <div class="welcome-feature">
-              <div class="welcome-feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
-              <div class="welcome-feature-text">
-                <span class="welcome-feature-title" data-i18n="welcomeCardProtect">Protect &amp; redact</span>
-                <span class="welcome-feature-desc" data-i18n="welcomeCardProtectDesc">Black out private text for good, then lock with a password.</span>
-              </div>
-            </div>
-            <div class="welcome-feature">
-              <div class="welcome-feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3"/><path d="M20 17H7l3 3"/></svg></div>
-              <div class="welcome-feature-text">
-                <span class="welcome-feature-title" data-i18n="welcomeCardConvert">Convert &amp; compress</span>
-                <span class="welcome-feature-desc" data-i18n="welcomeCardConvertDesc">Pages to pictures, pictures to PDF, and big files made light.</span>
-              </div>
-            </div>
-            <div class="welcome-feature welcome-feature-wide" id="welcome-quick-look" hidden>
-              <div class="kb-mini" aria-hidden="true">
-                <div class="kb-board">
-                  <div class="kb-row"><span class="kb-key" style="flex-grow:1.5"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key" style="flex-grow:1.5"></span></div>
-                  <div class="kb-row"><span class="kb-key" style="flex-grow:1.75"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key" style="flex-grow:2.25"></span></div>
-                  <div class="kb-row"><span class="kb-key" style="flex-grow:2.25"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key" style="flex-grow:2.75"></span></div>
-                  <div class="kb-row"><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key kb-space"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span></div>
+              <div class="welcome-art" aria-hidden="true">
+                <div class="kb-mini">
+                  <div class="kb-board">
+                    <div class="kb-row"><span class="kb-key" style="flex-grow:1.5"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key" style="flex-grow:1.5"></span></div>
+                    <div class="kb-row"><span class="kb-key" style="flex-grow:1.75"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key" style="flex-grow:2.25"></span></div>
+                    <div class="kb-row"><span class="kb-key" style="flex-grow:2.25"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key"></span><span class="kb-key" style="flex-grow:2.75"></span></div>
+                    <div class="kb-row"><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key kb-space"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span><span class="kb-key" style="flex-grow:1.25"></span></div>
+                  </div>
                 </div>
               </div>
               <div class="welcome-feature-text">
                 <span class="welcome-feature-title" data-i18n="welcomeCardQuickLook">Quick look</span>
-                <span class="welcome-feature-desc" data-i18n="welcomeCardQuickLookDesc">Select a PDF in File Explorer and press Space to preview it, without opening anything.</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardQuickLookDesc">Select a PDF in File Explorer, then press Space.</span>
+              </div>
+            </div>
+            <div class="welcome-feature">
+              <div class="welcome-art" data-art="edit" aria-hidden="true"></div>
+              <div class="welcome-feature-text">
+                <span class="welcome-feature-title" data-i18n="welcomeCardEditText">Edit the text</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardEditTextDesc">Click the text in a PDF, then change it.</span>
+              </div>
+            </div>
+            <div class="welcome-feature">
+              <div class="welcome-art" data-art="redact" aria-hidden="true"></div>
+              <div class="welcome-feature-text">
+                <span class="welcome-feature-title" data-i18n="welcomeCardRedact">Remove private data</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardRedactDesc">Find emails and IBANs, then remove them.</span>
+              </div>
+            </div>
+            <div class="welcome-feature">
+              <div class="welcome-art" data-art="straighten" aria-hidden="true"></div>
+              <div class="welcome-feature-text">
+                <span class="welcome-feature-title" data-i18n="welcomeCardStraighten">Straighten scans</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardStraightenDesc">Make crooked pages straight, white and sharp.</span>
+              </div>
+            </div>
+            <div class="welcome-feature">
+              <div class="welcome-art" data-art="compact" aria-hidden="true"></div>
+              <div class="welcome-feature-text">
+                <span class="welcome-feature-title" data-i18n="welcomeCardCompact">Make files small</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardCompactDesc">Set a maximum size and keep the best quality.</span>
               </div>
             </div>
           </div>
