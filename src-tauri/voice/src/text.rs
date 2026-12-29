@@ -46,6 +46,25 @@ pub fn spoken_form(text: &str, language: Language) -> String {
     with_capital(&end_like_a_sentence(&drop_mark_after_sentence_end(&single_spaced)))
 }
 
+pub fn word_ends(text: &str, language: Language) -> Vec<usize> {
+    let whole = spoken_form(text, language).chars().count();
+    let mut end = 0;
+    let mut reached = 0;
+    let mut ends: Vec<usize> = text
+        .split(' ')
+        .map(|word| {
+            end += word.len();
+            reached = spoken_form(&text[..end], language).chars().count().clamp(reached, whole);
+            end += 1;
+            reached
+        })
+        .collect();
+    if let Some(last) = ends.last_mut() {
+        *last = whole;
+    }
+    ends
+}
+
 fn with_capital(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
@@ -118,6 +137,17 @@ mod tests {
         assert_eq!(spoken_form("Chapitre premier", French), "Chapitre premier.");
         assert_eq!(spoken_form("Il dit :", French), "Il dit.");
         assert_eq!(spoken_form("Is it?", English), "Is it?");
+    }
+
+    #[test]
+    fn each_written_word_ends_where_the_voice_ends_it() {
+        assert_eq!(word_ends("Il lit bien", French), [3, 7, 12]);
+        let year = word_ends("En 1789 il lit", French);
+        assert!(year[1] - year[0] > 20, "{year:?}");
+        let share = word_ends("Les 25 % du prix.", French);
+        assert_eq!(share.len(), 5);
+        assert!(share.is_sorted() && share[2] - share[1] >= 9, "{share:?}");
+        assert_eq!(*share.last().unwrap(), spoken_form("Les 25 % du prix.", French).chars().count());
     }
 
     #[test]

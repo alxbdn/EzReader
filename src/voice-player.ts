@@ -12,6 +12,7 @@ export interface AudioOutput {
 export interface VoicePlayerEvents {
   started(id: number): void;
   finished(id: number): void;
+  reached(id: number, seconds: number): void;
 }
 
 interface Clip {
@@ -55,6 +56,7 @@ export class WebAudioOutput implements AudioOutput {
 export class VoicePlayer {
   private clips: Clip[] = [];
   private cues: { at: number; id: number; kind: "started" | "finished" }[] = [];
+  private track: { at: number; id: number; seconds: number }[] = [];
   private startedId = -1;
   private nextAt = 0;
   private paused = false;
@@ -84,6 +86,7 @@ export class VoicePlayer {
     this.output.silence();
     this.clips = [];
     this.cues = [];
+    this.track = [];
     this.startedId = -1;
     this.nextAt = 0;
   }
@@ -109,6 +112,11 @@ export class VoicePlayer {
     const due = this.cues.filter((cue) => cue.at <= now);
     this.cues = this.cues.filter((cue) => cue.at > now);
     for (const cue of due) this.events[cue.kind](cue.id);
+    const passed = this.track.filter(({ at }) => at <= now);
+    const last = passed[passed.length - 1];
+    if (!last) return;
+    this.track = this.track.slice(passed.length);
+    this.events.reached(last.id, last.seconds);
   }
 
   private schedule(): void {
@@ -117,12 +125,14 @@ export class VoicePlayer {
       const clip = this.clips[0]!;
       if (this.nextAt <= this.output.now) this.nextAt = this.output.now + FIRST_DELAY_SECONDS;
       if (this.nextAt >= horizon) return;
+      const { position } = clip.sound;
       const samples = clip.sound.read(this.speed);
       if (samples) {
         if (this.startedId !== clip.id) {
           this.startedId = clip.id;
           this.cues.push({ at: this.nextAt, id: clip.id, kind: "started" });
         }
+        this.track.push({ at: this.nextAt, id: clip.id, seconds: position });
         this.output.play(samples, this.nextAt);
         this.nextAt += samples.length / SAMPLE_RATE;
       } else if (clip.sound.finished) {

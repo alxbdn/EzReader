@@ -17,7 +17,7 @@ export const VOICES: Record<ReadingLanguage, readonly [Voice, Voice]> = {
   nl: ["anneke", "kees"],
 };
 
-export const SPEEDS = [1, 1.25, 1.5, 2, 0.75] as const;
+export const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
 const SPEED_KEY = "ezreader.readAloud.speed";
 const VOICE_KEY = "ezreader.readAloud.voice";
@@ -28,10 +28,6 @@ function load(key: string): string | null {
 
 function store(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch {}
-}
-
-export function nextSpeed(speed: number): number {
-  return SPEEDS[(SPEEDS.findIndex((s) => s === speed) + 1) % SPEEDS.length]!;
 }
 
 export function savedSpeed(): number {

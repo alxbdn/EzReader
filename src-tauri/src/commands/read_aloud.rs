@@ -36,6 +36,7 @@ impl Drop for Voice {
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Reply {
+    Words { id: u32, ends: Vec<u32> },
     Audio { id: u32, bytes: usize },
     Done { id: u32 },
     Error { id: u32, message: String },
@@ -44,6 +45,7 @@ enum Reply {
 #[derive(serde::Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Event<'a> {
+    Words { id: u32, ends: &'a [u32] },
     Done { id: u32 },
     Error { id: u32, message: &'a str },
     Closed { failed: bool },
@@ -131,6 +133,7 @@ fn relay(mut output: impl BufRead, send: &impl Fn(InvokeResponseBody) -> bool) -
                 output.read_exact(&mut sound[size_of::<u32>()..])?;
                 InvokeResponseBody::Raw(sound)
             }
+            Reply::Words { id, ends } => Event::Words { id, ends: &ends }.into(),
             Reply::Done { id } => Event::Done { id }.into(),
             Reply::Error { id, message } => Event::Error { id, message: &message }.into(),
         };
@@ -248,14 +251,19 @@ mod tests {
     #[test]
     fn sound_carries_the_number_of_its_sentence() {
         let output = [
-            b"{\"type\":\"audio\",\"id\":258,\"bytes\":4}\n".as_slice(),
+            b"{\"type\":\"words\",\"id\":258,\"ends\":[3,8]}\n".as_slice(),
+            b"{\"type\":\"audio\",\"id\":258,\"bytes\":4}\n",
             b"\n\x01\x02\x03",
             b"{\"type\":\"done\",\"id\":258}\n",
             b"{\"type\":\"error\",\"id\":259,\"message\":\"no\"}\n",
         ]
         .concat();
-        let expected =
-            ["[2, 1, 0, 0, 10, 1, 2, 3]", r#"{"type":"done","id":258}"#, r#"{"type":"error","id":259,"message":"no"}"#];
+        let expected = [
+            r#"{"type":"words","id":258,"ends":[3,8]}"#,
+            "[2, 1, 0, 0, 10, 1, 2, 3]",
+            r#"{"type":"done","id":258}"#,
+            r#"{"type":"error","id":259,"message":"no"}"#,
+        ];
         assert_eq!(relayed(&output), (true, expected.map(String::from).to_vec()));
     }
 

@@ -1,9 +1,12 @@
 import { splitSentences } from "./sentences";
 import { raisedFigures, spokenText } from "./spoken-text";
+import { wordSpans } from "./spoken-words";
 import { isTitleLabel } from "./title-label";
 
 export const READ_ALOUD_HIGHLIGHT = "ez-read-aloud";
-export const READ_ALOUD_CSS = `::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .16); color: inherit; }`;
+export const SPOKEN_WORD_HIGHLIGHT = "ez-read-aloud-word";
+export const READ_ALOUD_CSS = `::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .07); color: inherit; }
+::highlight(${SPOKEN_WORD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .32); color: inherit; }`;
 
 const SKIPPED = "script, style, noscript, template, head, rt, rp, pre, svg, math, button, select, textarea, [hidden], [aria-hidden='true']";
 const INLINE = new Set([
@@ -24,6 +27,7 @@ export interface DomSentence {
   readonly text: string;
   readonly endsParagraph: boolean;
   readonly range: Range;
+  words(): Range[];
 }
 
 function isNoteReference(el: Element): boolean {
@@ -58,12 +62,22 @@ export function sentencesIn(root: Element, language: string): DomSentence[] {
     paragraph = "";
     pieces = [];
     const spans = splitSentences(text, language);
-    spans.forEach(({ start, end }, i) => {
+    const rangeOf = (start: number, end: number) => {
       const range = root.ownerDocument.createRange();
-      const [first, last] = [pieceAt(from, start), pieceAt(from, end - 1)];
+      const [first, last] = [pieceAt(from, start), pieceAt(from, Math.max(start, end - 1))];
       range.setStart(first.node, start - first.start);
       range.setEnd(last.node, end - last.start);
-      sentences.push({ text: spokenText(text.slice(start, end)), endsParagraph: i === spans.length - 1, range });
+      return range;
+    };
+    spans.forEach(({ start, end }, i) => {
+      const raw = text.slice(start, end);
+      const spoken = spokenText(raw);
+      sentences.push({
+        text: spoken,
+        endsParagraph: i === spans.length - 1,
+        range: rangeOf(start, end),
+        words: () => wordSpans(raw, spoken).map((word) => rangeOf(start + word.start, start + word.end)),
+      });
     });
   };
 
@@ -103,12 +117,17 @@ function pieceAt(pieces: readonly Piece[], index: number): Piece {
   return found;
 }
 
-export function paintSentence(doc: Document, range: Range | null): void {
+export function paintSpoken(doc: Document, name: string, range: Range | null): void {
   const view = doc.defaultView as (Window & typeof globalThis) | null;
   const registry = view?.CSS?.highlights;
   if (!view?.Highlight || !registry) return;
-  if (range) registry.set(READ_ALOUD_HIGHLIGHT, new view.Highlight(range));
-  else registry.delete(READ_ALOUD_HIGHLIGHT);
+  if (!range) {
+    registry.delete(name);
+    return;
+  }
+  const highlight = new view.Highlight(range);
+  highlight.priority = name === SPOKEN_WORD_HIGHLIGHT ? 1 : 0;
+  registry.set(name, highlight);
 }
 
 export function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {

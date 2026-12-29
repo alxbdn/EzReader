@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
+import { shareOfWidth } from "./letter-widths";
 import { hasRealText } from "./live-text";
 import { mendLetters } from "./mend-letters";
 import type { OcrResult } from "./ocr-modal";
@@ -10,6 +11,7 @@ import {
 } from "./reading-order";
 import { splitSentences } from "./sentences";
 import { spokenText } from "./spoken-text";
+import { wordSpans } from "./spoken-words";
 import { bodySize, type TextRun } from "./text-layout";
 
 export interface PageBox {
@@ -25,6 +27,7 @@ export interface SpokenDocumentView {
   shows(box: PageBox): boolean;
   scrollTo(box: PageBox): void;
   mark(boxes: readonly PageBox[]): void;
+  markWord(boxes: readonly PageBox[]): void;
 }
 
 export type ScanReader = (page: PDFPageProxy) => Promise<OcrResult | null>;
@@ -34,6 +37,7 @@ interface PageText {
   width: number;
   height: number;
   scanned: boolean;
+  families: ReadonlyMap<string, string>;
 }
 
 interface PagePiece {
@@ -44,12 +48,15 @@ interface PagePiece {
   y: number;
   width: number;
   size: number;
+  letters: string;
+  family: string | undefined;
 }
 
 interface PdfSentence extends Sentence {
   readonly page: number;
   readonly index: number;
   readonly boxes: readonly PageBox[];
+  words(): PageBox[][];
 }
 
 const NEIGHBOURS = [-2, -1, 1, 2] as const;
@@ -62,7 +69,7 @@ const SMALL_LETTER = 0.54;
 const BELOW_LINE = 0.2;
 const SIZE_NOISE = 0.12;
 const CLICK_SLACK = 0.004;
-const EMPTY: PageText = { rows: [], width: 1, height: 1, scanned: false };
+const EMPTY: PageText = { rows: [], width: 1, height: 1, scanned: false, families: new Map() };
 
 export function runsOf(items: readonly unknown[], transform: readonly number[]): TextRun[] {
   const [ta, tb, tc, td, te, tf] = transform as [number, number, number, number, number, number];
@@ -97,6 +104,8 @@ export class PdfSpeech implements SpeechSource {
   private readonly paragraphs = new Map<number, Promise<Paragraph[]>>();
   private readonly sentences = new Map<number, Promise<PdfSentence[]>>();
   private shown: PdfSentence | null = null;
+  private words: PageBox[][] = [];
+  private word: PageBox | null = null;
   private language: string | null = null;
 
   constructor(
@@ -136,8 +145,21 @@ export class PdfSpeech implements SpeechSource {
     const next = sentence as PdfSentence | null;
     const follows = jumped || !this.shown || this.view.shows(this.shown.boxes[0]!);
     this.shown = next;
+    this.words = next?.words() ?? [];
+    this.word = null;
     this.view.mark(next?.boxes ?? []);
+    this.view.markWord([]);
     if (next && follows && !this.view.shows(next.boxes[0]!)) this.view.scrollTo(next.boxes[0]!);
+  }
+
+  showWord(sentence: Sentence, index: number): void {
+    const boxes = this.words[index] ?? [];
+    const [box] = boxes;
+    if (sentence !== this.shown || !box) return;
+    const follows = this.word !== null && this.view.shows(this.word);
+    this.word = box;
+    this.view.markWord(boxes);
+    if (follows && !this.view.shows(box)) this.view.scrollTo(box);
   }
 
   async at(page: number, x: number, y: number): Promise<Sentence | null> {
@@ -172,9 +194,10 @@ export class PdfSpeech implements SpeechSource {
     return this.remembered(this.texts, page, EMPTY, async () => {
       const proxy = await this.doc.getPage(page);
       const { width, height, transform } = proxy.getViewport({ scale: 1 });
-      const { items } = await proxy.getTextContent();
+      const { items, styles } = await proxy.getTextContent();
+      const families = new Map(Object.entries(styles ?? {}).map(([font, style]) => [font, style.fontFamily]));
       const scanned = !hasRealText(items);
-      return { rows: scanned ? [] : rowsOf(runsOf(items, transform)), width, height, scanned };
+      return { rows: scanned ? [] : rowsOf(runsOf(items, transform)), width, height, scanned, families };
     });
   }
 
@@ -219,7 +242,7 @@ export class PdfSpeech implements SpeechSource {
       const started = await this.runsOver(page - 1);
       const goesOn = await this.runsOver(page);
       const rest = goesOn && (await this.paragraphsOn(page + 1))[goesOn.to]!;
-      const { width, height } = await this.textOf(page);
+      const here = await this.textOf(page);
       const after = await this.textOf(page + 1);
       const found: Omit<PdfSentence, "index">[] = [];
       paragraphs.forEach((paragraph, i) => {
@@ -227,17 +250,29 @@ export class PdfSpeech implements SpeechSource {
         const own = started?.to === i ? spans.slice(1) : spans;
         const runsOn = rest !== null && goesOn?.from === i;
         const whole = runsOn ? joined(paragraph, rest) : paragraph;
-        const pieces: PagePiece[] = whole.pieces.map((piece, n) => ({ ...piece, page: n < paragraph.pieces.length ? page : page + 1 }));
+        const pieces: PagePiece[] = whole.pieces.map((piece, n) => {
+          const own = n < paragraph.pieces.length;
+          return {
+            ...piece,
+            page: own ? page : page + 1,
+            letters: whole.text.slice(piece.start, piece.end),
+            family: (own ? here : after).families.get(piece.font ?? ""),
+          };
+        });
+        const boxes = (start: number, end: number) => boxesOf(pieces, start, end, (p) => (p === page ? here : after));
         own.forEach((span, n) => {
           const last = n === own.length - 1;
           const { start, end } = last && runsOn
             ? splitSentences(whole.text, language).find((s) => s.start <= span.start && s.end >= span.end) ?? span
             : span;
+          const raw = whole.text.slice(start, end);
+          const text = spokenText(raw);
           found.push({
             page,
-            text: spokenText(whole.text.slice(start, end)),
+            text,
             endsParagraph: last && !runsOn,
-            boxes: boxesOf(pieces, start, end, (p) => (p === page ? { width, height } : after)),
+            boxes: boxes(start, end),
+            words: () => wordSpans(raw, text).map((word) => boxes(start + word.start, start + word.end)),
           });
         });
       });
@@ -252,9 +287,8 @@ function boxesOf(pieces: readonly PagePiece[], start: number, end: number, sizeO
   for (const piece of pieces) {
     const [from, to] = [Math.max(start, piece.start), Math.min(end, piece.end)];
     if (from >= to) continue;
-    const share = piece.width / (piece.end - piece.start);
     const { width, height } = sizeOf(piece.page);
-    const [x, right] = [piece.x + (from - piece.start) * share, piece.x + (to - piece.start) * share];
+    const [x, right] = [from, to].map((at) => piece.x + piece.width * shareOfWidth(piece.letters, at - piece.start, piece.family)) as [number, number];
     const box: PageBox = {
       page: piece.page,
       x: x / width,

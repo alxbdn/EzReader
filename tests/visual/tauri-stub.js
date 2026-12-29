@@ -51,6 +51,8 @@
     stop_voice: () => { voice = null; },
     say: ({ id, language, voice: name, text }) => {
       window.__EZ_SPOKEN__.push({ language, voice: name, text });
+      let end = 0;
+      voice?.onmessage({ type: "words", id, ends: text.split(" ").map((word) => (end += word.length + 1)) });
       const sound = new ArrayBuffer(4 + Math.round(secondsOf * 24_000) * 2);
       new DataView(sound).setUint32(0, id, true);
       voice?.onmessage(sound);

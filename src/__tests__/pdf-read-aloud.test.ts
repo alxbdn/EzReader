@@ -33,10 +33,10 @@ describe("PdfSpokenView", () => {
     expect(view.top()).toEqual({ page: 1, y: 0.5 });
   });
 
-  it("knows whether a line is on screen and clear of the bar", () => {
+  it("knows whether a line is on screen and clear of the lower edge", () => {
     expect(view.shows(box(1, 0.6))).toBe(true);
     expect(view.shows(box(1, 0.4))).toBe(false);
-    expect(view.shows(box(2, 0.03))).toBe(false);
+    expect(view.shows(box(2, 0.05))).toBe(false);
     expect(view.shows(box(9, 0.5))).toBe(false);
   });
 
@@ -74,7 +74,7 @@ describe("PdfReadAloud", () => {
   let pdf: { document: PDFDocumentProxy | null; currentPage: number; pageViews: { wrapper: HTMLElement }[] };
 
   const line = (str: string, y: number) => ({ str, width: str.length * 5, transform: [10, 0, 0, 10, 50, 1000 - y] });
-  const flush = () => vi.waitFor(() => expect(reader.bar.reading.state).toBe("playing"));
+  const flush = () => vi.waitFor(() => expect(reader.panel.reading.state).toBe("playing"));
 
   beforeEach(() => {
     document.body.innerHTML = `<div id="s"><div class="page-wrapper" data-page="1"><a href="#x">link</a></div></div>`;
@@ -99,7 +99,7 @@ describe("PdfReadAloud", () => {
       } as unknown as PDFDocumentProxy,
     };
     reader = new PdfReadAloud({
-      pdf, scroller, notify: () => {}, readScan: () => Promise.resolve(null), canRead: () => canRead, canPick: () => canPick,
+      pdf, scroller, place: document.body, notify: () => {}, readScan: () => Promise.resolve(null), canRead: () => canRead, canPick: () => canPick,
       host: {
         readAloudAvailable: () => Promise.resolve(true),
         startVoice: () => Promise.resolve(),
@@ -114,21 +114,21 @@ describe("PdfReadAloud", () => {
   const click = (target: Element, y: number) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 60, clientY: y }));
   const marks = () => scroller.querySelectorAll(".spoken-mark").length;
 
-  it("puts its bar next to the pages", () => {
-    expect(scroller.nextElementSibling).toBe(reader.bar.el);
+  it("puts its panel at the right of the pages", () => {
+    expect(document.body.lastElementChild).toBe(reader.panel.el);
   });
 
   it("does not start without a document or during another task", async () => {
     canRead = false;
-    await reader.bar.toggle();
+    await reader.panel.toggle();
     canRead = true;
     pdf.document = null;
-    await reader.bar.toggle();
-    expect(reader.bar.active).toBe(false);
+    await reader.panel.toggle();
+    expect(reader.panel.active).toBe(false);
   });
 
   it("reads from the sentence that is clicked", async () => {
-    await reader.bar.toggle();
+    await reader.panel.toggle();
     await flush();
     expect(marks()).toBe(1);
     said.length = 0;
@@ -137,7 +137,7 @@ describe("PdfReadAloud", () => {
   });
 
   it("leaves a click on a link, on nothing or with a tool alone", async () => {
-    await reader.bar.toggle();
+    await reader.panel.toggle();
     await flush();
     await vi.waitFor(() => expect(said).toHaveLength(2));
     click(scroller.querySelector("a")!, 110);
@@ -149,7 +149,7 @@ describe("PdfReadAloud", () => {
     expect(said).toHaveLength(2);
     reader.redraw();
     expect(marks()).toBe(1);
-    reader.bar.stop();
+    reader.panel.stop();
     expect(marks()).toBe(0);
   });
 });

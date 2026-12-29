@@ -5,13 +5,15 @@ export interface PagesOnScreen {
   readonly pageViews: readonly { readonly wrapper: HTMLElement }[];
 }
 
-const BAR_ZONE = 76;
+const BOTTOM_MARGIN = 24;
 const READING_LINE = 0.2;
 const SIDE_MARGIN = 24;
 
 export class PdfSpokenView implements SpokenDocumentView {
   private boxes: readonly PageBox[] = [];
+  private word: readonly PageBox[] = [];
   private marks: HTMLElement[] = [];
+  private wordMarks: HTMLElement[] = [];
 
   constructor(private readonly pages: PagesOnScreen, private readonly scroller: HTMLElement) {}
 
@@ -24,7 +26,7 @@ export class PdfSpokenView implements SpokenDocumentView {
 
   shows(box: PageBox): boolean {
     const [at, view] = [this.place(box), this.scroller.getBoundingClientRect()];
-    return at !== null && at.top >= view.top && at.bottom <= view.bottom - BAR_ZONE && at.left >= view.left && at.left < view.right - SIDE_MARGIN;
+    return at !== null && at.top >= view.top && at.bottom <= view.bottom - BOTTOM_MARGIN && at.left >= view.left && at.left < view.right - SIDE_MARGIN;
   }
 
   scrollTo(box: PageBox): void {
@@ -42,12 +44,26 @@ export class PdfSpokenView implements SpokenDocumentView {
 
   mark(boxes: readonly PageBox[]): void {
     this.boxes = boxes;
-    for (const mark of this.marks) mark.remove();
-    this.marks = boxes.flatMap((box) => {
+    this.marks = this.replaced(this.marks, boxes, "spoken-mark");
+  }
+
+  markWord(boxes: readonly PageBox[]): void {
+    this.word = boxes;
+    this.wordMarks = this.replaced(this.wordMarks, boxes, "spoken-mark spoken-word");
+  }
+
+  redraw(): void {
+    if (this.boxes.length > 0) this.mark(this.boxes);
+    if (this.word.length > 0) this.markWord(this.word);
+  }
+
+  private replaced(old: readonly HTMLElement[], boxes: readonly PageBox[], className: string): HTMLElement[] {
+    for (const mark of old) mark.remove();
+    return boxes.flatMap((box) => {
       const paper = this.paper(box.page);
       if (!paper) return [];
       const mark = document.createElement("div");
-      mark.className = "spoken-mark";
+      mark.className = className;
       mark.style.left = `${box.x * 100}%`;
       mark.style.top = `${box.y * 100}%`;
       mark.style.width = `${box.width * 100}%`;
@@ -55,10 +71,6 @@ export class PdfSpokenView implements SpokenDocumentView {
       paper.append(mark);
       return [mark];
     });
-  }
-
-  redraw(): void {
-    if (this.boxes.length > 0) this.mark(this.boxes);
   }
 
   spot(e: MouseEvent): { page: number; x: number; y: number } | null {

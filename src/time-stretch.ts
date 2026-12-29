@@ -29,6 +29,10 @@ export class TimeStretch {
     return this.complete && this.wanted >= this.filled;
   }
 
+  get position(): number {
+    return this.wanted / SAMPLE_RATE;
+  }
+
   get secondsLeft(): number {
     return Math.max(0, this.filled - this.wanted) / SAMPLE_RATE;
   }

@@ -12,6 +12,7 @@ pub enum Request {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Reply<'a> {
+    Words { id: u64, ends: &'a [usize] },
     Audio { id: u64, bytes: usize },
     Done { id: u64 },
     Error { id: u64, message: &'a str },
@@ -44,6 +45,13 @@ mod tests {
         let cancel: Request = serde_json::from_str(r#"{"type":"cancel","through":7}"#).unwrap();
         assert_eq!(cancel, Request::Cancel { through: 7 });
         assert!(serde_json::from_str::<Request>(r#"{"type":"open","path":"C:/"}"#).is_err());
+    }
+
+    #[test]
+    fn word_ends_are_a_list_of_numbers() {
+        let mut out = Vec::new();
+        write_reply(&mut out, &Reply::Words { id: 3, ends: &[2, 9] }, &[]).unwrap();
+        assert_eq!(out, b"{\"type\":\"words\",\"id\":3,\"ends\":[2,9]}\n");
     }
 
     #[test]
