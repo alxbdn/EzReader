@@ -15,6 +15,18 @@ export type VoiceMessage =
   | { type: "error"; id: number; message: string }
   | { type: "closed"; failed: boolean };
 
+export interface AudioJob {
+  language: ReadingLanguage;
+  voice: Voice;
+  speed: number;
+  sentences: { text: string; pause: number }[];
+}
+
+export interface AudioHost {
+  exportAudio(job: AudioJob, output: string, onProgress: (sentencesDone: number) => void): Promise<number>;
+  stopAudioExport(): Promise<void>;
+}
+
 export interface VoiceHost {
   readAloudAvailable(): Promise<boolean>;
   startVoice(onMessage: (message: VoiceMessage) => void): Promise<void>;

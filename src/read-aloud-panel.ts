@@ -3,8 +3,10 @@ import {
   ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_PANEL_RIGHT, ICON_PAUSE, ICON_PLAY, ICON_READ_ALOUD,
 } from "./icons";
 import { ReadAloud, type SpeechSource } from "./read-aloud";
-import { READING_LANGUAGES, type ReadingLanguage } from "./reading-language";
-import { appReadingLanguage, savedVoice, SPEEDS, type Voice, VOICE_NAMES, VOICES } from "./reading-voices";
+import type { ReadingLanguage } from "./reading-language";
+import {
+  appReadingLanguage, languageOptions, savedVoice, SPEEDS, speedText, spokenLanguages, type Voice, VOICE_NAMES, VOICES,
+} from "./reading-voices";
 import type { VoiceHost } from "./speaker";
 import type { AudioOutput } from "./voice-player";
 
@@ -53,20 +55,6 @@ function div(cls: string, ...children: Node[]): HTMLElement {
   el.className = cls;
   el.append(...children);
   return el;
-}
-
-const locale = (): string => document.documentElement.lang || "en";
-const capital = (name: string): string => name.charAt(0).toLocaleUpperCase() + name.slice(1);
-const speedText = (speed: number): string => `${new Intl.NumberFormat(locale()).format(speed)}×`;
-
-function languageNames(): Map<ReadingLanguage, string> {
-  const names = new Intl.DisplayNames([locale()], { type: "language" });
-  return new Map(READING_LANGUAGES.map((code): [ReadingLanguage, string] => [code, names.of(code) ?? code])
-    .sort(([, a], [, b]) => a.localeCompare(b, locale())));
-}
-
-function spokenLanguages(): string {
-  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(languageNames().values());
 }
 
 export class ReadAloudPanel {
@@ -276,7 +264,7 @@ export class ReadAloudPanel {
   }
 
   private fillLanguages(): void {
-    this.language.replaceChildren(...[...languageNames()].map(([code, name]) => new Option(capital(name), code)));
+    this.language.replaceChildren(...languageOptions());
     this.language.value = this.reading.language;
   }
 

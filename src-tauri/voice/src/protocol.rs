@@ -2,11 +2,13 @@ use crate::language::Language;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Request {
     Speak { id: u64, language: Language, voice: String, text: String },
     Cancel { through: u64 },
+    Pause { seconds: f32 },
+    Finish,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +46,9 @@ mod tests {
         assert_eq!(speak, expected);
         let cancel: Request = serde_json::from_str(r#"{"type":"cancel","through":7}"#).unwrap();
         assert_eq!(cancel, Request::Cancel { through: 7 });
+        let pause: Request = serde_json::from_str(r#"{"type":"pause","seconds":0.35}"#).unwrap();
+        assert_eq!(pause, Request::Pause { seconds: 0.35 });
+        assert_eq!(serde_json::from_str::<Request>(r#"{"type":"finish"}"#).unwrap(), Request::Finish);
         assert!(serde_json::from_str::<Request>(r#"{"type":"open","path":"C:/"}"#).is_err());
     }
 

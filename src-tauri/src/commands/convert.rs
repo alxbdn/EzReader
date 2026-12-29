@@ -26,18 +26,22 @@ pub async fn convert_text(doc: TextDoc, format: String, output: String) -> CmdRe
 
 #[tauri::command(async)]
 pub fn save_as_dialog(app: AppHandle, suggested: String, format: String) -> CmdResult<Option<String>> {
-    let format =
-        Format::parse(&format).ok_or_else(|| PdfError::new(ErrorCode::Other, format!("unknown format: {format}")))?;
-    let label = match format {
-        Format::Docx => "Word document",
-        Format::Xlsx => "Excel workbook",
-        Format::Rtf => "Rich text",
-        Format::Html => "Web page",
-        Format::Txt => "Text",
-        Format::Xml => "XML",
+    let (label, extension) = if format == "mp3" {
+        ("MP3", "mp3")
+    } else {
+        let format = Format::parse(&format)
+            .ok_or_else(|| PdfError::new(ErrorCode::Other, format!("unknown format: {format}")))?;
+        let label = match format {
+            Format::Docx => "Word document",
+            Format::Xlsx => "Excel workbook",
+            Format::Rtf => "Rich text",
+            Format::Html => "Web page",
+            Format::Txt => "Text",
+            Format::Xml => "XML",
+        };
+        (label, format.extension())
     };
-    let result =
-        app.dialog().file().add_filter(label, &[format.extension()]).set_file_name(&suggested).blocking_save_file();
+    let result = app.dialog().file().add_filter(label, &[extension]).set_file_name(&suggested).blocking_save_file();
     let picked = result.map(|p| match p {
         FilePath::Path(pb) => pb.to_string_lossy().into_owned(),
         FilePath::Url(u) => u.to_string(),

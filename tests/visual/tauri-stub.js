@@ -61,6 +61,29 @@
     },
   });
 
+  window.__EZ_QUESTIONS__ = [];
+  answers["plugin:dialog|message"] = ({ message }) => { window.__EZ_QUESTIONS__.push(message); return opts.systemAnswers?.shift() ?? "No"; };
+
+  let stopExport = null;
+  window.__EZ_AUDIO__ = [];
+  Object.assign(answers, {
+    save_as_dialog: ({ suggested }) => (opts.cancelSave ? null : `/docs/${suggested}`),
+    export_audio: async ({ job, output, progress }) => {
+      window.__EZ_AUDIO__.push({ ...job, output });
+      let stopped = false;
+      stopExport = () => { stopped = true; };
+      for (let i = 1; i <= job.sentences.length && !stopped; i++) {
+        await new Promise((done) => setTimeout(done, opts.exportDelay ?? 5));
+        if (opts.exportStopsAt !== i) progress.onmessage(i);
+        else await new Promise((done) => { stopExport = () => { stopped = true; done(); }; });
+      }
+      if (stopped) throw { code: "cancelled", detail: "stopped" };
+      if (opts.exportFails) throw { code: "other", detail: opts.exportFails };
+      return opts.exportSkips ?? 0;
+    },
+    stop_audio_export: () => stopExport?.(),
+  });
+
   window.__EZ_CALLS__ = [];
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },

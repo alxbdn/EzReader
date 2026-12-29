@@ -154,6 +154,7 @@ pub fn run() {
             WindowEvent::Destroyed => {
                 window.state::<launch::LaunchState>().destroy_window(window.label());
                 window.state::<commands::read_aloud::ReadAloud>().stop_window(window.label());
+                window.state::<commands::audio_export::AudioExports>().stop_window(window.label());
             }
             _ => {}
         })
@@ -161,6 +162,7 @@ pub fn run() {
         .manage(commands::compress::CompressCancel::default())
         .manage(commands::update::PendingUpdate::default())
         .manage(commands::read_aloud::ReadAloud::default())
+        .manage(commands::audio_export::AudioExports::default())
         .invoke_handler(tauri::generate_handler![
             commands::pdf::list_system_fonts,
             commands::pdf::list_pdf_fonts,
@@ -233,6 +235,8 @@ pub fn run() {
             commands::read_aloud::say,
             commands::read_aloud::cancel_speech,
             commands::read_aloud::stop_voice,
+            commands::audio_export::export_audio,
+            commands::audio_export::stop_audio_export,
             commands::update::check_for_update,
             commands::update::install_update,
             commands::update::prepare_update,
@@ -254,6 +258,7 @@ pub fn run() {
             }
             if let tauri::RunEvent::Exit = event {
                 _app.state::<commands::read_aloud::ReadAloud>().stop();
+                _app.state::<commands::audio_export::AudioExports>().stop();
                 tempfiles::remove_own();
                 if let Some(store) = _app.try_state::<recovery::RecoveryStore>() {
                     store.close();

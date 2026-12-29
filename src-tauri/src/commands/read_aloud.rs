@@ -148,6 +148,22 @@ fn program_in(folder: &Path, voices: &Path) -> Option<(PathBuf, PathBuf)> {
     (program.is_file() && voices.join(VOICE_FILE).is_file()).then(|| (program, voices.to_owned()))
 }
 
+pub(super) fn voice_command(in_background: bool) -> CmdResult<Command> {
+    let (program, voices) = installed_program().ok_or("the voices are not installed")?;
+    let mut command = Command::new(program);
+    command.arg("--voices").arg(voices);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        command.creation_flags(CREATE_NO_WINDOW | if in_background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 });
+    }
+    #[cfg(not(windows))]
+    let _ = in_background;
+    Ok(command)
+}
+
 fn installed_program() -> Option<(PathBuf, PathBuf)> {
     if !cfg!(windows) || !processor_is_fast_enough() {
         return None;
@@ -183,15 +199,7 @@ pub fn read_aloud_available() -> bool {
 
 #[tauri::command(async)]
 pub fn start_voice(window: tauri::WebviewWindow, messages: Channel) -> CmdResult<()> {
-    let (program, voices) = installed_program().ok_or("the voices are not installed")?;
-    let mut command = Command::new(program);
-    command.arg("--voices").arg(voices);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    let command = voice_command(false)?;
     let app = window.app_handle().clone();
     window
         .state::<ReadAloud>()

@@ -1,3 +1,4 @@
+import type { AudioExport } from "./audio-export";
 import type { Backend, Feedback } from "./backend";
 import type { DocumentSession } from "./document-session";
 import { docFileName, isDocFormat, pageFileName, type ExportModal, type ExportRequest } from "./export-modal";
@@ -13,6 +14,7 @@ export interface ExportDeps {
     renderFilePages(path: string, pages: number[], dpi: number, type: string, write: (data: string) => Promise<void>): Promise<void>;
   };
   modal: ExportModal;
+  audio?: () => AudioExport | null;
   pendingRename(): string | null;
   messages: Messages;
   ui: Feedback;
@@ -39,6 +41,7 @@ export function setUpExport(d: ExportDeps): ExportFlow {
   const run = async (req: ExportRequest): Promise<void> => {
     try {
       if (!d.session.isOpen || !d.viewer.isLoaded()) return;
+      if (req.kind === "audio") return await d.audio?.()?.run(req.pages, req.choice, docStem());
       if (isDocFormat(req.format)) {
         const input = await d.session.materialize({ annotations: false });
         const doc = await backend.extractText(input, req.pages, docStem());
@@ -83,7 +86,7 @@ export function setUpExport(d: ExportDeps): ExportFlow {
   d.modal.onExport((req) => void run(req));
 
   return {
-    open: () => { if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, docStem()); },
+    open: () => { if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, docStem(), d.audio?.()); },
     docStem,
   };
 }

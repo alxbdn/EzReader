@@ -21,6 +21,7 @@ path = "src/bin/pack.rs"
 
 [dependencies]
 half = "2.7"
+mp3lame-encoder = "0.3.0"
 ptts = { version = "0.10.2", features = ["hf"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

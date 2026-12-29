@@ -122,3 +122,7 @@ _Avoid_: Speaker, model
 **Document language**:
 The language in which **Read aloud** speaks. EzReader guesses it from the text, and the person changes it with the **Voice**.
 _Avoid_: Interface language (that is the language of the menus)
+
+**MP3 export**:
+A sound file in which a **Voice** reads the chosen pages of a **Document**, without the headers, the page numbers and the notes. A **Sample** is the first 30 seconds of it, to hear the choices before the export.
+_Avoid_: Audiobook, recording

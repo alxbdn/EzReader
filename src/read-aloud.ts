@@ -1,5 +1,5 @@
 import { documentLanguage, type ReadingLanguage } from "./reading-language";
-import { savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice } from "./reading-voices";
+import { savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice, type VoiceChoice } from "./reading-voices";
 import { readSound, type VoiceHost, type VoiceMessage } from "./speaker";
 import { type AudioOutput, VoicePlayer, WebAudioOutput } from "./voice-player";
 import { WordClock } from "./word-clock";
@@ -35,10 +35,10 @@ interface Queued {
 }
 
 const SENTENCES_AHEAD = 2;
-const SENTENCE_PAUSE = 0.05;
-const PARAGRAPH_PAUSE = 0.35;
 const MAX_ERRORS_IN_A_ROW = 3;
 const WORD_LEAD_SECONDS = 0.06;
+
+export const pauseAfter = (sentence: Sentence): number => (sentence.endsParagraph ? 0.35 : 0.05);
 
 export class ReadAloud {
   private source: SpeechSource | null = null;
@@ -73,8 +73,14 @@ export class ReadAloud {
   get language(): ReadingLanguage { return this._language; }
   get voice(): Voice { return this._voice; }
   get speed(): number { return this._speed; }
+  get atRest(): Promise<void> { return this.helper; }
 
-  async start(source: SpeechSource, wanted: ReadingLanguage | null = null): Promise<StartOutcome> {
+  startWith(choice: VoiceChoice, source: SpeechSource): Promise<StartOutcome> {
+    this._speed = choice.speed;
+    return this.start(source, choice.language, choice.voice);
+  }
+
+  async start(source: SpeechSource, wanted: ReadingLanguage | null = null, voice: Voice | null = null): Promise<StartOutcome> {
     this.stop();
     const session = ++this.session;
     this.source = source;
@@ -87,7 +93,7 @@ export class ReadAloud {
       if (!first) return this.giveUp("no-text");
       if (language === "other") return this.giveUp("unsupported-language");
       this._language = language ?? this.fallbackLanguage();
-      this._voice = savedVoice(this._language);
+      this._voice = voice ?? savedVoice(this._language);
       this.player = this.openPlayer();
       await this.inTurn(() => superseded() ? Promise.resolve() : this.host.startVoice((message) => { if (!superseded()) this.receive(message); }));
       if (superseded()) return "superseded";
@@ -206,7 +212,7 @@ export class ReadAloud {
   private enqueue(sentence: Sentence): void {
     const id = ++this.lastId;
     this.queue.push({ id, sentence, clock: new WordClock(sentence.text) });
-    this.player?.expect(id, sentence.endsParagraph ? PARAGRAPH_PAUSE : SENTENCE_PAUSE);
+    this.player?.expect(id, pauseAfter(sentence));
     this.host
       .say({ id, language: this._language, voice: this._voice, text: sentence.text })
       .catch((error: unknown) => this.receive({ type: "error", id, message: String(error) }));

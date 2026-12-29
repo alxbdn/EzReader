@@ -35,3 +35,10 @@ Kyutai does not allow the use of these models to imitate a person without their
 consent, to mislead people about what they hear, or for any unlawful purpose.
 
 The speech engine uses the ptts and xn libraries (MIT or Apache-2.0).
+
+MP3 files are made with LAME: https://lame.sourceforge.io
+LAME is licensed under the GNU Library General Public License, version 2 or
+later (LAME-LICENSE.txt). It is called through the mp3lame-encoder and
+mp3lame-sys libraries (LGPL-3.0). LAME was not changed. The source of
+ezreader-voice.exe is in https://github.com/alxbdn/EzReader, so anyone can build
+it again with another version of LAME.

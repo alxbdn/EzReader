@@ -1,3 +1,4 @@
+pub mod audio_export;
 pub mod book_pdf;
 pub mod compress;
 pub mod convert;

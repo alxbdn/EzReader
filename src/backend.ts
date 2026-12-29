@@ -36,7 +36,7 @@ import {
 
 export interface Backend {
   savePdfDialog(suggested: string): Promise<string | null>;
-  saveAsDialog(suggested: string, format: DocFormat): Promise<string | null>;
+  saveAsDialog(suggested: string, format: DocFormat | "mp3"): Promise<string | null>;
   pickDirectory(): Promise<string | null>;
 
   existingFiles(paths: string[]): Promise<string[]>;

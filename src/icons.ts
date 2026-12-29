@@ -56,6 +56,7 @@ export const ICON_CHEVRON_LEFT = lucide(`<path d="m15 18-6-6 6-6"/>`);
 export const ICON_CHEVRON_RIGHT = lucide(`<path d="m9 18 6-6-6-6"/>`);
 export const ICON_READ_ALOUD = lucide(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`);
 export const ICON_PLAY = lucide(`<path d="M8 5.9v12.2a1.6 1.6 0 0 0 2.45 1.36l9.7-6.1a1.6 1.6 0 0 0 0-2.72l-9.7-6.1A1.6 1.6 0 0 0 8 5.9z" fill="currentColor" stroke="none"/>`);
+export const ICON_STOP = lucide(`<rect x="6" y="6" width="12" height="12" rx="1.8" fill="currentColor" stroke="none"/>`);
 export const ICON_PAUSE = lucide(`<rect x="6" y="5" width="4.2" height="14" rx="1.6" fill="currentColor" stroke="none"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.6" fill="currentColor" stroke="none"/>`);
 export const ICON_CLOSE = lucide(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`);
 export const ICON_FULLSCREEN = lucide(`<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>`);
