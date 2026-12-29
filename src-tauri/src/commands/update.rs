@@ -238,10 +238,15 @@ fn fetch_latest(channel: Channel, version: &str) -> Result<Release, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("unexpected answer from GitHub ({e})"))
 }
 
+fn curl_download(version: &str) -> Command {
+    let mut cmd = curl_get(version, DOWNLOAD_SECONDS);
+    cmd.args(GIVE_UP_WHEN_STUCK);
+    cmd
+}
+
 fn download(asset: &Asset, dest: &Path, version: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(dest);
-    let out = curl_get(version, DOWNLOAD_SECONDS)
-        .args(GIVE_UP_WHEN_STUCK)
+    let out = curl_download(version)
         .arg("-o")
         .arg(dest)
         .arg(&asset.browser_download_url)
@@ -849,6 +854,15 @@ mod tests {
             assert!(args.windows(2).any(|w| w == pair), "{pair:?} missing from {args:?}");
         }
         assert!(args.contains(&"--tlsv1.2".to_string()));
+    }
+
+    #[test]
+    fn a_slow_download_may_take_hours_but_a_stuck_one_stops() {
+        let cmd = curl_download("1.2.3");
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        for pair in [["--max-time", "28800"], ["--speed-limit", "1000"], ["--speed-time", "120"]] {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} missing from {args:?}");
+        }
     }
 
     #[test]
