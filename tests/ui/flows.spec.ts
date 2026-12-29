@@ -600,7 +600,7 @@ test.describe("documents", () => {
     await page.mouse.move(c.x + c.width / 2, c.y + c.height - 4, { steps: 5 });
     await page.mouse.up();
     await settle(page, 400);
-    const input = page.locator(".page-nav-input");
+    const input = page.locator("#page-sidebar .page-nav-input");
     await input.fill("3").catch(() => {});
     await input.press("Enter").catch(() => {});
     await input.press("ArrowUp").catch(() => {});
@@ -769,7 +769,7 @@ test.describe("going to a page", () => {
       };
       el.addEventListener("scroll", shrink);
     });
-    await page.locator(".page-nav-input").fill("4");
+    await page.locator("#page-sidebar .page-nav-input").fill("4");
     await page.keyboard.press("Enter");
     await expect.poll(() => scroller.evaluate((el) => el.style.maxWidth)).not.toBe("");
     await settle(page, 1500);
