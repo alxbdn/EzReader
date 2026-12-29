@@ -158,6 +158,7 @@ export class Toolbar {
   private infoBtn!: HTMLButtonElement;
   private themeSwitch!: ThemeSwitch;
   private idleParts: HTMLElement[] = [];
+  private rowFit: ResizeObserver | null = null;
   private lockTexts = { on: "Remove the password…", off: "Protect with a password…" };
   private lockTitles = { on: "Protected: remove the password", off: "Protect with a password" };
   private locked = false;
@@ -321,6 +322,13 @@ export class Toolbar {
     this.syncDocMenu();
     this.macMenu?.setLoaded(loaded);
     if (!loaded) this.search.close();
+  }
+
+  addReadAloud(button: HTMLButtonElement): void {
+    this.sidebarBtn.after(button);
+    button.inert = !this.docLoaded;
+    this.idleParts.push(button);
+    this.rowFit?.observe(button);
   }
 
   showReadAloud(available: boolean): void {
@@ -790,9 +798,9 @@ export class Toolbar {
     this.syncModeBtns();
 
     if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(() => this.fitMainRow(main));
-      ro.observe(main);
-      ro.observe(this.search.el);
+      this.rowFit = new ResizeObserver(() => this.fitMainRow(main));
+      this.rowFit.observe(main);
+      this.rowFit.observe(this.search.el);
     }
   }
 

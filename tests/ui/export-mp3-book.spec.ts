@@ -101,7 +101,7 @@ test.describe("Export a book as MP3", () => {
   test("takes the language of the book, and its sample silences the reader", async ({ page }) => {
     await openBook(page, { secondsPerSentence: 20 }, storyBook());
     const panel = reader(page).getByRole("complementary", { name: "Read aloud" });
-    await panel.getByRole("button", { name: "Read aloud" }).click();
+    await reader(page).getByRole("button", { name: "Read aloud" }).click();
     await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
     await openExport(page);
     await format(page, "MP3").click();
@@ -138,10 +138,12 @@ test.describe("Export a book as MP3", () => {
       const [a, b] = [await card(page).boundingBox(), await panel.boundingBox()];
       return { left: a!.x + a!.width <= b!.x, inside: a!.x >= b!.x && a!.x + a!.width <= b!.x + b!.width };
     };
-    expect(await beside()).toMatchObject({ left: true });
-    await panel.getByRole("button", { name: "Read aloud" }).click();
+    await expect(panel).toBeHidden();
+    await reader(page).getByRole("button", { name: "Read aloud" }).click();
     await expect(panel.getByRole("slider")).toBeVisible();
     await expect.poll(beside).toMatchObject({ inside: true });
+    await panel.getByRole("button", { name: "Hide the panel" }).click();
+    await expect.poll(beside).toMatchObject({ left: true });
   });
 
   test("reads a very long book without losing a sentence or freezing", async ({ page }) => {

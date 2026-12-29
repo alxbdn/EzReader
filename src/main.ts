@@ -912,6 +912,7 @@ const pdfReadAloud = new PdfReadAloud({
   canRead: () => !adjustView.isOpen && !presentation,
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
+toolbar.addReadAloud(pdfReadAloud.panel.opener);
 void pdfReadAloud.panel.detect().then((available) => {
   canReadAloud = available;
   epubReader.setVoices(available);

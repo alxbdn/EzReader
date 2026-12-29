@@ -6,10 +6,10 @@ const root = join(import.meta.dirname, "..", "..");
 const stub = readFileSync(join(import.meta.dirname, "tauri-stub.js"), "utf8");
 const DOC = "pdf14-mixed-sizes-rotated.pdf";
 
-async function start(page: Page, { doc = false } = {}) {
+async function start(page: Page, { doc = false, readAloud = false } = {}) {
   await page.route("**/__fixtures__/*", (route) =>
     route.fulfill({ body: readFileSync(join(root, "src-tauri", "tests", "corpus", DOC)), contentType: "application/pdf" }));
-  await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4 } : {})};`);
+  await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4, readAloud } : {})};`);
   await page.addInitScript(stub);
   await page.goto("/");
   await expect(page.locator(".menubar-item").first()).toBeVisible();
@@ -38,6 +38,17 @@ for (const scheme of ["light", "dark"] as const) {
     test("viewer with a document", async ({ page }) => {
       await start(page, { doc: true });
       await expect(page).toHaveScreenshot(`viewer-${scheme}.png`);
+    });
+
+    test("read aloud button", async ({ page }) => {
+      await start(page, { doc: true, readAloud: true });
+      const toolbar = page.locator("#context-toolbar");
+      await expect(toolbar).toHaveScreenshot(`read-aloud-silent-${scheme}.png`);
+      const button = toolbar.getByRole("button", { name: "Read aloud" });
+      await button.click();
+      await page.mouse.move(0, 0);
+      await expect(button).toHaveClass(/speaking/);
+      await expect(toolbar).toHaveScreenshot(`read-aloud-speaking-${scheme}.png`);
     });
 
     test("annotate tools", async ({ page }) => {

@@ -58,7 +58,7 @@ function div(cls: string, ...children: Node[]): HTMLElement {
 }
 
 export class ReadAloudPanel {
-  readonly opener = button("icon-btn read-aloud-opener", ICON_READ_ALOUD);
+  readonly opener = button("icon-btn tb-square read-aloud-opener", ICON_READ_ALOUD);
   readonly el = document.createElement("aside");
   readonly reading: ReadAloud;
   private readonly title = document.createElement("span");
@@ -97,7 +97,12 @@ export class ReadAloudPanel {
     );
     this.build();
 
-    this.opener.addEventListener("click", () => this.active ? this.setFolded(false) : void this.start());
+    this.opener.addEventListener("mousedown", (e) => e.preventDefault());
+    this.opener.addEventListener("click", (e) => {
+      this.usesKeyboard = e.detail === 0;
+      if (this.active) this.setFolded(!this.folded);
+      else void this.start();
+    });
     this.expand.addEventListener("click", () => this.setFolded(false));
     this.back.addEventListener("click", () => void this.reading.step(-1));
     this.forward.addEventListener("click", () => void this.reading.step(1));
@@ -126,6 +131,11 @@ export class ReadAloudPanel {
 
   get active(): boolean { return this.reading.active; }
 
+  get holdsFocus(): boolean {
+    const at = document.activeElement;
+    return at === this.opener || (this.el.contains(at) && at!.matches("button, select"));
+  }
+
   async detect(): Promise<boolean> {
     this.available = await this.deps.host.readAloudAvailable().catch(() => false);
     this.render();
@@ -143,8 +153,10 @@ export class ReadAloudPanel {
     this.folded = this.hasNeighbour;
     const outcome = await this.reading.start(source, this.wantedLanguage);
     if (outcome === "no-text") this.deps.notify(this.text("msgReadAloudNoText"));
-    else if (outcome === "unsupported-language") this.deps.notify(this.text("msgReadAloudLanguage").replace("{languages}", spokenLanguages()));
-    else if (outcome === "failed") this.deps.notify(this.text("msgReadAloudFailed"), true);
+    else if (outcome === "unsupported-language") {
+      this.deps.notify(this.text("msgReadAloudLanguage").replace("{languages}", spokenLanguages()));
+      this.setFolded(this.hasNeighbour);
+    } else if (outcome === "failed") this.deps.notify(this.text("msgReadAloudFailed"), true);
   }
 
   stop(): void {
@@ -159,7 +171,7 @@ export class ReadAloudPanel {
       this.stop();
       return true;
     }
-    if (e.key !== " " || e.shiftKey || document.activeElement?.closest(".read-aloud-panel :is(button, select)")) return false;
+    if (e.key !== " " || e.shiftKey || this.holdsFocus) return false;
     if (this.active) this.reading.toggle();
     else void this.start();
     return true;
@@ -189,7 +201,6 @@ export class ReadAloudPanel {
     select.insertAdjacentHTML("beforeend", ICON_CHEVRON_DOWN);
     this.el.append(
       this.expand,
-      this.opener,
       div("studio-head", this.title, this.collapse, this.close),
       div("read-aloud-body",
         div("read-aloud-capsule", this.back, this.play, this.forward),
@@ -215,7 +226,7 @@ export class ReadAloudPanel {
   private showLoudness(level: number): void {
     const pulse = Math.max(Math.min(1, level / FULL_LOUDNESS), this.pulse * LOUDNESS_FADE);
     this.pulse = pulse < 0.01 ? 0 : pulse;
-    if (this.folded) this.opener.style.setProperty("--pulse", this.pulse.toFixed(2));
+    this.opener.style.setProperty("--pulse", this.pulse.toFixed(2));
   }
 
   private text(key: keyof typeof EN): string {
@@ -228,7 +239,8 @@ export class ReadAloudPanel {
     const open = !this.folded;
     const held = this.usesKeyboard && this.el.contains(document.activeElement);
     const changes = this.el.classList.contains("collapsed") === open;
-    this.el.hidden = !active && (!this.available || this.hasNeighbour);
+    this.opener.hidden = !this.available;
+    this.el.hidden = !active && !open;
     this.el.classList.toggle("collapsed", !open);
     this.el.setAttribute("aria-label", this.text("ttReadAloud"));
     this.el.setAttribute("aria-busy", String(state === "starting"));
@@ -260,7 +272,8 @@ export class ReadAloudPanel {
     this.speed.setAttribute("aria-label", this.text("ttReadAloudSpeed"));
     this.speed.setAttribute("aria-valuetext", speedText(speed));
     this.speed.style.setProperty("--filled", `${(at / (SPEEDS.length - 1)) * 100}%`);
-    if (held && changes) (open ? this.collapse : this.expand).focus({ preventScroll: true });
+    if (held && this.el.hidden) this.opener.focus({ preventScroll: true });
+    else if (held && changes) (open ? this.collapse : this.expand).focus({ preventScroll: true });
   }
 
   private fillLanguages(): void {

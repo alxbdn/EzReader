@@ -130,7 +130,7 @@ export class EpubReader implements BookReader {
       source: () => this.openSpeech(),
     });
     actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.brightness.el, this.pages.el, this.infoBtn);
-    left.append(this.tocBtn, this.zoom.el, actions);
+    left.append(this.tocBtn, this.readAloud.opener, this.zoom.el, actions);
 
     const pill = document.createElement("div");
     pill.className = "page-nav-pill epub-nav";
@@ -383,6 +383,7 @@ export class EpubReader implements BookReader {
   handleKey(e: KeyboardEvent): boolean {
     if (!this.book) return false;
     if (this.readAloud.handleKey(e)) return true;
+    if (e.key === " " && this.readAloud.holdsFocus) return false;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && !e.altKey) {
       const k = e.key.toLowerCase();
