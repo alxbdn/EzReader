@@ -59,14 +59,14 @@ describe("ReadAloudBar", () => {
   it("says why nothing is read", async () => {
     what = source([]);
     await bar.toggle();
-    what = source(["Eins."], "Eins.", "de");
+    what = source(["Ett."], "Ett.", "sv");
     await bar.toggle();
     host.startVoice = async () => { throw new Error("gone"); };
     what = source(["Un."]);
     await bar.toggle();
     expect(notes).toEqual([
       ["There is no text to read aloud here.", false],
-      ["Read aloud speaks French and English.", false],
+      ["Read aloud speaks these languages: Dutch, English, French, German, Italian, Portuguese, and Spanish.", false],
       ["The voice stopped. Start Read aloud again.", true],
     ]);
     expect(bar.el.hidden).toBe(true);
@@ -96,24 +96,28 @@ describe("ReadAloudBar", () => {
     const voice = titled("Voice");
     voice.click();
     const entries = [...bar.el.querySelectorAll<HTMLButtonElement>(".menu-entry")];
-    expect(entries.map((e) => e.textContent)).toEqual(["French · Estelle", "French · Alex", "English · Jane", "English · Charles"]);
-    expect(document.activeElement).toBe(entries[0]);
+    expect(entries.map((e) => e.textContent)).toEqual([
+      "Dutch · Anneke", "Dutch · Kees", "English · Ashley", "English · Brad", "French · Amélie", "French · Alex", "German · Heidi", "German · Hans",
+      "Italian · Bianca", "Italian · Mario", "Portuguese · Maria", "Portuguese · João", "Spanish · Carmen", "Spanish · Pablo",
+    ]);
+    expect(document.activeElement).toBe(entries[4]);
+    entries[0]!.focus();
     entries[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    expect(document.activeElement).toBe(entries[3]);
-    entries[3]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(entries[13]);
+    entries[13]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(entries[0]);
     entries[2]!.click();
-    expect(voice.textContent).toBe("Jane");
+    expect(voice.textContent).toBe("Ashley");
     expect(document.activeElement).toBe(voice);
-    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "en", voice: "jane" }));
+    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "en", voice: "ashley" }));
   });
 
   it("marks only the voice that reads", async () => {
     await bar.toggle();
     const marked = () => [...bar.el.querySelectorAll(".menu-entry.marked")].map((e) => e.textContent);
     titled("Voice").click();
-    expect(marked()).toEqual(["French · Estelle"]);
-    bar.el.querySelectorAll<HTMLButtonElement>(".menu-entry")[1]!.click();
+    expect(marked()).toEqual(["French · Amélie"]);
+    bar.el.querySelectorAll<HTMLButtonElement>(".menu-entry")[5]!.click();
     titled("Voice").click();
     expect(marked()).toEqual(["French · Alex"]);
     expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "fr", voice: "alex" }));

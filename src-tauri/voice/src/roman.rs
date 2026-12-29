@@ -27,21 +27,38 @@ Clement|Clément|Constantine|Constantin|Edward|Édouard|Edouard|Elizabeth|Élisa
 Frederick|Frédéric|Frederic|George|Georges|Gregory|Grégoire|Guillaume|Gustav|Gustave|Harald|Henri|Henry|Innocent|Isabella|\
 Isabelle|Ivan|Jacques|James|Jean|John|Joseph|Juan|Jules|Julius|Leo|Léon|Leopold|Léopold|Louis|Margaret|Mary|Marie|Napoleon|\
 Napoléon|Nicholas|Nicolas|Otto|Othon|Paul|Peter|Philip|Philippe|Pie|Pierre|Pius|Ramesses|Ramses|Ramsès|Richard|Robert|Sixtus|\
-Sixte|Umberto|Urban|Urbain|Victor|Wilhelm|William";
+Sixte|Umberto|Urban|Urbain|Victor|Wilhelm|William|Felipe|Alfonso|Fernando|Isabel|Enrique|Pío|Pablo|Sancho|Emanuele|Pio|\
+Paolo|Luigi|Carlo|Enrico|Leone|Giovanni|João|Pedro|Luís|Manuel|Afonso|Friedrich|Ludwig|Heinrich|Karl|Franz|Leopold|Willem|Karel|\
+Filips|Paulus|Johannes";
 
 const PARTS_FR: &str = "actes?|annexes?|appendices?|articles?|cahiers?|chants?|chapitres?|classes?|épisodes?|étapes?|figures?|\
 groupes?|leçons?|livres?|niveaux?|parties?|phases?|planches?|saisons?|scènes?|sections?|tableaux?|titres?|tomes?|types?|volumes?";
 const PARTS_EN: &str = "acts?|appendix|appendices|articles?|books?|cantos?|chapters?|class|episodes?|exhibits?|figures?|grades?|\
 groups?|lessons?|levels?|parts?|phases?|plates?|scenes?|seasons?|sections?|stages?|steps?|tables?|titles?|types?|units?|volumes?|wars?";
 
+const PARTS_ES: &str =
+    "actos?|anexos?|artículos?|capítulos?|clases?|escenas?|fases?|grupos?|libros?|niveles?|partes?|secciones|\
+sección|siglos?|temas?|tipos?|títulos?|tomos?|volúmenes|volumen";
+const PARTS_DE: &str =
+    "abschnitt|akt|anhang|artikel|band|bände|buch|gruppe|kapitel|klasse|phase|stufe|szene|teil|typ|weltkrieg";
+const PARTS_IT: &str =
+    "allegato|allegati|articolo|articoli|atto|atti|capitolo|capitoli|classe|fase|gruppo|libro|libri|livello|\
+parte|parti|scena|secoli|secolo|sezione|sezioni|tipo|titolo|tomo|tomi|volume|volumi";
+const PARTS_PT: &str =
+    "anexos?|artigos?|atos?|capítulos?|cenas?|classes?|fases?|grupos?|livros?|nível|partes?|seções|seção|séculos?|\
+tipos?|títulos?|tomos?|volumes?";
+const PARTS_NL: &str = "afdeling|akte|artikel|band|bijlage|boek|deel|fase|groep|hoofdstuk|klasse|scène|type";
+
 static ORDINAL: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b([IVX]+)(er|re|ère|e|è|ème|eme|ième)\b"));
 static CENTURY: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\b([IVX]+|\d{1,2})(?:\s(?:e|è|ème|eme)|\s?(?:E|È|ÈME|EME))\s+(?i:(si[èe]cles?))\b"));
-static PART_FR: LazyLock<Regex> = LazyLock::new(|| part(PARTS_FR));
-static PART_EN: LazyLock<Regex> = LazyLock::new(|| part(PARTS_EN));
+static PARTS: LazyLock<[Regex; 7]> =
+    LazyLock::new(|| [PARTS_EN, PARTS_FR, PARTS_ES, PARTS_DE, PARTS_IT, PARTS_PT, PARTS_NL].map(part));
+static ITALIAN_CENTURY: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b([IVX]+)\s(secolo|sec\.|Congresso|Olimpiade)"));
+static GERMAN_RANK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b([IVX]+)\.\s(Weltkrieg\w*|Jahrhundert\w*|Akt)\b"));
 static TITLE_NUMBER: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^\(?([IVXLC]+)((?:\.\d{1,3})*)(\)?[.):]?\s+[–—-]?\s*|\s*[.):]?\s*$)"));
-static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"\b({NAMES})\s([IVX]+)\b")));
+static NAME: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"\b({NAMES})\s([IVX]+)\b(\.\s\p{{Ll}})?")));
 static SERIES: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(\p{Lu}[\p{L}'’-]*\p{Ll}|\p{Lu}{4,})\s([IVX]{2,}|[LX]{1,3}[IVX]{2,})\b"));
 static YEAR: LazyLock<Regex> = LazyLock::new(|| pattern(r"\bM[MDCLXVI]{3,}\b"));
@@ -53,7 +70,7 @@ fn pattern(source: &str) -> Regex {
 fn part(words: &str) -> Regex {
     let number = r"(?:[IVX]+|[LXC]+[IVX]+)";
     pattern(&format!(
-        r"\b((?i:{words})\s)({number}(?:\s?[–—-]\s?{number}|,\s{number}|\s(?:et|à|ou|and|to|or|ET|AND)\s{number})*)\b"
+        r"\b((?i:{words})\s)({number}(?:\s?[–—-]\s?{number}|,\s{number}|\s(?:et|à|ou|and|to|or|ET|AND|y|a|o|e|und|bis|en|tot|Y|E|UND|EN)\s{number})*)\b"
     ))
 }
 
@@ -88,7 +105,19 @@ pub fn read_numerals(text: &str, language: Language) -> String {
     if !text.contains(['I', 'V', 'X', 'L', 'C', 'M']) {
         return text.to_string();
     }
-    let ordinals = if language == Language::French { read_ordinals(text) } else { text.to_string() };
+    let ordinals = match language {
+        Language::French => read_ordinals(text),
+        Language::Italian => ITALIAN_CENTURY
+            .replace_all(text, |c: &Captures| {
+                let read = value(&c[1]).map_or_else(|| c[1].to_string(), |number| ordinal(number, language));
+                format!("{read} {}", c[2].replace("sec.", "secolo"))
+            })
+            .into_owned(),
+        Language::German => {
+            GERMAN_RANK.replace_all(text, |c: &Captures| format!("{}. {}", in_digits(&c[1]), &c[2])).into_owned()
+        }
+        _ => text.to_string(),
+    };
     let parts = read_parts(&ordinals, language);
     let titled = read_title_number(&parts);
     let named = NAME.replace_all(&titled, |c: &Captures| read_reign(c, &titled, language));
@@ -116,8 +145,7 @@ fn read_ordinals(text: &str) -> String {
 }
 
 fn read_parts(text: &str, language: Language) -> String {
-    let parts = if language == Language::French { &PART_FR } else { &PART_EN };
-    parts
+    PARTS[language as usize]
         .replace_all(text, |c: &Captures| {
             let after = &text[c.get(0).map_or(text.len(), |all| all.end())..];
             let pronoun = language == Language::English && &c[2] == "I" && reads_as_pronoun(&c[1], after);
@@ -157,6 +185,15 @@ fn read_title_number(text: &str) -> String {
     }
 }
 
+fn with_capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+fn tail<'a>(c: &'a Captures) -> &'a str {
+    c.get(3).map_or("", |rest| rest.as_str().trim_start_matches('.'))
+}
+
 fn read_reign(c: &Captures, text: &str, language: Language) -> String {
     let Some(number) = value(&c[2]) else { return c[0].to_string() };
     let after = &text[c.get(0).map_or(text.len(), |all| all.end())..];
@@ -166,7 +203,13 @@ fn read_reign(c: &Captures, text: &str, language: Language) -> String {
     match language {
         Language::French if number == 1 => format!("{} premier", &c[1]),
         Language::French => format!("{} {number}", &c[1]),
-        Language::English => format!("{} the {}", &c[1], ordinal(number, language)),
+        Language::English => {
+            format!("{} the {}{}", &c[1], ordinal(number, language), c.get(3).map_or("", |m| m.as_str()))
+        }
+        Language::German => format!("{} der {}{}", &c[1], with_capital(&ordinal(number, language)), tail(c)),
+        Language::Dutch => format!("{} de {}{}", &c[1], with_capital(&ordinal(number, language)), tail(c)),
+        Language::Spanish | Language::Portuguese if number > 10 => format!("{} {number}{}", &c[1], tail(c)),
+        _ => format!("{} {}{}", &c[1], ordinal(number, language), tail(c)),
     }
 }
 

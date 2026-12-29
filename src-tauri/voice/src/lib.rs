@@ -1,5 +1,7 @@
 pub mod capitals;
+pub mod counting;
 pub mod engine;
+pub mod europe;
 pub mod language;
 pub mod numbers;
 pub mod pack;

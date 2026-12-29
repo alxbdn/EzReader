@@ -8,9 +8,11 @@ const SPELLED: &[&str] = &[
 ];
 const SMALL_WORDS: &[&str] = &[
     "À", "AN", "AND", "AT", "AU", "AUX", "BY", "CE", "DE", "DES", "DU", "EN", "ET", "FOR", "IL", "IN", "IS", "IT",
-    "LA", "LE", "LES", "ME", "MY", "OF", "ON", "OR", "OU", "PAR", "SUR", "THE", "TO", "UN", "UNE", "WE", "YOU",
+    "LA", "LE", "LES", "ME", "MY", "OF", "ON", "OR", "OU", "PAR", "SUR", "THE", "TO", "UN", "UNE", "WE", "YOU", "EL",
+    "LOS", "LAS", "DEL", "CON", "UNA", "SU", "DER", "DIE", "DAS", "UND", "VON", "IM", "ZU", "DI", "CHE", "DA", "NON",
+    "PER", "IO", "DO", "DOS", "NO", "NA", "EM", "UM", "UMA", "HET", "EEN", "VAN",
 ];
-const VOWELS: &str = "AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜŒÆ";
+const VOWELS: &str = "AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜŒÆÁÍÓÚÃÕÌÒ";
 const LONG_WORD: usize = 5;
 
 static RUN: LazyLock<Regex> =

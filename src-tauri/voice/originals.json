@@ -3,45 +3,105 @@
   "files": [
     {
       "name": "en.safetensors",
-      "path": "languages/english_7m_2026-10/model.safetensors",
-      "revision": "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
-      "sha256": "aea704a2989277c1a700abc16fb1442cb6baa2fa9ad32251ef7a5f91e4eb7d58"
+      "path": "languages/english/model.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d"
     },
     {
       "name": "en.tokenizer.json",
-      "path": "languages/english_7m_2026-10/tokenizer.json",
+      "path": "languages/english/tokenizer.json",
       "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
       "sha256": "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687"
     },
     {
-      "name": "en.jane.voice.safetensors",
-      "path": "languages/english_7m_2026-10/embeddings/jane.safetensors",
-      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
-      "sha256": "2a57602b94f5b1811ba0b9820f49ae9e490d5f14b5e3cd1aafd66e5524146bdf"
-    },
-    {
-      "name": "en.charles.voice.safetensors",
-      "path": "languages/english_7m_2026-10/embeddings/charles.safetensors",
-      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
-      "sha256": "4c0aec178988fc211d043b28913bc7650b0c5d78a1c429e9e621fa382aa0ae6c"
-    },
-    {
       "name": "fr.safetensors",
       "path": "languages/french/model.safetensors",
-      "revision": "1e08e6a23401048648a9fdcfde2f89348215c2a7",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
       "sha256": "56366cfed6c25bfcd3bf4c61e66e06efaf52e78a5d06e1dcade1c588495bc699"
     },
     {
       "name": "fr.tokenizer.json",
       "path": "languages/french/tokenizer.json",
-      "revision": "8843db76457a91db32077edf8dfcd1c0e3e755fd",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
       "sha256": "6211acffe9cb95172f71f0051f18e26ea305b2b32ea00b331ee976551c70887f"
     },
     {
-      "name": "fr.estelle.voice.safetensors",
-      "path": "languages/french/embeddings/estelle.safetensors",
-      "revision": "a3055dcb533cf2ec90458008a01e7cef550bae2a",
-      "sha256": "d9efd55657f74ba9483caec23f9fd1d155e121b058feef86af3760d54ea8aa15"
+      "name": "es.safetensors",
+      "path": "languages/spanish/model.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "c4988ff376692f2ab1e85b17350755b08f16e49c0b5f0de8b271efa9abd71de7"
+    },
+    {
+      "name": "es.tokenizer.json",
+      "path": "languages/spanish/tokenizer.json",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "9ade09bbdc64ab2b59952b90773fa0890b780ece4fd5aef0d36a00c6ad5f0531"
+    },
+    {
+      "name": "de.safetensors",
+      "path": "languages/german/model.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "9fe42605604832349e3f495177bde56b77ae8fee73b2ed4b63236092ccde7621"
+    },
+    {
+      "name": "de.tokenizer.json",
+      "path": "languages/german/tokenizer.json",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "2d77849811e3d1b6ae80e5b11b203f57e1847901104d8a0573b34f46f8dddb53"
+    },
+    {
+      "name": "de.hans.voice.safetensors",
+      "path": "languages/german/embeddings/juergen.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "65104a25b2aa797c50b2cee555cb75deb6abba10169168b95857227a054126d1"
+    },
+    {
+      "name": "it.safetensors",
+      "path": "languages/italian/model.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "16365c43eaabee9b222cd414d6a48f0976b4800a21fe5d55253f645eff7eeb1f"
+    },
+    {
+      "name": "it.tokenizer.json",
+      "path": "languages/italian/tokenizer.json",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "4bc1c0d4d54f9480183e94c94cfabf74fd89b0912537d4ef607d1982c4a381ec"
+    },
+    {
+      "name": "it.mario.voice.safetensors",
+      "path": "languages/italian/embeddings/giovanni.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "5cede7852c7076f611750e4a8d3c95d19c6386852abc55940b3279f775fc5f9b"
+    },
+    {
+      "name": "pt.safetensors",
+      "path": "languages/portuguese/model.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "28e20f32515ba8bd0eaec69671f11f8921414fcdc375aa072fa09f46cc1057c5"
+    },
+    {
+      "name": "pt.tokenizer.json",
+      "path": "languages/portuguese/tokenizer.json",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "b33e269f7f042a763080d71ba087d74d2f6759674b238a723c028e436b1a25ab"
+    },
+    {
+      "name": "pt.maria.voice.safetensors",
+      "path": "languages/portuguese/embeddings/lola.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "0169b537f8a562907eacba75bfa35ce645fa88f9f2e7da3b29aa35af8ac10bad"
+    },
+    {
+      "name": "nl.safetensors",
+      "path": "languages/dutch/model.safetensors",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "59b5c3249ab05e8b5fcb0a296e9b0cb0c0a20da5e1fd28c04bb90b2175612aeb"
+    },
+    {
+      "name": "nl.tokenizer.json",
+      "path": "languages/dutch/tokenizer.json",
+      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
+      "sha256": "e6f610b98c427641b4ab0e1024dca7843e3d6b620871a14b204932e42c5a1736"
     }
   ]
 }

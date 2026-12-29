@@ -155,6 +155,7 @@ pub fn expand(text: &str, language: Language) -> String {
     let shorthands = match language {
         Language::English => &ENGLISH,
         Language::French => &FRENCH,
+        _ => return crate::europe::expand(text, language),
     };
     shorthands.iter().fold(text.to_string(), |text, shorthand| {
         shorthand.pattern.replace_all(&text, |captures: &Captures| (shorthand.reading)(captures)).into_owned()

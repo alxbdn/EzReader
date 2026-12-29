@@ -7,10 +7,13 @@ use crate::units::read_units;
 use ptts::preprocess::{normalize_text, Rules};
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 const SENTENCE_ENDS: [char; 4] = ['.', '!', '?', '…'];
 const WEAK_ENDS: [char; 7] = [',', ';', ':', '-', '–', '—', ' '];
 const CLOSERS: [char; 5] = ['"', '\'', ')', ']', ' '];
+const LETTER_PAIRS: [(char, &str); 7] =
+    [('œ', "oe"), ('æ', "ae"), ('ß', "ss"), ('ø', "o"), ('ł', "l"), ('đ', "d"), ('ı', "i")];
 
 static SECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -30,10 +33,15 @@ pub fn spoken_form(text: &str, language: Language) -> String {
         format!("{number}{comma} {}", &c[2])
     });
     let paused = DASH.replace_all(&sectioned, "$1, ");
-    let written = expand(&paused, language);
+    let expanded = expand(&paused, language);
+    let written = match language {
+        Language::English | Language::French => expanded,
+        _ => spell_digits(&expanded, language),
+    };
     let normalized = normalize_text(&written, language.rules(), Rules::DEFAULT);
     let spelled = spell_digits(&normalized, language);
-    let known: String = spelled.chars().filter_map(|c| known_character(c, language)).collect();
+    let known: String = spelled.chars().filter_map(|c| known_mark(c, language)).collect();
+    let known: String = known.chars().map(|c| known_letters(c, language)).collect();
     let single_spaced = known.split_whitespace().collect::<Vec<_>>().join(" ");
     with_capital(&end_like_a_sentence(&drop_mark_after_sentence_end(&single_spaced)))
 }
@@ -43,13 +51,36 @@ fn with_capital(text: &str) -> String {
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
-fn known_character(c: char, language: Language) -> Option<char> {
+fn known_mark(c: char, language: Language) -> Option<char> {
     match (c, language) {
         ('’' | '‘', _) => Some('\''),
         ('–' | '—', _) => Some(','),
-        ('"' | '“' | '”' | '„' | '«' | '»' | '(' | ')' | '[' | ']', Language::French) => None,
-        (':' | ';', Language::French) => Some(','),
+        ('"' | '“' | '”' | '„' | '«' | '»' | '(' | ')' | '[' | ']', _) if language != Language::English => None,
+        (':' | ';', _) if language != Language::English => Some(','),
+        ('¿' | '¡', _) => None,
         _ => Some(c),
+    }
+}
+
+fn known_letters(c: char, language: Language) -> String {
+    let kept = match c {
+        'a'..='z' | 'A'..='Z' | ' ' | '.' | ',' | '!' | '?' | '\'' | '-' => true,
+        ':' | ';' | '"' => language == Language::English,
+        _ => c.to_lowercase().all(|small| language.accented_letters().contains(small)),
+    };
+    if kept {
+        return c.to_string();
+    }
+    let small = c.to_lowercase().next().unwrap_or(c);
+    let pair = LETTER_PAIRS.iter().find(|(letter, _)| *letter == small).map(|(_, pair)| pair.to_string());
+    let plain = pair.unwrap_or_else(|| {
+        c.nfkd().filter(|part| !is_combining_mark(*part) && part.is_ascii_alphabetic()).collect::<String>()
+    });
+    match plain.as_str() {
+        _ if c == '…' => ".".to_string(),
+        "" => " ".to_string(),
+        _ if c.is_uppercase() => with_capital(&plain),
+        _ => plain,
     }
 }
 
@@ -149,5 +180,63 @@ mod tests {
     #[test]
     fn soft_hyphens_do_not_cut_a_word() {
         assert_eq!(spoken_form("extra\u{ad}ordinaire", French), "Extraordinaire.");
+    }
+
+    #[test]
+    fn only_letters_that_the_model_knows_are_left() {
+        let hard = "Ω ≈ 3,14 • 日本語 ✅ {x} [y] #tag @moi $a^2$ §4 ½ ™ «ok» a_b ẞ ł ñ 100% 5€ | t | Привет";
+        for language in Language::ALL {
+            let said = spoken_form(hard, language);
+            let marks = if language == English { " .,!?'-:;\"" } else { " .,!?'-" };
+            let known = |c: char| {
+                c.is_ascii_alphabetic()
+                    || marks.contains(c)
+                    || c.to_lowercase().all(|small| language.accented_letters().contains(small))
+            };
+            assert!(said.chars().all(known), "{said}");
+            assert_eq!(spoken_form("Привет, мир!", language), "");
+            assert!(spoken_form("Yes… no", language).starts_with("Yes. no"));
+        }
+    }
+
+    #[test]
+    fn a_letter_of_another_language_keeps_its_sound() {
+        for (text, language, spoken) in [
+            ("Hors d'œuvre", English, "Hors d'oeuvre."),
+            ("Œuvre de Łódź", English, "Oeuvre de Lódz."),
+            ("Die Straße nach Málaga", Language::German, "Die Straße nach Malaga."),
+            ("La Straße de Zoë", Language::Spanish, "La Strasse de Zoe."),
+            ("L'œuvre de Škoda", French, "L'œuvre de Skoda."),
+        ] {
+            assert_eq!(spoken_form(text, language), spoken);
+        }
+    }
+
+    #[test]
+    fn a_unit_of_one_letter_is_read_as_a_word() {
+        for (text, language, spoken) in [
+            ("Il répond en 1,5 s environ.", French, "Il répond en un virgule cinq seconde environ."),
+            ("It takes 1.5 s.", English, "It takes one point five seconds."),
+            ("Tarda 1,5 s y mide 5 m.", Language::Spanish, "Tarda uno coma cinco segundos y mide cinco metros."),
+            ("Es dauert 1,5 s.", Language::German, "Es dauert eins Komma fünf Sekunden."),
+            ("Dura 1,5 s.", Language::Italian, "Dura uno virgola cinque secondi."),
+            ("Demora 1,5 s.", Language::Portuguese, "Demora um vírgula cinco segundos."),
+            ("Het duurt 1,5 s.", Language::Dutch, "Het duurt één komma vijf seconden."),
+        ] {
+            assert_eq!(spoken_form(text, language), spoken);
+        }
+    }
+
+    #[test]
+    fn titles_are_read_as_titles_in_every_language() {
+        for (title, language, spoken) in [
+            ("2.1 Métodos", Language::Spanish, "Dos punto uno, Métodos."),
+            ("3. ERGEBNISSE", Language::German, "Drei, Ergebnisse."),
+            ("IV. La fuga", Language::Italian, "Quattro, La fuga."),
+            ("PARTE II – Os métodos", Language::Portuguese, "Parte dois, Os métodos."),
+            ("HOOFDSTUK XII", Language::Dutch, "Hoofdstuk twaalf."),
+        ] {
+            assert_eq!(spoken_form(title, language), spoken);
+        }
     }
 }

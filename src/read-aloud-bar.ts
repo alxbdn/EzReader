@@ -25,7 +25,7 @@ const EN = {
   readAloudVoice: "Voice",
   ttReadAloudStop: "Stop reading (Esc)",
   msgReadAloudNoText: "There is no text to read aloud here.",
-  msgReadAloudLanguage: "Read aloud speaks French and English.",
+  msgReadAloudLanguage: "Read aloud speaks these languages: {languages}.",
   msgReadAloudFailed: "The voice stopped. Start Read aloud again.",
 } satisfies Partial<Translations>;
 
@@ -46,6 +46,17 @@ function separator(): HTMLElement {
   const s = document.createElement("span");
   s.className = "read-aloud-sep";
   return s;
+}
+
+function languageNames(): Map<ReadingLanguage, string> {
+  const locale = document.documentElement.lang || "en";
+  const names = new Intl.DisplayNames([locale], { type: "language" });
+  return new Map(READING_LANGUAGES.map((code): [ReadingLanguage, string] => [code, names.of(code) ?? code])
+    .sort(([, a], [, b]) => a.localeCompare(b, locale)));
+}
+
+function spokenLanguages(): string {
+  return new Intl.ListFormat(document.documentElement.lang || "en", { type: "conjunction" }).format(languageNames().values());
 }
 
 export class ReadAloudBar {
@@ -111,7 +122,7 @@ export class ReadAloudBar {
     if (!source) return;
     const outcome = await this.reading.start(source);
     if (outcome === "no-text") this.deps.notify(this.text("msgReadAloudNoText"));
-    else if (outcome === "unsupported-language") this.deps.notify(this.text("msgReadAloudLanguage"));
+    else if (outcome === "unsupported-language") this.deps.notify(this.text("msgReadAloudLanguage").replace("{languages}", spokenLanguages()));
     else if (outcome === "failed") this.deps.notify(this.text("msgReadAloudFailed"), true);
   }
 
@@ -171,21 +182,19 @@ export class ReadAloudBar {
     const hadFocus = this.menu.contains(document.activeElement);
     this.menu.hidden = !open;
     this.voice.setAttribute("aria-expanded", String(open));
-    if (open && focus) this.entries()[0]?.focus();
+    const chosen = this.menu.querySelector<HTMLButtonElement>(".menu-entry.marked");
+    if (open) chosen?.scrollIntoView?.({ block: "nearest" });
+    if (open && focus) (chosen ?? this.entries()[0])?.focus();
     else if (!open && hadFocus && this.active) this.voice.focus();
   }
 
   private fillMenu(): void {
     const { voice: current } = this.reading;
-    const names = new Intl.DisplayNames([document.documentElement.lang || "en"], { type: "language" });
-    const languageName = (code: ReadingLanguage) => {
-      const name = names.of(code) ?? code;
-      return name.charAt(0).toLocaleUpperCase() + name.slice(1);
-    };
+    const capital = (name: string) => name.charAt(0).toLocaleUpperCase() + name.slice(1);
     this.menu.replaceChildren(
       this.title(this.text("readAloudVoice")),
-      ...READING_LANGUAGES.flatMap((language) => VOICES[language].map((voice) =>
-        this.entry(`${languageName(language)} · ${VOICE_NAMES[voice]}`, voice === current, () => this.reading.setVoice(language, voice)))),
+      ...[...languageNames()].flatMap(([language, name]) => VOICES[language].map((voice) =>
+        this.entry(`${capital(name)} · ${VOICE_NAMES[voice]}`, voice === current, () => this.reading.setVoice(language, voice)))),
     );
   }
 

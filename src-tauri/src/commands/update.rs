@@ -217,7 +217,8 @@ fn curl_get(version: &str, max_secs: u32) -> Command {
 }
 
 const ANSWER_SECONDS: u32 = 15;
-const DOWNLOAD_SECONDS: u32 = 3600;
+const DOWNLOAD_SECONDS: u32 = 8 * 3600;
+const GIVE_UP_WHEN_STUCK: [&str; 4] = ["--speed-limit", "1000", "--speed-time", "120"];
 
 fn latest_url(channel: Channel) -> &'static str {
     match channel {
@@ -240,6 +241,7 @@ fn fetch_latest(channel: Channel, version: &str) -> Result<Release, String> {
 fn download(asset: &Asset, dest: &Path, version: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(dest);
     let out = curl_get(version, DOWNLOAD_SECONDS)
+        .args(GIVE_UP_WHEN_STUCK)
         .arg("-o")
         .arg(dest)
         .arg(&asset.browser_download_url)
@@ -249,18 +251,28 @@ fn download(asset: &Asset, dest: &Path, version: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(dest);
         return Err(format!("download failed ({})", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let bytes = std::fs::read(dest).map_err(|e| format!("could not read the download ({e})"))?;
-    if !digest_matches(&bytes, asset.digest.as_deref()) {
+    let file = std::fs::File::open(dest).map_err(|e| format!("could not read the download ({e})"))?;
+    if !digest_matches(file, asset.digest.as_deref()) {
         let _ = std::fs::remove_file(dest);
         return Err("the downloaded file does not match its checksum".into());
     }
     Ok(())
 }
 
-fn digest_matches(bytes: &[u8], digest: Option<&str>) -> bool {
+fn digest_matches(mut file: impl std::io::Read, digest: Option<&str>) -> bool {
     use sha2::{Digest, Sha256};
     let Some(expected) = digest.and_then(|d| d.strip_prefix("sha256:")) else { return false };
-    let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let mut hash = Sha256::new();
+    let mut part = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut part) {
+            Ok(0) => break,
+            Ok(length) => hash.update(&part[..length]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     got.eq_ignore_ascii_case(expected.trim())
 }
 
@@ -814,10 +826,10 @@ mod tests {
     #[test]
     fn downloads_must_match_their_checksum() {
         let sha_abc = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert!(digest_matches(b"abc", Some(sha_abc)));
-        assert!(!digest_matches(b"abd", Some(sha_abc)));
-        assert!(!digest_matches(b"abc", None));
-        assert!(!digest_matches(b"abc", Some("md5:900150983cd24fb0d6963f7d28e17f72")));
+        assert!(digest_matches(&b"abc"[..], Some(sha_abc)));
+        assert!(!digest_matches(&b"abd"[..], Some(sha_abc)));
+        assert!(!digest_matches(&b"abc"[..], None));
+        assert!(!digest_matches(&b"abc"[..], Some("md5:900150983cd24fb0d6963f7d28e17f72")));
     }
 
     #[test]
