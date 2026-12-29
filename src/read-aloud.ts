@@ -25,6 +25,7 @@ export type StartOutcome = "started" | "no-text" | "unsupported-language" | "fai
 export interface ReadAloudEvents {
   changed(): void;
   failed(message: string): void;
+  loudness?(level: number): void;
 }
 
 interface Queued {
@@ -53,8 +54,8 @@ export class ReadAloud {
   private filling = false;
   private ended = false;
   private _state: ReadingState = "stopped";
-  private _language: ReadingLanguage = "en";
-  private _voice: Voice = savedVoice("en");
+  private _language: ReadingLanguage;
+  private _voice: Voice;
   private _speed = savedSpeed();
 
   constructor(
@@ -62,7 +63,10 @@ export class ReadAloud {
     private readonly events: ReadAloudEvents,
     private readonly fallbackLanguage: () => ReadingLanguage,
     private readonly openOutput: () => AudioOutput = () => new WebAudioOutput(),
-  ) {}
+  ) {
+    this._language = fallbackLanguage();
+    this._voice = savedVoice(this._language);
+  }
 
   get state(): ReadingState { return this._state; }
   get active(): boolean { return this._state !== "stopped"; }
@@ -70,7 +74,7 @@ export class ReadAloud {
   get voice(): Voice { return this._voice; }
   get speed(): number { return this._speed; }
 
-  async start(source: SpeechSource): Promise<StartOutcome> {
+  async start(source: SpeechSource, wanted: ReadingLanguage | null = null): Promise<StartOutcome> {
     this.stop();
     const session = ++this.session;
     this.source = source;
@@ -78,7 +82,7 @@ export class ReadAloud {
     const superseded = () => session !== this.session;
     try {
       const first = await source.visible();
-      const language = first && documentLanguage(await source.declaredLanguage(), await source.sample());
+      const language = first && (wanted ?? documentLanguage(await source.declaredLanguage(), await source.sample()));
       if (superseded()) return "superseded";
       if (!first) return this.giveUp("no-text");
       if (language === "other") return this.giveUp("unsupported-language");
@@ -169,6 +173,7 @@ export class ReadAloud {
       started: (id) => this.sentenceStarted(id),
       finished: (id) => this.sentenceFinished(id),
       reached: (id, seconds) => this.reached(id, seconds),
+      loudness: (level) => this.events.loudness?.(level),
     });
     player.speed = this._speed;
     return player;

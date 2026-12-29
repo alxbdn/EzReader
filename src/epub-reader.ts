@@ -127,7 +127,7 @@ export class EpubReader implements BookReader {
       notify: (message, isError) => this.deps.notify(message, isError),
       source: () => this.openSpeech(),
     });
-    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.readAloud.toggleButton, this.brightness.el, this.pages.el, this.infoBtn);
+    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.brightness.el, this.pages.el, this.infoBtn);
     left.append(this.tocBtn, this.zoom.el, actions);
 
     const pill = document.createElement("div");

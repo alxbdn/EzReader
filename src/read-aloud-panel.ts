@@ -15,7 +15,8 @@ export interface ReadAloudDeps {
   openOutput?: () => AudioOutput;
 }
 
-const COLLAPSED_KEY = "ezreader.readAloud.collapsed";
+const FULL_LOUDNESS = 0.16;
+const LOUDNESS_FADE = 0.86;
 
 const EN = {
   ttReadAloud: "Read aloud",
@@ -69,7 +70,7 @@ function spokenLanguages(): string {
 }
 
 export class ReadAloudPanel {
-  readonly toggleButton = button("icon-btn", ICON_READ_ALOUD);
+  readonly opener = button("icon-btn read-aloud-opener", ICON_READ_ALOUD);
   readonly el = document.createElement("aside");
   readonly reading: ReadAloud;
   private readonly title = document.createElement("span");
@@ -79,7 +80,6 @@ export class ReadAloudPanel {
   private readonly back = button("read-aloud-step", ICON_CHEVRON_LEFT);
   private readonly play = button("read-aloud-play", ICON_PAUSE);
   private readonly forward = button("read-aloud-step", ICON_CHEVRON_RIGHT);
-  private readonly smallPlay = button("read-aloud-play read-aloud-play-small", ICON_PAUSE);
   private readonly languageLabel = document.createElement("span");
   private readonly language = document.createElement("select");
   private readonly voiceLabel = document.createElement("span");
@@ -88,34 +88,49 @@ export class ReadAloudPanel {
   private readonly speedValue = document.createElement("span");
   private readonly speed = document.createElement("input");
   private t: Translations | null = null;
-  private collapsed = false;
+  private available = false;
+  private folded = true;
+  private wasActive = false;
+  private wantedLanguage: ReadingLanguage | null = null;
+  private hasNeighbour = false;
+  private pulse = 0;
+  private usesKeyboard = false;
 
   constructor(private readonly deps: ReadAloudDeps) {
     this.reading = new ReadAloud(
       deps.host,
-      { changed: () => this.render(), failed: () => deps.notify(this.text("msgReadAloudFailed"), true) },
+      {
+        changed: () => this.follow(),
+        failed: () => deps.notify(this.text("msgReadAloudFailed"), true),
+        loudness: (level) => this.showLoudness(level),
+      },
       appReadingLanguage,
       deps.openOutput,
     );
-    try { this.collapsed = localStorage.getItem(COLLAPSED_KEY) === "1"; } catch {}
     this.build();
 
-    this.toggleButton.addEventListener("click", () => void this.toggle());
+    this.opener.addEventListener("click", () => this.active ? this.setFolded(false) : void this.start());
+    this.expand.addEventListener("click", () => this.setFolded(false));
     this.back.addEventListener("click", () => void this.reading.step(-1));
     this.forward.addEventListener("click", () => void this.reading.step(1));
-    for (const b of [this.play, this.smallPlay]) b.addEventListener("click", () => this.reading.toggle());
+    this.play.addEventListener("click", () => this.active ? this.reading.toggle() : void this.start());
     this.close.addEventListener("click", () => this.stop());
-    this.collapse.addEventListener("click", () => this.setCollapsed(true));
-    this.expand.addEventListener("click", () => this.setCollapsed(false));
+    this.collapse.addEventListener("click", () => this.setFolded(true));
     this.language.addEventListener("change", () => {
       const language = this.language.value as ReadingLanguage;
+      if (!this.active) this.wantedLanguage = language;
       this.reading.setVoice(language, savedVoice(language));
     });
     this.speed.addEventListener("input", () => this.reading.setSpeed(SPEEDS[Number(this.speed.value)] ?? 1));
+    this.el.addEventListener("click", (e) => { this.usesKeyboard = e.detail === 0; }, true);
     this.el.addEventListener("mousedown", (e) => {
       if ((e.target as Element).closest("button")) e.preventDefault();
     });
     this.el.addEventListener("keydown", (e) => {
+      if (e.target === this.speed && this.handleKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       if (/^(?:Arrow|Page|Home$|End$)/.test(e.key)) e.stopPropagation();
     });
     this.render();
@@ -124,19 +139,21 @@ export class ReadAloudPanel {
   get active(): boolean { return this.reading.active; }
 
   async detect(): Promise<boolean> {
-    const available = await this.deps.host.readAloudAvailable().catch(() => false);
-    this.toggleButton.hidden = !available;
-    return available;
+    this.available = await this.deps.host.readAloudAvailable().catch(() => false);
+    this.render();
+    return this.available;
   }
 
   async toggle(): Promise<void> {
-    if (this.active) {
-      this.stop();
-      return;
-    }
+    if (this.active) this.stop();
+    else await this.start();
+  }
+
+  private async start(): Promise<void> {
     const source = this.deps.source();
     if (!source) return;
-    const outcome = await this.reading.start(source);
+    this.folded = this.hasNeighbour;
+    const outcome = await this.reading.start(source, this.wantedLanguage);
     if (outcome === "no-text") this.deps.notify(this.text("msgReadAloudNoText"));
     else if (outcome === "unsupported-language") this.deps.notify(this.text("msgReadAloudLanguage").replace("{languages}", spokenLanguages()));
     else if (outcome === "failed") this.deps.notify(this.text("msgReadAloudFailed"), true);
@@ -144,16 +161,19 @@ export class ReadAloudPanel {
 
   stop(): void {
     this.reading.stop();
+    this.wantedLanguage = null;
+    this.setFolded(true);
   }
 
   handleKey(e: KeyboardEvent): boolean {
-    if (!this.active || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if ((!this.active && this.folded) || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === "Escape") {
       this.stop();
       return true;
     }
-    if (e.key !== " " || e.shiftKey || this.el.contains(document.activeElement)) return false;
-    this.reading.toggle();
+    if (e.key !== " " || e.shiftKey || document.activeElement?.closest(".read-aloud-panel :is(button, select)")) return false;
+    if (this.active) this.reading.toggle();
+    else void this.start();
     return true;
   }
 
@@ -163,9 +183,14 @@ export class ReadAloudPanel {
     this.render();
   }
 
+  giveRoom(needed: boolean): void {
+    this.hasNeighbour = needed;
+    this.folded = needed || !this.active;
+    this.render();
+  }
+
   private build(): void {
-    this.toggleButton.hidden = true;
-    this.el.className = "studio-panel read-aloud-panel opening";
+    this.el.className = "studio-panel read-aloud-panel";
     this.title.className = "studio-title";
     this.voices.setAttribute("role", "radiogroup");
     this.speed.type = "range";
@@ -175,6 +200,8 @@ export class ReadAloudPanel {
     const select = div("read-aloud-select", this.language);
     select.insertAdjacentHTML("beforeend", ICON_CHEVRON_DOWN);
     this.el.append(
+      this.expand,
+      this.opener,
       div("studio-head", this.title, this.collapse, this.close),
       div("read-aloud-body",
         div("read-aloud-capsule", this.back, this.play, this.forward),
@@ -182,17 +209,25 @@ export class ReadAloudPanel {
         div("read-aloud-field", div("read-aloud-label", this.voiceLabel), this.voices),
         div("read-aloud-field", div("read-aloud-label", this.speedLabel, this.speedValue), this.speed),
       ),
-      this.expand,
-      this.smallPlay,
     );
     this.fillLanguages();
   }
 
-  private setCollapsed(collapsed: boolean): void {
-    this.collapsed = collapsed;
-    try { localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
+  private setFolded(folded: boolean): void {
+    this.folded = folded;
     this.render();
-    (collapsed ? this.expand : this.collapse).focus({ preventScroll: true });
+  }
+
+  private follow(): void {
+    if (this.wasActive && !this.active) this.folded = true;
+    this.wasActive = this.active;
+    this.render();
+  }
+
+  private showLoudness(level: number): void {
+    const pulse = Math.max(Math.min(1, level / FULL_LOUDNESS), this.pulse * LOUDNESS_FADE);
+    this.pulse = pulse < 0.01 ? 0 : pulse;
+    if (this.folded) this.opener.style.setProperty("--pulse", this.pulse.toFixed(2));
   }
 
   private text(key: keyof typeof EN): string {
@@ -201,26 +236,29 @@ export class ReadAloudPanel {
 
   private render(): void {
     const { state, speed, language, voice, active } = this.reading;
-    const reads = state !== "paused";
-    this.el.hidden = !active;
-    this.el.classList.toggle("collapsed", this.collapsed);
+    const reads = state === "starting" || state === "playing";
+    const open = !this.folded;
+    const held = this.usesKeyboard && this.el.contains(document.activeElement);
+    const changes = this.el.classList.contains("collapsed") === open;
+    this.el.hidden = !active && (!this.available || this.hasNeighbour);
+    this.el.classList.toggle("collapsed", !open);
     this.el.setAttribute("aria-label", this.text("ttReadAloud"));
     this.el.setAttribute("aria-busy", String(state === "starting"));
     this.title.textContent = this.text("ttReadAloud");
-    this.toggleButton.classList.toggle("active", active);
-    this.toggleButton.setAttribute("aria-pressed", String(active));
-    label(this.toggleButton, this.text("ttReadAloud"));
-    this.toggleButton.title += ` (Ctrl+${this.t?.kbdShift ?? "Shift"}+U)`;
+    this.opener.classList.toggle("active", active);
+    this.opener.classList.toggle("speaking", state === "playing");
+    for (const b of [this.opener, this.expand]) b.setAttribute("aria-expanded", String(open));
+    label(this.opener, this.text("ttReadAloud"));
+    this.opener.title += ` (Ctrl+${this.t?.kbdShift ?? "Shift"}+U)`;
     label(this.collapse, this.text("ttStudioHide"));
     label(this.expand, this.text("ttStudioShow"));
     label(this.close, this.text("ttReadAloudStop"));
     label(this.back, this.text("ttReadAloudPrev"));
     label(this.forward, this.text("ttReadAloudNext"));
-    for (const b of [this.play, this.smallPlay]) {
-      label(b, this.text(reads ? "ttReadAloudPause" : "ttReadAloudPlay"));
-      b.innerHTML = reads ? ICON_PAUSE : ICON_PLAY;
-    }
-    for (const b of [this.back, this.play, this.forward, this.smallPlay, this.language]) b.disabled = state === "starting";
+    label(this.play, this.text(reads ? "ttReadAloudPause" : "ttReadAloudPlay"));
+    this.play.innerHTML = reads ? ICON_PAUSE : ICON_PLAY;
+    for (const b of [this.play, this.language]) b.disabled = state === "starting";
+    for (const b of [this.back, this.forward]) b.disabled = !active || state === "starting";
     this.languageLabel.textContent = this.text("infoLanguage");
     this.language.setAttribute("aria-label", this.text("infoLanguage"));
     this.language.value = language;
@@ -234,6 +272,7 @@ export class ReadAloudPanel {
     this.speed.setAttribute("aria-label", this.text("ttReadAloudSpeed"));
     this.speed.setAttribute("aria-valuetext", speedText(speed));
     this.speed.style.setProperty("--filled", `${(at / (SPEEDS.length - 1)) * 100}%`);
+    if (held && changes) (open ? this.collapse : this.expand).focus({ preventScroll: true });
   }
 
   private fillLanguages(): void {

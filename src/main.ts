@@ -860,7 +860,6 @@ const pdfReadAloud = new PdfReadAloud({
   canRead: () => !adjustView.isOpen && !presentation,
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
-toolbar.addReadAloud(pdfReadAloud.panel.toggleButton);
 void pdfReadAloud.panel.detect().then((available) => toolbar.showReadAloud(available));
 const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
 const readers: readonly BookReader[] = [epubReader, webPageReader];
@@ -1736,6 +1735,7 @@ toolbar.on(async (e) => {
 
     case "mode-change":
       workbench.setMode(e.mode);
+      pdfReadAloud.panel.giveRoom(e.mode !== "read");
       document.body.dataset["mode"] = e.mode;
       break;
 

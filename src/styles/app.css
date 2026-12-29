@@ -2575,6 +2575,7 @@ label.settings-row { cursor: pointer; }
 @media print {
   #toolbar-container,
   #status-bar,
+  .studio-panel,
   .toast { display: none !important; }
 
   html, body, #app, #viewer-scroll {
@@ -3915,7 +3916,17 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   pointer-events: none;
 }
 .spoken-word { border-radius: 3px; background: rgba(229, 57, 53, 0.3); box-shadow: 0 0 0 1.5px rgba(229, 57, 53, 0.3); }
-.read-aloud-panel.opening { animation: panel-in-right 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+#app:has(#welcome-screen:not(.hidden)) #viewer-area > .read-aloud-panel { display: none; }
+.read-aloud-panel:not(.collapsed) { animation: panel-in-right 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.read-aloud-opener { display: none; width: 24px; height: 24px; margin: auto auto 12px; }
+.studio-panel.collapsed > .read-aloud-opener { display: inline-flex; }
+.read-aloud-opener svg { width: 15px; height: 15px; }
+.read-aloud-opener.speaking {
+  background: color-mix(in srgb, var(--selection) 14%, transparent);
+  color: var(--selection);
+  box-shadow: 0 0 0 calc(var(--pulse, 0) * 6px) color-mix(in srgb, var(--selection) 16%, transparent);
+  transition: box-shadow 0.16s ease-out;
+}
 .read-aloud-body { display: flex; flex-direction: column; gap: 14px; padding: 20px 14px; overflow-y: auto; }
 .read-aloud-capsule { display: flex; align-self: center; gap: 2px; margin-bottom: 4px; padding: 4px; border-radius: 22px; background: var(--muted); }
 .read-aloud-step, .read-aloud-play {
@@ -3936,9 +3947,6 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .read-aloud-play svg { width: 18px; height: 18px; }
 .read-aloud-step:active, .read-aloud-play:active { transform: scale(0.94); }
 .read-aloud-panel button:disabled, .read-aloud-panel select:disabled { opacity: 0.5; pointer-events: none; }
-.read-aloud-panel .read-aloud-play-small { display: none; width: 32px; height: 32px; margin: 8px auto 0; }
-.read-aloud-panel.collapsed > .read-aloud-play-small { display: grid; background: var(--muted); box-shadow: none; }
-.read-aloud-panel.collapsed > .read-aloud-play-small:hover { background: var(--input); }
 .read-aloud-field { display: flex; flex-direction: column; gap: 6px; }
 .read-aloud-label { display: flex; justify-content: space-between; color: var(--muted-foreground); font-size: 12px; }
 .read-aloud-speed { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -3977,8 +3985,9 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 @media (prefers-reduced-motion: reduce) {
-  .read-aloud-panel.opening { animation: none; }
+  .read-aloud-panel:not(.collapsed) { animation: none; }
   .read-aloud-step, .read-aloud-play { transition: none; }
+  .read-aloud-opener.speaking { box-shadow: none; transition: none; }
 }
 
 .epub-divider { width: 1px; height: 18px; margin: 0 6px; background: var(--border); }

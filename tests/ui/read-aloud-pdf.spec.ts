@@ -6,7 +6,8 @@ interface Spoken { language: string; voice: string; text: string }
 
 const viewer = (page: Page) => page.locator("#viewer-area");
 const bar = (page: Page) => viewer(page).getByRole("complementary", { name: "Read aloud" });
-const speaker = (page: Page) => page.locator("#context-toolbar .tb-actions").getByRole("button", { name: "Read aloud" });
+const speaker = (page: Page) => bar(page).getByRole("button", { name: "Read aloud" });
+const controls = (page: Page) => bar(page).getByRole("slider");
 const marks = (page: Page) => page.locator("#viewer-scroll .spoken-mark:not(.spoken-word)");
 const word = (page: Page) => page.locator("#viewer-scroll .spoken-word");
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__?: Spoken[] }).__EZ_SPOKEN__ ?? []);
@@ -49,7 +50,7 @@ test.describe("Read aloud in a PDF", () => {
     await openPaper(page, { secondsPerSentence: 0.05 });
     await speaker(page).click();
     await expect.poll(async () => (await spoken(page)).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(11);
-    await expect(bar(page)).toBeHidden({ timeout: 20_000 });
+    await expect(controls(page)).toBeHidden({ timeout: 20_000 });
     expect((await spoken(page)).map((s) => s.text)).toEqual([
       "The lights of the harbour",
       "The old lighthouse stood at the end of the pier, white and silent.",
@@ -158,14 +159,14 @@ test.describe("Read aloud in a PDF", () => {
   test("starts with Ctrl+Shift+U, pauses with Space and stops with Escape", async ({ page }) => {
     await openPaper(page);
     await page.keyboard.press("Control+Shift+U");
-    await expect(bar(page)).toBeVisible();
+    await expect(controls(page)).toBeVisible();
     await expect(marks(page)).toHaveCount(1);
     await page.keyboard.press("Space");
     await expect(bar(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
     await page.keyboard.press("Space");
     await expect(bar(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(bar(page)).toBeHidden();
+    await expect(controls(page)).toBeHidden();
     await expect(marks(page)).toHaveCount(0);
   });
 
@@ -173,19 +174,21 @@ test.describe("Read aloud in a PDF", () => {
     await openPaper(page);
     await page.locator(".menubar-item", { hasText: "Tools" }).click();
     await page.locator(".menu-dropdown .menu-entry", { hasText: "Read aloud" }).click();
-    await expect(bar(page)).toBeVisible();
+    await expect(controls(page)).toBeVisible();
     await page.keyboard.press("Control+w");
     await expect(page.locator("#welcome-screen")).toBeVisible();
-    await expect(bar(page)).toBeHidden();
+    await expect(controls(page)).toBeHidden();
   });
 
-  test("keeps the bar in the middle of the pages", async ({ page }) => {
+  test("stays beside the pages and folds next to the annotation panel", async ({ page }) => {
     await openPaper(page);
     await speaker(page).click();
-    await expect(bar(page)).toBeVisible();
-    await page.waitForTimeout(250);
-    const [pages, box] = [await page.locator("#viewer-scroll").boundingBox(), await bar(page).boundingBox()];
-    expect(Math.abs(box!.x + box!.width / 2 - (pages!.x + pages!.width / 2))).toBeLessThan(2);
-    expect(box!.y + box!.height).toBeLessThan(pages!.y + pages!.height);
+    const edge = async (selector: string) => { const box = (await page.locator(selector).boundingBox())!; return box.x + box.width; };
+    await expect.poll(async () => Math.abs((await bar(page).boundingBox())!.x - await edge("#viewer-scroll"))).toBeLessThan(2);
+    await page.click("[data-mode=annotate]");
+    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeLessThan(60);
+    expect(Math.abs((await bar(page).boundingBox())!.x - await edge(".studio-panel:not(.read-aloud-panel)"))).toBeLessThan(2);
+    await page.click("[data-mode=read]");
+    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeGreaterThan(200);
   });
 });

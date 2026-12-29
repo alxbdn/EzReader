@@ -151,6 +151,59 @@ mod tests {
     }
 
     #[test]
+    fn no_text_breaks_the_word_ends() {
+        let pieces = [
+            " ",
+            "  ",
+            "a",
+            "Dr.",
+            "XIV",
+            "1789",
+            "25 %",
+            "1,5 s",
+            "14/07/1789",
+            "12 345,67 €",
+            "$",
+            "…",
+            "—",
+            "«",
+            "»",
+            "(",
+            "]",
+            "n°",
+            "œ",
+            "ß",
+            "e\u{301}",
+            "\u{ad}",
+            "\u{200b}",
+            "\u{202e}",
+            "\0",
+            "\t",
+            "\n",
+            "日本",
+            "🙂",
+            "Ж",
+            "½",
+            "²",
+            "1".repeat(40).leak(),
+            "x".repeat(200).leak(),
+        ];
+        let mut seed = 42u64;
+        let mut pick = |most: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % most
+        };
+        for round in 0..350 {
+            let text: String = (0..1 + pick(12)).map(|_| pieces[pick(pieces.len())]).collect();
+            let language = Language::ALL[round % Language::ALL.len()];
+            let ends = word_ends(&text, language);
+            assert_eq!(ends.len(), text.split(' ').count(), "{text:?}");
+            assert!(ends.is_sorted(), "{text:?} {ends:?}");
+            assert_eq!(ends.last(), Some(&spoken_form(&text, language).chars().count()), "{text:?}");
+        }
+    }
+
+    #[test]
     fn french_quotes_do_not_leave_a_stray_comma() {
         assert_eq!(spoken_form("« Bonjour ! », dit-elle.", French), "Bonjour ! dit-elle.");
     }
