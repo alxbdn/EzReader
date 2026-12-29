@@ -9,6 +9,11 @@ export interface Sentence {
   readonly endsParagraph: boolean;
 }
 
+export interface ReadingPlace {
+  readonly page: number;
+  readonly pages: number;
+}
+
 export interface SpeechSource {
   declaredLanguage(): Promise<string | null>;
   sample(): Promise<string>;
@@ -17,6 +22,7 @@ export interface SpeechSource {
   previous(sentence: Sentence): Promise<Sentence | null>;
   show(sentence: Sentence | null, jumped?: boolean): void;
   showWord(sentence: Sentence, word: number): void;
+  placeOf?(sentence: Sentence): ReadingPlace;
 }
 
 export type ReadingState = "stopped" | "starting" | "playing" | "paused";
@@ -73,6 +79,7 @@ export class ReadAloud {
   get language(): ReadingLanguage { return this._language; }
   get voice(): Voice { return this._voice; }
   get speed(): number { return this._speed; }
+  get place(): ReadingPlace | null { return (this.current && this.source?.placeOf?.(this.current)) ?? null; }
   get atRest(): Promise<void> { return this.helper; }
 
   startWith(choice: VoiceChoice, source: SpeechSource): Promise<StartOutcome> {
@@ -165,7 +172,7 @@ export class ReadAloud {
     this._voice = voice;
     saveVoice(language, voice);
     if (this.current) this.playFrom(this.current);
-    this.events.changed();
+    else this.events.changed();
   }
 
   private inTurn(change: () => Promise<void>): Promise<void> {
@@ -206,6 +213,7 @@ export class ReadAloud {
     this.word = -1;
     this.source?.show(sentence, true);
     this.enqueue(sentence);
+    this.events.changed();
     void this.fill();
   }
 
@@ -243,6 +251,7 @@ export class ReadAloud {
     this.current = sentence;
     this.word = -1;
     this.source?.show(sentence);
+    this.events.changed();
   }
 
   private reached(id: number, seconds: number): void {

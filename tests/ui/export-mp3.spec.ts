@@ -101,7 +101,7 @@ test.describe("Export as MP3", () => {
     await expect(summary(page)).toContainText("listening");
     await box(page).getByRole("button", { name: "Listen to a sample" }).click();
     await expect(box(page).getByRole("button", { name: "Stop" })).toBeVisible();
-    await expect(page.locator("#viewer-area").getByRole("slider")).toBeHidden();
+    await expect(page.locator("#viewer-area .read-aloud-player")).toBeHidden();
     await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("ashley");
     await box(page).getByRole("radio", { name: "Brad" }).click();
     await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("brad");

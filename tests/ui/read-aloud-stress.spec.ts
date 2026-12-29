@@ -4,9 +4,9 @@ import { pdfFile } from "./pdf-file";
 
 const PAGES = 40;
 const SENTENCES_PER_PAGE = 12;
-const panel = (page: Page) => page.locator("#viewer-area .read-aloud-panel");
+const player = (page: Page) => page.locator("#viewer-area .read-aloud-player");
 const speaker = (page: Page) => page.locator("#context-toolbar").getByRole("button", { name: "Read aloud" });
-const named = (page: Page, name: string) => panel(page).getByRole("button", { name });
+const named = (page: Page, name: string) => player(page).getByRole("button", { name });
 const WHO = ["The keeper", "A sailor", "One fisherman", "The mayor", "Her brother"];
 const DID = ["painted", "counted", "forgot", "repaired", "sold", "admired", "drew"];
 const WHAT = ["the lamp", "two boats", "a red door", "the long pier", "every bell", "some maps", "the stairs", "old ropes", "his nets", "a clock", "the flags"];
@@ -30,13 +30,14 @@ async function openReport(page: Page, secondsPerSentence: number): Promise<Error
   await expect(page.locator("#viewer-scroll .page-text-layer span").first()).toBeAttached();
   await speaker(page).click();
   await expect(named(page, "Next sentence")).toBeEnabled();
+  await named(page, "Language, voice and speed").click();
   return errors;
 }
 
 test.describe("Read aloud under stress", () => {
   test("reads many pages at top speed without a lost or repeated sentence", async ({ page }) => {
     const errors = await openReport(page, 0.12);
-    await panel(page).getByRole("slider").fill("4");
+    await press(named(page, "Faster"), 4);
     const wanted = 5 * SENTENCES_PER_PAGE;
     await expect.poll(async () => (await spoken(page)).length, { timeout: 60_000 }).toBeGreaterThan(wanted);
     expect((await spoken(page)).slice(0, wanted).map((s) => s.text)).toEqual(Array.from({ length: wanted }, (_, i) => sentence(i + 1)));
@@ -51,12 +52,9 @@ test.describe("Read aloud under stress", () => {
     for (let i = 0; i < 60; i++) {
       await next.click();
       if (i % 5 === 0) await page.keyboard.press("Space");
-      if (i % 7 === 0) await panel(page).getByRole("radio", { checked: false }).click();
-      if (i % 9 === 0) await panel(page).getByRole("slider").fill(String(i % 5));
-      if (i % 11 === 0) {
-        await named(page, "Hide the panel").click();
-        await speaker(page).click();
-      }
+      if (i % 7 === 0) await player(page).getByRole("radio", { checked: false }).click();
+      if (i % 9 === 0) await press(named(page, i % 2 ? "Faster" : "Slower"), 1 + i % 3);
+      if (i % 11 === 0) await press(named(page, "Language, voice and speed"), 2);
       if (i % 4 === 0) await previous.click();
     }
     await press(next, 200);
@@ -84,7 +82,7 @@ test.describe("Read aloud under stress", () => {
     expect(Math.abs(await page.locator("*").count() - before)).toBeLessThan(20);
     await page.keyboard.press("Escape");
     await expect(page.locator("#viewer-scroll .spoken-mark")).toHaveCount(0);
-    await expect(speaker(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
     await expect.poll(async () => await calls(page, "stop_voice") - await calls(page, "start_voice")).toBeGreaterThanOrEqual(0);
     expect(errors).toEqual([]);
   });
