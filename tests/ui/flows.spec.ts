@@ -96,6 +96,7 @@ test.describe("opening screen", () => {
   test("the opening screen shrinks to fit a short window", async ({ page }) => {
     await start(page);
     const welcome = page.locator("#welcome-screen");
+    await expect(page.locator("#page-sidebar")).toBeHidden();
     for (const height of [480, 600, 760]) {
       await page.setViewportSize({ width: 900, height });
       await settle(page, 150);

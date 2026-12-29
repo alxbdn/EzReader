@@ -137,7 +137,7 @@ import { ContextMenu, type ContextItem } from "./context-menu";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
-import { showQuickLookCard } from "./welcome-quick-look";
+import { mountWelcomeCards } from "./welcome-cards";
 import { mountWindowControls } from "./window-controls";
 import { menuOwnsKey, type OpenReader } from "./mac-menu";
 import { InfoPanel } from "./info-panel";
@@ -1626,7 +1626,7 @@ const welcomePrefs = new WelcomePrefs(document.getElementById("status-bar")!, {
   },
 });
 void welcomePrefs.refresh();
-void showQuickLookCard(quickLookState);
+mountWelcomeCards(document.getElementById("welcome-screen")!);
 const updateToast = new UpdateToast();
 const updateBadge: UpdateBadge = new UpdateBadge(welcomePrefs.root, {
   t: () => getTranslations(settingsModal.getSettings().language),

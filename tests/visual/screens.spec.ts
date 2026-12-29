@@ -9,7 +9,7 @@ const DOC = "pdf14-mixed-sizes-rotated.pdf";
 async function start(page: Page, { doc = false, readAloud = false } = {}) {
   await page.route("**/__fixtures__/*", (route) =>
     route.fulfill({ body: readFileSync(join(root, "src-tauri", "tests", "corpus", DOC)), contentType: "application/pdf" }));
-  await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4, readAloud } : {})};`);
+  await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4, readAloud } : { readAloud })};`);
   await page.addInitScript(stub);
   await page.goto("/");
   await expect(page.locator(".menubar-item").first()).toBeVisible();
@@ -31,7 +31,8 @@ for (const scheme of ["light", "dark"] as const) {
     test.use({ colorScheme: scheme });
 
     test("opening screen", async ({ page }) => {
-      await start(page);
+      await start(page, { readAloud: true });
+      await expect(page.locator(".welcome-feature")).toHaveCount(6);
       await expect(page).toHaveScreenshot(`home-${scheme}.png`);
     });
 

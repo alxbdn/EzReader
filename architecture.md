@@ -26,6 +26,7 @@ flowchart LR
 - `recovery.ts` (`RecoveryKeeper`) writes the recovery copy of a changed document at most every two seconds; `recovery-offer.ts` asks at startup whether to restore what a crash left.
 - `opening-choice.ts` (`OpeningChoice`) asks once whether a file opened from outside goes to a tab or a new window, when a document is already open; the answer is the *Open files in* setting.
 - `welcome-tour.ts` (`WelcomeTour`) shows the six-step welcome tour over the first PDF opened, and again from the Tools menu. It owns the card, the spotlights and the "seen" mark in `localStorage`; `main.ts` gives it a `TourStage` that switches the real modes and side panel, then puts the layout back. It never starts by itself in a browser driven by a test (`navigator.webdriver`).
+- `welcome-cards.ts` (`mountWelcomeCards`) draws the picture of each feature card on the opening screen.
 - `derived-files.ts` (`DerivedFiles`) writes every new file made from the open PDF (page export, split, print to PDF, signed copy, pages for a new tab or window) with the same checks, busy state and messages.
 - `annotation-geometry.ts` answers where an annotation is on the shown page, what is under the pointer and how a handle resizes it, at every page rotation. `canvas-overlay.ts` draws and handles the pointer.
 - `pdf-search.ts` (`PdfSearch`) owns the find bar state of the open PDF (query, matches, current match) on top of `doc-search.ts`.
