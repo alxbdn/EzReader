@@ -355,6 +355,14 @@ pub fn adjust_pages(input_path: &str, output_path: &str, pages: &[PageAdjust]) -
 }
 
 pub fn image_bytes_to_pdf(images: &[(String, Vec<u8>)], output_path: &str) -> Result<(), String> {
+    image_bytes_to_sized_pdf(images, output_path, image_page_size)
+}
+
+pub fn image_bytes_to_sized_pdf(
+    images: &[(String, Vec<u8>)],
+    output_path: &str,
+    page_size: impl Fn(u32, u32) -> (f64, f64),
+) -> Result<(), String> {
     if images.is_empty() {
         return Err("No pictures given".into());
     }
@@ -362,7 +370,7 @@ pub fn image_bytes_to_pdf(images: &[(String, Vec<u8>)], output_path: &str) -> Re
     let pages_id = doc.new_object_id();
     let mut kids = Vec::with_capacity(images.len());
     for (name, bytes) in images {
-        let page = image_page_from_bytes(&mut doc, bytes).map_err(|e| format!("{name}: {e}"))?;
+        let page = image_page_from_bytes(&mut doc, bytes, &page_size).map_err(|e| format!("{name}: {e}"))?;
         if let Ok(Object::Dictionary(d)) = doc.get_object_mut(page) {
             d.set("Parent", Object::Reference(pages_id));
         }
@@ -873,17 +881,21 @@ fn image_page(doc: &mut Document, data: &str) -> Result<ObjectId, String> {
     let b64 = data.split_once(',').map_or(data, |(_, d)| d);
     let bytes =
         base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("invalid image data: {e}"))?;
-    image_page_from_bytes(doc, &bytes)
+    image_page_from_bytes(doc, &bytes, image_page_size)
 }
 
-fn image_page_from_bytes(doc: &mut Document, bytes: &[u8]) -> Result<ObjectId, String> {
+fn image_page_from_bytes(
+    doc: &mut Document,
+    bytes: &[u8],
+    page_size: impl Fn(u32, u32) -> (f64, f64),
+) -> Result<ObjectId, String> {
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .into_dimensions()
         .map_err(|e| format!("invalid image: {e}"))?;
     let (img_id, _) = writer::embed_image(doc, bytes)?;
-    let (pw, ph) = image_page_size(w, h);
+    let (pw, ph) = page_size(w, h);
     let ops = format!("q\n{pw:.2} 0 0 {ph:.2} 0 0 cm\n/Im0 Do\nQ\n");
     let contents = doc.add_object(lopdf::Stream::new(Dictionary::new(), ops.into_bytes()));
     let mut xobjects = Dictionary::new();

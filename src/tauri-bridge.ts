@@ -250,7 +250,7 @@ export interface IpcCommands {
       printerName: string | null;
       copies: number | null;
       orientation: string | null;
-      fitMode: string | null;
+      scalePercent: number | null;
     };
     result: void;
   };
@@ -512,14 +512,14 @@ export async function printPages(
   printerName?: string,
   copies?: number,
   orientation?: string,
-  fitMode?: string,
+  scalePercent?: number | null,
 ): Promise<void> {
   return call("print_pages", {
     pagesB64,
     printerName: printerName ?? null,
     copies: copies ?? null,
     orientation: orientation ?? null,
-    fitMode: fitMode ?? null,
+    scalePercent: scalePercent ?? null,
   });
 }
 

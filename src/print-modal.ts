@@ -1,4 +1,5 @@
 import type { Translations } from "./i18n";
+import { isMicrosoftPrintToPdf } from "./document-session";
 import { listPrinters, type PrinterList } from "./tauri-bridge";
 
 export interface PrintSettings {
@@ -6,7 +7,17 @@ export interface PrintSettings {
   pageRange: number[];
   copies: number;
   orientation: "portrait" | "landscape";
-  fitMode: "fit" | "actual";
+  scalePercent: number | null;
+}
+
+const MIN_SCALE_PERCENT = 10;
+const MAX_SCALE_PERCENT = 200;
+const ACTUAL_SIZE_PERCENT = 100;
+
+export function parseScalePercent(text: string): number {
+  const typed = Math.round(Number.parseFloat(text));
+  if (!Number.isFinite(typed)) return ACTUAL_SIZE_PERCENT;
+  return Math.min(MAX_SCALE_PERCENT, Math.max(MIN_SCALE_PERCENT, typed));
 }
 
 type PrintHandler = (settings: PrintSettings) => void;
@@ -16,6 +27,9 @@ export class PrintModal {
   private printerSelect: HTMLSelectElement;
   private rangeCustomInput: HTMLInputElement;
   private copiesInput: HTMLInputElement;
+  private scaleSelect: HTMLSelectElement;
+  private scaleCustom: HTMLElement;
+  private scaleInput: HTMLInputElement;
   private printBtn: HTMLButtonElement;
   private noPrintersMsg: HTMLElement;
 
@@ -33,6 +47,9 @@ export class PrintModal {
     this.printerSelect = document.getElementById("print-printer-select") as HTMLSelectElement;
     this.rangeCustomInput = document.getElementById("print-range-input") as HTMLInputElement;
     this.copiesInput   = document.getElementById("print-copies") as HTMLInputElement;
+    this.scaleSelect   = document.getElementById("print-scale-select") as HTMLSelectElement;
+    this.scaleCustom   = document.getElementById("print-scale-custom")!;
+    this.scaleInput    = document.getElementById("print-scale-input") as HTMLInputElement;
     this.printBtn      = document.getElementById("print-confirm-btn") as HTMLButtonElement;
     this.noPrintersMsg = document.getElementById("print-no-printers")!;
     this.bind();
@@ -55,7 +72,8 @@ export class PrintModal {
     (this.backdrop.querySelector("input[name='print-range'][value='all']") as HTMLInputElement).checked = true;
     this.rangeCustomInput.value = "";
     this.rangeCustomInput.disabled = true;
-    (this.backdrop.querySelector("input[name='print-scale'][value='fit']") as HTMLInputElement).checked = true;
+    this.scaleSelect.value = "fit";
+    this.scaleInput.value = String(ACTUAL_SIZE_PERCENT);
 
     const isLandscape = dims.w > dims.h;
     (this.backdrop.querySelector(`input[name='print-orient'][value='${isLandscape ? "landscape" : "portrait"}']`) as HTMLInputElement).checked = true;
@@ -84,12 +102,25 @@ export class PrintModal {
       this.printerSelect.style.display = "none";
       this.printBtn.disabled = true;
     }
+    this.syncScale();
 
     this.backdrop.classList.remove("hidden");
   }
 
   close(): void {
     this.backdrop.classList.add("hidden");
+  }
+
+  private syncScale(): void {
+    this.scaleSelect.disabled = isMicrosoftPrintToPdf(this.printerSelect.value);
+    if (this.scaleSelect.disabled) this.scaleSelect.value = "fit";
+    this.scaleCustom.hidden = this.scaleSelect.value !== "custom";
+  }
+
+  private scalePercent(): number | null {
+    if (this.scaleSelect.value === "fit") return null;
+    if (this.scaleSelect.value === "actual") return ACTUAL_SIZE_PERCENT;
+    return parseScalePercent(this.scaleInput.value);
   }
 
   private parsePageRange(): number[] {
@@ -142,15 +173,25 @@ export class PrintModal {
       });
     });
 
+    this.printerSelect.addEventListener("change", () => this.syncScale());
+
+    this.scaleSelect.addEventListener("change", () => {
+      this.syncScale();
+      if (!this.scaleCustom.hidden) this.scaleInput.select();
+    });
+
+    this.scaleInput.addEventListener("change", () => {
+      this.scaleInput.value = String(parseScalePercent(this.scaleInput.value));
+    });
+
     this.printBtn.addEventListener("click", () => {
       const orientation = (this.backdrop.querySelector("input[name='print-orient']:checked") as HTMLInputElement).value as "portrait" | "landscape";
-      const fitMode = (this.backdrop.querySelector("input[name='print-scale']:checked") as HTMLInputElement).value as "fit" | "actual";
       const settings: PrintSettings = {
         printerName: this.printerSelect.value,
         pageRange: this.parsePageRange(),
         copies: Math.max(1, parseInt(this.copiesInput.value, 10) || 1),
         orientation,
-        fitMode,
+        scalePercent: this.scalePercent(),
       };
       this.close();
       this.confirmHandlers.forEach(h => h(settings));
