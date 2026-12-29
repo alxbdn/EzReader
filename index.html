@@ -150,6 +150,8 @@
         <span id="print-title-span" data-i18n="printTitle">Print</span>
         <button id="print-close-btn" class="icon-btn" title="Cancel" data-i18n-title="printCancel">&#10005;</button>
       </div>
+      <div class="print-columns">
+      <div id="print-preview" class="print-preview"></div>
       <div class="print-options">
         <div class="print-row">
           <label class="print-label" id="print-printer-label" data-i18n="printPrinter">Printer</label>
@@ -191,10 +193,11 @@
             <option value="custom" data-i18n="printCustomScale">Custom</option>
           </select>
           <span id="print-scale-custom" class="print-scale-custom" hidden>
-            <input type="number" id="print-scale-input" class="print-scale-input" value="100" min="10" max="200" aria-labelledby="print-scale-label print-scale-unit" />
+            <input type="number" id="print-scale-input" class="print-scale-input" value="100" min="10" max="800" aria-labelledby="print-scale-label print-scale-unit" />
             <span id="print-scale-unit">%</span>
           </span>
         </div>
+      </div>
       </div>
       <div class="modal-footer">
         <button id="print-cancel-btn" class="btn" data-i18n="printCancelBtn">Cancel</button>

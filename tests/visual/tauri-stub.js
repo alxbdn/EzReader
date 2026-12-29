@@ -17,6 +17,9 @@
     check_pdf_association: () => true,
     inspect_pdf_signatures: () => [],
     list_printers: () => ({ printers: [], defaultPrinter: "" }),
+    printer_sheet: ({ orientation }) => (orientation === "landscape"
+      ? { width: 842, height: 595, left: 12, top: 12, right: 12, bottom: 12 }
+      : { width: 595, height: 842, left: 12, top: 12, right: 12, bottom: 12 }),
     ocr_languages: () => [{ tag: "en-US", name: "English" }],
     existing_files: () => [],
     list_recoveries: () => opts.recoveries ?? [],

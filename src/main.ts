@@ -29,6 +29,7 @@ import { OcrModal, savedLanguage as ocrLanguage } from "./ocr-modal";
 import { readPages } from "./ocr-pages";
 import { PasswordModal } from "./password-modal";
 import { PrintModal } from "./print-modal";
+import { PdfPrintSource, renderForPrint } from "./print-source";
 import { SignatureModal } from "./signature-modal";
 import { SignCertModal } from "./sign-cert-modal";
 import { SignatureBanner } from "./signature-banner";
@@ -88,6 +89,7 @@ import {
   openForDisplay,
   getStartupArgs,
   printPages,
+  printerSheet,
   extractPdfPages,
   openPagesInNewWindow,
   extractPagesToTemp,
@@ -1126,7 +1128,7 @@ async function openStartupFile(startup: StartupArgs): Promise<void> {
     await activeDoc.openPdf(file);
     document.getElementById("app")!.classList.remove("booting");
     const all = Array.from({ length: viewer.pageCount }, (_, i) => i + 1);
-    await printPages(await renderForPrint(all));
+    await printPages(await renderForPrint(printSource(), all, await printerSheet(), null));
     await appWindow.close();
   } else if (openKind(file) === "pictures") {
     await openPictures([file]);
@@ -1466,11 +1468,8 @@ const endPan = (e: PointerEvent) => {
 viewerScroll.addEventListener("pointerup", endPan);
 viewerScroll.addEventListener("pointercancel", endPan);
 
-async function renderForPrint(pages: number[]): Promise<string[]> {
-  if (!activeDoc.hasPendingEdits()) {
-    return viewer.renderPagesForPrint(pages, 200);
-  }
-  return viewer.renderFileForPrint(await activeDoc.materialize(), pages, 200);
+function printSource(): PdfPrintSource {
+  return new PdfPrintSource(viewer.document!, activeDoc.hasPendingEdits() ? () => activeDoc.materialize() : null);
 }
 
 function openAdjust(kind: "crop" | "straighten" | "clean"): void {
@@ -1593,12 +1592,13 @@ pageSidebar.onDragToTab(async (pages) => {
 
 splitModal.onConfirm((req) => derivedFiles.split(req.ranges));
 
-printModal.onConfirm(async (settings) => {
+printModal.onConfirm(async (settings, source) => {
   if (!viewer.isLoaded() || !activeDoc.isOpen) return;
   if (isMicrosoftPrintToPdf(settings.printerName)) return derivedFiles.printToPdf(settings.pageRange);
   try {
-    const pages = await renderForPrint(settings.pageRange);
-    await printPages(pages, settings.printerName, settings.copies, settings.orientation, settings.scalePercent);
+    const sheet = await printerSheet(settings.printerName, settings.orientation);
+    const pages = await renderForPrint(source, settings.pageRange, sheet, settings.scalePercent);
+    await printPages(pages, settings.printerName, settings.copies, settings.orientation);
     showToast(msg("msgSentToPrinter"));
   } catch (err) {
     showToast(msg("msgPrintFailed", { err: errText(err) }), true);
@@ -1915,7 +1915,7 @@ toolbar.on(async (e) => {
       break;
 
     case "print":
-      if (viewer.isLoaded()) printModal.open(viewer.pageCount, viewer.currentPage, { w: viewer.pageWidthPt, h: viewer.pageHeightPt });
+      if (viewer.isLoaded()) printModal.open(printSource(), viewer.currentPage, { w: viewer.pageWidthPt, h: viewer.pageHeightPt });
       break;
 
     case "settings":

@@ -1,6 +1,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toCommandError } from "./errors";
+import type { Sheet } from "./print-layout";
+import type { PrintPage } from "./print-source";
 import type { Mat3, TextRun } from "./page-adjustment";
 import type { TextDoc } from "./text-layout";
 import type { DocFormat } from "./export-modal";
@@ -244,13 +246,13 @@ export interface IpcCommands {
   split_pdf: { args: { inputPath: string; outputDir: string; baseName: string; ranges: SplitRange[] }; result: string[] };
   pick_directory_dialog: { args: undefined; result: string | null };
   list_printers: { args: undefined; result: PrinterList };
+  printer_sheet: { args: { printerName: string | null; orientation: string | null }; result: Sheet };
   print_pages: {
     args: {
-      pagesB64: string[];
+      pages: PrintPage[];
       printerName: string | null;
       copies: number | null;
       orientation: string | null;
-      scalePercent: number | null;
     };
     result: void;
   };
@@ -507,19 +509,21 @@ export async function listPrinters(): Promise<PrinterList> {
   return call("list_printers");
 }
 
+export async function printerSheet(printerName?: string, orientation?: string): Promise<Sheet> {
+  return call("printer_sheet", { printerName: printerName ?? null, orientation: orientation ?? null });
+}
+
 export async function printPages(
-  pagesB64: string[],
+  pages: PrintPage[],
   printerName?: string,
   copies?: number,
   orientation?: string,
-  scalePercent?: number | null,
 ): Promise<void> {
   return call("print_pages", {
-    pagesB64,
+    pages,
     printerName: printerName ?? null,
     copies: copies ?? null,
     orientation: orientation ?? null,
-    scalePercent: scalePercent ?? null,
   });
 }
 

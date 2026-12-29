@@ -1,8 +1,26 @@
 use crate::error::CmdResult;
 
-const PRINT_DPI: i64 = 200;
-const MIN_SCALE_PERCENT: u32 = 10;
-const MAX_SCALE_PERCENT: u32 = 200;
+#[cfg(any(target_os = "windows", test))]
+const POINTS_PER_INCH: f64 = 72.0;
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Sheet {
+    width: f64,
+    height: f64,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+#[derive(serde::Deserialize)]
+pub struct PrintPage {
+    jpeg: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,44 +173,56 @@ fn list_printers_impl() -> Result<PrinterList, String> {
 }
 
 #[tauri::command(async)]
+pub fn printer_sheet(printer_name: Option<String>, orientation: Option<String>) -> CmdResult<Sheet> {
+    #[cfg(target_os = "windows")]
+    {
+        let printer = open_printer(printer_name.as_deref(), orientation.as_deref())?;
+        Ok(printer.metrics().sheet())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(cups_sheet(printer_name.as_deref(), orientation.as_deref()))
+    }
+}
+
+#[tauri::command(async)]
 pub fn print_pages(
-    pages_b64: Vec<String>,
+    pages: Vec<PrintPage>,
     printer_name: Option<String>,
     copies: Option<u32>,
     orientation: Option<String>,
-    scale_percent: Option<u32>,
 ) -> CmdResult<()> {
     #[cfg(target_os = "windows")]
     {
-        print_pages_impl(pages_b64, printer_name, copies, orientation, scale_percent)
+        print_pages_impl(&pages, printer_name.as_deref(), copies, orientation.as_deref(), None)
             .map_err(crate::error::PdfError::from)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        print_pages_linux(pages_b64, printer_name, copies, orientation, scale_percent)
+        print_pages_linux(&pages, printer_name.as_deref(), copies, orientation.as_deref())
             .map_err(crate::error::PdfError::from)
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 fn print_pages_linux(
-    pages_b64: Vec<String>,
-    printer_name: Option<String>,
+    pages: &[PrintPage],
+    printer_name: Option<&str>,
     copies: Option<u32>,
-    orientation: Option<String>,
-    scale_percent: Option<u32>,
+    orientation: Option<&str>,
 ) -> Result<(), String> {
     use base64::Engine;
 
-    if pages_b64.is_empty() {
+    if pages.is_empty() {
         return Err("No pages to print".into());
     }
 
-    let mut decoded_pages = Vec::with_capacity(pages_b64.len());
-    for page_b64 in &pages_b64 {
-        let trimmed = page_b64.split_once(',').map_or(page_b64.as_str(), |(_, d)| d).trim();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(trimmed).map_err(|e| format!("base64: {e}"))?;
-        decoded_pages.push((format!("page {}", decoded_pages.len() + 1), bytes));
+    let mut images = Vec::with_capacity(pages.len());
+    for page in pages {
+        let bytes =
+            base64::engine::general_purpose::STANDARD.decode(page.jpeg.trim()).map_err(|e| format!("base64: {e}"))?;
+        let PrintPage { x, y, width, height, .. } = *page;
+        images.push(crate::pdf::document::PlacedImage { bytes, x, y, width, height });
     }
 
     struct TempCleanup(std::path::PathBuf);
@@ -207,16 +237,10 @@ fn print_pages_linux(
     let _cleanup = TempCleanup(temp_path.clone());
     let temp_path_str = temp_path.to_string_lossy().into_owned();
 
-    match scale_percent {
-        Some(percent) => {
-            crate::pdf::document::image_bytes_to_sized_pdf(&decoded_pages, &temp_path_str, |w, h| {
-                scaled_points(w, h, percent)
-            })?;
-        }
-        None => crate::pdf::document::image_bytes_to_pdf(&decoded_pages, &temp_path_str)?,
-    }
+    let sheet = cups_sheet(printer_name, orientation);
+    crate::pdf::document::placed_images_to_pdf(&images, (sheet.width, sheet.height), &temp_path_str)?;
 
-    let args = lp_args(&temp_path_str, printer_name.as_deref(), copies, orientation.as_deref(), scale_percent);
+    let args = lp_args(&temp_path_str, printer_name, copies, orientation);
 
     let out = std::process::Command::new("lp").args(&args).output().map_err(|e| format!("failed to run lp: {e}"))?;
     drop(_cleanup);
@@ -230,13 +254,7 @@ fn print_pages_linux(
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
-fn lp_args(
-    file: &str,
-    printer_name: Option<&str>,
-    copies: Option<u32>,
-    orientation: Option<&str>,
-    scale_percent: Option<u32>,
-) -> Vec<String> {
+fn lp_args(file: &str, printer_name: Option<&str>, copies: Option<u32>, orientation: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     if let Some(name) = printer_name.map(str::trim).filter(|n| !n.is_empty()) {
         args.push("-d".to_string());
@@ -254,90 +272,132 @@ fn lp_args(
     });
 
     args.push("-o".to_string());
-    args.push(if scale_percent.is_some() { "print-scaling=none".to_string() } else { "fit-to-page".to_string() });
+    args.push("print-scaling=none".to_string());
 
     args.push(file.to_string());
     args
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
-fn scaled_points(img_w: u32, img_h: u32, percent: u32) -> (f64, f64) {
-    let points = |px: u32| f64::from(px) * 72.0 / PRINT_DPI as f64 * f64::from(clamp_percent(percent)) / 100.0;
-    (points(img_w), points(img_h))
+#[cfg(not(target_os = "windows"))]
+fn cups_sheet(printer_name: Option<&str>, orientation: Option<&str>) -> Sheet {
+    let mut lpoptions = std::process::Command::new("lpoptions");
+    lpoptions.env("LC_ALL", "C");
+    if let Some(name) = printer_name.map(str::trim).filter(|n| !n.is_empty()) {
+        lpoptions.arg("-p").arg(name);
+    }
+    let options = lpoptions.arg("-l").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let paper = parse_default_paper(&options.unwrap_or_default());
+    unknown_margins_sheet(paper, orientation == Some("landscape"))
 }
 
-fn clamp_percent(percent: u32) -> u32 {
-    percent.clamp(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+#[cfg(any(not(target_os = "windows"), test))]
+fn parse_default_paper(lpoptions: &str) -> (f64, f64) {
+    const A4: (f64, f64) = (595.28, 841.89);
+    let chosen = lpoptions
+        .lines()
+        .find(|line| line.starts_with("PageSize/"))
+        .and_then(|line| line.split_whitespace().find_map(|word| word.strip_prefix('*')))
+        .unwrap_or_default();
+    match chosen.split('.').next().unwrap_or_default() {
+        "A3" => (841.89, 1190.55),
+        "A5" => (419.53, 595.28),
+        "A6" => (297.64, 419.53),
+        "Letter" => (612.0, 792.0),
+        "Legal" => (612.0, 1008.0),
+        "Tabloid" => (792.0, 1224.0),
+        "Executive" => (522.0, 756.0),
+        _ => A4,
+    }
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn unknown_margins_sheet((short, long): (f64, f64), landscape: bool) -> Sheet {
+    const USUAL_MARGIN: f64 = 18.0;
+    let (width, height) = if landscape { (long, short) } else { (short, long) };
+    Sheet { width, height, left: USUAL_MARGIN, top: USUAL_MARGIN, right: USUAL_MARGIN, bottom: USUAL_MARGIN }
+}
+
+#[cfg(target_os = "windows")]
+struct PrinterDc(winapi::shared::windef::HDC);
+
+#[cfg(target_os = "windows")]
+impl Drop for PrinterDc {
+    fn drop(&mut self) {
+        unsafe { winapi::um::wingdi::DeleteDC(self.0) };
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl PrinterDc {
+    fn metrics(&self) -> Metrics {
+        use winapi::um::wingdi::{
+            GetDeviceCaps, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
+            PHYSICALWIDTH, VERTRES,
+        };
+        let caps = |index| unsafe { GetDeviceCaps(self.0, index) };
+        Metrics {
+            printable: (caps(HORZRES), caps(VERTRES)),
+            paper: (caps(PHYSICALWIDTH), caps(PHYSICALHEIGHT)),
+            margin: (caps(PHYSICALOFFSETX), caps(PHYSICALOFFSETY)),
+            dpi: (caps(LOGPIXELSX), caps(LOGPIXELSY)),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn open_printer(printer_name: Option<&str>, orientation: Option<&str>) -> Result<PrinterDc, String> {
+    use std::ptr;
+
+    let name = match printer_name {
+        Some(name) => name.to_string(),
+        None => get_default_printer_name()?,
+    };
+    let printer_wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let devmode = orientation.and_then(|o| printer_devmode(&printer_wide, o == "landscape"));
+    let devmode_ptr = devmode.as_ref().map_or(ptr::null(), |b| b.as_ptr() as *const winapi::um::wingdi::DEVMODEW);
+    let hdc = unsafe { winapi::um::wingdi::CreateDCW(ptr::null(), printer_wide.as_ptr(), ptr::null(), devmode_ptr) };
+    if hdc.is_null() {
+        return Err("Failed to create printer DC".to_string());
+    }
+    Ok(PrinterDc(hdc))
 }
 
 #[cfg(target_os = "windows")]
 fn print_pages_impl(
-    pages_b64: Vec<String>,
-    printer_name: Option<String>,
+    pages: &[PrintPage],
+    printer_name: Option<&str>,
     copies: Option<u32>,
-    orientation: Option<String>,
-    scale_percent: Option<u32>,
+    orientation: Option<&str>,
+    output_file: Option<&str>,
 ) -> Result<(), String> {
     use base64::Engine;
     use std::ptr;
-    use winapi::shared::windef::HDC;
-    use winapi::um::wingdi::{
-        CreateDCW, DeleteDC, GetDeviceCaps, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DOCINFOW,
-        HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY,
-        VERTRES,
-    };
+    use winapi::um::wingdi::{StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DOCINFOW, SRCCOPY};
 
-    let printer_wide: Vec<u16> = match &printer_name {
-        Some(name) => {
-            let mut v: Vec<u16> = name.encode_utf16().collect();
-            v.push(0);
-            v
-        }
-        None => {
-            let name = get_default_printer_name()?;
-            let mut v: Vec<u16> = name.encode_utf16().collect();
-            v.push(0);
-            v
-        }
-    };
-
-    let devmode_buf = orientation.as_deref().and_then(|o| printer_devmode(&printer_wide, o == "landscape"));
-    let devmode_ptr = devmode_buf.as_ref().map_or(ptr::null(), |b| b.as_ptr() as *const winapi::um::wingdi::DEVMODEW);
-
-    let hdc: HDC = unsafe { CreateDCW(ptr::null(), printer_wide.as_ptr(), ptr::null(), devmode_ptr) };
-
-    if hdc.is_null() {
-        return Err("Failed to create printer DC".to_string());
-    }
-
-    let caps = |index| unsafe { GetDeviceCaps(hdc, index) };
-    let sheet = Sheet {
-        printable: (caps(HORZRES), caps(VERTRES)),
-        paper: (caps(PHYSICALWIDTH), caps(PHYSICALHEIGHT)),
-        margin: (caps(PHYSICALOFFSETX), caps(PHYSICALOFFSETY)),
-        dpi: (caps(LOGPIXELSX), caps(LOGPIXELSY)),
-    };
+    let printer = open_printer(printer_name, orientation)?;
+    let metrics = printer.metrics();
+    let hdc = printer.0;
+    let output_wide: Option<Vec<u16>> = output_file.map(|path| path.encode_utf16().chain([0]).collect());
 
     let doc_name: Vec<u16> = "PDF Document\0".encode_utf16().collect();
     let doc_info = DOCINFOW {
         cbSize: std::mem::size_of::<DOCINFOW>() as i32,
         lpszDocName: doc_name.as_ptr(),
-        lpszOutput: ptr::null(),
+        lpszOutput: output_wide.as_ref().map_or(ptr::null(), |path| path.as_ptr()),
         lpszDatatype: ptr::null(),
         fwType: 0,
     };
     let job = unsafe { winapi::um::wingdi::StartDocW(hdc, &doc_info) };
     if job <= 0 {
-        unsafe { DeleteDC(hdc) };
         return Err("StartDocW failed".to_string());
     }
 
     let num_copies = copies.unwrap_or(1).clamp(1, 999);
 
     for _ in 0..num_copies {
-        for page_b64 in &pages_b64 {
+        for page in pages {
             let jpeg_bytes = base64::engine::general_purpose::STANDARD
-                .decode(page_b64.trim())
+                .decode(page.jpeg.trim())
                 .map_err(|e| format!("base64: {e}"))?;
 
             let img = image::load_from_memory(&jpeg_bytes).map_err(|e| format!("image decode: {e}"))?.into_rgb8();
@@ -373,7 +433,7 @@ fn print_pages_impl(
                 bmiColors: [winapi::um::wingdi::RGBQUAD { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbReserved: 0 }],
             };
 
-            let (dest_x, dest_y, dest_w, dest_h) = sheet.place(img_w, img_h, scale_percent);
+            let (dest_x, dest_y, dest_w, dest_h) = metrics.place(page);
 
             unsafe { winapi::um::wingdi::StartPage(hdc) };
             unsafe {
@@ -398,13 +458,12 @@ fn print_pages_impl(
     }
 
     unsafe { winapi::um::wingdi::EndDoc(hdc) };
-    unsafe { DeleteDC(hdc) };
 
     Ok(())
 }
 
 #[cfg(any(target_os = "windows", test))]
-struct Sheet {
+struct Metrics {
     printable: (i32, i32),
     paper: (i32, i32),
     margin: (i32, i32),
@@ -412,29 +471,24 @@ struct Sheet {
 }
 
 #[cfg(any(target_os = "windows", test))]
-impl Sheet {
-    fn place(&self, img_w: u32, img_h: u32, scale_percent: Option<u32>) -> (i32, i32, i32, i32) {
-        let Some(percent) = scale_percent else {
-            let (w, h) = fit_within(img_w, img_h, self.printable.0, self.printable.1);
-            return ((self.printable.0 - w) / 2, (self.printable.1 - h) / 2, w, h);
-        };
-        let dots = |px: u32, dpi: i32| {
-            (i64::from(px) * i64::from(dpi) * i64::from(clamp_percent(percent)) / (PRINT_DPI * 100)) as i32
-        };
-        let (w, h) = (dots(img_w, self.dpi.0), dots(img_h, self.dpi.1));
-        ((self.paper.0 - w) / 2 - self.margin.0, (self.paper.1 - h) / 2 - self.margin.1, w, h)
+impl Metrics {
+    fn sheet(&self) -> Sheet {
+        let points = |dots: i32, dpi: i32| f64::from(dots) * POINTS_PER_INCH / f64::from(dpi.max(1));
+        Sheet {
+            width: points(self.paper.0, self.dpi.0),
+            height: points(self.paper.1, self.dpi.1),
+            left: points(self.margin.0, self.dpi.0),
+            top: points(self.margin.1, self.dpi.1),
+            right: points(self.paper.0 - self.margin.0 - self.printable.0, self.dpi.0),
+            bottom: points(self.paper.1 - self.margin.1 - self.printable.1, self.dpi.1),
+        }
     }
-}
 
-#[cfg(any(target_os = "windows", test))]
-fn fit_within(img_w: u32, img_h: u32, max_w: i32, max_h: i32) -> (i32, i32) {
-    if img_w == 0 || img_h == 0 || max_w <= 0 || max_h <= 0 {
-        return (max_w.max(0), max_h.max(0));
-    }
-    if max_w as i64 * img_h as i64 <= max_h as i64 * img_w as i64 {
-        (max_w, (img_h as i64 * max_w as i64 / img_w as i64) as i32)
-    } else {
-        ((img_w as i64 * max_h as i64 / img_h as i64) as i32, max_h)
+    fn place(&self, page: &PrintPage) -> (i32, i32, i32, i32) {
+        let dots = |points: f64, dpi: i32| (points * f64::from(dpi) / POINTS_PER_INCH).round() as i32;
+        let (left, right) = (dots(page.x, self.dpi.0), dots(page.x + page.width, self.dpi.0));
+        let (top, bottom) = (dots(page.y, self.dpi.1), dots(page.y + page.height, self.dpi.1));
+        (left - self.margin.0, top - self.margin.1, right - left, bottom - top)
     }
 }
 
@@ -488,65 +542,48 @@ fn printer_devmode(printer_wide: &[u16], landscape: bool) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_within, lp_args, scaled_points, Sheet};
+    use super::{lp_args, parse_default_paper, unknown_margins_sheet, Metrics, PrintPage, Sheet};
 
-    const A4_AT_200_DPI: (u32, u32) = (1654, 2339);
-    const LASER_A4: Sheet = Sheet { printable: (4760, 6812), paper: (4960, 7016), margin: (100, 102), dpi: (600, 600) };
+    const LASER_A4: Metrics =
+        Metrics { printable: (4760, 6812), paper: (4960, 7016), margin: (100, 102), dpi: (600, 600) };
 
-    #[test]
-    fn actual_size_keeps_the_size_and_shape_of_the_page() {
-        let (w, h) = A4_AT_200_DPI;
-        assert_eq!(LASER_A4.place(w, h, Some(100)), (-101, -102, 4962, 7017));
+    fn page(x: f64, y: f64, width: f64, height: f64) -> PrintPage {
+        PrintPage { jpeg: String::new(), x, y, width, height }
     }
 
     #[test]
-    fn a_percentage_scales_the_page_around_the_center_of_the_paper() {
-        let (w, h) = A4_AT_200_DPI;
-        for percent in [50, 90, 110, 200] {
-            let (x, y, placed_w, placed_h) = LASER_A4.place(w, h, Some(percent));
-            assert_eq!(placed_w, (w * 3 * percent / 100) as i32);
-            assert_eq!(placed_h, (h * 3 * percent / 100) as i32);
-            assert!((x + placed_w / 2 + 100 - 2480).abs() <= 1);
-            assert!((y + placed_h / 2 + 102 - 3508).abs() <= 1);
-        }
-    }
-
-    #[test]
-    fn a_percentage_stays_between_10_and_200() {
-        assert_eq!(LASER_A4.place(1000, 1000, Some(0)), LASER_A4.place(1000, 1000, Some(10)));
-        assert_eq!(LASER_A4.place(1000, 1000, Some(9999)), LASER_A4.place(1000, 1000, Some(200)));
-    }
-
-    #[test]
-    fn without_a_percentage_the_page_fits_the_printable_area() {
-        let (w, h) = A4_AT_200_DPI;
-        assert_eq!(LASER_A4.place(w, h, None), (0, 40, 4760, 6731));
-    }
-
-    #[test]
-    fn cups_gets_a_page_of_the_chosen_size_and_does_not_scale_it() {
-        assert_eq!(scaled_points(200, 400, 100), (72.0, 144.0));
-        assert_eq!(scaled_points(200, 400, 150), (108.0, 216.0));
-        let scaled = lp_args("a.pdf", Some("HP"), Some(2), Some("portrait"), Some(110));
+    fn a_sheet_gives_the_paper_and_the_margins_in_points() {
         assert_eq!(
-            scaled,
+            LASER_A4.sheet(),
+            Sheet { width: 595.2, height: 841.92, left: 12.0, top: 12.24, right: 12.0, bottom: 12.24 }
+        );
+    }
+
+    #[test]
+    fn a_page_is_placed_from_the_corner_of_the_paper() {
+        assert_eq!(LASER_A4.place(&page(0.0, 0.0, 595.2, 841.92)), (-100, -102, 4960, 7016));
+        assert_eq!(LASER_A4.place(&page(12.0, 12.24, 72.0, 144.0)), (0, 0, 600, 1200));
+    }
+
+    #[test]
+    fn cups_does_not_scale_the_sheet() {
+        assert_eq!(
+            lp_args("a.pdf", Some("HP"), Some(2), Some("portrait")),
             ["-d", "HP", "-n", "2", "-o", "orientation-requested=3", "-o", "print-scaling=none", "a.pdf"]
         );
-        let fitted = lp_args("a.pdf", None, None, Some("landscape"), None);
-        assert_eq!(fitted, ["-n", "1", "-o", "orientation-requested=4", "-o", "fit-to-page", "a.pdf"]);
+        assert_eq!(
+            lp_args("a.pdf", None, None, Some("landscape")),
+            ["-n", "1", "-o", "orientation-requested=4", "-o", "print-scaling=none", "a.pdf"]
+        );
     }
 
     #[test]
-    fn fit_within_keeps_aspect_ratio() {
-        assert_eq!(fit_within(1000, 1414, 4800, 6600), (4667, 6600));
-        assert_eq!(fit_within(1414, 1000, 4800, 6600), (4800, 3394));
-        assert_eq!(fit_within(100, 200, 50, 100), (50, 100));
-    }
-
-    #[test]
-    fn fit_within_degenerate_inputs() {
-        assert_eq!(fit_within(0, 100, 50, 100), (50, 100));
-        assert_eq!(fit_within(100, 100, 0, 100), (0, 100));
+    fn the_default_paper_of_a_cups_printer_is_read() {
+        let options = "Duplex/Duplex: *None DuplexTumble\nPageSize/Media Size: A4 *Letter.Borderless Legal\n";
+        assert_eq!(parse_default_paper(options), (612.0, 792.0));
+        assert_eq!(parse_default_paper(""), (595.28, 841.89));
+        let sheet = unknown_margins_sheet((612.0, 792.0), true);
+        assert_eq!((sheet.width, sheet.height, sheet.left), (792.0, 612.0, 18.0));
     }
 
     #[cfg(not(windows))]
@@ -576,6 +613,34 @@ mod tests {
             wide.push(0);
             let _ = super::printer_devmode(&wide, true);
             let _ = super::printer_devmode(&wide, false);
+            if let Ok(sheet) = super::printer_sheet(Some(name.clone()), Some("landscape".into())) {
+                assert!(sheet.width >= sheet.height, "{name}: {sheet:?}");
+            }
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_page_goes_through_the_windows_driver() {
+        use base64::Engine;
+
+        const PDF_PRINTER: &str = "Microsoft Print to PDF";
+        if !super::list_printers_impl().unwrap().printers.iter().any(|name| name == PDF_PRINTER) {
+            return;
+        }
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(40, 40).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let square = PrintPage {
+            jpeg: base64::engine::general_purpose::STANDARD.encode(jpeg.into_inner()),
+            ..page(100.0, 200.0, 144.0, 144.0)
+        };
+        let out = std::env::temp_dir().join(format!("ezreader-driver-{}.pdf", std::process::id()));
+        super::print_pages_impl(&[square], Some(PDF_PRINTER), Some(1), Some("portrait"), out.to_str()).unwrap();
+        let written = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            lopdf::Document::load(&out).is_ok_and(|doc| doc.get_pages().len() == 1)
+        });
+        std::fs::remove_file(&out).ok();
+        assert!(written);
     }
 }

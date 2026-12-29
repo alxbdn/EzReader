@@ -1,6 +1,9 @@
 import type { Translations } from "./i18n";
 import { isMicrosoftPrintToPdf } from "./document-session";
-import { listPrinters, type PrinterList } from "./tauri-bridge";
+import { A4_SHEET, ACTUAL_SIZE_PERCENT, MAX_SCALE_PERCENT, MIN_SCALE_PERCENT, type Sheet } from "./print-layout";
+import { PrintPreview } from "./print-preview";
+import type { PrintSource } from "./print-source";
+import { listPrinters, printerSheet, type PrinterList } from "./tauri-bridge";
 
 export interface PrintSettings {
   printerName: string;
@@ -10,17 +13,13 @@ export interface PrintSettings {
   scalePercent: number | null;
 }
 
-const MIN_SCALE_PERCENT = 10;
-const MAX_SCALE_PERCENT = 200;
-const ACTUAL_SIZE_PERCENT = 100;
-
 export function parseScalePercent(text: string): number {
   const typed = Math.round(Number.parseFloat(text));
   if (!Number.isFinite(typed)) return ACTUAL_SIZE_PERCENT;
   return Math.min(MAX_SCALE_PERCENT, Math.max(MIN_SCALE_PERCENT, typed));
 }
 
-type PrintHandler = (settings: PrintSettings) => void;
+type PrintHandler = (settings: PrintSettings, source: PrintSource) => void | Promise<void>;
 
 export class PrintModal {
   private backdrop: HTMLElement;
@@ -35,14 +34,20 @@ export class PrintModal {
 
   private _i18nText  = new Map<HTMLElement, keyof Translations>();
   private _i18nTitle = new Map<HTMLElement, keyof Translations>();
-  private confirmHandlers: PrintHandler[] = [];
+  private confirmHandler: PrintHandler = () => {};
+  private readonly preview: PrintPreview;
+  private readonly sheets = new Map<string, Promise<Sheet>>();
+  private source: PrintSource | null = null;
+  private sheet: Sheet = A4_SHEET;
 
   private _pageCount = 1;
   private _currentPage = 1;
-  private readonly loadPrinters: () => Promise<PrinterList>;
 
-  constructor(loadPrinters: () => Promise<PrinterList> = listPrinters) {
-    this.loadPrinters = loadPrinters;
+  constructor(
+    private readonly loadPrinters: () => Promise<PrinterList> = listPrinters,
+    private readonly loadSheet: (printerName: string, orientation: string) => Promise<Sheet> = printerSheet,
+  ) {
+    this.preview       = new PrintPreview(document.getElementById("print-preview")!);
     this.backdrop      = document.getElementById("print-modal")!;
     this.printerSelect = document.getElementById("print-printer-select") as HTMLSelectElement;
     this.rangeCustomInput = document.getElementById("print-range-input") as HTMLInputElement;
@@ -58,14 +63,18 @@ export class PrintModal {
   applyTranslations(t: Translations): void {
     this._i18nText.forEach((key, el)  => { el.textContent = t[key] ?? null; });
     this._i18nTitle.forEach((key, el) => { el.title = t[key] ?? ""; });
+    this.preview.applyTranslations(t);
   }
 
   onConfirm(cb: PrintHandler): void {
-    this.confirmHandlers.push(cb);
+    this.confirmHandler = cb;
   }
 
-  async open(pageCount: number, currentPage: number, dims: { w: number; h: number }): Promise<void> {
-    this._pageCount = pageCount;
+  async open(source: PrintSource, currentPage: number, dims: { w: number; h: number }): Promise<void> {
+    this.close();
+    this.source = source;
+    this.sheets.clear();
+    this._pageCount = source.pageCount;
     this._currentPage = currentPage;
 
     this.copiesInput.value = "1";
@@ -102,19 +111,74 @@ export class PrintModal {
       this.printerSelect.style.display = "none";
       this.printBtn.disabled = true;
     }
-    this.syncScale();
+    if (this.source !== source) return;
+    this.preview.open(source, currentPage);
+    this.syncPrinter();
 
     this.backdrop.classList.remove("hidden");
   }
 
   close(): void {
+    void this.release()?.dispose();
+  }
+
+  private release(): PrintSource | null {
+    const source = this.source;
+    this.source = null;
+    this.preview.close();
     this.backdrop.classList.add("hidden");
+    return source;
+  }
+
+  private get keepsPages(): boolean {
+    return isMicrosoftPrintToPdf(this.printerSelect.value);
+  }
+
+  private get orientation(): "portrait" | "landscape" {
+    return this.backdrop.querySelector<HTMLInputElement>("input[name='print-orient']:checked")!.value as "portrait" | "landscape";
+  }
+
+  private syncPrinter(): void {
+    const fixed = this.keepsPages;
+    this.copiesInput.disabled = this.scaleSelect.disabled = fixed;
+    this.backdrop.querySelectorAll<HTMLInputElement>("input[name='print-orient']").forEach((radio) => { radio.disabled = fixed; });
+    if (fixed) this.scaleSelect.value = "fit";
+    this.syncScale();
+    void this.syncSheet();
   }
 
   private syncScale(): void {
-    this.scaleSelect.disabled = isMicrosoftPrintToPdf(this.printerSelect.value);
-    if (this.scaleSelect.disabled) this.scaleSelect.value = "fit";
     this.scaleCustom.hidden = this.scaleSelect.value !== "custom";
+    this.syncPreview();
+  }
+
+  private async syncSheet(): Promise<void> {
+    const { source, orientation } = this;
+    const printer = this.printerSelect.value;
+    if (this.keepsPages) return;
+    if (!printer) {
+      this.sheet = this.blankSheet(orientation);
+      return this.syncPreview();
+    }
+    const key = `${orientation} ${printer}`;
+    if (!this.sheets.has(key)) this.sheets.set(key, this.loadSheet(printer, orientation).catch(() => this.blankSheet(orientation)));
+    const sheet = await this.sheets.get(key)!;
+    if (this.source !== source || this.printerSelect.value !== printer || this.orientation !== orientation) return;
+    this.sheet = sheet;
+    this.syncPreview();
+  }
+
+  private blankSheet(orientation: string): Sheet {
+    return orientation === "landscape" ? { ...A4_SHEET, width: A4_SHEET.height, height: A4_SHEET.width } : A4_SHEET;
+  }
+
+  private syncPreview(): void {
+    if (!this.source) return;
+    this.preview.update({
+      pages: this.parsePageRange(),
+      sheet: this.keepsPages ? "page" : this.sheet,
+      scalePercent: this.scalePercent(),
+    });
   }
 
   private scalePercent(): number | null {
@@ -170,31 +234,39 @@ export class PrintModal {
         if (radio.value === "custom" && radio.checked) {
           this.rangeCustomInput.focus();
         }
+        this.syncPreview();
       });
     });
 
-    this.printerSelect.addEventListener("change", () => this.syncScale());
+    this.rangeCustomInput.addEventListener("input", () => this.syncPreview());
+
+    this.backdrop.querySelectorAll<HTMLInputElement>("input[name='print-orient']").forEach((radio) => {
+      radio.addEventListener("change", () => void this.syncSheet());
+    });
+
+    this.printerSelect.addEventListener("change", () => this.syncPrinter());
 
     this.scaleSelect.addEventListener("change", () => {
       this.syncScale();
       if (!this.scaleCustom.hidden) this.scaleInput.select();
     });
 
+    this.scaleInput.addEventListener("input", () => this.syncPreview());
+
     this.scaleInput.addEventListener("change", () => {
       this.scaleInput.value = String(parseScalePercent(this.scaleInput.value));
     });
 
     this.printBtn.addEventListener("click", () => {
-      const orientation = (this.backdrop.querySelector("input[name='print-orient']:checked") as HTMLInputElement).value as "portrait" | "landscape";
       const settings: PrintSettings = {
         printerName: this.printerSelect.value,
         pageRange: this.parsePageRange(),
         copies: Math.max(1, parseInt(this.copiesInput.value, 10) || 1),
-        orientation,
+        orientation: this.orientation,
         scalePercent: this.scalePercent(),
       };
-      this.close();
-      this.confirmHandlers.forEach(h => h(settings));
+      const source = this.release();
+      if (source) void Promise.resolve(this.confirmHandler(settings, source)).finally(() => source.dispose());
     });
 
     const reg = (id: string, text?: keyof Translations, title?: keyof Translations) => {

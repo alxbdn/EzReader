@@ -355,22 +355,41 @@ pub fn adjust_pages(input_path: &str, output_path: &str, pages: &[PageAdjust]) -
 }
 
 pub fn image_bytes_to_pdf(images: &[(String, Vec<u8>)], output_path: &str) -> Result<(), String> {
-    image_bytes_to_sized_pdf(images, output_path, image_page_size)
-}
-
-pub fn image_bytes_to_sized_pdf(
-    images: &[(String, Vec<u8>)],
-    output_path: &str,
-    page_size: impl Fn(u32, u32) -> (f64, f64),
-) -> Result<(), String> {
     if images.is_empty() {
         return Err("No pictures given".into());
     }
+    pages_to_pdf(images, output_path, |doc, (name, bytes)| {
+        image_page_from_bytes(doc, bytes).map_err(|e| format!("{name}: {e}"))
+    })
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+pub struct PlacedImage {
+    pub bytes: Vec<u8>,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+pub fn placed_images_to_pdf(images: &[PlacedImage], sheet: (f64, f64), output_path: &str) -> Result<(), String> {
+    pages_to_pdf(images, output_path, |doc, image| {
+        let from_bottom = sheet.1 - image.y - image.height;
+        image_page_on_sheet(doc, &image.bytes, sheet, [image.x, from_bottom, image.width, image.height])
+    })
+}
+
+fn pages_to_pdf<T>(
+    images: &[T],
+    output_path: &str,
+    add_page: impl Fn(&mut Document, &T) -> Result<ObjectId, String>,
+) -> Result<(), String> {
     let mut doc = Document::with_version("1.7");
     let pages_id = doc.new_object_id();
     let mut kids = Vec::with_capacity(images.len());
-    for (name, bytes) in images {
-        let page = image_page_from_bytes(&mut doc, bytes, &page_size).map_err(|e| format!("{name}: {e}"))?;
+    for image in images {
+        let page = add_page(&mut doc, image)?;
         if let Ok(Object::Dictionary(d)) = doc.get_object_mut(page) {
             d.set("Parent", Object::Reference(pages_id));
         }
@@ -881,22 +900,27 @@ fn image_page(doc: &mut Document, data: &str) -> Result<ObjectId, String> {
     let b64 = data.split_once(',').map_or(data, |(_, d)| d);
     let bytes =
         base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| format!("invalid image data: {e}"))?;
-    image_page_from_bytes(doc, &bytes, image_page_size)
+    image_page_from_bytes(doc, &bytes)
 }
 
-fn image_page_from_bytes(
-    doc: &mut Document,
-    bytes: &[u8],
-    page_size: impl Fn(u32, u32) -> (f64, f64),
-) -> Result<ObjectId, String> {
+fn image_page_from_bytes(doc: &mut Document, bytes: &[u8]) -> Result<ObjectId, String> {
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .into_dimensions()
         .map_err(|e| format!("invalid image: {e}"))?;
+    let (pw, ph) = image_page_size(w, h);
+    image_page_on_sheet(doc, bytes, (pw, ph), [0.0, 0.0, pw, ph])
+}
+
+fn image_page_on_sheet(
+    doc: &mut Document,
+    bytes: &[u8],
+    (pw, ph): (f64, f64),
+    [x, y, w, h]: [f64; 4],
+) -> Result<ObjectId, String> {
     let (img_id, _) = writer::embed_image(doc, bytes)?;
-    let (pw, ph) = page_size(w, h);
-    let ops = format!("q\n{pw:.2} 0 0 {ph:.2} 0 0 cm\n/Im0 Do\nQ\n");
+    let ops = format!("q\n{w:.2} 0 0 {h:.2} {x:.2} {y:.2} cm\n/Im0 Do\nQ\n");
     let contents = doc.add_object(lopdf::Stream::new(Dictionary::new(), ops.into_bytes()));
     let mut xobjects = Dictionary::new();
     xobjects.set("Im0", Object::Reference(img_id));
@@ -1438,6 +1462,25 @@ mod tests {
         };
         assert!(media(1)[2] > media(1)[3], "landscape picture, landscape page");
         assert!(media(2)[2] < media(2)[3]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn placed_images_keep_their_place_on_the_sheet() {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(20, 10).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let image = PlacedImage { bytes: jpeg.into_inner(), x: 50.0, y: 100.0, width: 200.0, height: 300.0 };
+        let dir = std::env::temp_dir().join(format!("ezreader-placed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("sheet.pdf");
+        placed_images_to_pdf(&[image], (612.0, 792.0), &out.to_string_lossy()).unwrap();
+        let doc = Document::load(&out).unwrap();
+        let page = doc.get_pages()[&1];
+        let content = String::from_utf8(doc.get_page_content(page)).unwrap();
+        assert!(content.contains("200.00 0 0 300.00 50.00 392.00 cm"), "{content}");
+        let media = doc.get_dictionary(page).unwrap().get(b"MediaBox").unwrap().as_array().unwrap();
+        assert_eq!(media[2].as_float().unwrap(), 612.0);
+        assert_eq!(media[3].as_float().unwrap(), 792.0);
         std::fs::remove_dir_all(&dir).ok();
     }
 

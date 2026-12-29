@@ -195,7 +195,7 @@ Extracted, split and rearranged files contain nothing from the pages you left ou
 - **Images to PDF**: turn a set of pictures into a PDF, one picture per page
 - **Compress** with a Lossless, Balanced or Maximum preset, or give a target size and let EzReader find the best quality under it. The estimated result is shown before you save
 - **Password**: protect a PDF with a password (with a strength meter and tips), open protected PDFs, or remove the protection
-- **Print** with a choice of printer, pages, copies, orientation and scale (fit to page, actual size or a percentage)
+- **Print** with a choice of printer, pages, copies, orientation and scale (fit to page, actual size, or 10 to 800 %). A preview shows each page on the paper of the printer, and what the printer will cut
 
 ### Settings and system integration
 

@@ -214,6 +214,7 @@ pub fn run() {
             commands::pdf::watermark_pages,
             commands::pdf::adjust_pages,
             commands::print::list_printers,
+            commands::print::printer_sheet,
             commands::print::print_pages,
             commands::shell::get_startup_args,
             commands::default_reader::check_pdf_association,
