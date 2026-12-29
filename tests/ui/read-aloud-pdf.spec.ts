@@ -7,14 +7,13 @@ import { garbledPaper, harbourPaper } from "./pdf-file";
 interface Spoken { language: string; voice: string; text: string }
 
 const viewer = (page: Page) => page.locator("#viewer-area");
-const bar = (page: Page) => viewer(page).getByRole("complementary", { name: "Read aloud" });
+const player = (page: Page) => viewer(page).getByRole("region", { name: "Read aloud" });
 const toolbar = (page: Page) => page.locator("#context-toolbar");
 const speaker = (page: Page) => toolbar(page).getByRole("button", { name: "Read aloud" });
-const controls = (page: Page) => bar(page).getByRole("slider");
 const marks = (page: Page) => page.locator("#viewer-scroll .spoken-mark:not(.spoken-word)");
 const word = (page: Page) => page.locator("#viewer-scroll .spoken-word");
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__?: Spoken[] }).__EZ_SPOKEN__ ?? []);
-const next = (page: Page) => bar(page).getByRole("button", { name: "Next sentence" }).click();
+const next = (page: Page) => player(page).getByRole("button", { name: "Next sentence" }).click();
 const lastSpoken = async (page: Page, back: number) => (await spoken(page)).at(back)?.text;
 
 async function openPaper(page: Page, stub: Record<string, unknown> = {}) {
@@ -53,7 +52,7 @@ test.describe("Read aloud in a PDF", () => {
     await openPaper(page, { secondsPerSentence: 0.05 });
     await speaker(page).click();
     await expect.poll(async () => (await spoken(page)).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(11);
-    await expect(controls(page)).toBeHidden({ timeout: 20_000 });
+    await expect(player(page)).toBeHidden({ timeout: 20_000 });
     expect((await spoken(page)).map((s) => s.text)).toEqual([
       "The lights of the harbour",
       "The old lighthouse stood at the end of the pier, white and silent.",
@@ -121,7 +120,7 @@ test.describe("Read aloud in a PDF", () => {
     await expect(marks(page)).toHaveCount(1);
   });
 
-  test("brings the sentence into view, beside the panel", async ({ page }) => {
+  test("brings the sentence into view, clear of the player", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openPaper(page);
     await speaker(page).click();
@@ -131,8 +130,8 @@ test.describe("Read aloud in a PDF", () => {
     const mark = page.locator('.page-wrapper[data-page="2"] .spoken-mark:not(.spoken-word)');
     await expect(mark).toHaveCount(1);
     await expect(mark).toBeInViewport({ ratio: 1 });
-    const [box, barBox] = [await mark.boundingBox(), await bar(page).boundingBox()];
-    expect(box!.x + box!.width).toBeLessThan(barBox!.x);
+    const [box, playerBox] = [await mark.boundingBox(), await player(page).boundingBox()];
+    expect(box!.y + box!.height).toBeLessThan(playerBox!.y);
   });
 
   test("keeps the mark on the text after a zoom", async ({ page }) => {
@@ -162,14 +161,14 @@ test.describe("Read aloud in a PDF", () => {
   test("starts with Ctrl+Shift+U, pauses with Space and stops with Escape", async ({ page }) => {
     await openPaper(page);
     await page.keyboard.press("Control+Shift+U");
-    await expect(controls(page)).toBeVisible();
+    await expect(player(page)).toBeVisible();
     await expect(marks(page)).toHaveCount(1);
     await page.keyboard.press("Space");
-    await expect(bar(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
+    await expect(player(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
     await page.keyboard.press("Space");
-    await expect(bar(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
+    await expect(player(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(controls(page)).toBeHidden();
+    await expect(player(page)).toBeHidden();
     await expect(marks(page)).toHaveCount(0);
   });
 
@@ -177,15 +176,15 @@ test.describe("Read aloud in a PDF", () => {
     await openPaper(page);
     await page.locator(".menubar-item", { hasText: "Tools" }).click();
     await page.locator(".menu-dropdown .menu-entry", { hasText: "Read aloud" }).click();
-    await expect(controls(page)).toBeVisible();
+    await expect(player(page)).toBeVisible();
     await page.keyboard.press("Control+w");
     await expect(page.locator("#welcome-screen")).toBeVisible();
-    await expect(controls(page)).toBeHidden();
+    await expect(player(page)).toBeHidden();
   });
 
   test("has a button beside the modes that reads without a change of mode", async ({ page }) => {
     await openPaper(page);
-    await expect(bar(page)).toBeHidden();
+    await expect(player(page)).toBeHidden();
     const [box, modes] = [await speaker(page).boundingBox(), await page.locator(".mode-segment").boundingBox()];
     expect(box!.width).toBe(box!.height);
     expect(modes!.x - box!.x - box!.width).toBeGreaterThan(0);
@@ -198,7 +197,7 @@ test.describe("Read aloud in a PDF", () => {
       await expect(page.locator(".mode-segment .mode-btn.active")).toHaveAttribute("data-mode", mode);
       expect(await speaker(page).boundingBox()).toEqual(box);
       await page.keyboard.press("Escape");
-      await expect(bar(page)).toBeHidden();
+      await expect(player(page)).toBeHidden();
     }
   });
 
@@ -221,15 +220,71 @@ test.describe("Read aloud in a PDF", () => {
     });
   }
 
-  test("stays beside the pages and folds next to the annotation panel", async ({ page }) => {
+  test("floats over the pages and leaves their width alone in every mode", async ({ page }) => {
+    await openPaper(page);
+    const pages = page.locator("#viewer-scroll");
+    for (const mode of ["read", "annotate", "edit"]) {
+      await page.click(`[data-mode=${mode}]`);
+      const before = await pages.boundingBox();
+      await speaker(page).click();
+      await expect(player(page)).toBeVisible();
+      expect(await pages.boundingBox()).toEqual(before);
+      const box = (await player(page).boundingBox())!;
+      expect(box.x).toBeGreaterThan(before!.x);
+      expect(box.x + box.width).toBeLessThan(before!.x + before!.width);
+      expect(box.y + box.height).toBeLessThan(before!.y + before!.height);
+      await speaker(page).click();
+      await expect(player(page)).toBeHidden();
+    }
+  });
+
+  test("goes where it is dragged, over the pages and in the next document", async ({ page }) => {
     await openPaper(page);
     await speaker(page).click();
-    const edge = async (selector: string) => { const box = (await page.locator(selector).boundingBox())!; return box.x + box.width; };
-    await expect.poll(async () => Math.abs((await bar(page).boundingBox())!.x - await edge("#viewer-scroll"))).toBeLessThan(2);
+    const cover = player(page).locator(".read-aloud-cover");
+    const from = (await cover.boundingBox())!;
+    const start = (await player(page).boundingBox())!;
+    await page.mouse.move(from.x + 10, from.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 290, from.y - 390, { steps: 5 });
+    await page.mouse.up();
+    const there = (await player(page).boundingBox())!;
+    expect([Math.round(start.x - there.x), Math.round(start.y - there.y)]).toEqual([300, 400]);
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await speaker(page).click();
+    const again = (await player(page).boundingBox())!;
+    expect(Math.abs(again.x - there.x) + Math.abs(again.y - there.y)).toBeLessThan(2);
+  });
+
+  test("stays whole in a narrow window with both panels", async ({ page }) => {
+    await openPaper(page);
     await page.click("[data-mode=annotate]");
-    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeLessThan(60);
-    expect(Math.abs((await bar(page).boundingBox())!.x - await edge(".studio-panel:not(.read-aloud-panel)"))).toBeLessThan(2);
-    await page.click("[data-mode=read]");
-    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeGreaterThan(200);
+    await speaker(page).click();
+    await player(page).getByRole("button", { name: "Language, voice and speed" }).click();
+    for (const width of [1280, 900, 720]) {
+      await page.setViewportSize({ width, height: 700 });
+      await expect.poll(async () => {
+        const [room, box] = [(await page.locator("#viewer-scroll").boundingBox())!, (await player(page).boundingBox())!];
+        return box.x >= room.x && box.x + box.width <= room.x + room.width && box.y + box.height <= room.y + room.height;
+      }).toBe(true);
+      expect(await player(page).evaluate((el) => {
+        const edge = el.getBoundingClientRect().right;
+        return [...el.querySelectorAll("button")].filter((b) => b.getClientRects().length && b.getBoundingClientRect().right > edge).map((b) => b.title);
+      })).toEqual([]);
+    }
+  });
+
+  test("leaves the message above it", async ({ page }) => {
+    await openPaper(page);
+    await speaker(page).click();
+    const [toast, box] = await page.evaluate(() => {
+      const el = document.createElement("div");
+      el.className = "toast";
+      el.textContent = "Saved";
+      document.body.append(el);
+      return [el, document.querySelector("#viewer-area .read-aloud-player")!].map((one) => one.getBoundingClientRect().toJSON() as DOMRect);
+    });
+    expect(toast!.bottom).toBeLessThan(box!.top);
   });
 });

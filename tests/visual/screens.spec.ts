@@ -41,7 +41,7 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page).toHaveScreenshot(`viewer-${scheme}.png`);
     });
 
-    test("read aloud button", async ({ page }) => {
+    test("read aloud button and player", async ({ page }) => {
       await start(page, { doc: true, readAloud: true });
       const toolbar = page.locator("#context-toolbar");
       await expect(toolbar).toHaveScreenshot(`read-aloud-silent-${scheme}.png`);
@@ -50,6 +50,11 @@ for (const scheme of ["light", "dark"] as const) {
       await page.mouse.move(0, 0);
       await expect(button).toHaveClass(/speaking/);
       await expect(toolbar).toHaveScreenshot(`read-aloud-speaking-${scheme}.png`);
+      const player = page.locator("#viewer-area .read-aloud-player");
+      await page.keyboard.press("Space");
+      await player.getByRole("button", { name: "Language, voice and speed" }).click();
+      await player.locator(".read-aloud-cover").hover();
+      await expect(player).toHaveScreenshot(`read-aloud-player-${scheme}.png`);
     });
 
     test("annotate tools", async ({ page }) => {

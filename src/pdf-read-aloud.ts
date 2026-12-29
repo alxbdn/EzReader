@@ -1,13 +1,13 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PdfSpeech, type ScanReader } from "./pdf-speech";
 import { type PagesOnScreen, PdfSpokenView } from "./pdf-spoken-view";
-import { ReadAloudPanel, type ReadAloudDeps } from "./read-aloud-panel";
+import { ReadAloudPlayer, type ReadAloudDeps } from "./read-aloud-player";
 
 export interface SpokenPdf extends PagesOnScreen {
   readonly document: PDFDocumentProxy | null;
 }
 
-export interface PdfReadAloudDeps extends Omit<ReadAloudDeps, "source"> {
+export interface PdfReadAloudDeps extends Omit<ReadAloudDeps, "source" | "room"> {
   pdf: SpokenPdf;
   scroller: HTMLElement;
   place: HTMLElement;
@@ -17,14 +17,14 @@ export interface PdfReadAloudDeps extends Omit<ReadAloudDeps, "source"> {
 }
 
 export class PdfReadAloud {
-  readonly panel: ReadAloudPanel;
+  readonly player: ReadAloudPlayer;
   private readonly view: PdfSpokenView;
   private speech: PdfSpeech | null = null;
 
   constructor(private readonly deps: PdfReadAloudDeps) {
     this.view = new PdfSpokenView(deps.pdf, deps.scroller);
-    this.panel = new ReadAloudPanel({ ...deps, source: () => this.open() });
-    deps.place.append(this.panel.el);
+    this.player = new ReadAloudPlayer({ ...deps, source: () => this.open(), room: () => deps.scroller });
+    deps.place.append(this.player.el);
     deps.scroller.addEventListener("click", (e) => void this.pick(e));
   }
 
@@ -49,11 +49,11 @@ export class PdfReadAloud {
 
   private async pick(e: MouseEvent): Promise<void> {
     const { speech } = this;
-    if (!speech || !this.panel.active || !this.deps.canPick()) return;
+    if (!speech || !this.player.active || !this.deps.canPick()) return;
     if ((e.target as Element).closest("a, button, input, select, textarea, label, [contenteditable='true']")) return;
     if (window.getSelection()?.isCollapsed === false) return;
     const spot = this.view.spot(e);
     const sentence = spot && await speech.at(spot.page, spot.x, spot.y);
-    if (sentence && speech === this.speech) this.panel.reading.readFrom(sentence);
+    if (sentence && speech === this.speech) this.player.reading.readFrom(sentence);
   }
 }
