@@ -1598,7 +1598,7 @@ printModal.onConfirm(async (settings) => {
   if (isMicrosoftPrintToPdf(settings.printerName)) return derivedFiles.printToPdf(settings.pageRange);
   try {
     const pages = await renderForPrint(settings.pageRange);
-    await printPages(pages, settings.printerName, settings.copies, settings.orientation, settings.fitMode);
+    await printPages(pages, settings.printerName, settings.copies, settings.orientation, settings.scalePercent);
     showToast(msg("msgSentToPrinter"));
   } catch (err) {
     showToast(msg("msgPrintFailed", { err: errText(err) }), true);

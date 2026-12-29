@@ -185,10 +185,15 @@
         </div>
         <div class="print-row">
           <label class="print-label" id="print-scale-label" data-i18n="printScale">Scale</label>
-          <div class="print-scale-group">
-            <label><input type="radio" name="print-scale" value="fit" checked /> <span data-i18n="printFitToPage">Fit to page</span></label>
-            <label><input type="radio" name="print-scale" value="actual" /> <span data-i18n="printActualSize">Actual size</span></label>
-          </div>
+          <select id="print-scale-select" class="settings-select" aria-labelledby="print-scale-label">
+            <option value="fit" data-i18n="printFitToPage">Fit to page</option>
+            <option value="actual" data-i18n="printActualSize">Actual size</option>
+            <option value="custom" data-i18n="printCustomScale">Custom</option>
+          </select>
+          <span id="print-scale-custom" class="print-scale-custom" hidden>
+            <input type="number" id="print-scale-input" class="print-scale-input" value="100" min="10" max="200" aria-labelledby="print-scale-label print-scale-unit" />
+            <span id="print-scale-unit">%</span>
+          </span>
         </div>
       </div>
       <div class="modal-footer">

@@ -224,7 +224,8 @@ input[type="number"].toolbar-input,
 .split-every-input,
 .split-custom-input,
 .print-range-input,
-.print-copies-input {
+.print-copies-input,
+.print-scale-input {
   height: 32px;
   padding: 0 10px;
   background: var(--background);
@@ -242,7 +243,8 @@ input[type="number"].toolbar-input:focus,
 .split-every-input:focus,
 .split-custom-input:focus,
 .print-range-input:focus,
-.print-copies-input:focus {
+.print-copies-input:focus,
+.print-scale-input:focus {
   outline: none;
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 30%, transparent);
@@ -2567,21 +2569,31 @@ body:has(.audio-card) .toast { bottom: 160px; }
 
 .print-range-input { width: 150px; }
 
-.print-copies-input {
+.print-copies-input,
+.print-scale-input {
   width: 70px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
-.print-orient-group,
-.print-scale-group {
+.print-scale-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.print-scale-custom[hidden] { display: none; }
+
+.print-orient-group {
   display: flex;
   gap: 16px;
   font-size: 13px;
   color: var(--foreground);
 }
 
-.print-orient-group label,
-.print-scale-group label {
+.print-orient-group label {
   display: inline-flex;
   align-items: center;
   gap: 6px;

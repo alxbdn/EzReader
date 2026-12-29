@@ -280,6 +280,25 @@ test.describe("windows and files", () => {
     await expect.poll(() => called(page, "redact_pages")).toBeGreaterThan(0);
   });
 
+  test("print at a percentage of the actual size", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.evaluate(() => {
+      const w = window as unknown as { __EZ_PRINTED__?: unknown; __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+        if (cmd === "print_pages") w.__EZ_PRINTED__ = (args as { scalePercent: unknown }).scalePercent;
+        return invoke(cmd, args);
+      };
+    });
+    await page.keyboard.press("Control+p");
+    await expect(page.locator("#print-scale-input")).toBeHidden();
+    await page.selectOption("#print-scale-select", "custom");
+    await expect(page.locator("#print-scale-input")).toBeFocused();
+    await page.keyboard.type("110");
+    await page.click("#print-confirm-btn");
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __EZ_PRINTED__?: unknown }).__EZ_PRINTED__)).toBe(110);
+  });
+
   test("split into files in a chosen folder", async ({ page }) => {
     await start(page, { doc: true });
     await menuEntry(page, 1, /Split/);

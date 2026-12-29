@@ -1,5 +1,9 @@
 use crate::error::CmdResult;
 
+const PRINT_DPI: i64 = 200;
+const MIN_SCALE_PERCENT: u32 = 10;
+const MAX_SCALE_PERCENT: u32 = 200;
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrinterList {
@@ -156,15 +160,17 @@ pub fn print_pages(
     printer_name: Option<String>,
     copies: Option<u32>,
     orientation: Option<String>,
-    fit_mode: Option<String>,
+    scale_percent: Option<u32>,
 ) -> CmdResult<()> {
     #[cfg(target_os = "windows")]
     {
-        print_pages_impl(pages_b64, printer_name, copies, orientation, fit_mode).map_err(crate::error::PdfError::from)
+        print_pages_impl(pages_b64, printer_name, copies, orientation, scale_percent)
+            .map_err(crate::error::PdfError::from)
     }
     #[cfg(not(target_os = "windows"))]
     {
-        print_pages_linux(pages_b64, printer_name, copies, orientation, fit_mode).map_err(crate::error::PdfError::from)
+        print_pages_linux(pages_b64, printer_name, copies, orientation, scale_percent)
+            .map_err(crate::error::PdfError::from)
     }
 }
 
@@ -174,7 +180,7 @@ fn print_pages_linux(
     printer_name: Option<String>,
     copies: Option<u32>,
     orientation: Option<String>,
-    fit_mode: Option<String>,
+    scale_percent: Option<u32>,
 ) -> Result<(), String> {
     use base64::Engine;
 
@@ -201,30 +207,16 @@ fn print_pages_linux(
     let _cleanup = TempCleanup(temp_path.clone());
     let temp_path_str = temp_path.to_string_lossy().into_owned();
 
-    crate::pdf::document::image_bytes_to_pdf(&decoded_pages, &temp_path_str)?;
-
-    let mut args: Vec<String> = Vec::new();
-    if let Some(name) = printer_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-        args.push("-d".to_string());
-        args.push(name.to_string());
-    }
-    let num_copies = copies.unwrap_or(1).clamp(1, 999);
-    args.push("-n".to_string());
-    args.push(num_copies.to_string());
-
-    args.push("-o".to_string());
-    args.push(if orientation.as_deref() == Some("landscape") {
-        "orientation-requested=4".to_string()
-    } else {
-        "orientation-requested=3".to_string()
-    });
-
-    if fit_mode.as_deref() != Some("actual") {
-        args.push("-o".to_string());
-        args.push("fit-to-page".to_string());
+    match scale_percent {
+        Some(percent) => {
+            crate::pdf::document::image_bytes_to_sized_pdf(&decoded_pages, &temp_path_str, |w, h| {
+                scaled_points(w, h, percent)
+            })?;
+        }
+        None => crate::pdf::document::image_bytes_to_pdf(&decoded_pages, &temp_path_str)?,
     }
 
-    args.push(temp_path_str);
+    let args = lp_args(&temp_path_str, printer_name.as_deref(), copies, orientation.as_deref(), scale_percent);
 
     let out = std::process::Command::new("lp").args(&args).output().map_err(|e| format!("failed to run lp: {e}"))?;
     drop(_cleanup);
@@ -237,20 +229,62 @@ fn print_pages_linux(
     Ok(())
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
+fn lp_args(
+    file: &str,
+    printer_name: Option<&str>,
+    copies: Option<u32>,
+    orientation: Option<&str>,
+    scale_percent: Option<u32>,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(name) = printer_name.map(str::trim).filter(|n| !n.is_empty()) {
+        args.push("-d".to_string());
+        args.push(name.to_string());
+    }
+    let num_copies = copies.unwrap_or(1).clamp(1, 999);
+    args.push("-n".to_string());
+    args.push(num_copies.to_string());
+
+    args.push("-o".to_string());
+    args.push(if orientation == Some("landscape") {
+        "orientation-requested=4".to_string()
+    } else {
+        "orientation-requested=3".to_string()
+    });
+
+    args.push("-o".to_string());
+    args.push(if scale_percent.is_some() { "print-scaling=none".to_string() } else { "fit-to-page".to_string() });
+
+    args.push(file.to_string());
+    args
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn scaled_points(img_w: u32, img_h: u32, percent: u32) -> (f64, f64) {
+    let points = |px: u32| f64::from(px) * 72.0 / PRINT_DPI as f64 * f64::from(clamp_percent(percent)) / 100.0;
+    (points(img_w), points(img_h))
+}
+
+fn clamp_percent(percent: u32) -> u32 {
+    percent.clamp(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+}
+
 #[cfg(target_os = "windows")]
 fn print_pages_impl(
     pages_b64: Vec<String>,
     printer_name: Option<String>,
     copies: Option<u32>,
     orientation: Option<String>,
-    fit_mode: Option<String>,
+    scale_percent: Option<u32>,
 ) -> Result<(), String> {
     use base64::Engine;
     use std::ptr;
     use winapi::shared::windef::HDC;
     use winapi::um::wingdi::{
         CreateDCW, DeleteDC, GetDeviceCaps, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DOCINFOW,
-        HORZRES, LOGPIXELSX, LOGPIXELSY, SRCCOPY, VERTRES,
+        HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY,
+        VERTRES,
     };
 
     let printer_wide: Vec<u16> = match &printer_name {
@@ -276,11 +310,13 @@ fn print_pages_impl(
         return Err("Failed to create printer DC".to_string());
     }
 
-    let page_w = unsafe { GetDeviceCaps(hdc, HORZRES) };
-    let page_h = unsafe { GetDeviceCaps(hdc, VERTRES) };
-    let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX) };
-    let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY) };
-    let actual_size = fit_mode.as_deref() == Some("actual");
+    let caps = |index| unsafe { GetDeviceCaps(hdc, index) };
+    let sheet = Sheet {
+        printable: (caps(HORZRES), caps(VERTRES)),
+        paper: (caps(PHYSICALWIDTH), caps(PHYSICALHEIGHT)),
+        margin: (caps(PHYSICALOFFSETX), caps(PHYSICALOFFSETY)),
+        dpi: (caps(LOGPIXELSX), caps(LOGPIXELSY)),
+    };
 
     let doc_name: Vec<u16> = "PDF Document\0".encode_utf16().collect();
     let doc_info = DOCINFOW {
@@ -337,16 +373,7 @@ fn print_pages_impl(
                 bmiColors: [winapi::um::wingdi::RGBQUAD { rgbBlue: 0, rgbGreen: 0, rgbRed: 0, rgbReserved: 0 }],
             };
 
-            let (dest_x, dest_y, dest_w, dest_h) = if actual_size {
-                let w = (img_w as i64 * dpi_x as i64 / 200) as i32;
-                let h = (img_h as i64 * dpi_y as i64 / 200) as i32;
-                let x = (page_w - w) / 2;
-                let y = (page_h - h) / 2;
-                (x.max(0), y.max(0), w.min(page_w), h.min(page_h))
-            } else {
-                let (w, h) = fit_within(img_w, img_h, page_w, page_h);
-                ((page_w - w) / 2, (page_h - h) / 2, w, h)
-            };
+            let (dest_x, dest_y, dest_w, dest_h) = sheet.place(img_w, img_h, scale_percent);
 
             unsafe { winapi::um::wingdi::StartPage(hdc) };
             unsafe {
@@ -376,7 +403,30 @@ fn print_pages_impl(
     Ok(())
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
+struct Sheet {
+    printable: (i32, i32),
+    paper: (i32, i32),
+    margin: (i32, i32),
+    dpi: (i32, i32),
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl Sheet {
+    fn place(&self, img_w: u32, img_h: u32, scale_percent: Option<u32>) -> (i32, i32, i32, i32) {
+        let Some(percent) = scale_percent else {
+            let (w, h) = fit_within(img_w, img_h, self.printable.0, self.printable.1);
+            return ((self.printable.0 - w) / 2, (self.printable.1 - h) / 2, w, h);
+        };
+        let dots = |px: u32, dpi: i32| {
+            (i64::from(px) * i64::from(dpi) * i64::from(clamp_percent(percent)) / (PRINT_DPI * 100)) as i32
+        };
+        let (w, h) = (dots(img_w, self.dpi.0), dots(img_h, self.dpi.1));
+        ((self.paper.0 - w) / 2 - self.margin.0, (self.paper.1 - h) / 2 - self.margin.1, w, h)
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn fit_within(img_w: u32, img_h: u32, max_w: i32, max_h: i32) -> (i32, i32) {
     if img_w == 0 || img_h == 0 || max_w <= 0 || max_h <= 0 {
         return (max_w.max(0), max_h.max(0));
@@ -438,7 +488,53 @@ fn printer_devmode(printer_wide: &[u16], landscape: bool) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::fit_within;
+    use super::{fit_within, lp_args, scaled_points, Sheet};
+
+    const A4_AT_200_DPI: (u32, u32) = (1654, 2339);
+    const LASER_A4: Sheet = Sheet { printable: (4760, 6812), paper: (4960, 7016), margin: (100, 102), dpi: (600, 600) };
+
+    #[test]
+    fn actual_size_keeps_the_size_and_shape_of_the_page() {
+        let (w, h) = A4_AT_200_DPI;
+        assert_eq!(LASER_A4.place(w, h, Some(100)), (-101, -102, 4962, 7017));
+    }
+
+    #[test]
+    fn a_percentage_scales_the_page_around_the_center_of_the_paper() {
+        let (w, h) = A4_AT_200_DPI;
+        for percent in [50, 90, 110, 200] {
+            let (x, y, placed_w, placed_h) = LASER_A4.place(w, h, Some(percent));
+            assert_eq!(placed_w, (w * 3 * percent / 100) as i32);
+            assert_eq!(placed_h, (h * 3 * percent / 100) as i32);
+            assert!((x + placed_w / 2 + 100 - 2480).abs() <= 1);
+            assert!((y + placed_h / 2 + 102 - 3508).abs() <= 1);
+        }
+    }
+
+    #[test]
+    fn a_percentage_stays_between_10_and_200() {
+        assert_eq!(LASER_A4.place(1000, 1000, Some(0)), LASER_A4.place(1000, 1000, Some(10)));
+        assert_eq!(LASER_A4.place(1000, 1000, Some(9999)), LASER_A4.place(1000, 1000, Some(200)));
+    }
+
+    #[test]
+    fn without_a_percentage_the_page_fits_the_printable_area() {
+        let (w, h) = A4_AT_200_DPI;
+        assert_eq!(LASER_A4.place(w, h, None), (0, 40, 4760, 6731));
+    }
+
+    #[test]
+    fn cups_gets_a_page_of_the_chosen_size_and_does_not_scale_it() {
+        assert_eq!(scaled_points(200, 400, 100), (72.0, 144.0));
+        assert_eq!(scaled_points(200, 400, 150), (108.0, 216.0));
+        let scaled = lp_args("a.pdf", Some("HP"), Some(2), Some("portrait"), Some(110));
+        assert_eq!(
+            scaled,
+            ["-d", "HP", "-n", "2", "-o", "orientation-requested=3", "-o", "print-scaling=none", "a.pdf"]
+        );
+        let fitted = lp_args("a.pdf", None, None, Some("landscape"), None);
+        assert_eq!(fitted, ["-n", "1", "-o", "orientation-requested=4", "-o", "fit-to-page", "a.pdf"]);
+    }
 
     #[test]
     fn fit_within_keeps_aspect_ratio() {
