@@ -35,6 +35,7 @@ flowchart LR
 - `audio-export.ts` (`AudioExport`) saves a PDF or a book as an MP3 file. It reads every sentence of the chosen pages first, so the person can edit or close the document while the file is made. `main.ts` gives it a `SpokenDocument`: for a PDF, `pdf-speech.ts` reads its own copy of the file; for a book, `epub-speech.ts` reads the pages that the reader laid out. `audio-options.ts` holds the choices of the export dialog (language, voice, speed, sample), `spoken-length.ts` estimates the length and the time to wait, and `audio-card.ts` shows the progress.
 - Chrome, panels, and dialogs are one module each: `toolbar.ts`, `page-sidebar.ts`, `side-tabs.ts`, `split-view.ts`, and the `*-modal.ts` dialogs.
 - `tauri-bridge.ts` defines the typed IPC command contract (`IpcCommands`); `backend.ts` defines the higher-level ports (`Backend`, `SettingsHost`) and wires them to Tauri commands so the interface can be tested without Tauri.
+- `print-layout.ts` decides where a page goes on the paper. The preview of the print dialog (`print-preview.ts`) and the pages sent to the printer (`print-source.ts`) both use it, so the preview shows what comes out. `print.rs` gives the paper and the margins of the printer, then draws each picture at the place it gets.
 - `i18n.ts` holds every interface string in 20 languages.
 
 ## Back end (`src-tauri/src/`)

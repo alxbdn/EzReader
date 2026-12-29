@@ -280,23 +280,33 @@ test.describe("windows and files", () => {
     await expect.poll(() => called(page, "redact_pages")).toBeGreaterThan(0);
   });
 
-  test("print at a percentage of the actual size", async ({ page }) => {
+  test("print at a percentage, as the preview shows it", async ({ page }) => {
     await start(page, { doc: true });
     await page.evaluate(() => {
       const w = window as unknown as { __EZ_PRINTED__?: unknown; __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
       const invoke = w.__TAURI_INTERNALS__.invoke;
       w.__TAURI_INTERNALS__.invoke = (cmd, args) => {
-        if (cmd === "print_pages") w.__EZ_PRINTED__ = (args as { scalePercent: unknown }).scalePercent;
+        if (cmd === "print_pages") w.__EZ_PRINTED__ = (args as { pages: object[] }).pages.map(({ jpeg: _jpeg, ...place }: Record<string, unknown>) => place);
         return invoke(cmd, args);
       };
     });
     await page.keyboard.press("Control+p");
+    const preview = page.locator("#print-preview");
+    await expect(preview.locator("canvas")).toBeVisible();
+    await expect(preview.locator(".print-preview-frame")).toBeHidden();
+    await expect(preview.locator(".page-nav-total")).toHaveText("of 4");
+    await preview.locator(".page-nav-step").last().click();
+    await expect(preview.locator("#print-preview-page")).toHaveValue("2");
+
     await expect(page.locator("#print-scale-input")).toBeHidden();
     await page.selectOption("#print-scale-select", "custom");
     await expect(page.locator("#print-scale-input")).toBeFocused();
-    await page.keyboard.type("110");
+    await page.keyboard.type("800");
+    await expect(preview.locator(".print-preview-frame")).toBeVisible();
+
+    await page.locator("input[name='print-range'][value='current']").check();
     await page.click("#print-confirm-btn");
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __EZ_PRINTED__?: unknown }).__EZ_PRINTED__)).toBe(110);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __EZ_PRINTED__?: unknown }).__EZ_PRINTED__)).toEqual([{ x: 0, y: 0, width: 595, height: 842 }]);
   });
 
   test("split into files in a chosen folder", async ({ page }) => {

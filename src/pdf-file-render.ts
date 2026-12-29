@@ -6,14 +6,19 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import type { RedactAnnotation } from "./models";
 import { readDots, type DotReading } from "./watermark";
 import type { CleanScanPageInput, PagePicture, StraightenedPage } from "./tauri-bridge";
+import type { Rect, Size } from "./print-layout";
 import { moveTextRuns, pageMap, reproject, warpToRect, type Point } from "./page-adjustment";
 
 const MAX_CANVAS_PIXELS = 40e6;
 const MAX_CLEAN_SCAN_PIXELS = 12e6;
 const MAX_CLEAN_SCAN_SIDE = 7990;
 
+export async function openPdfFile(filePath: string): Promise<PDFDocumentProxy> {
+  return (await pdfjsLib()).getDocument({ ...SAFE_PDF, url: convertFileSrc(filePath) + `?t=${Date.now()}` }).promise;
+}
+
 export async function withPdfFile<T>(filePath: string, use: (doc: PDFDocumentProxy) => Promise<T>): Promise<T> {
-  const doc = await (await pdfjsLib()).getDocument({ ...SAFE_PDF, url: convertFileSrc(filePath) + `?t=${Date.now()}` }).promise;
+  const doc = await openPdfFile(filePath);
   try {
     return await use(doc);
   } finally {
@@ -31,10 +36,10 @@ export function cleanScanScale(page: PDFPageProxy, dpi: number): number {
   return Math.min(dpi / 72, Math.sqrt(MAX_CLEAN_SCAN_PIXELS / (width * height)), MAX_CLEAN_SCAN_SIDE / Math.max(width, height));
 }
 
-async function paintOnWhite(page: PDFPageProxy, viewport: PageViewport, settings?: CanvasRenderingContext2DSettings): Promise<HTMLCanvasElement> {
+async function paintOnWhite(page: PDFPageProxy, viewport: PageViewport, settings?: CanvasRenderingContext2DSettings, size: Size = viewport): Promise<HTMLCanvasElement> {
   const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
+  canvas.width = Math.ceil(size.width);
+  canvas.height = Math.ceil(size.height);
   const ctx = canvas.getContext("2d", settings)!;
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -261,22 +266,22 @@ export function renderPagesForCleanScan(
   });
 }
 
-export function renderPagesForPrint(doc: PDFDocumentProxy, pageNumbers: number[], dpi: number): Promise<string[]> {
-  return collectPages(doc, pageNumbers, async (page) => {
-    const viewport = page.getViewport({ scale: dpi / 72, rotation: page.rotate });
-    const canvas = document.createElement("canvas");
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    const ctx = canvas.getContext("2d")!;
-    await page.render({ canvas: ctx.canvas, viewport }).promise;
-    const data = canvas.toDataURL("image/jpeg", 0.92).split(",")[1];
-    canvas.width = canvas.height = 0;
-    return data;
-  });
+export function shownPageSize(page: PDFPageProxy): Size {
+  const { width, height } = page.getViewport({ scale: 1, rotation: page.rotate });
+  return { width, height };
 }
 
-export function renderFileForPrint(filePath: string, pageNumbers: number[], dpi: number): Promise<string[]> {
-  return withPdfFile(filePath, (doc) => renderPagesForPrint(doc, pageNumbers, dpi));
+export async function drawPlacedPage(page: PDFPageProxy, placed: Rect, part: Rect, pixelsPerPoint: number): Promise<HTMLCanvasElement> {
+  const density = Math.min(pixelsPerPoint, Math.sqrt(MAX_CANVAS_PIXELS / (part.width * part.height)));
+  const viewport = page.getViewport({
+    scale: placed.width / shownPageSize(page).width * density,
+    rotation: page.rotate,
+    offsetX: (placed.x - part.x) * density,
+    offsetY: (placed.y - part.y) * density,
+  });
+  const canvas = await paintOnWhite(page, viewport, undefined, { width: part.width * density, height: part.height * density });
+  page.cleanup();
+  return canvas;
 }
 
 export function renderFilePages(

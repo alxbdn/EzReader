@@ -1,7 +1,7 @@
 import { pdfjsLib } from "./pdfjs";
 import { takePdfWorker } from "./pdf-worker";
 import { SAFE_PDF } from "./pdf-options";
-import { renderFilePages, renderFileForPrint, renderPagesForPrint } from "./pdf-file-render";
+import { renderFilePages } from "./pdf-file-render";
 import type { PDFDocumentProxy, PDFPageProxy, PDFWorker, PageViewport, RenderTask } from "pdfjs-dist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { CanvasOverlay, OverlayHost } from "./canvas-overlay";
@@ -1622,15 +1622,6 @@ export class PdfViewer {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvas: ctx.canvas, viewport }).promise;
     return canvas;
-  }
-
-  async renderPagesForPrint(pageNumbers: number[], dpi = 200): Promise<string[]> {
-    if (!this.pdfDoc) return [];
-    return renderPagesForPrint(this.pdfDoc, pageNumbers, dpi);
-  }
-
-  renderFileForPrint(filePath: string, pageNumbers: number[], dpi = 200): Promise<string[]> {
-    return renderFileForPrint(filePath, pageNumbers, dpi);
   }
 
   renderFilePages(
