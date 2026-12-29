@@ -20,6 +20,8 @@ const second = () => new Float32Array(SAMPLE_RATE).fill(0.1);
 describe("VoicePlayer", () => {
   let output: FakeOutput;
   let log: string[];
+  let heard: [number, number][];
+  let levels: number[];
   let player: VoicePlayer;
   let hidden: boolean;
 
@@ -34,8 +36,10 @@ describe("VoicePlayer", () => {
     vi.useFakeTimers();
     output = new FakeOutput();
     log = [];
+    heard = [];
+    levels = [];
     hidden = false;
-    player = new VoicePlayer(output, { started: (id) => log.push(`start ${id}`), finished: (id) => log.push(`end ${id}`) }, () => hidden);
+    player = new VoicePlayer(output, { started: (id) => log.push(`start ${id}`), finished: (id) => log.push(`end ${id}`), reached: (id, seconds) => heard.push([id, seconds]), loudness: (level) => levels.push(level) }, () => hidden);
   });
   afterEach(() => vi.useRealTimers());
 
@@ -54,6 +58,25 @@ describe("VoicePlayer", () => {
     expect(log).toEqual(["start 1", "end 1", "start 2"]);
     run(1.2);
     expect(log).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+  });
+
+  it("says how far the voice is, in seconds of its own sound", () => {
+    player.speed = 2;
+    say(1);
+    run(0.35);
+    const [id, seconds] = heard[heard.length - 1]!;
+    expect(id).toBe(1);
+    expect(seconds).toBeGreaterThan(0.4);
+    expect(seconds).toBeLessThan(0.65);
+    expect(heard.map(([, s]) => s)).toEqual(heard.map(([, s]) => s).sort((a, b) => a - b));
+  });
+
+  it("says how loud the voice is, and that it is quiet after the end", () => {
+    say(1);
+    run(0.5);
+    expect(levels[levels.length - 1]).toBeCloseTo(0.1, 2);
+    run(1.5);
+    expect(levels[levels.length - 1]).toBe(0);
   });
 
   it("leaves no gap and no overlap inside a sentence", () => {

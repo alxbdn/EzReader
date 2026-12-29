@@ -49,6 +49,7 @@ function sound(id: number, seconds: number): ArrayBuffer {
 
 class FakeSource implements SpeechSource {
   shown: (string | null)[] = [];
+  words: string[] = [];
   readonly sentences: Sentence[];
   constructor(texts: string[], private readonly declared: string | null = "fr", private readonly text = FRENCH, private readonly start = 0) {
     this.sentences = texts.map((t) => ({ text: t, endsParagraph: false }));
@@ -59,6 +60,7 @@ class FakeSource implements SpeechSource {
   async next(s: Sentence) { return this.sentences[this.sentences.indexOf(s) + 1] ?? null; }
   async previous(s: Sentence) { return this.sentences[this.sentences.indexOf(s) - 1] ?? null; }
   show(s: Sentence | null) { this.shown.push(s?.text ?? null); }
+  showWord(s: Sentence, word: number) { this.words.push(s.text.split(" ")[word]!); }
 }
 
 describe("readSound", () => {
@@ -109,6 +111,38 @@ describe("ReadAloud", () => {
     expect(reading.state).toBe("stopped");
     expect(host.stopped).toBe(1);
     expect(output.closed).toBe(true);
+  });
+
+  it("follows the voice word by word", async () => {
+    const source = new FakeSource(["Un petit mot.", "Deux autres mots."]);
+    await reading.start(source);
+    await listen(3);
+    expect(source.words).toEqual(["Un", "petit", "mot.", "Deux", "autres", "mots."]);
+  });
+
+  it("follows the words that the voice says, not the words as they are written", async () => {
+    host.answers = false;
+    const source = new FakeSource(["En 1789 il lit."]);
+    await reading.start(source);
+    host.send({ type: "words", id: 1, ends: [3, 40, 43, 47] });
+    host.send(sound(1, 5));
+    host.send({ type: "done", id: 1 });
+    await listen(3.5);
+    expect(source.words).toEqual(["En", "1789"]);
+    await listen(1.4);
+    expect(source.words).toEqual(["En", "1789", "il", "lit."]);
+  });
+
+  it("marks the word again after a pause and a jump", async () => {
+    const source = new FakeSource(["Un.", "Deux."]);
+    await reading.start(source);
+    await listen(0.2);
+    reading.pause();
+    reading.resume();
+    await listen(0.2);
+    await reading.step(1);
+    await listen(0.2);
+    expect(source.words).toEqual(["Un.", "Un.", "Deux."]);
   });
 
   it("starts at the visible sentence", async () => {

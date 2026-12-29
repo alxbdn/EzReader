@@ -15,7 +15,6 @@ import {
   ICON_TOOLBOX,
   ICON_ACTUAL_SIZE,
   ICON_PRESENT,
-  ICON_READ_ALOUD,
   ICON_MODE_READ,
   ICON_MODE_ANNOTATE,
   ICON_MODE_EDIT,
@@ -157,7 +156,6 @@ export class Toolbar {
   private lockEntry!: HTMLButtonElement;
   private lockBtn!: HTMLButtonElement;
   private infoBtn!: HTMLButtonElement;
-  private actions!: HTMLElement;
   private themeSwitch!: ThemeSwitch;
   private idleParts: HTMLElement[] = [];
   private lockTexts = { on: "Remove the password…", off: "Protect with a password…" };
@@ -323,10 +321,6 @@ export class Toolbar {
     this.syncDocMenu();
     this.macMenu?.setLoaded(loaded);
     if (!loaded) this.search.close();
-  }
-
-  addReadAloud(button: HTMLButtonElement): void {
-    this.actions.insertBefore(button, this.infoBtn);
   }
 
   showReadAloud(available: boolean): void {
@@ -729,16 +723,12 @@ export class Toolbar {
     this.lockEntry = moreEntry(ICON_UNLOCK, this.lockTexts.off, null, { type: "password" });
     this.lockEntry.classList.add("more-lock");
     this.infoEntry = moreEntry(ICON_INFO, "Document info", "ttInfo", { type: "info" });
-    const readAloudEntry = moreEntry(ICON_READ_ALOUD, "Read aloud", "ttReadAloud", { type: "read-aloud" }, "Ctrl+Shift+U");
-    readAloudEntry.hidden = true;
-    this.voiceEntries.push(readAloudEntry);
     this.moreMenu.append(
       moreEntry(ICON_COMPRESS_LAYERS, "Compress…", "moreCompress", { type: "compress" }),
       this.lockEntry,
       moreSep,
       moreEntry(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
       moreEntry(ICON_PRESENT, "Present", "menuPresent", { type: "present" }, "F5"),
-      readAloudEntry,
       this.infoEntry,
     );
     this.setupMoreMenu();
@@ -770,7 +760,6 @@ export class Toolbar {
       this.infoBtn,
     );
     actions.classList.add("tb-actions");
-    this.actions = actions;
 
     this.themeSwitch = new ThemeSwitch((dark) => this.emit({ type: "theme", dark }));
     this.syncThemeMark();

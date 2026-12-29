@@ -17,6 +17,7 @@ export interface Piece {
   y: number;
   width: number;
   size: number;
+  font?: string;
 }
 
 export interface Paragraph {
@@ -212,7 +213,7 @@ class ParagraphWriter {
         if (run.x - right > line.size * WORD_GAP && right > -Infinity && !/\s$/.test(this.text) && !/^\s/.test(run.str)) this.text += " ";
         const start = this.text.length;
         this.text += isPower(run, line, this.text) ? raisedFigures(run.str) : run.str;
-        this.pieces.push({ start, end: this.text.length, x: run.x, y: run.y, width: run.width, size: run.size });
+        this.pieces.push({ start, end: this.text.length, x: run.x, y: run.y, width: run.width, size: run.size, ...(run.font && { font: run.font }) });
         right = run.x + run.width;
       }
     });

@@ -5,9 +5,11 @@ import { garbledPaper, harbourPaper } from "./pdf-file";
 interface Spoken { language: string; voice: string; text: string }
 
 const viewer = (page: Page) => page.locator("#viewer-area");
-const bar = (page: Page) => viewer(page).getByRole("toolbar", { name: "Read aloud" });
-const speaker = (page: Page) => page.locator("#context-toolbar .tb-actions").getByRole("button", { name: "Read aloud" });
-const marks = (page: Page) => page.locator("#viewer-scroll .spoken-mark");
+const bar = (page: Page) => viewer(page).getByRole("complementary", { name: "Read aloud" });
+const speaker = (page: Page) => bar(page).getByRole("button", { name: "Read aloud" });
+const controls = (page: Page) => bar(page).getByRole("slider");
+const marks = (page: Page) => page.locator("#viewer-scroll .spoken-mark:not(.spoken-word)");
+const word = (page: Page) => page.locator("#viewer-scroll .spoken-word");
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__?: Spoken[] }).__EZ_SPOKEN__ ?? []);
 const next = (page: Page) => bar(page).getByRole("button", { name: "Next sentence" }).click();
 const lastSpoken = async (page: Page, back: number) => (await spoken(page)).at(back)?.text;
@@ -48,7 +50,7 @@ test.describe("Read aloud in a PDF", () => {
     await openPaper(page, { secondsPerSentence: 0.05 });
     await speaker(page).click();
     await expect.poll(async () => (await spoken(page)).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(11);
-    await expect(bar(page)).toBeHidden({ timeout: 20_000 });
+    await expect(controls(page)).toBeHidden({ timeout: 20_000 });
     expect((await spoken(page)).map((s) => s.text)).toEqual([
       "The lights of the harbour",
       "The old lighthouse stood at the end of the pier, white and silent.",
@@ -77,8 +79,34 @@ test.describe("Read aloud in a PDF", () => {
     expect(Math.abs(mark!.width - text!.width)).toBeLessThan(8);
     expect(Math.abs(mark!.y + mark!.height / 2 - (text!.y + text!.height / 2))).toBeLessThan(6);
     for (let i = 0; i < 7; i++) await next(page);
-    await expect(page.locator('.page-wrapper[data-page="1"] .spoken-mark')).toHaveCount(3);
-    await expect(page.locator('.page-wrapper[data-page="2"] .spoken-mark')).toHaveCount(1);
+    await expect(page.locator('.page-wrapper[data-page="1"] .spoken-mark:not(.spoken-word)')).toHaveCount(3);
+    await expect(page.locator('.page-wrapper[data-page="2"] .spoken-mark:not(.spoken-word)')).toHaveCount(1);
+  });
+
+  test("puts the mark on the word that is said", async ({ page }) => {
+    await openPaper(page, { secondsPerSentence: 3 });
+    await speaker(page).click();
+    await next(page);
+    const line = page.locator("#viewer-scroll .page-text-layer span", { hasText: "The old lighthouse stood" });
+    const wordBox = (n: number) => line.evaluate((el, n) => {
+      const text = el.firstChild as Text;
+      const words = [...text.data.matchAll(/\S+/g)];
+      const range = document.createRange();
+      range.setStart(text, words[n]!.index);
+      range.setEnd(text, words[n]!.index + words[n]![0].length);
+      const { x, width } = range.getBoundingClientRect();
+      return { x, width };
+    }, n);
+    for (const n of [0, 2, 4]) {
+      const wanted = await wordBox(n);
+      await expect.poll(async () => {
+        const box = await word(page).first().boundingBox({ timeout: 500 }).catch(() => null);
+        return box ? Math.max(Math.abs(box.x - wanted.x), Math.abs(box.width - wanted.width)) : 99;
+      }, { intervals: [20], timeout: 6000 }).toBeLessThan(4);
+      if (n < 4) continue;
+      await page.keyboard.press("Escape");
+      await expect(word(page)).toHaveCount(0);
+    }
   });
 
   test("starts from the sentence that is clicked", async ({ page }) => {
@@ -90,18 +118,18 @@ test.describe("Read aloud in a PDF", () => {
     await expect(marks(page)).toHaveCount(1);
   });
 
-  test("brings the sentence into view, away from the bar", async ({ page }) => {
+  test("brings the sentence into view, beside the panel", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openPaper(page);
     await speaker(page).click();
     await expect(marks(page)).toHaveCount(1);
     for (let i = 0; i < 10; i++) await next(page);
     await expect.poll(async () => lastSpoken(page, -1)).toBe("The town never forgot that long night.");
-    const mark = page.locator('.page-wrapper[data-page="2"] .spoken-mark');
+    const mark = page.locator('.page-wrapper[data-page="2"] .spoken-mark:not(.spoken-word)');
     await expect(mark).toHaveCount(1);
     await expect(mark).toBeInViewport({ ratio: 1 });
     const [box, barBox] = [await mark.boundingBox(), await bar(page).boundingBox()];
-    expect(box!.y + box!.height).toBeLessThan(barBox!.y);
+    expect(box!.x + box!.width).toBeLessThan(barBox!.x);
   });
 
   test("keeps the mark on the text after a zoom", async ({ page }) => {
@@ -131,14 +159,14 @@ test.describe("Read aloud in a PDF", () => {
   test("starts with Ctrl+Shift+U, pauses with Space and stops with Escape", async ({ page }) => {
     await openPaper(page);
     await page.keyboard.press("Control+Shift+U");
-    await expect(bar(page)).toBeVisible();
+    await expect(controls(page)).toBeVisible();
     await expect(marks(page)).toHaveCount(1);
     await page.keyboard.press("Space");
     await expect(bar(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
     await page.keyboard.press("Space");
     await expect(bar(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(bar(page)).toBeHidden();
+    await expect(controls(page)).toBeHidden();
     await expect(marks(page)).toHaveCount(0);
   });
 
@@ -146,19 +174,21 @@ test.describe("Read aloud in a PDF", () => {
     await openPaper(page);
     await page.locator(".menubar-item", { hasText: "Tools" }).click();
     await page.locator(".menu-dropdown .menu-entry", { hasText: "Read aloud" }).click();
-    await expect(bar(page)).toBeVisible();
+    await expect(controls(page)).toBeVisible();
     await page.keyboard.press("Control+w");
     await expect(page.locator("#welcome-screen")).toBeVisible();
-    await expect(bar(page)).toBeHidden();
+    await expect(controls(page)).toBeHidden();
   });
 
-  test("keeps the bar in the middle of the pages", async ({ page }) => {
+  test("stays beside the pages and folds next to the annotation panel", async ({ page }) => {
     await openPaper(page);
     await speaker(page).click();
-    await expect(bar(page)).toBeVisible();
-    await page.waitForTimeout(250);
-    const [pages, box] = [await page.locator("#viewer-scroll").boundingBox(), await bar(page).boundingBox()];
-    expect(Math.abs(box!.x + box!.width / 2 - (pages!.x + pages!.width / 2))).toBeLessThan(2);
-    expect(box!.y + box!.height).toBeLessThan(pages!.y + pages!.height);
+    const edge = async (selector: string) => { const box = (await page.locator(selector).boundingBox())!; return box.x + box.width; };
+    await expect.poll(async () => Math.abs((await bar(page).boundingBox())!.x - await edge("#viewer-scroll"))).toBeLessThan(2);
+    await page.click("[data-mode=annotate]");
+    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeLessThan(60);
+    expect(Math.abs((await bar(page).boundingBox())!.x - await edge(".studio-panel:not(.read-aloud-panel)"))).toBeLessThan(2);
+    await page.click("[data-mode=read]");
+    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeGreaterThan(200);
   });
 });

@@ -5,7 +5,7 @@ import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_
 import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
 import { EpubSpeech } from "./epub-speech";
-import { ReadAloudBar } from "./read-aloud-bar";
+import { ReadAloudPanel } from "./read-aloud-panel";
 import type { VoiceHost } from "./speaker";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
@@ -88,7 +88,7 @@ export class EpubReader implements BookReader {
   private readonly infoBtn: HTMLButtonElement;
   private readonly theme: ThemeSwitch;
   readonly search = new SearchPill();
-  readonly readAloud: ReadAloudBar;
+  readonly readAloud: ReadAloudPanel;
   private readonly closeBtn: HTMLButtonElement;
   private readonly toc_: HTMLElement;
   private readonly marksTitle: HTMLElement;
@@ -122,12 +122,12 @@ export class EpubReader implements BookReader {
     this.infoBtn = button("icon-btn", ICON_INFO);
     const actions = document.createElement("div");
     actions.className = "toolbar-segment epub-actions";
-    this.readAloud = new ReadAloudBar({
+    this.readAloud = new ReadAloudPanel({
       host: this.deps.voiceHost,
       notify: (message, isError) => this.deps.notify(message, isError),
       source: () => this.openSpeech(),
     });
-    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.readAloud.toggleButton, this.brightness.el, this.pages.el, this.infoBtn);
+    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.brightness.el, this.pages.el, this.infoBtn);
     left.append(this.tocBtn, this.zoom.el, actions);
 
     const pill = document.createElement("div");

@@ -1,4 +1,4 @@
-import { caretAt, type DomSentence, paintSentence, sentencesIn } from "./dom-sentences";
+import { caretAt, type DomSentence, paintSpoken, READ_ALOUD_HIGHLIGHT, sentencesIn, SPOKEN_WORD_HIGHLIGHT } from "./dom-sentences";
 import type { Sentence, SpeechSource } from "./read-aloud";
 
 export interface SpokenPages {
@@ -21,6 +21,8 @@ const CLICK_SLACK = 4;
 export class EpubSpeech implements SpeechSource {
   private readonly sections = new Map<number, EpubSentence[]>();
   private shown: EpubSentence | null = null;
+  private words: Range[] = [];
+  private word: Range | null = null;
 
   constructor(
     private readonly doc: Document,
@@ -61,10 +63,20 @@ export class EpubSpeech implements SpeechSource {
     const next = sentence as EpubSentence | null;
     const follows = jumped || !this.shown || this.isVisible(this.shown);
     this.shown = next;
-    paintSentence(this.doc, next?.range ?? null);
-    if (!next || !follows || this.isVisible(next)) return;
-    this.pages.showPage(this.pages.rangePage(next.range));
-    this.revealed();
+    this.words = next?.words() ?? [];
+    this.word = null;
+    paintSpoken(this.doc, READ_ALOUD_HIGHLIGHT, next?.range ?? null);
+    paintSpoken(this.doc, SPOKEN_WORD_HIGHLIGHT, null);
+    if (next && follows) this.reveal(next.range);
+  }
+
+  showWord(sentence: Sentence, index: number): void {
+    const range = this.words[index];
+    if (sentence !== this.shown || !range || range.collapsed) return;
+    const follows = this.word !== null && this.onScreen(this.word);
+    this.word = range;
+    paintSpoken(this.doc, SPOKEN_WORD_HIGHLIGHT, range);
+    if (follows) this.reveal(range);
   }
 
   at(x: number, y: number): Sentence | null {
@@ -84,7 +96,17 @@ export class EpubSpeech implements SpeechSource {
   }
 
   private isVisible(sentence: EpubSentence): boolean {
-    return this.pages.visiblePages.includes(this.pages.rangePage(sentence.range));
+    return this.onScreen(sentence.range);
+  }
+
+  private onScreen(range: Range): boolean {
+    return this.pages.visiblePages.includes(this.pages.rangePage(range));
+  }
+
+  private reveal(range: Range): void {
+    if (this.onScreen(range)) return;
+    this.pages.showPage(this.pages.rangePage(range));
+    this.revealed();
   }
 
   private firstFrom(section: number, direction: 1 | -1): EpubSentence | null {

@@ -2,6 +2,7 @@ import { documentLanguage, type ReadingLanguage } from "./reading-language";
 import { savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice } from "./reading-voices";
 import { readSound, type VoiceHost, type VoiceMessage } from "./speaker";
 import { type AudioOutput, VoicePlayer, WebAudioOutput } from "./voice-player";
+import { WordClock } from "./word-clock";
 
 export interface Sentence {
   readonly text: string;
@@ -15,6 +16,7 @@ export interface SpeechSource {
   next(sentence: Sentence): Promise<Sentence | null>;
   previous(sentence: Sentence): Promise<Sentence | null>;
   show(sentence: Sentence | null, jumped?: boolean): void;
+  showWord(sentence: Sentence, word: number): void;
 }
 
 export type ReadingState = "stopped" | "starting" | "playing" | "paused";
@@ -23,23 +25,27 @@ export type StartOutcome = "started" | "no-text" | "unsupported-language" | "fai
 export interface ReadAloudEvents {
   changed(): void;
   failed(message: string): void;
+  loudness?(level: number): void;
 }
 
 interface Queued {
   id: number;
   sentence: Sentence;
+  clock: WordClock;
 }
 
 const SENTENCES_AHEAD = 2;
 const SENTENCE_PAUSE = 0.05;
 const PARAGRAPH_PAUSE = 0.35;
 const MAX_ERRORS_IN_A_ROW = 3;
+const WORD_LEAD_SECONDS = 0.06;
 
 export class ReadAloud {
   private source: SpeechSource | null = null;
   private player: VoicePlayer | null = null;
   private queue: Queued[] = [];
   private current: Sentence | null = null;
+  private word = -1;
   private jump = 0;
   private session = 0;
   private helper: Promise<void> = Promise.resolve();
@@ -48,8 +54,8 @@ export class ReadAloud {
   private filling = false;
   private ended = false;
   private _state: ReadingState = "stopped";
-  private _language: ReadingLanguage = "en";
-  private _voice: Voice = savedVoice("en");
+  private _language: ReadingLanguage;
+  private _voice: Voice;
   private _speed = savedSpeed();
 
   constructor(
@@ -57,7 +63,10 @@ export class ReadAloud {
     private readonly events: ReadAloudEvents,
     private readonly fallbackLanguage: () => ReadingLanguage,
     private readonly openOutput: () => AudioOutput = () => new WebAudioOutput(),
-  ) {}
+  ) {
+    this._language = fallbackLanguage();
+    this._voice = savedVoice(this._language);
+  }
 
   get state(): ReadingState { return this._state; }
   get active(): boolean { return this._state !== "stopped"; }
@@ -65,7 +74,7 @@ export class ReadAloud {
   get voice(): Voice { return this._voice; }
   get speed(): number { return this._speed; }
 
-  async start(source: SpeechSource): Promise<StartOutcome> {
+  async start(source: SpeechSource, wanted: ReadingLanguage | null = null): Promise<StartOutcome> {
     this.stop();
     const session = ++this.session;
     this.source = source;
@@ -73,7 +82,7 @@ export class ReadAloud {
     const superseded = () => session !== this.session;
     try {
       const first = await source.visible();
-      const language = first && documentLanguage(await source.declaredLanguage(), await source.sample());
+      const language = first && (wanted ?? documentLanguage(await source.declaredLanguage(), await source.sample()));
       if (superseded()) return "superseded";
       if (!first) return this.giveUp("no-text");
       if (language === "other") return this.giveUp("unsupported-language");
@@ -96,6 +105,7 @@ export class ReadAloud {
     this.jump++;
     this.queue = [];
     this.current = null;
+    this.word = -1;
     this.errors = 0;
     this.player?.close();
     this.player = null;
@@ -119,6 +129,7 @@ export class ReadAloud {
   resume(): void {
     if (this._state !== "paused") return;
     this.player?.setPaused(false);
+    this.word = -1;
     if (this.current) this.source?.show(this.current, true);
     this.setState("playing");
   }
@@ -161,6 +172,8 @@ export class ReadAloud {
     const player = new VoicePlayer(this.openOutput(), {
       started: (id) => this.sentenceStarted(id),
       finished: (id) => this.sentenceFinished(id),
+      reached: (id, seconds) => this.reached(id, seconds),
+      loudness: (level) => this.events.loudness?.(level),
     });
     player.speed = this._speed;
     return player;
@@ -184,6 +197,7 @@ export class ReadAloud {
     this.player?.clear();
     if (this.lastId > 0) void this.host.cancelSpeech(this.lastId).catch(() => {});
     this.current = sentence;
+    this.word = -1;
     this.source?.show(sentence, true);
     this.enqueue(sentence);
     void this.fill();
@@ -191,7 +205,7 @@ export class ReadAloud {
 
   private enqueue(sentence: Sentence): void {
     const id = ++this.lastId;
-    this.queue.push({ id, sentence });
+    this.queue.push({ id, sentence, clock: new WordClock(sentence.text) });
     this.player?.expect(id, sentence.endsParagraph ? PARAGRAPH_PAUSE : SENTENCE_PAUSE);
     this.host
       .say({ id, language: this._language, voice: this._voice, text: sentence.text })
@@ -221,7 +235,21 @@ export class ReadAloud {
     const sentence = this.queue.find((item) => item.id === id)?.sentence;
     if (!sentence || sentence === this.current) return;
     this.current = sentence;
+    this.word = -1;
     this.source?.show(sentence);
+  }
+
+  private reached(id: number, seconds: number): void {
+    const item = this.queue.find((queued) => queued.id === id);
+    if (!item || item.sentence !== this.current) return;
+    const word = item.clock.wordAt(seconds + WORD_LEAD_SECONDS);
+    if (word < 0 || word === this.word) return;
+    this.word = word;
+    this.source?.showWord(item.sentence, word);
+  }
+
+  private clockOf(id: number): WordClock | undefined {
+    return this.queue.find((item) => item.id === id)?.clock;
   }
 
   private sentenceFinished(id: number): void {
@@ -234,8 +262,12 @@ export class ReadAloud {
     if (message instanceof ArrayBuffer) {
       const { id, samples } = readSound(message);
       this.player?.push(id, samples);
+      this.clockOf(id)?.push(samples);
+    } else if (message.type === "words") {
+      this.clockOf(message.id)?.setEnds(message.ends);
     } else if (message.type === "done") {
       this.errors = 0;
+      this.clockOf(message.id)?.end();
       this.player?.complete(message.id);
     } else if (message.type === "closed") {
       if (message.failed) this.fail("");

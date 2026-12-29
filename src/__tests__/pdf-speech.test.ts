@@ -29,6 +29,7 @@ describe("PdfSpeech", () => {
   let visible: boolean;
   let scrolled: PageBox[];
   let marked: readonly PageBox[];
+  let word: readonly PageBox[];
   let view: SpokenDocumentView;
   const readScan = vi.fn();
 
@@ -44,12 +45,14 @@ describe("PdfSpeech", () => {
     visible = true;
     scrolled = [];
     marked = [];
+    word = [];
     readScan.mockReset().mockResolvedValue(null);
     view = {
       top: () => top,
       shows: () => visible,
       scrollTo: (box) => scrolled.push(box),
       mark: (boxes) => { marked = boxes; },
+      markWord: (boxes) => { word = boxes; },
     };
   });
 
@@ -62,6 +65,45 @@ describe("PdfSpeech", () => {
     expect(second.text).toBe("Two is second.");
     expect(second.endsParagraph).toBe(true);
     expect((await speech.previous(second))!.text).toBe("One is first.");
+  });
+
+  it("marks the word that the voice says", async () => {
+    const speech = speechOf([text("One is the very", "first. Two.")]);
+    const first = (await speech.visible())!;
+    speech.show(first, true);
+    expect(word).toEqual([]);
+    speech.showWord(first, 1);
+    expect(word).toHaveLength(1);
+    expect(word[0]!.x * WIDTH).toBeCloseTo(50 + 4 * 5);
+    expect(word[0]!.width * WIDTH).toBeCloseTo(2 * 5);
+    speech.showWord(first, 4);
+    expect(word[0]!.x * WIDTH).toBeCloseTo(50);
+    expect(word[0]!.y).toBeGreaterThan(marked[0]!.y);
+    speech.showWord((await speech.next(first))!, 0);
+    expect(word[0]!.x * WIDTH).toBeCloseTo(50);
+    speech.show(null);
+    expect(word).toEqual([]);
+  });
+
+  it("marks both parts of a word cut at the end of a line", async () => {
+    const speech = speechOf([text("One is a won-", "derful day.")]);
+    const first = (await speech.visible())!;
+    speech.show(first, true);
+    speech.showWord(first, 3);
+    expect(word).toHaveLength(2);
+  });
+
+  it("scrolls to a word that leaves the screen, but not after the reader moved away", async () => {
+    const speech = speechOf([text("One is the very", "first.")]);
+    const first = (await speech.visible())!;
+    speech.show(first, true);
+    speech.showWord(first, 0);
+    view.shows = (box) => box.y < 98 / HEIGHT;
+    speech.showWord(first, 4);
+    expect(scrolled).toHaveLength(1);
+    view.shows = () => false;
+    speech.showWord(first, 3);
+    expect(scrolled).toHaveLength(1);
   });
 
   it("starts at the first sentence that the screen shows", async () => {

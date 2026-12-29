@@ -34,7 +34,7 @@ async function drawRect(page: Page, from: [number, number], to: [number, number]
 }
 
 async function panelOpen(page: Page) {
-  const expand = page.locator(".studio-panel.collapsed .studio-expand");
+  const expand = page.locator(".studio-panel.collapsed:not(.read-aloud-panel) .studio-expand");
   if (await expand.count()) {
     await expand.click();
     await settle(page, 250);

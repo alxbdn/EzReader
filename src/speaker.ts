@@ -10,6 +10,7 @@ export interface SpokenRequest {
 
 export type VoiceMessage =
   | ArrayBuffer
+  | { type: "words"; id: number; ends: number[] }
   | { type: "done"; id: number }
   | { type: "error"; id: number; message: string }
   | { type: "closed"; failed: boolean };

@@ -51,8 +51,11 @@
     stop_voice: () => { voice = null; },
     say: ({ id, language, voice: name, text }) => {
       window.__EZ_SPOKEN__.push({ language, voice: name, text });
+      let end = 0;
+      voice?.onmessage({ type: "words", id, ends: text.split(" ").map((word) => (end += word.length + 1)) });
       const sound = new ArrayBuffer(4 + Math.round(secondsOf * 24_000) * 2);
       new DataView(sound).setUint32(0, id, true);
+      if (opts.voiceLevel) new Int16Array(sound, 4).forEach((_, i, pcm) => { pcm[i] = Math.sin(i / 20) * opts.voiceLevel * 32_767; });
       voice?.onmessage(sound);
       voice?.onmessage({ type: "done", id });
     },

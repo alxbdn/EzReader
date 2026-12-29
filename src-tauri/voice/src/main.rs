@@ -2,6 +2,7 @@ use ezreader_voice::engine::Speaker;
 use ezreader_voice::language::Language;
 use ezreader_voice::pack::Pack;
 use ezreader_voice::protocol::{to_pcm16, write_reply, Reply, Request};
+use ezreader_voice::text::word_ends;
 use ezreader_voice::Result;
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -108,6 +109,7 @@ fn serve(folder: PathBuf) -> Result<()> {
         if !wanted() {
             continue;
         }
+        write_reply(&mut out, &Reply::Words { id, ends: &word_ends(&text, language) }, &[])?;
         let outcome = speak(&pack, &mut speaker, language, &voice, &text, &mut |audio| {
             let pcm = to_pcm16(audio);
             wanted() && write_reply(&mut std::io::stdout(), &Reply::Audio { id, bytes: pcm.len() }, &pcm).is_ok()

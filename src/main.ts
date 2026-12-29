@@ -229,7 +229,7 @@ const activeDoc = new ActiveDocument(
       else viewer.goToPage(page);
     },
     loadViewer: async (displayPath, reload) => {
-      pdfReadAloud.bar.stop();
+      pdfReadAloud.panel.stop();
       if (reload) await viewer.reload(displayPath);
       else await viewer.load(displayPath);
       showThumbnails(reload);
@@ -240,7 +240,7 @@ const activeDoc = new ActiveDocument(
     },
     closeViewer: async () => {
       if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-      pdfReadAloud.bar.stop();
+      pdfReadAloud.panel.stop();
       pdfSearch.clear();
       pageSidebar.clear();
       await viewer.close();
@@ -853,14 +853,14 @@ void epubReader.readAloud.detect();
 const pdfReadAloud = new PdfReadAloud({
   pdf: viewer,
   scroller: viewerScroll,
+  place: document.getElementById("viewer-area")!,
   host: voiceHost,
   notify: (text, isError) => showToast(text, isError),
   readScan: (page) => viewer.liveText.read(page, page.rotate, () => true),
   canRead: () => !adjustView.isOpen && !presentation,
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
-toolbar.addReadAloud(pdfReadAloud.bar.toggleButton);
-void pdfReadAloud.bar.detect().then((available) => toolbar.showReadAloud(available));
+void pdfReadAloud.panel.detect().then((available) => toolbar.showReadAloud(available));
 const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
 const readers: readonly BookReader[] = [epubReader, webPageReader];
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
@@ -938,7 +938,7 @@ function applyLanguage(language: string): void {
   const t = getTranslations(language);
   for (const reader of readers) reader.applyTranslations(t);
   toolbar.applyTranslations(t);
-  pdfReadAloud.bar.applyTranslations(t);
+  pdfReadAloud.panel.applyTranslations(t);
   workbench.applyTranslations(t);
   compressModal.applyTranslations(t);
   watermarkModal.applyTranslations(t);
@@ -1414,7 +1414,7 @@ async function renderForPrint(pages: number[]): Promise<string[]> {
 function openAdjust(kind: "crop" | "straighten" | "clean"): void {
   const doc = viewer.document;
   if (!doc || adjustView.isOpen) return;
-  pdfReadAloud.bar.stop();
+  pdfReadAloud.panel.stop();
   signaturePlacement.cancel();
   toolbar.search.close();
   appEl.classList.add("adjusting");
@@ -1735,6 +1735,7 @@ toolbar.on(async (e) => {
 
     case "mode-change":
       workbench.setMode(e.mode);
+      pdfReadAloud.panel.giveRoom(e.mode !== "read");
       document.body.dataset["mode"] = e.mode;
       break;
 
@@ -1836,7 +1837,7 @@ toolbar.on(async (e) => {
       break;
 
     case "read-aloud":
-      await (epubReader.isOpen ? epubReader.readAloud : pdfReadAloud.bar).toggle();
+      await (epubReader.isOpen ? epubReader.readAloud : pdfReadAloud.panel).toggle();
       break;
 
     case "fullscreen":
@@ -1939,7 +1940,7 @@ let presentation: Presentation | null = null;
 
 async function startPresentation(): Promise<void> {
   if (presentation || !viewer.isLoaded()) return;
-  pdfReadAloud.bar.stop();
+  pdfReadAloud.panel.stop();
   const t = getTranslations(settingsModal.getSettings().language);
   const wasFullscreen = fullscreen;
   presentation = new Presentation({
@@ -1975,7 +1976,7 @@ async function startPresentation(): Promise<void> {
 document.addEventListener("keydown", async (e) => {
   if (menuOwnsKey(e)) return;
   const typingHere = (document.activeElement as HTMLElement | null)?.matches?.("input, textarea, select, [contenteditable]") ?? false;
-  const keysOwner = openReader() ?? pdfReadAloud.bar;
+  const keysOwner = openReader() ?? pdfReadAloud.panel;
   if (!typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && keysOwner.handleKey(e)) {
     e.preventDefault();
     e.stopImmediatePropagation();

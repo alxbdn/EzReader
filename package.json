@@ -16,7 +16,8 @@
     "test:ui": "playwright test -c tests/ui/playwright.config.ts",
     "test:corpus": "cargo test --manifest-path src-tauri/Cargo.toml --lib corpus_tests",
     "test:perf": "vite build && node tests/perf/make-big-pdf.mjs perf-big.pdf && node tests/perf/stress.mjs perf-big.pdf",
-    "test:perf:tabs": "vite build && node tests/perf/tabs.mjs"
+    "test:perf:tabs": "vite build && node tests/perf/tabs.mjs",
+    "test:perf:voice": "node tests/perf/voice.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

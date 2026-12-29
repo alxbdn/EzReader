@@ -81,6 +81,33 @@ take about 0.6 s of CPU once and are not work the app keeps doing. A window that
 starts earlier catches them and reads 9 to 20 %. Run it locally: `npm run test:perf:tabs`, with
 `--profile soak` for the long one and `--rounds N` to change the number of rounds.
 
+## Voices of Read aloud
+
+`tests/perf/voice.mjs` drives the real voice program and its voice files, without the window.
+`install-test.yml` runs it after it builds the installer, because no other job has the voices.
+It takes about one minute.
+
+1. All 14 voices say a sentence.
+2. 120 sentences are asked and cancelled in bursts, as with fast clicks on "Next sentence".
+3. Odd texts are read: no word, one letter 120 times, other alphabets, control characters, long numbers, random marks.
+4. Requests that are not readable are sent, then a normal one.
+5. The same sentence is read 30 times without a stop. Each reading must give the same sound.
+6. The language changes 14 times.
+7. The program is closed while it speaks, 5 times.
+
+| Measure | What it catches |
+|---|---|
+| `first_sound_ms`, `first_sound_new_language_ms` | Wait before the voice starts, with the language in memory and with a new one |
+| `voice_seconds_per_speech_second`, `long_reading_slowest_ratio` | A voice that is slower than real time, which makes holes in the reading |
+| `first_sound_after_skips_p95_ms`, `sound_after_cancel_seconds` | Cancelled sentences that still take time |
+| `odd_text_seconds_per_letter` | A text that makes the voice speak without an end |
+| `memory_growth_long_reading_mb`, `memory_growth_language_change_mb` | Memory that is not given back |
+| `stop_ms` | A program that stays after the reading stops |
+| `problems` | A crash, no answer in 60 s, answers in the wrong order, word ends that go back, a silent voice |
+
+Limits are in `voice-thresholds.json`. Run it locally on Windows: `npm run build:voice`, then
+`npm run test:perf:voice`. `--rounds N` makes every part except the first N times longer.
+
 ## Welcome screen
 
 `tests/perf/welcome.mjs` measures the moving dots on the welcome screen. It slows the

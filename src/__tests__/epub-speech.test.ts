@@ -17,6 +17,13 @@ describe("sentencesIn", () => {
     expect([first!.endsParagraph, second!.endsParagraph]).toEqual([false, true]);
   });
 
+  it("finds each spoken word in the page", () => {
+    const words = (html: string, language = "en") => spoken(html, language)[0]!.words().map(String);
+    expect(words("<p>She <em>re</em>ally\n  <b>le<i>ft</i></b>.</p>")).toEqual(["She", "really", "left."]);
+    expect(words("<p>He left [12] the won\u00adder.</p>")).toEqual(["He", "left", "the", "won\u00adder."]);
+    expect(words("<p>C H A P T E R 1</p>")).toEqual(["C H A P T E R", "1"]);
+  });
+
   it("cuts at every block", () => {
     expect(spoken("<h1>One</h1><div>Two<p>Three</p>Four</div><ul><li>Five</li><li>Six</li></ul>").map((s) => s.text)).toEqual(["One", "Two", "Three", "Four", "Five", "Six"]);
   });
@@ -101,6 +108,20 @@ describe("EpubSpeech", () => {
     speech.show(two);
     expect(turned).toEqual([]);
     speech.show((await speech.next(two))!);
+    expect(turned).toEqual([1]);
+  });
+
+  it("turns the page in the middle of a sentence", async () => {
+    document.querySelector("section")!.innerHTML = `<p><span data-page="0">One long</span> <span data-page="1">sentence.</span></p>`;
+    const one = (await speech.visible())!;
+    speech.show(one, true);
+    speech.showWord(one, 0);
+    speech.showWord(one, 1);
+    expect(turned).toEqual([]);
+    speech.showWord(one, 2);
+    expect(turned).toEqual([1]);
+    page = 4;
+    speech.showWord(one, 1);
     expect(turned).toEqual([1]);
   });
 
