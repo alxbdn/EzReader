@@ -9,9 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 
 const MOST_THREADS: usize = 4;
-const CHECK_TEXT: [(Language, &str); 2] = [
-    (Language::English, "EzReader can read this page aloud."),
-    (Language::French, "EzReader peut lire cette page à voix haute."),
+const CHECK_TEXT: [&str; 7] = [
+    "EzReader can read this page aloud.",
+    "EzReader peut lire cette page à voix haute.",
+    "EzReader puede leer esta página en voz alta.",
+    "EzReader kann diese Seite laut vorlesen.",
+    "EzReader può leggere questa pagina ad alta voce.",
+    "EzReader pode ler esta página em voz alta.",
+    "EzReader kan deze pagina hardop voorlezen.",
 ];
 
 fn main() {
@@ -42,7 +47,8 @@ fn check(folder: PathBuf) -> Result<()> {
     if !missing.is_empty() {
         return Err(format!("missing voice files: {}", missing.join(", ")).into());
     }
-    for (language, text) in CHECK_TEXT {
+    for language in Language::ALL {
+        let text = language.pick(CHECK_TEXT);
         let started = std::time::Instant::now();
         let speaker = Speaker::load(&pack, language)?;
         let loaded = started.elapsed();

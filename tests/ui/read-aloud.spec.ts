@@ -33,7 +33,7 @@ test.describe("Read aloud in a book", () => {
     await speaker(page).click();
     await expect(bar(page)).toBeVisible();
     await expect.poll(() => marked(page)).toBe("The pier");
-    expect((await spoken(page))[0]).toEqual({ language: "en", voice: "jane", text: "The pier" });
+    expect((await spoken(page))[0]).toEqual({ language: "en", voice: "ashley", text: "The pier" });
     await bar(page).getByRole("button", { name: "Next sentence" }).click();
     await expect.poll(() => marked(page)).toBe("The old lighthouse stood at the end of the pier, white and silent.");
     await bar(page).getByRole("button", { name: "Previous sentence" }).click();
@@ -83,9 +83,9 @@ test.describe("Read aloud in a book", () => {
     await expect(speed).toHaveText("1.25×");
 
     const voice = bar(page).locator("[aria-haspopup]");
-    await expect(voice).toHaveText("Jane");
+    await expect(voice).toHaveText("Ashley");
     await voice.click();
-    await expect(bar(page).getByRole("menuitemradio", { checked: true })).toHaveText("English · Jane");
+    await expect(bar(page).getByRole("menuitemradio", { checked: true })).toHaveText("English · Ashley");
     await page.keyboard.press("Escape");
     await expect(bar(page).getByRole("menu")).toBeHidden();
     await voice.click();
@@ -93,10 +93,10 @@ test.describe("Read aloud in a book", () => {
     await expect(voice).toHaveText("Alex");
     await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "alex" });
     await voice.click();
-    await bar(page).getByRole("menuitemradio", { name: "English · Charles" }).click();
+    await bar(page).getByRole("menuitemradio", { name: "English · Brad" }).click();
     await bar(page).getByRole("button", { name: "Stop reading (Esc)" }).click();
     await speaker(page).click();
-    await expect(voice).toHaveText("Charles");
+    await expect(voice).toHaveText("Brad");
   });
 
   test("stops when the book closes", async ({ page }) => {

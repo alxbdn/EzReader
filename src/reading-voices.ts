@@ -1,10 +1,21 @@
 import { readingLanguage, type ReadingLanguage } from "./reading-language";
 
-export type Voice = "estelle" | "alex" | "jane" | "charles";
+export const VOICE_NAMES = {
+  amelie: "Amélie", alex: "Alex", ashley: "Ashley", brad: "Brad", carmen: "Carmen", pablo: "Pablo", heidi: "Heidi", hans: "Hans",
+  bianca: "Bianca", mario: "Mario", maria: "Maria", joao: "João", anneke: "Anneke", kees: "Kees",
+} as const;
 
-export const VOICES: Record<ReadingLanguage, readonly [Voice, ...Voice[]]> = { fr: ["estelle", "alex"], en: ["jane", "charles"] };
+export type Voice = keyof typeof VOICE_NAMES;
 
-export const VOICE_NAMES: Record<Voice, string> = { estelle: "Estelle", alex: "Alex", jane: "Jane", charles: "Charles" };
+export const VOICES: Record<ReadingLanguage, readonly [Voice, Voice]> = {
+  fr: ["amelie", "alex"],
+  en: ["ashley", "brad"],
+  es: ["carmen", "pablo"],
+  de: ["heidi", "hans"],
+  it: ["bianca", "mario"],
+  pt: ["maria", "joao"],
+  nl: ["anneke", "kees"],
+};
 
 export const SPEEDS = [1, 1.25, 1.5, 2, 0.75] as const;
 

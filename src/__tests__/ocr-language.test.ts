@@ -5,6 +5,7 @@ import type { OcrResult } from "../ocr-modal";
 const TEXTS: Record<string, string> = {
   fr: "Il n'est pas très agréable d'être caressée par des mains rugueuses dans la nuit",
   en: "The keeper climbed the stairs at dusk and wrote the number down in a book",
+  sv: "Mannen är inte i huset och kvinnan är inte heller med honom",
   de: "Der Mann ist nicht in dem Haus und die Frau ist auch nicht mit ihm",
 };
 const LANGUAGES = [{ tag: "en-GB", name: "" }, { tag: "fr-FR", name: "" }];
@@ -35,8 +36,13 @@ describe("recognizeInItsLanguage", () => {
     expect((await read("en", "")).language).toBe("en-GB");
     expect(asked(recognize)).toEqual(["", "fr-FR", "fr-FR", "en-GB"]);
     recognize.mockClear();
-    await read("de", "");
+    await read("sv", "");
     expect(asked(recognize)).toEqual(["en-GB", ""]);
+  });
+
+  it("reads a German page again in German", async () => {
+    const { read } = reader([...LANGUAGES, { tag: "de-DE", name: "" }]);
+    expect((await read("de", "")).language).toBe("de-DE");
   });
 
   it("keeps the first reading without the right language or when it fails", async () => {

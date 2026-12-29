@@ -7,36 +7,57 @@ pub enum Language {
     English,
     #[serde(rename = "fr")]
     French,
+    #[serde(rename = "es")]
+    Spanish,
+    #[serde(rename = "de")]
+    German,
+    #[serde(rename = "it")]
+    Italian,
+    #[serde(rename = "pt")]
+    Portuguese,
+    #[serde(rename = "nl")]
+    Dutch,
 }
 
 impl Language {
-    pub const ALL: [Self; 2] = [Self::English, Self::French];
+    pub const ALL: [Self; 7] =
+        [Self::English, Self::French, Self::Spanish, Self::German, Self::Italian, Self::Portuguese, Self::Dutch];
 
     pub fn code(self) -> &'static str {
-        match self {
-            Self::English => "en",
-            Self::French => "fr",
-        }
+        self.pick(["en", "fr", "es", "de", "it", "pt", "nl"])
+    }
+
+    pub fn pick<T: Copy>(self, choices: [T; 7]) -> T {
+        choices[self as usize]
     }
 
     pub fn voices(self) -> &'static [&'static str] {
         match self {
-            Self::English => &["jane", "charles"],
-            Self::French => &["estelle", "alex"],
+            Self::English => &["ashley", "brad"],
+            Self::French => &["amelie", "alex"],
+            Self::Spanish => &["carmen", "pablo"],
+            Self::German => &["heidi", "hans"],
+            Self::Italian => &["bianca", "mario"],
+            Self::Portuguese => &["maria", "joao"],
+            Self::Dutch => &["anneke", "kees"],
         }
     }
 
     pub fn rules(self) -> Lang {
-        match self {
-            Self::English => Lang::En,
-            Self::French => Lang::Fr,
-        }
+        self.pick([Lang::En, Lang::Fr, Lang::Es, Lang::De, Lang::It, Lang::Pt, Lang::Nl])
     }
 
-    pub fn model_config(self) -> &'static str {
-        match self {
-            Self::English => include_str!("../models/small.json"),
-            Self::French => include_str!("../models/full.json"),
-        }
+    pub fn accented_letters(self) -> &'static str {
+        self.pick([
+            "àáâãäåçèéêëíîïñóôöøùúûü",
+            "àâäçèéêëîïôöùûüœæÿ",
+            "áéíñóúü",
+            "äöüß",
+            "àèéìíòùú",
+            "àáâãçéêíóôõú",
+            "éêë",
+        ])
     }
 }
+
+pub const MODEL_CONFIG: &str = include_str!("../models/full.json");

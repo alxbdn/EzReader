@@ -1,4 +1,4 @@
-use crate::language::Language;
+use crate::language::{Language, MODEL_CONFIG};
 use crate::pack::Pack;
 use crate::text::spoken_form;
 use crate::Result;
@@ -51,7 +51,7 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn load(pack: &Pack, language: Language) -> Result<Self> {
-        let config: TTSConfig = serde_json::from_str(language.model_config())?;
+        let config: TTSConfig = serde_json::from_str(MODEL_CONFIG)?;
         let tokenizer = SharedTokenizer(Arc::new(pack.tokenizer(language)?));
         let weights = pack.weights(language)?.root();
         let model = TTSModel::load(&weights, Box::new(tokenizer.clone()), &config, &HashMap::new())?;

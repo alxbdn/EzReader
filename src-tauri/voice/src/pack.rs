@@ -99,8 +99,8 @@ mod tests {
     #[test]
     fn every_language_has_its_files() {
         let names = files();
-        assert_eq!(names.len(), 2 * 4);
-        for voice in ["fr.estelle.voice", "fr.alex.voice", "en.jane.voice", "en.charles.voice"] {
+        assert_eq!(names.len(), 7 * 4);
+        for voice in ["fr.amelie.voice", "fr.alex.voice", "en.ashley.voice", "pt.joao.voice", "nl.kees.voice"] {
             assert!(names.contains(&voice.to_string()), "{voice}");
         }
     }

@@ -38,6 +38,7 @@ pub fn in_words(number: u64, language: Language) -> String {
     match language {
         Language::English => english(number),
         Language::French => french(number, true),
+        _ => crate::counting::count(number, language),
     }
 }
 
@@ -109,6 +110,7 @@ pub fn ordinal(number: u64, language: Language) -> String {
         (1, Language::French) => "premier".to_string(),
         (_, Language::French) => french_ordinal(number),
         (_, Language::English) => english_ordinal(number),
+        _ => crate::counting::rank(number, language),
     }
 }
 
@@ -165,6 +167,9 @@ fn digits_in_words(digits: &str, language: Language) -> String {
 }
 
 fn decimals_in_words(digits: &str, language: Language) -> String {
+    if !matches!(language, Language::English | Language::French) {
+        return crate::europe::decimals(digits, language);
+    }
     if language == Language::English || digits.len() > LONGEST_FRENCH_DECIMALS {
         return one_by_one(digits, language);
     }
@@ -185,6 +190,9 @@ fn separator_word(separator: char, language: Language) -> Option<&'static str> {
         ('.', Language::English) => Some("point"),
         (',', Language::French) => Some("virgule"),
         ('.', Language::French) => Some("point"),
+        ('.', _) => Some(language.pick(["", "", "punto", "Punkt", "punto", "ponto", "punt"])),
+        (',', Language::English) => None,
+        (',', _) => Some(language.pick(["", "", "coma", "Komma", "virgola", "vírgula", "komma"])),
         _ => None,
     }
 }

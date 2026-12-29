@@ -36,10 +36,10 @@ mod tests {
     #[test]
     fn requests_are_one_json_line_each() {
         let speak: Request =
-            serde_json::from_str(r#"{"type":"speak","id":7,"language":"fr","voice":"estelle","text":"Bonjour"}"#)
+            serde_json::from_str(r#"{"type":"speak","id":7,"language":"fr","voice":"amelie","text":"Bonjour"}"#)
                 .unwrap();
         let expected =
-            Request::Speak { id: 7, language: Language::French, voice: "estelle".into(), text: "Bonjour".into() };
+            Request::Speak { id: 7, language: Language::French, voice: "amelie".into(), text: "Bonjour".into() };
         assert_eq!(speak, expected);
         let cancel: Request = serde_json::from_str(r#"{"type":"cancel","through":7}"#).unwrap();
         assert_eq!(cancel, Request::Cancel { through: 7 });

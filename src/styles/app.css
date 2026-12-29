@@ -3981,6 +3981,9 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   right: 38px;
   bottom: calc(100% + 6px);
   min-width: 196px;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   background: var(--popover);
   border: 1px solid var(--border);

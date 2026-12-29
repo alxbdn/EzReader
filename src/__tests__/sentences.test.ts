@@ -11,12 +11,23 @@ describe("splitSentences", () => {
   it.each([
     ["en", "Mr. Smith met Dr. Jones. They talked."],
     ["fr", "M. Dupont a vu Mme. Leroy. Ils ont parlé."],
+    ["es", "El Sr. García vio a la Dra. Ruiz. ¿Hablaron?"],
+    ["de", "Hr. Müller traf z. B. Dr. Weber. Sie sprachen."],
+    ["it", "Il Sig. Rossi vide la Dott.ssa Bianchi. Parlarono."],
+    ["pt-BR", "O Sr. Silva viu a Dra. Costa. Eles falaram."],
+    ["nl", "Dhr. Jansen zag mevr. De Vries. Ze praatten."],
+    ["fr-FR", "M. Dupont est là. Il parle."],
   ])("keeps a title with its name in %s", (language, text) => {
     expect(cut(text, language)).toHaveLength(2);
   });
 
   it("keeps initials with the name", () => {
     expect(cut("J. R. R. Tolkien wrote it. We read it.", "en")).toEqual(["J. R. R. Tolkien wrote it.", "We read it."]);
+  });
+
+  it("does not cut a German date or rank", () => {
+    expect(cut("Am 14. Juli begann es. Im 19. Jahrhundert endete es.", "de")).toEqual(["Am 14. Juli begann es.", "Im 19. Jahrhundert endete es."]);
+    expect(cut("Der 3. Band ist hier. Es waren 12. Dann kamen mehr.", "de")).toEqual(["Der 3. Band ist hier.", "Es waren 12.", "Dann kamen mehr."]);
   });
 
   it("keeps the words that say who speaks with the quote", () => {

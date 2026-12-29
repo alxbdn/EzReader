@@ -116,7 +116,7 @@ A **Voice** speaks the text of a **Document** or a **Book**, from the page on sc
 _Avoid_: Text-to-speech, narration, audiobook
 
 **Voice**:
-One of the speakers of **Read aloud**: Estelle and Alex for French, Jane and Charles for English.
+One of the speakers of **Read aloud**: a woman and a man for each of its seven languages, for example Amélie and Alex for French.
 _Avoid_: Speaker, model
 
 **Document language**:

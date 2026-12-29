@@ -93,7 +93,7 @@ fn raised(name: &str, power: &str, plural: bool, language: Language) -> Option<S
 fn is_plural(number: &str, language: Language) -> bool {
     match language {
         Language::English => number != "1",
-        Language::French => {
+        _ => {
             let whole = number.split(',').next().unwrap_or_default();
             whole != "0" && whole != "1"
         }
@@ -123,6 +123,9 @@ fn measure(c: &Captures, language: Language) -> Option<String> {
 }
 
 pub fn read_units(text: &str, language: Language) -> String {
+    if !matches!(language, Language::English | Language::French) {
+        return text.to_string();
+    }
     MEASURE.replace_all(text, |c: &Captures| measure(c, language).unwrap_or_else(|| c[0].to_string())).into_owned()
 }
 
