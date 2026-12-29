@@ -7,9 +7,10 @@ interface Spoken { language: string; voice: string; text: string }
 
 const reader = (page: Page) => page.locator("#epub-reader");
 const frame = (page: Page) => page.frameLocator("#epub-reader .epub-frame");
-const bar = (page: Page) => reader(page).getByRole("complementary", { name: "Read aloud" });
+const player = (page: Page) => reader(page).getByRole("region", { name: "Read aloud" });
 const speaker = (page: Page) => reader(page).locator(".epub-bar").getByRole("button", { name: "Read aloud" });
-const controls = (page: Page) => bar(page).getByRole("slider");
+const unfold = (page: Page) => player(page).getByRole("button", { name: "Language, voice and speed" }).click();
+const opacity = (page: Page) => player(page).evaluate((el) => getComputedStyle(el).opacity);
 const position = (page: Page) => reader(page).locator(".epub-position");
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__: Spoken[] }).__EZ_SPOKEN__);
 const highlighted = (page: Page, name: string) => page.evaluate((name) => {
@@ -29,21 +30,21 @@ test.describe("Read aloud in a book", () => {
   test("has no button without the voices", async ({ page }) => {
     await openBook(page, { readAloud: false });
     await expect(speaker(page)).toBeHidden();
-    await expect(controls(page)).toBeHidden();
+    await expect(player(page)).toBeHidden();
   });
 
   test("reads from the page on screen and marks the sentence", async ({ page }) => {
     await openBook(page);
     await speaker(page).click();
-    await expect(controls(page)).toBeVisible();
+    await expect(player(page)).toBeVisible();
     await expect.poll(() => marked(page)).toBe("The pier");
     expect((await spoken(page))[0]).toEqual({ language: "en", voice: "ashley", text: "The pier" });
-    await bar(page).getByRole("button", { name: "Next sentence" }).click();
+    await player(page).getByRole("button", { name: "Next sentence" }).click();
     await expect.poll(() => marked(page)).toBe("The old lighthouse stood at the end of the pier, white and silent.");
-    await bar(page).getByRole("button", { name: "Previous sentence" }).click();
+    await player(page).getByRole("button", { name: "Previous sentence" }).click();
     await expect.poll(() => marked(page)).toBe("The pier");
-    await bar(page).getByRole("button", { name: "Stop reading (Esc)" }).click();
-    await expect(controls(page)).toBeHidden();
+    await speaker(page).click();
+    await expect(player(page)).toBeHidden();
     expect(await marked(page)).toBeNull();
   });
 
@@ -60,19 +61,19 @@ test.describe("Read aloud in a book", () => {
     await openBook(page, { secondsPerSentence: 0.1 });
     await speaker(page).click();
     await expect(position(page)).toHaveText("2 / 2", { timeout: 20_000 });
-    await expect(controls(page)).toBeHidden({ timeout: 20_000 });
+    await expect(player(page)).toBeHidden({ timeout: 20_000 });
     expect((await spoken(page)).map((s) => s.text).slice(-1)).toEqual(["Marianne counted the flashes, as her father had taught her."]);
   });
 
   test("Space pauses and Escape stops", async ({ page }) => {
     await openBook(page, {}, testBook());
     await speaker(page).click();
-    await expect(bar(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
+    await expect(player(page).getByRole("button", { name: "Pause (Space)" })).toBeVisible();
     await page.keyboard.press(" ");
-    await expect(bar(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
+    await expect(player(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
     await expect(position(page)).toHaveText(/^1 \//);
     await page.keyboard.press("Escape");
-    await expect(controls(page)).toBeHidden();
+    await expect(player(page)).toBeHidden();
     await expect(reader(page)).toBeVisible();
     await page.keyboard.press(" ");
     await expect(position(page)).toHaveText(/^2 \//);
@@ -83,12 +84,12 @@ test.describe("Read aloud in a book", () => {
     await speaker(page).click();
     await expect.poll(() => word(page)).toBe("The");
     await expect.poll(() => word(page)).toBe("pier");
-    await bar(page).getByRole("button", { name: "Next sentence" }).click();
+    await player(page).getByRole("button", { name: "Next sentence" }).click();
     const seen = new Set<string | null>();
     await expect.poll(async () => { seen.add(await word(page)); return seen.has("silent."); }, { intervals: [30], timeout: 10_000 }).toBe(true);
     const order = "The old lighthouse stood at the end of the pier, white and silent.".split(" ");
     expect([...seen].filter((w) => w && order.includes(w)).length).toBeGreaterThan(8);
-    await bar(page).getByRole("button", { name: "Pause (Space)" }).click();
+    await player(page).getByRole("button", { name: "Pause (Space)" }).click();
     const held = await word(page);
     await page.waitForTimeout(400);
     expect(await word(page)).toBe(held);
@@ -96,66 +97,105 @@ test.describe("Read aloud in a book", () => {
     expect(await word(page)).toBeNull();
   });
 
-  test("changes the speed, the language and the voice in the panel", async ({ page }) => {
+  test("changes the speed, the language and the voice in the player", async ({ page }) => {
     await openBook(page);
     await speaker(page).click();
-    const panel = bar(page);
-    const speed = panel.getByRole("slider", { name: "Reading speed" });
-    await expect(speed).toHaveAttribute("aria-valuetext", "1×");
-    await speed.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(speed).toHaveAttribute("aria-valuetext", "1.25×");
+    await unfold(page);
+    const box = player(page);
+    const speed = box.locator("output");
+    await expect(speed).toHaveText("1×");
+    await box.getByRole("button", { name: "Faster" }).click();
+    await expect(speed).toHaveText("1.25×");
+    await page.keyboard.press("ArrowUp");
     await expect(position(page)).toHaveText(/^1 \//);
 
-    await expect(panel.getByRole("radio", { checked: true })).toHaveText("Ashley");
-    await panel.getByRole("combobox", { name: "Language" }).selectOption({ label: "French" });
-    await expect(panel.getByRole("radio")).toHaveText(["Amélie", "Alex"]);
-    await panel.getByRole("radio", { name: "Alex" }).click();
+    const pick = async (from: string, to: string) => {
+      await box.getByRole("button", { name: `Language: ${from}` }).click();
+      await expect(box.getByRole("menuitemradio")).toHaveText(["English", "Deutsch", "Español", "Français", "Italiano", "Nederlands", "Português"]);
+      await expect(box.locator(".lang-menu .lang-flag")).toHaveCount(7);
+      await box.getByRole("menuitemradio", { name: to }).click();
+      await expect(box.getByRole("menuitemradio")).toHaveCount(0);
+    };
+    await expect(box.getByRole("radio", { checked: true })).toHaveText("Ashley");
+    await pick("English", "Français");
+    await expect(box.getByRole("radio")).toHaveText(["Amélie", "Alex"]);
+    await box.getByRole("radio", { name: "Alex" }).click();
     await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "alex" });
-    await panel.getByRole("combobox", { name: "Language" }).selectOption({ label: "English" });
-    await panel.getByRole("radio", { name: "Brad" }).click();
-    await panel.getByRole("button", { name: "Stop reading (Esc)" }).click();
+    await pick("Français", "English");
+    await box.getByRole("radio", { name: "Brad" }).click();
     await speaker(page).click();
-    await expect(panel.getByRole("radio", { checked: true })).toHaveText("Brad");
-    await expect(speed).toHaveAttribute("aria-valuetext", "1.25×");
+    await speaker(page).click();
+    await expect(box.getByRole("radio", { checked: true })).toHaveText("Brad");
+    await expect(speed).toHaveText("1.25×");
   });
 
-  test("never covers the page, open or folded", async ({ page }) => {
+  test("lets the page show through when the pointer leaves", async ({ page }) => {
     await openBook(page);
     await speaker(page).click();
-    const right = async () => { const box = (await reader(page).locator(".epub-stage").boundingBox())!; return box.x + box.width; };
-    await expect.poll(async () => Math.abs((await bar(page).boundingBox())!.x - await right())).toBeLessThan(2);
-    await bar(page).getByRole("button", { name: "Hide the panel" }).click();
-    await expect.poll(async () => (await bar(page).boundingBox())!.width).toBeLessThan(60);
-    expect(Math.abs((await bar(page).boundingBox())!.x - await right())).toBeLessThan(2);
-    await speaker(page).click();
-    await expect(controls(page)).toBeVisible();
+    await expect.poll(() => opacity(page)).toBe("1");
+    await expect.poll(() => opacity(page), { timeout: 8000 }).toBe("0.3");
+    await player(page).hover();
+    await expect.poll(() => opacity(page)).toBe("1");
+    await page.mouse.move(300, 300);
+    await expect.poll(() => opacity(page)).toBe("0.3");
+    await player(page).getByRole("button", { name: "Next sentence" }).focus();
+    await page.keyboard.press("Tab");
+    await expect.poll(() => opacity(page)).toBe("1");
   });
 
-  test("has a square button beside the contents button that pulses with the voice, and no strip while it is silent", async ({ page }) => {
+  test("goes where it is dragged, over the text of the book, and the page keeps its size", async ({ page }) => {
+    await openBook(page);
+    const stage = reader(page).locator(".epub-stage");
+    const before = await stage.boundingBox();
+    await speaker(page).click();
+    expect(await stage.boundingBox()).toEqual(before);
+    const [cover, from] = [(await player(page).locator(".read-aloud-cover").boundingBox())!, (await player(page).boundingBox())!];
+    await page.mouse.move(cover.x + 20, cover.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(cover.x - 380, cover.y - 280, { steps: 8 });
+    await page.mouse.up();
+    const to = (await player(page).boundingBox())!;
+    expect([Math.round(from.x - to.x), Math.round(from.y - to.y)]).toEqual([400, 300]);
+    await page.mouse.move(300, 300);
+    expect(await player(page).boundingBox()).toEqual(to);
+    await unfold(page);
+    const open = (await player(page).boundingBox())!;
+    expect([open.x, open.y]).toEqual([to.x, to.y]);
+    expect(open.height).toBeGreaterThan(to.height + 100);
+  });
+
+  test("tells the page of the voice, not the page on screen", async ({ page }) => {
+    await openBook(page, {}, testBook());
+    await speaker(page).click();
+    await unfold(page);
+    const progress = player(page).locator(".read-aloud-progress");
+    await expect(progress).toHaveText(/^1 \/ \d+/);
+    await reader(page).getByRole("button", { name: "Next page" }).click();
+    await expect(position(page)).toHaveText(/^2 \//);
+    await expect(progress).toHaveText(/^1 \/ \d+/);
+  });
+
+  test("has a square button beside the contents button that pulses with the voice, and nothing over the page while it is silent", async ({ page }) => {
     await openBook(page, { voiceLevel: 0.3 });
-    await expect(bar(page)).toBeHidden();
+    await expect(player(page)).toBeHidden();
     const [contents, box] = [await reader(page).getByRole("button", { name: "Contents" }).first().boundingBox(), await speaker(page).boundingBox()];
     expect(box!.x - contents!.x - contents!.width).toBeLessThan(10);
     expect(box!.width).toBe(box!.height);
     expect(await speaker(page).evaluate((el) => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThan(box!.width / 3);
     await expect(speaker(page)).toHaveAttribute("title", "Read aloud (Ctrl+Shift+U)");
-    await expect(speaker(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(speaker(page)).toHaveAttribute("aria-pressed", "false");
     await speaker(page).click();
     await expect.poll(() => marked(page)).toBe("The pier");
-    await expect(speaker(page)).toHaveAttribute("aria-expanded", "true");
-    const said = (await spoken(page)).length;
-    await speaker(page).click();
-    await expect(controls(page)).toBeHidden();
-    await expect(bar(page).getByRole("button", { name: "Show the panel" })).toBeVisible();
+    await expect(speaker(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(speaker(page)).toHaveAttribute("title", "Stop reading (Esc)");
     const pulse = () => speaker(page).evaluate((el) => Number((el as HTMLElement).style.getPropertyValue("--pulse")));
     await expect(speaker(page)).toHaveClass(/speaking/);
     await expect.poll(pulse).toBeGreaterThan(0.8);
+    await expect(speaker(page)).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(speaker(page)).toHaveCSS("background-color", "rgb(229, 57, 53)");
     await page.keyboard.press("Space");
     await expect(speaker(page)).not.toHaveClass(/speaking/);
-    await speaker(page).click();
-    await expect(bar(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
-    expect((await spoken(page)).length).toBe(said);
+    await expect(player(page).getByRole("button", { name: "Play (Space)" })).toBeVisible();
     expect(await speaker(page).boundingBox()).toEqual(box);
   });
 
@@ -165,11 +205,12 @@ test.describe("Read aloud in a book", () => {
     await page.keyboard.press("Tab");
     await expect(speaker(page)).toBeFocused();
     await page.keyboard.press("Space");
-    await expect(controls(page)).toBeVisible();
+    await expect(player(page)).toBeVisible();
     await expect(position(page)).toHaveText(/^1 \//);
-    await bar(page).getByRole("button", { name: "Stop reading (Esc)" }).focus();
+    await player(page).getByRole("button", { name: "Next sentence" }).focus();
     await page.keyboard.press("Enter");
-    await expect(bar(page)).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(player(page)).toBeHidden();
     await expect(speaker(page)).toBeFocused();
   });
 
@@ -188,7 +229,7 @@ test.describe("Read aloud in a book", () => {
   test("stops when the book closes", async ({ page }) => {
     await openBook(page);
     await speaker(page).click();
-    await expect(controls(page)).toBeVisible();
+    await expect(player(page)).toBeVisible();
     await page.keyboard.press("Control+w");
     await expect(reader(page)).toBeHidden();
     const calls = await page.evaluate(() => (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__);

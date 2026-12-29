@@ -41,6 +41,8 @@ const FLAGS: Record<string, string> = {
   tr: svg("0 0 30 20", `<rect width="30" height="20" fill="#E30A17"/><circle cx="11" cy="10" r="5" fill="#ffffff"/><circle cx="12.25" cy="10" r="4" fill="#E30A17"/><path d="${STAR}" transform="translate(17.2,10) rotate(-18) scale(2)" fill="#ffffff"/>`),
   vi: svg("0 0 30 20", `<rect width="30" height="20" fill="#DA251D"/><path d="${STAR}" transform="translate(15,10.5) scale(6)" fill="#FFFF00"/>`),
 };
+FLAGS["it"] = vbands("#008C45", "#F4F5F0", "#CD212A");
+FLAGS["nl"] = hbands("#AE1C28", "#FFFFFF", "#21468B");
 FLAGS["mr"] = FLAGS["hi"]!;
 FLAGS["te"] = FLAGS["hi"]!;
 FLAGS["ta"] = FLAGS["hi"]!;

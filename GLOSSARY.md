@@ -119,6 +119,10 @@ _Avoid_: Text-to-speech, narration, audiobook
 One of the speakers of **Read aloud**: a woman and a man for each of its seven languages, for example Amélie and Alex for French.
 _Avoid_: Speaker, model
 
+**Mini player**:
+The small black box that floats over the page while **Read aloud** speaks. It holds the controls, and the person drags it anywhere over the page.
+_Avoid_: Panel, bar, widget
+
 **Document language**:
 The language in which **Read aloud** speaks. EzReader guesses it from the text, and the person changes it with the **Voice**.
 _Avoid_: Interface language (that is the language of the menus)

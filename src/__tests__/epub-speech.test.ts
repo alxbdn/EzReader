@@ -74,6 +74,7 @@ describe("EpubSpeech", () => {
     const pages: BookPages = {
       sectionElements: Array.from(document.querySelectorAll("section")),
       sectionStarts: [0, 2, 3],
+      pageCount: 5,
       get currentPosition() { return { section: page < 2 ? 0 : page < 3 ? 1 : 2 }; },
       get firstVisiblePage() { return page; },
       get visiblePages() { return [page]; },
@@ -86,6 +87,11 @@ describe("EpubSpeech", () => {
   it("starts at the page on screen", async () => {
     page = 1;
     expect((await speech.visible())!.text).toBe("Three.");
+  });
+
+  it("tells on which page of the book a sentence is", async () => {
+    page = 3;
+    expect(speech.placeOf((await speech.visible())!)).toEqual({ page: 4, pages: 5 });
   });
 
   it("goes on to the next text when the page has only a picture", async () => {
@@ -147,7 +153,7 @@ describe("EpubSpeech", () => {
   it("joins the chapters that share a page", async () => {
     document.body.innerHTML = `<section><p data-page="0">One.</p></section><section><p data-page="0">Two.</p></section><section><p data-page="0">Three.</p><p data-page="1">Four.</p></section>`;
     const shared: BookPages = {
-      sectionElements: Array.from(document.querySelectorAll("section")), sectionStarts: [0, 0, 0],
+      sectionElements: Array.from(document.querySelectorAll("section")), sectionStarts: [0, 0, 0], pageCount: 2,
       currentPosition: null, firstVisiblePage: 0, visiblePages: [0], showPage: () => {},
       rangePage: (range) => Number(range.startContainer.parentElement!.dataset["page"]),
     };

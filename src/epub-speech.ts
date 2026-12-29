@@ -1,12 +1,13 @@
 import { caretAt, type DomSentence, paintSpoken, READ_ALOUD_HIGHLIGHT, sentencesIn, SPOKEN_WORD_HIGHLIGHT } from "./dom-sentences";
 import type { SpokenPages } from "./audio-export";
-import type { Sentence, SpeechSource } from "./read-aloud";
+import type { ReadingPlace, Sentence, SpeechSource } from "./read-aloud";
 
 export interface BookPages {
   readonly sectionElements: readonly HTMLElement[];
   readonly sectionStarts: readonly number[];
   readonly currentPosition: { section: number } | null;
   readonly firstVisiblePage: number;
+  readonly pageCount: number;
   readonly visiblePages: readonly number[];
   rangePage(range: Range): number;
   showPage(page: number): void;
@@ -72,6 +73,10 @@ export class EpubSpeech implements SpeechSource, SpokenPages {
   async previous(sentence: Sentence): Promise<Sentence | null> {
     const { section, index } = sentence as EpubSentence;
     return this.sentences(section)[index - 1] ?? this.firstFrom(section - 1, -1);
+  }
+
+  placeOf(sentence: Sentence): ReadingPlace {
+    return { page: this.pages.rangePage((sentence as EpubSentence).range) + 1, pages: this.pages.pageCount };
   }
 
   show(sentence: Sentence | null, jumped = false): void {
