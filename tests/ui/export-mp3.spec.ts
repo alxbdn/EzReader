@@ -9,6 +9,7 @@ const box = (page: Page) => page.getByRole("dialog").filter({ hasText: "Export &
 const summary = (page: Page) => box(page).locator(".ez-summary");
 const mp3 = (page: Page) => box(page).getByRole("button", { name: /^MP3/ });
 const ok = (page: Page) => box(page).getByRole("button", { name: "Export", exact: true });
+const listen = (page: Page) => box(page).getByRole("button", { name: "Listen to a sample" });
 const card = (page: Page) => page.locator(".audio-card");
 const toast = (page: Page) => page.locator("#toast");
 const jobs = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_AUDIO__: Job[] }).__EZ_AUDIO__);
@@ -39,6 +40,17 @@ test.describe("Export as MP3", () => {
     await openPaper(page, { readAloud: false });
     await openDialog(page);
     await expect(mp3(page)).toBeHidden();
+    await expect(listen(page)).toBeHidden();
+  });
+
+  test("offers a sample for MP3 only", async ({ page }) => {
+    await openPaper(page);
+    await openDialog(page);
+    await expect(listen(page)).toBeHidden();
+    await mp3(page).click();
+    await expect(listen(page)).toBeVisible();
+    await box(page).getByRole("button", { name: /^PDF/ }).click();
+    await expect(listen(page)).toBeHidden();
   });
 
   test("writes the whole document with the voice of its language", async ({ page }) => {

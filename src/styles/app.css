@@ -3284,6 +3284,7 @@ body.mac .titlebar-logo { display: none !important; }
 .ez-segments .mode-btn { justify-content: center; }
 .ez-slider { height: 34px; }
 .ez-listen { margin-right: auto; gap: 6px; }
+.ez-listen[hidden] { display: none; }
 .ez-listen svg { width: 14px; height: 14px; display: block; }
 .ez-summary { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 
