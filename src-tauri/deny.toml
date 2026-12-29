@@ -29,6 +29,8 @@ confidence-threshold = 0.9
 exceptions = [
     { name = "hmac-sha256", allow = ["ISC"] },
     { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    { name = "mp3lame-encoder", allow = ["LGPL-3.0"] },
+    { name = "mp3lame-sys", allow = ["LGPL-3.0"] },
 ]
 
 [bans]

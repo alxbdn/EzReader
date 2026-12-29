@@ -1,9 +1,11 @@
-use ezreader_voice::engine::Speaker;
+use ezreader_voice::engine::{Speaker, SAMPLE_RATE};
 use ezreader_voice::language::Language;
+use ezreader_voice::mp3::Mp3;
 use ezreader_voice::pack::Pack;
 use ezreader_voice::protocol::{to_pcm16, write_reply, Reply, Request};
 use ezreader_voice::text::word_ends;
 use ezreader_voice::Result;
+use std::ffi::OsString;
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,19 +26,24 @@ fn main() {
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
     xn::set_num_threads(threads.min(MOST_THREADS));
     let checking = std::env::args().any(|argument| argument == "--check");
-    let outcome = voices_folder().and_then(|folder| if checking { check(folder) } else { serve(folder) });
+    let outcome = voices_folder().and_then(|folder| match argument_after("--mp3") {
+        _ if checking => check(folder),
+        Some(path) => record(folder, PathBuf::from(path)),
+        None => serve(folder),
+    });
     if let Err(error) = outcome {
         eprintln!("{error}");
         std::process::exit(1);
     }
 }
 
+fn argument_after(name: &str) -> Option<OsString> {
+    std::env::args_os().skip_while(|argument| argument != name).nth(1)
+}
+
 fn voices_folder() -> Result<PathBuf> {
-    let mut arguments = std::env::args_os().skip(1);
-    while let Some(argument) = arguments.next() {
-        if argument == "--voices" {
-            return arguments.next().map(PathBuf::from).ok_or_else(|| "--voices needs a folder".into());
-        }
+    if let Some(folder) = argument_after("--voices") {
+        return Ok(PathBuf::from(folder));
     }
     let program = std::env::current_exe()?;
     Ok(program.parent().ok_or("the program has no folder")?.join("voices"))
@@ -78,17 +85,13 @@ fn check(folder: PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn serve(folder: PathBuf) -> Result<()> {
+fn requests(cancel: impl Fn(u64) + Send + 'static, ended: impl Fn() + Send + 'static) -> mpsc::Receiver<Request> {
     let (sender, requests) = mpsc::channel();
-    let cancelled = Arc::new(AtomicU64::new(0));
-    let cancelled_by_reader = cancelled.clone();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             match serde_json::from_str(&line) {
-                Ok(Request::Cancel { through }) => {
-                    cancelled_by_reader.fetch_max(through, Ordering::Relaxed);
-                }
+                Ok(Request::Cancel { through }) => cancel(through),
                 Ok(request) => {
                     if sender.send(request).is_err() {
                         break;
@@ -97,8 +100,62 @@ fn serve(folder: PathBuf) -> Result<()> {
                 Err(error) => eprintln!("unreadable request: {error}"),
             }
         }
+        ended();
         std::process::exit(0);
     });
+    requests
+}
+
+fn record(folder: PathBuf, path: PathBuf) -> Result<()> {
+    let speed = argument_after("--speed").and_then(|speed| speed.to_str()?.parse().ok()).unwrap_or(1.0);
+    let mut mp3 = Mp3::create(&path, speed, SAMPLE_RATE)?;
+    let unfinished = path.clone();
+    let requests = requests(
+        |_| {},
+        move || {
+            let _ = std::fs::remove_file(&unfinished);
+        },
+    );
+    let outcome = write_all(&Pack::new(folder), &requests, &mut mp3).and_then(|()| mp3.finish());
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+    outcome
+}
+
+fn write_all(pack: &Pack, requests: &mpsc::Receiver<Request>, mp3: &mut Mp3) -> Result<()> {
+    let mut out = std::io::stdout();
+    let mut speaker: Option<Speaker> = None;
+    loop {
+        match requests.recv()? {
+            Request::Finish => return Ok(()),
+            Request::Pause { seconds } => mp3.pause(seconds)?,
+            Request::Cancel { .. } => {}
+            Request::Speak { id, language, voice, text } => {
+                let mut written = Ok(());
+                let outcome = speak(pack, &mut speaker, language, &voice, &text, &mut |audio| {
+                    written = mp3.write(audio);
+                    written.is_ok()
+                });
+                written?;
+                match outcome {
+                    Ok(()) => write_reply(&mut out, &Reply::Done { id }, &[])?,
+                    Err(error) => write_reply(&mut out, &Reply::Error { id, message: &error.to_string() }, &[])?,
+                }
+            }
+        }
+    }
+}
+
+fn serve(folder: PathBuf) -> Result<()> {
+    let cancelled = Arc::new(AtomicU64::new(0));
+    let cancelled_by_reader = cancelled.clone();
+    let requests = requests(
+        move |through| {
+            cancelled_by_reader.fetch_max(through, Ordering::Relaxed);
+        },
+        || {},
+    );
 
     let pack = Pack::new(folder);
     let mut out = std::io::stdout();

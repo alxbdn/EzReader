@@ -2475,6 +2475,34 @@ label.settings-row { cursor: pointer; }
 .toast.error { border-color: color-mix(in srgb, var(--destructive) 45%, var(--border)); color: var(--destructive); }
 .toast.error::before { background: var(--destructive); }
 
+.audio-card {
+  position: fixed;
+  right: 20px;
+  bottom: 44px;
+  z-index: 150;
+  width: 300px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+  animation: toast-in 0.2s ease-out;
+}
+.audio-card-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted-foreground); font-size: 12px; }
+.audio-card-name { overflow: hidden; color: var(--foreground); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.audio-card-percent { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.audio-card .ez-bar { height: 4px; }
+.audio-card .ez-bar-fill { background: var(--primary); }
+body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-panel.collapsed:not([hidden])) .audio-card { right: 60px; }
+body:has(#viewer-area > .read-aloud-panel:not(.collapsed, [hidden])) .audio-card { right: 12px; width: 240px; }
+body:has(.audio-card) .toast { bottom: 160px; }
+@media (prefers-reduced-motion: reduce) { .audio-card { animation: none; } }
+
 .ctx-menu {
   position: fixed;
   background: var(--popover);
@@ -3250,6 +3278,14 @@ body.mac .titlebar-logo { display: none !important; }
 }
 .ez-check input { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--primary); margin: 0; }
 .ez-check-text { display: flex; flex-direction: column; gap: 2px; }
+.ez-label-row { display: flex; justify-content: space-between; }
+.ez-value { color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ez-segments { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; min-height: 34px; box-sizing: border-box; padding: 3px; border-radius: var(--radius-md); background: var(--muted); }
+.ez-segments .mode-btn { justify-content: center; }
+.ez-slider { height: 34px; }
+.ez-listen { margin-right: auto; gap: 6px; }
+.ez-listen[hidden] { display: none; }
+.ez-listen svg { width: 14px; height: 14px; display: block; }
 .ez-summary { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 
 .ez-modal.ocr-box { width: min(920px, calc(100vw - 48px)); }
@@ -3968,13 +4004,13 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .read-aloud-voice { position: relative; padding: 0 30px 0 8px; }
 .read-aloud-voice.marked { font-weight: 600; }
 .read-aloud-voice.marked::before { right: 10px; left: auto; }
-.read-aloud-field input[type="range"] { appearance: none; width: 100%; height: 16px; margin: 0; border-radius: 8px; background: none; cursor: pointer; }
-.read-aloud-field input[type="range"]::-webkit-slider-runnable-track {
+.read-aloud-field input[type="range"], .ez-slider { appearance: none; width: 100%; height: 16px; margin: 0; border-radius: 8px; background: none; cursor: pointer; }
+.read-aloud-field input[type="range"]::-webkit-slider-runnable-track, .ez-slider::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 2px;
   background: linear-gradient(90deg, var(--foreground) var(--filled), var(--input) var(--filled));
 }
-.read-aloud-field input[type="range"]::-webkit-slider-thumb {
+.read-aloud-field input[type="range"]::-webkit-slider-thumb, .ez-slider::-webkit-slider-thumb {
   appearance: none;
   width: 14px;
   height: 14px;

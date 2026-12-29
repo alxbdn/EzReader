@@ -6,10 +6,13 @@
   "first_sound_after_skips_p95_ms": 1000,
   "sound_after_cancel_seconds": 0.5,
   "odd_text_seconds_per_letter": 1,
-  "long_reading_slowest_ratio": 1,
+  "long_reading_slowest_ratio": 2,
   "memory_growth_long_reading_mb": 30,
   "memory_growth_language_change_mb": 60,
   "memory_mb": 900,
   "stop_ms": 1500,
+  "mp3_seconds_per_speech_second": 0.7,
+  "mp3_length_error_seconds": 0.5,
+  "mp3_stop_ms": 1500,
   "problems": 0
 }

@@ -1,4 +1,4 @@
-import { readingLanguage, type ReadingLanguage } from "./reading-language";
+import { READING_LANGUAGES, readingLanguage, type ReadingLanguage } from "./reading-language";
 
 export const VOICE_NAMES = {
   amelie: "Amélie", alex: "Alex", ashley: "Ashley", brad: "Brad", carmen: "Carmen", pablo: "Pablo", heidi: "Heidi", hans: "Hans",
@@ -16,6 +16,12 @@ export const VOICES: Record<ReadingLanguage, readonly [Voice, Voice]> = {
   pt: ["maria", "joao"],
   nl: ["anneke", "kees"],
 };
+
+export interface VoiceChoice {
+  language: ReadingLanguage;
+  voice: Voice;
+  speed: number;
+}
 
 export const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -50,4 +56,23 @@ export function saveVoice(language: ReadingLanguage, voice: Voice): void {
 
 export function appReadingLanguage(): ReadingLanguage {
   return readingLanguage(document.documentElement.lang) ?? "en";
+}
+
+const locale = (): string => document.documentElement.lang || "en";
+const capital = (name: string): string => name.charAt(0).toLocaleUpperCase() + name.slice(1);
+
+export const speedText = (speed: number): string => `${new Intl.NumberFormat(locale()).format(speed)}×`;
+
+export function languageNames(): Map<ReadingLanguage, string> {
+  const names = new Intl.DisplayNames([locale()], { type: "language" });
+  return new Map(READING_LANGUAGES.map((code): [ReadingLanguage, string] => [code, names.of(code) ?? code])
+    .sort(([, a], [, b]) => a.localeCompare(b, locale())));
+}
+
+export function languageOptions(): HTMLOptionElement[] {
+  return [...languageNames()].map(([code, name]) => new Option(capital(name), code));
+}
+
+export function spokenLanguages(): string {
+  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(languageNames().values());
 }

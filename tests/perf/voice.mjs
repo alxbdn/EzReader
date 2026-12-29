@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkThresholds, cliOptions, here, percentile, readJson, seededRandom, summarize } from "./harness.mjs";
 
@@ -276,10 +277,81 @@ async function comingAndGoing(results) {
   results.stop_ms = Math.max(...slow);
 }
 
+function mp3Seconds(path) {
+  const bytes = readFileSync(path);
+  const at = Math.max(bytes.indexOf("Xing"), bytes.indexOf("Info"));
+  if (at < 0 || bytes[0] !== 0xff) return 0;
+  return (bytes.readUInt32BE(at + 8) * 576) / SAMPLES_PER_SECOND;
+}
+
+function mp3Writer(path, speed) {
+  const writer = spawn(program, ["--voices", pack, "--mp3", path, "--speed", String(speed)], { stdio: ["pipe", "pipe", "ignore"] });
+  writer.stdin.on("error", () => {});
+  const line = (request) => writer.stdin.write(`${JSON.stringify(request)}\n`);
+  const answers = [];
+  const seen = [];
+  let rest = "";
+  writer.stdout.on("data", (data) => {
+    const lines = (rest + data).split("\n");
+    rest = lines.pop();
+    answers.push(...lines.map((text) => JSON.parse(text)));
+    for (const notify of seen) notify();
+  });
+  const ended = new Promise((done) => writer.on("close", done));
+  const firstAnswer = new Promise((done) => seen.push(done));
+  return { line, answers, ended, firstAnswer, stop: () => writer.stdin.end() };
+}
+
+async function writeMp3(path, speed, sentences) {
+  const writer = mp3Writer(path, speed);
+  sentences.forEach(([language, voice, text], i) => {
+    writer.line({ type: "speak", id: i + 1, language, voice, text });
+    writer.line({ type: "pause", seconds: 0.35 });
+  });
+  writer.line({ type: "finish" });
+  const code = await writer.ended;
+  if (code !== 0) problem(`the MP3 at speed ${speed} ended with code ${code}`);
+  if (writer.answers.some((answer, i) => answer.type !== "done" || answer.id !== i + 1) || writer.answers.length !== sentences.length) {
+    problem(`the MP3 at speed ${speed} answered ${JSON.stringify(writer.answers).slice(0, 200)}`);
+  }
+  return code === 0 ? mp3Seconds(path) : 0;
+}
+
+async function mp3Files(helper, results) {
+  const folder = mkdtempSync(join(tmpdir(), "ezreader-voice-mp3-"));
+  try {
+    const all = Object.entries(voices).map(([language, [voice]]) => [language, voice, SENTENCES[language]]);
+    const odd = ODD_TEXTS.slice(0, 12).map((text) => ["en", voices.en[0], text]);
+    let spoken = 0;
+    for (const [language, voice, text] of all) spoken += seconds(await helper.speak(language, voice, text)) + 0.35;
+    const started = performance.now();
+    const normal = await writeMp3(join(folder, "normal.mp3"), 1, all);
+    results.mp3_seconds_per_speech_second = (performance.now() - started) / 1000 / spoken;
+    const fast = await writeMp3(join(folder, "fast.mp3"), 2, [...all.slice(0, 2), ...odd, ...all.slice(2, 3)]);
+    results.mp3_length_error_seconds = Math.abs(normal - spoken);
+    if (fast < 2) problem(`the fast MP3 lasts ${fast} s`);
+
+    const path = join(folder, "stopped.mp3");
+    const writer = mp3Writer(path, 1);
+    for (let id = 1; id <= 200; id++) writer.line({ type: "speak", id, language: "en", voice: voices.en[0], text: SENTENCES.en });
+    writer.line({ type: "finish" });
+    await writer.firstAnswer;
+    const asked = performance.now();
+    writer.stop();
+    await writer.ended;
+    results.mp3_stop_ms = performance.now() - asked;
+    if (existsSync(path)) problem("a stopped MP3 left a file behind");
+    const nowhere = mp3Writer(join(folder, "missing", "a.mp3"), 1);
+    if (await nowhere.ended === 0) problem("an MP3 in a missing folder gave no error");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 const results = {};
 const started = performance.now();
 const helper = new Helper();
-const parts = { everyVoice, skipping, oddTexts, unreadable, longReading, changingLanguage };
+const parts = { everyVoice, skipping, oddTexts, unreadable, longReading, changingLanguage, mp3Files };
 try {
   for (const [name, part] of Object.entries(parts)) {
     const from = performance.now();

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AudioSource, Survey } from "../audio-export";
 import { ExportModal, type ExportRequest } from "../export-modal";
 
 function open(): { modal: ExportModal; requests: ExportRequest[] } {
@@ -14,11 +15,13 @@ function open(): { modal: ExportModal; requests: ExportRequest[] } {
 const card = (modal: ExportModal, label: string): HTMLButtonElement =>
   [...modal.box.querySelectorAll<HTMLButtonElement>(".ez-card")].find((b) => b.querySelector(".ez-card-label")?.textContent === label)!;
 
+const dpiField = (modal: ExportModal): HTMLElement => modal.box.querySelector("option[value='300']")!.closest("label")!;
+
 describe("export dialog: convert", () => {
   it("offers Word, Excel, RTF, HTML, Text and XML next to the pictures", () => {
     const { modal } = open();
     const labels = [...modal.box.querySelectorAll(".ez-card-label")].map((e) => e.textContent);
-    expect(labels).toEqual(["PNG", "JPEG", "PDF", "Word", "Excel", "RTF", "HTML", "Text", "XML"]);
+    expect(labels).toEqual(["PNG", "JPEG", "PDF", "Word", "Excel", "RTF", "HTML", "Text", "XML", "MP3"]);
   });
 
   it("converts the text of the chosen pages, without picture options", () => {
@@ -27,10 +30,10 @@ describe("export dialog: convert", () => {
     const summary = modal.box.querySelector(".ez-summary")!.textContent!;
     expect(summary).toContain("report.docx");
     expect(summary).toContain("4 page(s)");
-    const dpi = modal.box.querySelector("select")!.closest("label")!;
+    const dpi = dpiField(modal);
     expect(dpi.hidden).toBe(true);
     expect(modal.box.querySelector<HTMLElement>(".ez-check")!.hidden).toBe(true);
-    modal.box.querySelector<HTMLInputElement>(".ez-input")!.value = "2-3";
+    modal.box.querySelector<HTMLInputElement>("input.ez-input")!.value = "2-3";
     modal.okBtn.click();
     expect(requests).toEqual([{ kind: "pages", format: "docx", pages: [2, 3], dpi: 300, annotations: false }]);
   });
@@ -39,7 +42,69 @@ describe("export dialog: convert", () => {
     const { modal } = open();
     card(modal, "Excel").click();
     card(modal, "PNG").click();
-    expect(modal.box.querySelector("select")!.closest("label")!.hidden).toBe(false);
+    expect(dpiField(modal).hidden).toBe(false);
     expect(modal.box.querySelector<HTMLElement>(".ez-check")!.hidden).toBe(false);
+  });
+});
+
+describe("export dialog: MP3", () => {
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+
+  function openAudio(found: Survey, busy = false) {
+    document.body.innerHTML = "";
+    const source = { busy, survey: vi.fn(async () => found), listen: vi.fn(async () => {}), silence: vi.fn() } satisfies AudioSource;
+    const modal = new ExportModal();
+    const requests: ExportRequest[] = [];
+    modal.onExport((r) => requests.push(r));
+    modal.open(40, "report", source);
+    card(modal, "MP3").click();
+    const voice = (name: string) => [...modal.box.querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === name)!;
+    return { modal, requests, source, voice, summary: () => modal.box.querySelector(".ez-summary")!.textContent };
+  }
+
+  beforeEach(() => localStorage.clear());
+
+  it("hides the MP3 card without the voices", () => {
+    const { modal } = open();
+    expect(card(modal, "MP3").parentElement!.hidden).toBe(true);
+  });
+
+  it("takes the language of the text and tells how long the file is", async () => {
+    const { modal, requests, summary } = openAudio({ language: "fr", letters: 60_480 });
+    expect(summary()).toContain("report.mp3");
+    await settle();
+    expect(summary()).toBe("1 MP3 file (report.mp3), about 48 minutes of listening. Ready in about 7 minutes.");
+    modal.okBtn.click();
+    expect(requests).toEqual([{ kind: "audio", pages: Array.from({ length: 40 }, (_, i) => i + 1), choice: { language: "fr", voice: "amelie", speed: 1 } }]);
+  });
+
+  it("keeps the language that the person chose", async () => {
+    const { modal, voice } = openAudio({ language: "fr", letters: 100 });
+    const language = [...modal.box.querySelectorAll("select")].find((s) => !s.closest<HTMLElement>(".ez-field")!.hidden)!;
+    language.value = "de";
+    language.dispatchEvent(new Event("change"));
+    await settle();
+    expect(language.value).toBe("de");
+    voice("Hans").click();
+    expect(voice("Hans").getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem("ezreader.readAloud.voice.de")).toBe("hans");
+  });
+
+  it("does not guess a voice for a language that no voice speaks", async () => {
+    const { modal, requests, summary } = openAudio({ language: "other", letters: 100 });
+    await settle();
+    expect(summary()).toContain("Read aloud speaks these languages");
+    expect(modal.okBtn.disabled).toBe(true);
+    modal.okBtn.click();
+    expect(requests).toEqual([]);
+  });
+
+  it("does not start a second file, and is silent once closed", () => {
+    const { modal, source, summary } = openAudio({ language: "en", letters: 100 }, true);
+    expect(modal.okBtn.disabled).toBe(true);
+    expect(summary()).toBe("An MP3 file is already being made.");
+    source.silence.mockClear();
+    modal.close();
+    expect(source.silence).toHaveBeenCalled();
   });
 });

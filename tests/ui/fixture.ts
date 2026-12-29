@@ -42,7 +42,7 @@ function answers(png: string) {
     open_images_dialog: () => ["/pics/a.png", "/pics/b.png"],
     load_picture: () => ({ data: png, width: 4, height: 4 }),
     save_pdf_dialog: () => "/docs/saved.pdf",
-    save_as_dialog: () => "/docs/saved.pdf",
+    save_as_dialog: ({ suggested, format }) => (format === "mp3" ? `/docs/${suggested}` : "/docs/saved.pdf"),
     pick_directory_dialog: () => "/out",
     list_printers: () => ({ printers: ["Office printer"], defaultPrinter: "Office printer" }),
     estimate_compression: () => ({ originalBytes: 1500000, losslessBytes: 900000, balancedBytes: 600000, maximumBytes: 300000 }),
@@ -69,7 +69,8 @@ function answers(png: string) {
 export async function start(page: Page, { doc = false, stub: extra = {}, files = {} }: { doc?: boolean; stub?: object; files?: Record<string, Buffer> } = {}) {
   await page.route("**/__fixtures__/*", (route) => {
     const name = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
-    if (files[name]) return route.fulfill({ body: files[name], contentType: "application/octet-stream" });
+    const given = files[name] ?? (name.endsWith("current.pdf") ? Object.values(files)[0] : undefined);
+    if (given) return route.fulfill({ body: given, contentType: "application/octet-stream" });
     const file = existsSync(join(CORPUS, name)) ? name : DOC;
     return route.fulfill({ body: readFileSync(join(CORPUS, file)), contentType: "application/pdf" });
   });

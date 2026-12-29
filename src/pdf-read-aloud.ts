@@ -32,6 +32,15 @@ export class PdfReadAloud {
     this.view.redraw();
   }
 
+  textOnScreen(): PdfSpeech | null {
+    const { document } = this.deps.pdf;
+    return document && new PdfSpeech(document, this.view, this.deps.readScan);
+  }
+
+  textOf(document: PDFDocumentProxy, readScan: ScanReader): PdfSpeech {
+    return new PdfSpeech(document, this.view, readScan);
+  }
+
   private open(): PdfSpeech | null {
     const { document } = this.deps.pdf;
     this.speech = document && this.deps.canRead() ? new PdfSpeech(document, this.view, this.deps.readScan) : null;

@@ -68,7 +68,7 @@ async function main() {
     console.log("Debug build: the voice files are not needed.");
     return;
   }
-  const sources = ["NOTICE.txt", "originals.json", "src/bin/pack.rs", "src/language.rs", "src/pack.rs"].map((name) => join(crate, name));
+  const sources = ["NOTICE.txt", "LAME-LICENSE.txt", "originals.json", "src/bin/pack.rs", "src/language.rs", "src/pack.rs"].map((name) => join(crate, name));
   const voices = await Promise.all(readdirSync(recorded).sort().map(async (name) => `${name} ${await sha256(join(recorded, name))}`));
   const wanted = packStamp([...sources.map((path) => readFileSync(path, "utf8")), ...voices]);
   if (currentStamp() !== wanted) {
@@ -76,7 +76,7 @@ async function main() {
     for (const file of list.files) console.log(`${file.name}: ${await fetchOriginal(list.repository, file, originals)}`);
     rmSync(pack, { recursive: true, force: true });
     run(exe("ezreader-voice-pack"), [originals, recorded, pack]);
-    copyFileSync(join(crate, "NOTICE.txt"), join(pack, "NOTICE.txt"));
+    for (const name of ["NOTICE.txt", "LAME-LICENSE.txt"]) copyFileSync(join(crate, name), join(pack, name));
     writeFileSync(stamp, wanted);
   }
   run(exe("ezreader-voice"), ["--check", "--voices", pack]);

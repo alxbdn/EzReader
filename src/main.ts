@@ -1,7 +1,10 @@
 import { createMessages } from "./messages";
 import { setUpCompress } from "./compress-flow";
 import { DerivedFiles } from "./derived-files";
+import { AudioExport } from "./audio-export";
 import { setUpExport } from "./export-flow";
+import { LiveText } from "./live-text";
+import { withPdfFile } from "./pdf-file-render";
 import { tauriBackend, type Feedback } from "./backend";
 import { fileNameOf } from "./file-paths";
 import { mountWelcomeDots } from "./welcome-dots";
@@ -146,7 +149,7 @@ import { isScrollingPage, type BookReader, type BookReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf, voiceHost } from "./tauri-bridge";
+import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf, audioHost, voiceHost } from "./tauri-bridge";
 import { bookToPdf } from "./epub-pdf";
 import { setInflateFallback } from "./epub-zip";
 import { formatDate } from "./date-format";
@@ -158,7 +161,8 @@ let guardRegistering = false;
 const viewerScroll = document.getElementById("viewer-scroll")!;
 const viewer = new PdfViewer();
 const recognizePage = recognizeInItsLanguage(ocrImage, ocrLanguages);
-viewer.liveText.setRecognizer((data) => recognizePage(data, ocrLanguage()));
+const readScannedText = (data: string) => recognizePage(data, ocrLanguage());
+viewer.liveText.setRecognizer(readScannedText);
 const toolbar = new Toolbar();
 const passwordModal = new PasswordModal();
 const settingsModal = new SettingsModal();
@@ -606,10 +610,30 @@ const { openWatermark, openIdentify } = setUpCopyTracking({
   pages: () => ({ current: viewer.currentPage, total: viewer.pageCount }),
 });
 
+let canReadAloud = false;
+const audioExport = new AudioExport({
+  session: activeDoc,
+  onScreen: () => pdfReadAloud.textOnScreen(),
+  withPages: (path, use) => withPdfFile(path, (doc) => {
+    const scans = new LiveText(readScannedText);
+    return use(pdfReadAloud.textOf(doc, (page) => scans.read(page, page.rotate, () => true)));
+  }),
+  quiet: () => {
+    pdfReadAloud.panel.stop();
+    return pdfReadAloud.panel.reading.atRest;
+  },
+  language: () => settingsModal.getSettings().language,
+  host: { ...voiceHost, ...audioHost },
+  backend: tauriBackend,
+  messages,
+  ui: feedback,
+});
+
 const exportFlow = setUpExport({
   session: activeDoc,
   viewer,
   modal: exportModal,
+  audio: () => (canReadAloud ? audioExport : null),
   pendingRename: () => activeDoc.pendingName,
   messages,
   ui: feedback,
@@ -860,7 +884,10 @@ const pdfReadAloud = new PdfReadAloud({
   canRead: () => !adjustView.isOpen && !presentation,
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
-void pdfReadAloud.panel.detect().then((available) => toolbar.showReadAloud(available));
+void pdfReadAloud.panel.detect().then((available) => {
+  canReadAloud = available;
+  toolbar.showReadAloud(available);
+});
 const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
 const readers: readonly BookReader[] = [epubReader, webPageReader];
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
@@ -1104,6 +1131,7 @@ async function registerCloseGuard(): Promise<void> {
             return;
           }
         }
+        if (audioExport.busy && !await feedback.ask(msg("msgAudioClose"), msg("msgAudioCloseTitle"))) return;
         if (!docs.anyDirty) {
           await activeDoc.forgetRecovery();
           await appWindow.destroy();
@@ -1333,7 +1361,7 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
   if (result === "stayed") return;
   activeDoc.markClean();
   tab.dirty = false;
-  if (docs.count > 1) {
+  if (docs.count > 1 || audioExport.busy) {
     await docs.dropActive();
   } else {
     unregisterCloseGuard();

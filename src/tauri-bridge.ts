@@ -6,7 +6,7 @@ import type { TextDoc } from "./text-layout";
 import type { DocFormat } from "./export-modal";
 import type { OcrLanguage, OcrResult } from "./ocr-modal";
 import type { FormFieldValue, StoredAnnotation } from "./models";
-import type { SpokenRequest, VoiceHost, VoiceMessage } from "./speaker";
+import type { AudioHost, AudioJob, SpokenRequest, VoiceHost, VoiceMessage } from "./speaker";
 import type { RecoveredDocument, RecoveryState } from "./recovery";
 
 export interface DisplayCopy {
@@ -229,6 +229,8 @@ export interface IpcCommands {
   say: { args: SpokenRequest & Record<string, unknown>; result: void };
   cancel_speech: { args: { through: number }; result: void };
   stop_voice: { args: undefined; result: void };
+  export_audio: { args: { job: AudioJob; output: string; progress: Channel<number> }; result: number };
+  stop_audio_export: { args: undefined; result: void };
   open_file_in_new_window: { args: { path: string }; result: void };
   get_startup_args: { args: undefined; result: StartupArgs };
   check_pdf_association: { args: undefined; result: boolean };
@@ -302,7 +304,7 @@ export interface IpcCommands {
   existing_files: { args: { paths: string[] }; result: string[] };
   write_image_file: { args: { path: string; data: string }; result: void };
   convert_text: { args: { doc: TextDoc; format: DocFormat; output: string }; result: void };
-  save_as_dialog: { args: { suggested: string; format: DocFormat }; result: string | null };
+  save_as_dialog: { args: { suggested: string; format: DocFormat | "mp3" }; result: string | null };
   ocr_languages: { args: undefined; result: OcrLanguage[] };
   ocr_image: { args: { data: string; language: string | null }; result: OcrResult };
   open_pages_in_new_window: {
@@ -437,6 +439,15 @@ export const voiceHost: VoiceHost = {
   say: (request) => call("say", { ...request }),
   cancelSpeech: (through) => call("cancel_speech", { through }),
   stopVoice: () => call("stop_voice"),
+};
+
+export const audioHost: AudioHost = {
+  exportAudio: (job, output, onProgress) => {
+    const progress = new Channel<number>();
+    progress.onmessage = onProgress;
+    return call("export_audio", { job, output, progress });
+  },
+  stopAudioExport: () => call("stop_audio_export"),
 };
 
 export async function openFileInNewWindow(path: string): Promise<void> {
@@ -670,7 +681,7 @@ export async function convertText(doc: TextDoc, format: DocFormat, output: strin
   return call("convert_text", { doc, format, output });
 }
 
-export async function saveAsDialog(suggested: string, format: DocFormat): Promise<string | null> {
+export async function saveAsDialog(suggested: string, format: DocFormat | "mp3"): Promise<string | null> {
   return call("save_as_dialog", { suggested, format });
 }
 

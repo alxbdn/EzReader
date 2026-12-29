@@ -103,6 +103,7 @@ It takes about one minute.
 | `odd_text_seconds_per_letter` | A text that makes the voice speak without an end |
 | `memory_growth_long_reading_mb`, `memory_growth_language_change_mb` | Memory that is not given back |
 | `stop_ms` | A program that stays after the reading stops |
+| `mp3_seconds_per_speech_second`, `mp3_length_error_seconds`, `mp3_stop_ms` | An MP3 file that is slow to make, that loses or repeats speech, or that does not stop |
 | `problems` | A crash, no answer in 60 s, answers in the wrong order, word ends that go back, a silent voice |
 
 Limits are in `voice-thresholds.json`. Run it locally on Windows: `npm run build:voice`, then

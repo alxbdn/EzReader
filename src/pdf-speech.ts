@@ -235,7 +235,12 @@ export class PdfSpeech implements SpeechSource {
     return (guess !== "other" && guess) || readingLanguage(this.language) || "en";
   }
 
-  private sentencesOn(page: number): Promise<PdfSentence[]> {
+  async printedText(page: number): Promise<string | null> {
+    const { rows, scanned } = await this.textOf(page);
+    return scanned ? null : rows.flat().flatMap((line) => line.runs.map((run) => run.str)).join(" ");
+  }
+
+  sentencesOn(page: number): Promise<PdfSentence[]> {
     return this.remembered(this.sentences, page, [], async () => {
       const paragraphs = await this.paragraphsOn(page);
       const language = this.splitLanguage(paragraphs.map((p) => p.text).join(" "));
