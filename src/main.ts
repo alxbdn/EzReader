@@ -2,7 +2,7 @@ import { createMessages } from "./messages";
 import { setUpCompress } from "./compress-flow";
 import { DerivedFiles } from "./derived-files";
 import { AudioExport, type SpokenDocument } from "./audio-export";
-import type { ReadAloudPanel } from "./read-aloud-panel";
+import type { ReadAloudPlayer } from "./read-aloud-player";
 import { setUpExport } from "./export-flow";
 import { LiveText } from "./live-text";
 import { withPdfFile } from "./pdf-file-render";
@@ -236,7 +236,7 @@ const activeDoc = new ActiveDocument(
       else viewer.goToPage(page);
     },
     loadViewer: async (displayPath, reload) => {
-      pdfReadAloud.panel.stop();
+      pdfReadAloud.player.stop();
       if (reload) await viewer.reload(displayPath);
       else await viewer.load(displayPath);
       showThumbnails(reload);
@@ -247,7 +247,7 @@ const activeDoc = new ActiveDocument(
     },
     closeViewer: async () => {
       if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-      pdfReadAloud.panel.stop();
+      pdfReadAloud.player.stop();
       pdfSearch.clear();
       pageSidebar.clear();
       await viewer.close();
@@ -616,9 +616,9 @@ const { openWatermark, openIdentify } = setUpCopyTracking({
 let canReadAloud = false;
 let canConvertBooks = false;
 
-function hush(panel: ReadAloudPanel): Promise<void> {
-  panel.stop();
-  return panel.reading.atRest;
+function hush(player: ReadAloudPlayer): Promise<void> {
+  player.stop();
+  return player.reading.atRest;
 }
 
 function spokenPdf(): SpokenDocument | null {
@@ -629,7 +629,7 @@ function spokenPdf(): SpokenDocument | null {
       const scans = new LiveText(readScannedText);
       return use(pdfReadAloud.textOf(doc, (page) => scans.read(page, page.rotate, () => true)));
     }),
-    quiet: () => hush(pdfReadAloud.panel),
+    quiet: () => hush(pdfReadAloud.player),
   };
 }
 
@@ -908,12 +908,13 @@ const pdfReadAloud = new PdfReadAloud({
   place: document.getElementById("viewer-area")!,
   host: voiceHost,
   notify: (text, isError) => showToast(text, isError),
+  title: () => (activeDoc.displayName ?? "").replace(/\.pdf$/i, ""),
   readScan: (page) => viewer.liveText.read(page, page.rotate, () => true),
   canRead: () => !adjustView.isOpen && !presentation,
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
-toolbar.addReadAloud(pdfReadAloud.panel.opener);
-void pdfReadAloud.panel.detect().then((available) => {
+toolbar.addReadAloud(pdfReadAloud.player.opener);
+void pdfReadAloud.player.detect().then((available) => {
   canReadAloud = available;
   epubReader.setVoices(available);
   toolbar.showReadAloud(available);
@@ -1002,7 +1003,7 @@ function applyLanguage(language: string): void {
   const t = getTranslations(language);
   for (const reader of readers) reader.applyTranslations(t);
   toolbar.applyTranslations(t);
-  pdfReadAloud.panel.applyTranslations(t);
+  pdfReadAloud.player.applyTranslations(t);
   workbench.applyTranslations(t);
   compressModal.applyTranslations(t);
   watermarkModal.applyTranslations(t);
@@ -1476,7 +1477,7 @@ function printSource(): PdfPrintSource {
 function openAdjust(kind: "crop" | "straighten" | "clean"): void {
   const doc = viewer.document;
   if (!doc || adjustView.isOpen) return;
-  pdfReadAloud.panel.stop();
+  pdfReadAloud.player.stop();
   signaturePlacement.cancel();
   toolbar.search.close();
   appEl.classList.add("adjusting");
@@ -1798,7 +1799,6 @@ toolbar.on(async (e) => {
 
     case "mode-change":
       workbench.setMode(e.mode);
-      pdfReadAloud.panel.giveRoom(e.mode !== "read");
       document.body.dataset["mode"] = e.mode;
       break;
 
@@ -1900,7 +1900,7 @@ toolbar.on(async (e) => {
       break;
 
     case "read-aloud":
-      await (epubReader.isOpen ? epubReader.readAloud : pdfReadAloud.panel).toggle();
+      await (epubReader.isOpen ? epubReader.readAloud : pdfReadAloud.player).toggle();
       break;
 
     case "fullscreen":
@@ -2003,7 +2003,7 @@ let presentation: Presentation | null = null;
 
 async function startPresentation(): Promise<void> {
   if (presentation || !viewer.isLoaded()) return;
-  pdfReadAloud.panel.stop();
+  pdfReadAloud.player.stop();
   const t = getTranslations(settingsModal.getSettings().language);
   const wasFullscreen = fullscreen;
   presentation = new Presentation({
@@ -2039,7 +2039,7 @@ async function startPresentation(): Promise<void> {
 document.addEventListener("keydown", async (e) => {
   if (menuOwnsKey(e)) return;
   const typingHere = (document.activeElement as HTMLElement | null)?.matches?.("input, textarea, select, [contenteditable]") ?? false;
-  const keysOwner = openReader() ?? pdfReadAloud.panel;
+  const keysOwner = openReader() ?? pdfReadAloud.player;
   if (!typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && keysOwner.handleKey(e)) {
     e.preventDefault();
     e.stopImmediatePropagation();

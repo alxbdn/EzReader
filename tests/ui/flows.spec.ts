@@ -560,10 +560,10 @@ test.describe("documents", () => {
     await expect(page.locator(".studio-ann")).toHaveCount(1);
 
     await page.keyboard.press("Control+.");
-    await expect(page.locator(".studio-panel:not(.read-aloud-panel)")).toHaveClass(/collapsed/);
+    await expect(page.locator(".studio-panel")).toHaveClass(/collapsed/);
     await expect(page.locator(".tb-summary")).toHaveText("recu · Original · 35 mm");
     await page.click(".tb-summary");
-    await expect(page.locator(".studio-panel:not(.read-aloud-panel)")).not.toHaveClass(/collapsed/);
+    await expect(page.locator(".studio-panel")).not.toHaveClass(/collapsed/);
 
     await page.locator(".stamp-chip").hover();
     await page.locator(".stamp-chip .sig-chip-del").click();

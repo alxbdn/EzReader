@@ -4,7 +4,7 @@ import { shareOfWidth } from "./letter-widths";
 import { hasRealText } from "./live-text";
 import { mendLetters } from "./mend-letters";
 import type { OcrResult } from "./ocr-modal";
-import type { Sentence, SpeechSource } from "./read-aloud";
+import type { ReadingPlace, Sentence, SpeechSource } from "./read-aloud";
 import { guessReadingLanguage, readingLanguage } from "./reading-language";
 import {
   joined, type Line, pageEdges, type PageEdge, type Paragraph, readingOrder, type Resumption, resumption, rowsOf, withoutFurniture,
@@ -139,6 +139,10 @@ export class PdfSpeech implements SpeechSource {
   async previous(sentence: Sentence): Promise<Sentence | null> {
     const { page, index } = sentence as PdfSentence;
     return (await this.sentencesOn(page))[index - 1] ?? this.edgeOf(page - 1, -1);
+  }
+
+  placeOf(sentence: Sentence): ReadingPlace {
+    return { page: (sentence as PdfSentence).page, pages: this.doc.numPages };
   }
 
   show(sentence: Sentence | null, jumped = false): void {
