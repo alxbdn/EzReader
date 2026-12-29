@@ -70,7 +70,7 @@ test.describe("EPUB reader", () => {
     await openBook(page);
     const toc = reader(page).locator(".epub-toc");
     await expect(toc).toBeHidden();
-    await reader(page).locator(".epub-bar-side:first-child .tb-square").click();
+    await reader(page).locator(".epub-bar-side:first-child > .tb-square:first-child").click();
     await expect(toc).toBeVisible();
     await expect(toc.locator(".epub-toc-entry")).toHaveText(["One", "Two", "Two, later", "Three"]);
     await expect(toc.locator(".epub-toc-entry.current")).toHaveText("One");
@@ -85,7 +85,7 @@ test.describe("EPUB reader", () => {
     await expect(frame(page).getByText("Later in chapter 3")).toBeInViewport();
     await expect(toc.locator(".epub-toc-entry.current")).toHaveText("Three");
 
-    await reader(page).locator(".epub-bar-side:first-child .tb-square").click();
+    await reader(page).locator(".epub-bar-side:first-child > .tb-square:first-child").click();
     await expect(toc).toBeHidden();
     expect(await page.evaluate(() => localStorage.getItem("ezreader.epub.toc"))).toBe("0");
   });
@@ -153,7 +153,7 @@ test.describe("EPUB reader", () => {
 
     await page.keyboard.press("Home");
     await expect(reader(page).locator(".epub-ribbon")).toHaveCount(0);
-    await reader(page).locator(".epub-bar-side:first-child .tb-square").click();
+    await reader(page).locator(".epub-bar-side:first-child > .tb-square:first-child").click();
     const row = reader(page).locator(".epub-mark-row");
     await expect(row).toHaveCount(1);
     await expect(row.locator(".epub-mark-page")).toHaveText("3");

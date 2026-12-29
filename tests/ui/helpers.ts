@@ -48,3 +48,19 @@ export async function emit(page: Page, event: string, payload: unknown) {
 export async function calls(page: Page): Promise<string[]> {
   return page.evaluate(() => (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__);
 }
+
+export async function overflowing(page: Page, items: string): Promise<string[]> {
+  await page.addStyleTag({ content: "* { transition: none !important; }" });
+  const cut: string[] = [];
+  for (let width = 1200; width >= 720; width -= 8) {
+    await page.setViewportSize({ width, height: 860 });
+    await settle(page, 30);
+    const over = await page.evaluate((items) => {
+      const boxes = [...document.querySelectorAll(items)].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0).sort((a, b) => a.left - b.left);
+      const overlaps = boxes.slice(1).map((r, i) => boxes[i]!.right - r.left);
+      return Math.max(boxes[boxes.length - 1]!.right - (innerWidth - 10), ...overlaps);
+    }, items);
+    if (over > 1) cut.push(`${width}: ${over}`);
+  }
+  return cut;
+}

@@ -27,7 +27,7 @@ describe("ReadAloudPanel", () => {
   let what: SpeechSource | null;
   let panel: ReadAloudPanel;
   const press = (key: string, init: KeyboardEventInit = {}) => panel.handleKey(new KeyboardEvent("keydown", { key, ...init }));
-  const opener = () => panel.el.querySelector<HTMLButtonElement>(".read-aloud-opener")!;
+  const opener = () => panel.opener;
   const folded = () => panel.el.classList.contains("collapsed");
   const titled = (title: string) => panel.el.querySelector<HTMLButtonElement>(`[title="${title}"]`)!;
 
@@ -38,28 +38,27 @@ describe("ReadAloudPanel", () => {
     notes = [];
     what = source(["Un.", "Deux."]);
     panel = new ReadAloudPanel({ host, notify: (text, isError) => notes.push([text, isError === true]), source: () => what, openOutput: () => quiet });
-    document.body.append(panel.el);
+    document.body.append(panel.opener, panel.el);
   });
 
-  it("is a strip with one button, only when the voices are there", async () => {
-    expect(panel.el.hidden).toBe(true);
+  it("shows only its button, and only when the voices are there", async () => {
+    expect([opener().hidden, panel.el.hidden]).toEqual([true, true]);
     await panel.detect();
-    expect(panel.el.hidden).toBe(false);
-    expect(folded()).toBe(true);
+    expect([opener().hidden, panel.el.hidden]).toEqual([false, true]);
+    expect(panel.el.contains(opener())).toBe(false);
     host.readAloudAvailable = async () => { throw new Error("no"); };
     await panel.detect();
-    expect(panel.el.hidden).toBe(true);
+    expect([opener().hidden, panel.el.hidden]).toEqual([true, true]);
   });
 
-  it("opens and reads with the button of the strip, and folds when the reading ends", async () => {
+  it("opens and reads with its button, and leaves nothing behind when the reading ends", async () => {
     await panel.detect();
     opener().click();
     await vi.waitFor(() => expect(panel.reading.state).toBe("playing"));
     expect(folded()).toBe(false);
     expect(opener().getAttribute("aria-expanded")).toBe("true");
     await panel.toggle();
-    expect(folded()).toBe(true);
-    expect(panel.el.hidden).toBe(false);
+    expect(panel.el.hidden).toBe(true);
     expect(opener().getAttribute("aria-expanded")).toBe("false");
     expect(notes).toEqual([]);
   });
@@ -78,6 +77,7 @@ describe("ReadAloudPanel", () => {
       ["The voice stopped. Start Read aloud again.", true],
     ]);
     expect(panel.el.hidden).toBe(true);
+    expect(panel.active).toBe(false);
   });
 
   it("takes Space and Escape only while it reads", async () => {
@@ -93,10 +93,34 @@ describe("ReadAloudPanel", () => {
     expect(panel.active).toBe(false);
   });
 
-  it("leaves Space to a button of the panel that has the focus", async () => {
+  it("leaves Space to a focused button of the panel, and to its own button", async () => {
+    await panel.detect();
     await panel.toggle();
-    titled("Next sentence").focus();
-    expect(press(" ")).toBe(false);
+    for (const b of [titled("Next sentence"), opener()]) {
+      b.focus();
+      expect(panel.holdsFocus).toBe(true);
+      expect(press(" ")).toBe(false);
+    }
+    opener().blur();
+    expect(panel.holdsFocus).toBe(false);
+  });
+
+  it("does not take the focus with the mouse, so that Space pauses", () => {
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    opener().dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+  });
+
+  it("gives the focus back to its button when the panel closes from the keyboard", async () => {
+    await panel.detect();
+    opener().focus();
+    opener().click();
+    await vi.waitFor(() => expect(panel.reading.state).toBe("playing"));
+    expect(document.activeElement).toBe(opener());
+    titled("Stop reading (Esc)").focus();
+    titled("Stop reading (Esc)").click();
+    expect(panel.el.hidden).toBe(true);
+    expect(document.activeElement).toBe(opener());
   });
 
   it("pauses with Space while the slider has the focus", async () => {
@@ -157,16 +181,21 @@ describe("ReadAloudPanel", () => {
     expect(document.activeElement).toBe(titled("Show the panel"));
     expect(panel.reading.state).toBe("playing");
     expect(opener().classList.contains("active")).toBe(true);
-    opener().click();
+    titled("Show the panel").click();
     expect(folded()).toBe(false);
     expect(document.activeElement).toBe(titled("Hide the panel"));
+    opener().click();
+    expect([folded(), panel.el.hidden]).toEqual([true, false]);
+    opener().click();
+    expect(folded()).toBe(false);
     expect(host.say).toHaveBeenCalledTimes(said);
   });
 
-  it("opens without the voice, and reads with the language and the voice chosen there", async () => {
+  it("stays open without the voice for an unknown language, and reads with the language and the voice chosen there", async () => {
     await panel.detect();
-    titled("Show the panel").click();
-    expect([folded(), panel.active]).toEqual([false, false]);
+    what = source(["Ett."], "Ett.", "sv");
+    await panel.toggle();
+    expect([panel.el.hidden, folded(), panel.active]).toEqual([false, false, false]);
     expect(titled("Next sentence").disabled).toBe(true);
     const language = panel.el.querySelector("select")!;
     language.value = "es";
@@ -177,17 +206,19 @@ describe("ReadAloudPanel", () => {
     await vi.waitFor(() => expect(panel.reading.state).toBe("playing"));
     expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "es", voice: "pablo" }));
     panel.stop();
+    what = source(["Un."]);
     await panel.toggle();
     expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "fr" }));
   });
 
-  it("starts with Space and folds with Escape when it is open and silent", async () => {
+  it("starts with Space and closes with Escape when it is open and silent", async () => {
     await panel.detect();
-    titled("Show the panel").click();
+    what = source(["Ett."], "Ett.", "sv");
+    await panel.toggle();
     expect(press("Escape")).toBe(true);
-    expect(folded()).toBe(true);
-    titled("Show the panel").click();
-    (document.activeElement as HTMLElement).blur();
+    expect(panel.el.hidden).toBe(true);
+    await panel.toggle();
+    what = source(["Un."]);
     expect(press(" ")).toBe(true);
     await vi.waitFor(() => expect(panel.reading.state).toBe("playing"));
   });
@@ -203,7 +234,7 @@ describe("ReadAloudPanel", () => {
     panel.stop();
     expect(panel.el.hidden).toBe(true);
     panel.giveRoom(false);
-    expect([panel.el.hidden, folded()]).toEqual([false, true]);
+    expect([panel.el.hidden, opener().hidden]).toEqual([true, false]);
     await panel.toggle();
     expect(folded()).toBe(false);
   });

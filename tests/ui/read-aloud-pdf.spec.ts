@@ -1,12 +1,15 @@
 import type { Page } from "@playwright/test";
+import { storyBook } from "./epub-file";
 import { expect, start, test } from "./fixture";
+import { overflowing } from "./helpers";
 import { garbledPaper, harbourPaper } from "./pdf-file";
 
 interface Spoken { language: string; voice: string; text: string }
 
 const viewer = (page: Page) => page.locator("#viewer-area");
 const bar = (page: Page) => viewer(page).getByRole("complementary", { name: "Read aloud" });
-const speaker = (page: Page) => bar(page).getByRole("button", { name: "Read aloud" });
+const toolbar = (page: Page) => page.locator("#context-toolbar");
+const speaker = (page: Page) => toolbar(page).getByRole("button", { name: "Read aloud" });
 const controls = (page: Page) => bar(page).getByRole("slider");
 const marks = (page: Page) => page.locator("#viewer-scroll .spoken-mark:not(.spoken-word)");
 const word = (page: Page) => page.locator("#viewer-scroll .spoken-word");
@@ -179,6 +182,44 @@ test.describe("Read aloud in a PDF", () => {
     await expect(page.locator("#welcome-screen")).toBeVisible();
     await expect(controls(page)).toBeHidden();
   });
+
+  test("has a button beside the modes that reads without a change of mode", async ({ page }) => {
+    await openPaper(page);
+    await expect(bar(page)).toBeHidden();
+    const [box, modes] = [await speaker(page).boundingBox(), await page.locator(".mode-segment").boundingBox()];
+    expect(box!.width).toBe(box!.height);
+    expect(modes!.x - box!.x - box!.width).toBeGreaterThan(0);
+    expect(modes!.x - box!.x - box!.width).toBeLessThan(10);
+    for (const mode of ["read", "annotate", "edit"]) {
+      await page.click(`[data-mode=${mode}]`);
+      await expect(speaker(page)).toBeVisible();
+      await speaker(page).click();
+      await expect(marks(page)).toHaveCount(1);
+      await expect(page.locator(".mode-segment .mode-btn.active")).toHaveAttribute("data-mode", mode);
+      expect(await speaker(page).boundingBox()).toEqual(box);
+      await page.keyboard.press("Escape");
+      await expect(bar(page)).toBeHidden();
+    }
+  });
+
+  test("has its button at the same place as in a book", async ({ page, context }) => {
+    await openPaper(page);
+    const inPdf = (await speaker(page).boundingBox())!;
+    const other = await context.newPage();
+    await start(other, { stub: { startupFile: "/books/story.epub", readAloud: true }, files: { "story.epub": storyBook() } });
+    const inBook = (await other.locator(".epub-bar .read-aloud-opener").boundingBox())!;
+    expect(Math.abs(inPdf.x - inBook.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(inPdf.y - inBook.y)).toBeLessThanOrEqual(2);
+    expect([inPdf.width, inPdf.height]).toEqual([inBook.width, inBook.height]);
+  });
+
+  for (const readAloud of [true, false]) {
+    test(`keeps the toolbar inside the window at every width, ${readAloud ? "with" : "without"} the button`, async ({ page }) => {
+      await openPaper(page, { readAloud });
+      await expect(speaker(page)).toBeVisible({ visible: readAloud });
+      expect(await overflowing(page, ".tb-left > *, .tb-right > *")).toEqual([]);
+    });
+  }
 
   test("stays beside the pages and folds next to the annotation panel", async ({ page }) => {
     await openPaper(page);

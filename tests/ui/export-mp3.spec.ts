@@ -95,7 +95,7 @@ test.describe("Export as MP3", () => {
 
   test("plays a sample, changes its voice and stops it with the dialog", async ({ page }) => {
     await openPaper(page, { secondsPerSentence: 20 });
-    await page.locator("#viewer-area").getByRole("button", { name: "Read aloud" }).click();
+    await page.locator("#context-toolbar").getByRole("button", { name: "Read aloud" }).click();
     await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
     await openExport(page);
     await expect(summary(page)).toContainText("listening");
@@ -120,7 +120,7 @@ test.describe("Export as MP3", () => {
     await expect(card(page)).toContainText("harbour.mp3");
     await expect(card(page)).toContainText(/\d+%/);
     await expect(card(page)).toContainText(/About .+ left/);
-    await page.locator("#viewer-area").getByRole("button", { name: "Read aloud" }).click();
+    await page.locator("#context-toolbar").getByRole("button", { name: "Read aloud" }).click();
     await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
     await openExport(page);
     await expect(summary(page)).toHaveText("An MP3 file is already being made.");

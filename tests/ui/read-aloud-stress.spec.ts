@@ -5,6 +5,7 @@ import { pdfFile } from "./pdf-file";
 const PAGES = 40;
 const SENTENCES_PER_PAGE = 12;
 const panel = (page: Page) => page.locator("#viewer-area .read-aloud-panel");
+const speaker = (page: Page) => page.locator("#context-toolbar").getByRole("button", { name: "Read aloud" });
 const named = (page: Page, name: string) => panel(page).getByRole("button", { name });
 const WHO = ["The keeper", "A sailor", "One fisherman", "The mayor", "Her brother"];
 const DID = ["painted", "counted", "forgot", "repaired", "sold", "admired", "drew"];
@@ -27,7 +28,7 @@ async function openReport(page: Page, secondsPerSentence: number): Promise<Error
     files: { "report.pdf": longReport() },
   });
   await expect(page.locator("#viewer-scroll .page-text-layer span").first()).toBeAttached();
-  await panel(page).getByRole("button", { name: "Read aloud" }).click();
+  await speaker(page).click();
   await expect(named(page, "Next sentence")).toBeEnabled();
   return errors;
 }
@@ -54,7 +55,7 @@ test.describe("Read aloud under stress", () => {
       if (i % 9 === 0) await panel(page).getByRole("slider").fill(String(i % 5));
       if (i % 11 === 0) {
         await named(page, "Hide the panel").click();
-        await named(page, "Read aloud").click();
+        await speaker(page).click();
       }
       if (i % 4 === 0) await previous.click();
     }
@@ -83,7 +84,7 @@ test.describe("Read aloud under stress", () => {
     expect(Math.abs(await page.locator("*").count() - before)).toBeLessThan(20);
     await page.keyboard.press("Escape");
     await expect(page.locator("#viewer-scroll .spoken-mark")).toHaveCount(0);
-    await expect(named(page, "Read aloud")).toHaveAttribute("aria-expanded", "false");
+    await expect(speaker(page)).toHaveAttribute("aria-expanded", "false");
     await expect.poll(async () => await calls(page, "stop_voice") - await calls(page, "start_voice")).toBeGreaterThanOrEqual(0);
     expect(errors).toEqual([]);
   });
