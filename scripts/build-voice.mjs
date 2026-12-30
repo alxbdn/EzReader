@@ -85,7 +85,10 @@ function makeMacProgram() {
 
 async function main() {
   const onMac = process.platform === "darwin";
-  if (onMac) process.env.MACOSX_DEPLOYMENT_TARGET ??= "11.0";
+  if (onMac) {
+    process.env.MACOSX_DEPLOYMENT_TARGET ??= "11.0";
+    process.env.CFLAGS_x86_64_apple_darwin ??= "-mavx2";
+  }
   compile();
   if (onMac) makeMacProgram();
   if (process.env.TAURI_ENV_DEBUG === "true" && process.platform === "win32") {
