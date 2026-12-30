@@ -39,14 +39,7 @@ xattr -dr com.apple.quarantine /Applications/EzReader.app
 
 EzReader operates on x64 computers.
 
-**Debian and Ubuntu.** These commands download the latest package and install it:
-
-```bash
-curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*\.deb' | xargs curl -L -o ezreader.deb
-sudo apt install ./ezreader.deb
-```
-
-**AppImage.** This version does not need an installation:
+EzReader is one AppImage file for all distributions. It does not need an installation. These commands download it and start it:
 
 ```bash
 curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*\.AppImage' | xargs curl -L -o ezreader.AppImage
@@ -61,8 +54,7 @@ Each [release](https://github.com/alxbdn/EzReader/releases/latest) contains thes
 |--------|------|-------------|
 | **Windows** | `ezreader.exe` | Installer |
 | | `ezreader.msix` | Package for the Microsoft Store. Windows does not install it directly, because only the Store signs it. |
-| **Linux** | `ezreader.deb` | Package for Debian and Ubuntu |
-| | `ezreader.AppImage` | One file for all distributions. Make it executable with `chmod +x`. |
+| **Linux** | `ezreader.AppImage` | One file for all distributions. Make it executable with `chmod +x`. |
 | **macOS** | `ezreader.dmg` | Disk image for Intel and Apple Silicon |
 | **All** | `ezreader.intoto.jsonl` | Signed build provenance of the files above |
 | | `ezreader-reports.zip` | Security and performance reports |
@@ -73,7 +65,7 @@ The file names do not change between versions. Version 1.8.1 and earlier version
 
 The opening screen shows a green check when your version is the latest one. If a new version is available, the opening screen shows an **Update** button.
 
-EzReader downloads the new version on its own and installs it when you close it. This applies to the Windows installer, the Microsoft Store, the disk image and the AppImage. For the `.deb` package, click **Update** and type your password. The AppImage must be in a folder that you can change.
+EzReader downloads the new version on its own and installs it when you close it. This applies to the Windows installer, the Microsoft Store, the disk image and the AppImage. The AppImage must be in a folder that you can change.
 
 You can also update EzReader with a command:
 

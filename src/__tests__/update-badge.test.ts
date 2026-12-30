@@ -130,8 +130,8 @@ describe("update badge", () => {
     expect(el.dataset["state"]).toBe("ready");
   });
 
-  it.each(["deb", "other"] as const)("leaves %s updates to a click", async (channel) => {
-    const { badge, el, deps } = setUp({ check: async () => status({ channel }) });
+  it("leaves updates of an unknown install to a click", async () => {
+    const { badge, el, deps } = setUp({ check: async () => status({ channel: "other" }) });
     await badge.refresh();
     expect(deps.prepare).not.toHaveBeenCalled();
     expect(el.dataset["state"]).toBe("outdated");

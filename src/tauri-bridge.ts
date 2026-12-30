@@ -49,7 +49,7 @@ export interface PrinterList {
   defaultPrinter: string;
 }
 
-export type UpdateChannel = "store" | "installer" | "deb" | "appImage" | "dmg" | "other";
+export type UpdateChannel = "store" | "installer" | "appImage" | "dmg" | "other";
 
 export interface UpdateStatus {
   current: string;

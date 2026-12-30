@@ -16,7 +16,6 @@ const STORE_PAGE: &str = "ms-windows-store://pdp/?productid=9P9PVN4DRVS8";
 pub enum Channel {
     Store,
     Installer,
-    Deb,
     AppImage,
     Dmg,
     Other,
@@ -108,7 +107,6 @@ fn is_newer(latest: &str, current: &str) -> bool {
 fn asset_name(channel: Channel) -> Option<&'static str> {
     match channel {
         Channel::Installer => Some("ezreader.exe"),
-        Channel::Deb => Some("ezreader.deb"),
         Channel::AppImage => Some("ezreader.AppImage"),
         Channel::Dmg => Some("ezreader.dmg"),
         Channel::Store | Channel::Other => None,
@@ -127,7 +125,6 @@ fn classify(os: &str, exe: &str, has_uninstaller: bool, in_appimage: bool) -> Ch
         "windows" if has_uninstaller => Channel::Installer,
         "macos" => Channel::Dmg,
         "linux" if in_appimage => Channel::AppImage,
-        "linux" if exe.starts_with("/usr/") => Channel::Deb,
         _ => Channel::Other,
     }
 }
@@ -142,7 +139,7 @@ fn detect_channel() -> Channel {
     classify(std::env::consts::OS, &exe.to_string_lossy(), dir.join("uninstall.exe").exists(), appimage().is_some())
 }
 
-fn appimage() -> Option<PathBuf> {
+pub(crate) fn appimage() -> Option<PathBuf> {
     if !cfg!(target_os = "linux") {
         return None;
     }
@@ -420,7 +417,6 @@ fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
             quiet(&dest).args(INSTALLER_ARGS).spawn().map_err(|e| format!("could not start the installer ({e})"))?;
             Ok(UpdateOutcome::Restarting)
         }
-        Channel::Deb => install_deb(asset, version),
         Channel::AppImage => {
             let Ok(file) = swap_appimage(asset, version) else { return open_release_page() };
             start_after(&file, std::process::id())?;
@@ -471,29 +467,6 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(suffix);
     PathBuf::from(s)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn install_deb(asset: &Asset, version: &str) -> CmdResult<UpdateOutcome> {
-    let dest = std::env::temp_dir().join(&asset.name);
-    download(asset, &dest, version)?;
-    let status = Command::new("pkexec").args(["apt-get", "install", "-y"]).arg(&dest).status();
-    match status {
-        Ok(s) if s.success() => {
-            let exe = current_exe().ok_or("could not find EzReader's own file")?;
-            start_after(&exe, std::process::id())?;
-            Ok(UpdateOutcome::Restarting)
-        }
-        _ => {
-            shell_open(&dest.to_string_lossy())?;
-            Ok(UpdateOutcome::Opened)
-        }
-    }
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn install_deb(_asset: &Asset, _version: &str) -> CmdResult<UpdateOutcome> {
-    open_release_page()
 }
 
 #[cfg(target_os = "macos")]
@@ -696,7 +669,6 @@ mod tests {
     fn each_channel_gets_its_file() {
         let assets = [
             asset("ezreader.AppImage"),
-            asset("ezreader.deb"),
             asset("ezreader.dmg"),
             asset("ezreader.exe"),
             asset("ezreader.intoto.jsonl"),
@@ -704,7 +676,6 @@ mod tests {
         ];
         let name = |c| pick_asset(&assets, c).map(|a| a.name.as_str());
         assert_eq!(name(Channel::Installer), Some("ezreader.exe"));
-        assert_eq!(name(Channel::Deb), Some("ezreader.deb"));
         assert_eq!(name(Channel::AppImage), Some("ezreader.AppImage"));
         assert_eq!(name(Channel::Dmg), Some("ezreader.dmg"));
         assert_eq!(name(Channel::Store), None);
@@ -715,7 +686,7 @@ mod tests {
     fn the_release_holds_the_files_the_updater_asks_for() {
         let workflow = include_str!("../../../.github/workflows/release.yml");
         let published: Vec<&str> = workflow.lines().map(str::trim).collect();
-        for channel in [Channel::Installer, Channel::Deb, Channel::AppImage] {
+        for channel in [Channel::Installer, Channel::AppImage] {
             let name = asset_name(channel).unwrap();
             assert!(published.contains(&name), "release.yml does not publish {name}");
         }
@@ -733,7 +704,7 @@ mod tests {
         );
         assert_eq!(classify("windows", r"C:\Users\a\Downloads\ezreader-portable.exe", false, false), Channel::Other);
         assert_eq!(classify("macos", "/Applications/EzReader.app/Contents/MacOS/ezreader", false, false), Channel::Dmg);
-        assert_eq!(classify("linux", "/usr/bin/ezreader", false, false), Channel::Deb);
+        assert_eq!(classify("linux", "/usr/bin/ezreader", false, false), Channel::Other);
         assert_eq!(classify("linux", "/home/a/bin/ezreader", false, false), Channel::Other);
         assert_eq!(classify("linux", "/tmp/.mount_x/usr/bin/ezreader", false, true), Channel::AppImage);
         assert_eq!(classify("linux", "/app/bin/ezreader", false, false), Channel::Other);
@@ -799,10 +770,8 @@ mod tests {
         }
         #[cfg(not(target_os = "windows"))]
         assert_eq!(stage(Channel::Store, "1.0.0"), Ok(None));
-        for c in [Channel::Deb, Channel::Other] {
-            assert!(!installs_silently(c), "{c:?}");
-            assert_eq!(stage(c, "1.0.0"), Ok(None));
-        }
+        assert!(!installs_silently(Channel::Other));
+        assert_eq!(stage(Channel::Other, "1.0.0"), Ok(None));
     }
 
     #[test]
@@ -921,9 +890,7 @@ mod tests {
         assert!(installs_silently(Channel::Installer));
         assert!(installs_silently(Channel::Dmg));
         assert!(installs_silently(Channel::Store));
-        assert!(!installs_silently(Channel::Deb));
         assert!(!installs_silently(Channel::Other));
-        assert_eq!(stage(Channel::Deb, "1.0.0"), Ok(None));
         assert_eq!(stage(Channel::Other, "1.0.0"), Ok(None));
         #[cfg(not(target_os = "windows"))]
         assert_eq!(stage(Channel::Store, "1.0.0"), Ok(None));

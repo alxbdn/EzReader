@@ -32,7 +32,6 @@ body:
         - Microsoft Store
         - Windows installer (.exe)
         - macOS (.dmg)
-        - Linux (.deb)
         - Linux (.AppImage)
     validations:
       required: true
