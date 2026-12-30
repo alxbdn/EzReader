@@ -84,6 +84,30 @@ describe("readingOrder", () => {
     expect(order).toEqual([LEFT.join(" "), "2.1 Methods", RIGHT.join(" ")]);
   });
 
+  it("tells a slightly larger title from a text that starts with two fonts", () => {
+    const styled = (r: TextRun, name: string) => ({ ...r, font: name });
+    const order = read([
+      ...lines(50, 100, LEFT).map((r) => styled(r, "body")),
+      styled(run("Methods", 50, 145, 10.8), "bold"),
+      styled(run("The second column has its", 50, 158), "body"), styled(run("own sentence", 180, 158), "bold"),
+      ...lines(50, 171, RIGHT.slice(1)).map((r) => styled(r, "body")),
+    ]);
+    expect(order.map((p) => [p.text, p.heading, p.main])).toEqual([
+      [LEFT.join(" "), false, true], ["Methods", true, false], [RIGHT.join(" "), false, true],
+    ]);
+  });
+
+  it("leaves out a list or a range of note numbers", () => {
+    expect(texts([run("The bell rang all night.", 50, 100), run("18-21,24", 170, 96, 6), run("It was loud.", 196, 100)])).toEqual(["The bell rang all night. It was loud."]);
+    expect(texts([run("The study by Moore et al", 50, 100), run("22", 170, 96, 6), run("is old.", 184, 100)])).toEqual(["The study by Moore et al is old."]);
+  });
+
+  it("does not read a column of numbers apart from its names", () => {
+    const names = ["The lamp of the harbour", "The bell of the harbour", "The ship of the harbour"];
+    const numbers = ["1.20 (1.83 to 0.58)", "1.01 (1.69 to 0.34)", "0.92 (1.57 to 0.26)"];
+    expect(texts([...lines(50, 100, names), ...lines(320, 100, numbers)])).toEqual(names.map((name, i) => `${name}, ${numbers[i]}`));
+  });
+
   it("keeps a line in italics in its paragraph", () => {
     const [first, second, third] = LEFT;
     expect(texts([{ ...run(first!, 50, 100), font: "body" }, { ...run(second!, 50, 113), font: "italic" }, { ...run(third!, 50, 126), font: "body" }])).toEqual([LEFT.join(" ")]);

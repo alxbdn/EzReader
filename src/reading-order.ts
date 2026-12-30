@@ -8,6 +8,7 @@ export interface Line {
   right: number;
   y: number;
   size: number;
+  cells?: Line[][];
 }
 
 export interface Piece {
@@ -44,16 +45,18 @@ const EDGE_ROWS = 3;
 const EDGE_ZONE = 0.15;
 const EDGE_TOLERANCE = 8;
 const HEADING_SIZE = 1.15;
+const STYLED_HEADING_SIZE = 1.05;
+const CELL_LETTERS = 0.4;
 const TITLE_NUMBER_SIZE = 1.4;
 const SMALL_PRINT = 0.93;
 const LONG_PARAGRAPH = 80;
 const SENTENCE_END = /[.!?…:;][)\]"'»”’\s]*$/u;
 const LIST_ITEM = /^(?:[•◦▪‣●■–—-]\s|\(?\d{1,3}[.)]\s|\(?\p{L}\)\s)/u;
 const PAGE_NUMBER = /^[-–—\s|]*(?:p(?:age|ágina|\.)?\s*)?(?:\d{1,4}|[ivxlc]{1,7})(?:\s*(?:\/|of|sur|de)\s*\d{1,4})?[-–—\s|]*$/iu;
-const NOTE_MARK = /^[\s,]*(?:\d{1,3}|[*†‡§]{1,3})[\s,]*$/u;
+const NOTE_MARK = /^[\s,]*(?:\d{1,3}(?:\s*[,–—-]\s*\d{1,3})*|[*†‡§]{1,3})[\s,]*$/u;
 
 const median = (values: number[]): number => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0;
-const lineText = (line: Line): string => textOf(line.runs, line.size);
+export const lineText = (line: Line): string => textOf(line.runs, line.size);
 const charactersIn = (lines: readonly Line[]): number => lines.reduce((n, line) => n + lineText(line).length, 0);
 
 function textOf(runs: readonly TextRun[], size: number): string {
@@ -142,7 +145,9 @@ function columnBand(rows: readonly Line[][], gap: number): Band | null {
 }
 
 function holdsText(lines: readonly Line[]): boolean {
-  return lines.length >= MIN_COLUMN_ROWS && charactersIn(lines) / lines.length >= MIN_COLUMN_CHARACTERS;
+  const text = lines.map(lineText).join("").replace(/\s/g, "");
+  return lines.length >= MIN_COLUMN_ROWS && charactersIn(lines) / lines.length >= MIN_COLUMN_CHARACTERS
+    && (text.match(/\p{L}/gu)?.length ?? 0) >= text.length * CELL_LETTERS;
 }
 
 function trimmed(rows: readonly Line[][], band: Band): Band {
@@ -188,14 +193,21 @@ function isPower(run: TextRun, line: Line, before: string): boolean {
 }
 
 function isNoteReference(run: TextRun, line: Line, before: string): boolean {
-  return NOTE_MARK.test(run.str) && isRaised(run, line) && /(?:\p{L}{3}|[.,;:!?»”")\]])\s*$/u.test(before);
+  return NOTE_MARK.test(run.str) && isRaised(run, line) && /(?:\p{L}{3}|\bal|[.,;:!?»”")\]])\s*$/u.test(before);
 }
 
 class ParagraphWriter {
   text = "";
   pieces: Piece[] = [];
 
-  constructor(readonly size: number, readonly heading: boolean, public font: string | null) {}
+  constructor(readonly size: number, readonly heading: boolean, public font: string | null, readonly table = false) {}
+
+  addCells(cells: readonly Line[][]): void {
+    for (const cell of cells) {
+      if (this.text) this.text = `${this.text.trimEnd()}, `;
+      for (const line of cell) this.add([line]);
+    }
+  }
 
   add(row: readonly Line[]): void {
     if (/\p{L}[-\u00ad‐]$/u.test(this.text) && /^\p{Ll}/u.test(lineText(row[0]!))) {
@@ -220,7 +232,7 @@ class ParagraphWriter {
   }
 
   done(body: number): Paragraph {
-    const main = !this.heading && Math.abs(this.size - body) <= body * 0.05 && /\p{L}{3}/u.test(this.text);
+    const main = !this.heading && !this.table && Math.abs(this.size - body) <= body * 0.05 && /\p{L}{3}/u.test(this.text);
     return { text: this.text, pieces: this.pieces, size: this.size, heading: this.heading, main };
   }
 }
@@ -247,9 +259,12 @@ function paragraphsIn(rows: readonly Line[][], body: number, step: number, bodyF
     const size = Math.max(...row.map((l) => l.size));
     const font = fontOf(row);
     const endsEarly = row[row.length - 1]!.right < right - (right - left) * 0.12;
-    const heading = size >= body * HEADING_SIZE && charactersIn(row) < 200;
+    const table = line.cells !== undefined;
+    const follows = before !== undefined && Math.abs(Math.max(...before.map((l) => l.size)) - size) < size * 0.03;
+    const styled = font !== null && font !== bodyFont && size >= body * STYLED_HEADING_SIZE && endsEarly && (!follows || current?.heading === true);
+    const heading = !table && (size >= body * HEADING_SIZE || styled) && charactersIn(row) < 200;
     const starts = () => {
-      if (!before || !current) return true;
+      if (!before || !current || table || current.table) return true;
       const gap = rowY(row) - rowY(before);
       const last = before[before.length - 1]!;
       const endedEarly = last.right < right - Math.max(3 * last.size, (right - left) * 0.12) && SENTENCE_END.test(current.text);
@@ -265,10 +280,11 @@ function paragraphsIn(rows: readonly Line[][], body: number, step: number, bodyF
         || endedEarly || indented || cells(row) || cells(before)
         || LIST_ITEM.test(lineText(line) + " ");
     };
-    if (starts()) out.push(new ParagraphWriter(size, heading, font));
+    if (starts()) out.push(new ParagraphWriter(size, heading, font, table));
     const writer = out[out.length - 1]!;
     if (writer.font !== font) writer.font = null;
-    writer.add(row);
+    if (line.cells) writer.addCells(line.cells);
+    else writer.add(row);
   });
   return out.map((writer) => writer.done(body));
 }

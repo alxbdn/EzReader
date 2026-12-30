@@ -4,6 +4,8 @@ import { shareOfWidth } from "./letter-widths";
 import { hasRealText } from "./live-text";
 import { mendLetters } from "./mend-letters";
 import type { OcrResult } from "./ocr-modal";
+import { drawingsOn } from "./page-drawings";
+import { hasCaption, withFigures } from "./page-figures";
 import type { ReadingPlace, Sentence, SpeechSource } from "./read-aloud";
 import { guessReadingLanguage, readingLanguage } from "./reading-language";
 import {
@@ -221,11 +223,15 @@ export class PdfSpeech implements SpeechSource {
 
   private paragraphsOn(page: number): Promise<Paragraph[]> {
     return this.remembered(this.paragraphs, page, [], async () => {
-      const { height, scanned } = await this.textOf(page);
+      const { width, height, scanned } = await this.textOf(page);
       const rows = await this.rowsOn(page);
       if (rows.length === 0) return [];
       const neighbours = await Promise.all(NEIGHBOURS.map((step) => this.edgesOf(page + step, scanned)));
-      return readingOrder(withoutFurniture(rows, height, neighbours.flat()), height);
+      const text = withoutFurniture(rows, height, neighbours.flat());
+      if (scanned || !hasCaption(text)) return readingOrder(text, height);
+      const proxy = await this.doc.getPage(page);
+      const drawings = await drawingsOn(proxy, proxy.getViewport({ scale: 1 }).transform).catch(() => []);
+      return readingOrder(withFigures(text, drawings, width, height), height);
     });
   }
 

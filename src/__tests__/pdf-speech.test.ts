@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { OPS, type PDFDocumentProxy } from "pdfjs-dist";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type PageBox, PdfSpeech, runsOf, scannedRuns, type SpokenDocumentView } from "../pdf-speech";
 import type { Sentence } from "../read-aloud";
@@ -12,7 +12,7 @@ interface Item { str: string; width: number; transform: number[] }
 const item = (str: string, x: number, y: number, size = 10): Item => ({ str, width: str.length * size * 0.5, transform: [size, 0, 0, size, x, HEIGHT - y] });
 const text = (...lines: string[]) => lines.map((line, i) => item(line, 50, 100 + i * 13));
 
-function documentOf(pages: Item[][], info: Record<string, unknown> = {}) {
+function documentOf(pages: Item[][], info: Record<string, unknown> = {}, operators?: () => Promise<unknown>) {
   return {
     numPages: pages.length,
     getMetadata: () => Promise.resolve({ info }),
@@ -20,6 +20,7 @@ function documentOf(pages: Item[][], info: Record<string, unknown> = {}) {
       pageNumber: n,
       getViewport: () => ({ width: WIDTH, height: HEIGHT, transform: FLIP }),
       getTextContent: () => Promise.resolve({ items: pages[n - 1] }),
+      getOperatorList: operators,
     }),
   } as unknown as PDFDocumentProxy;
 }
@@ -65,6 +66,15 @@ describe("PdfSpeech", () => {
     expect(second.text).toBe("Two is second.");
     expect(second.endsParagraph).toBe(true);
     expect((await speech.previous(second))!.text).toBe("One is first.");
+  });
+
+  it("reads the caption of a figure and not the words inside it", async () => {
+    const page = [...text("The ship came home at dusk after a long day."), item("Figure 1. The ship", 50, 200, 8), item("Mast", 100, 260, 7)];
+    const picture = { fnArray: [OPS.save, OPS.transform, OPS.paintImageXObject, OPS.restore], argsArray: [null, [200, 0, 0, 100, 50, HEIGHT - 320], ["ship"], null] };
+    const read = (operators: () => Promise<unknown>) => all(new PdfSpeech(documentOf([page], {}, operators), view, readScan));
+    const caption = ["The ship came home at dusk after a long day.", "Figure 1.", "The ship"];
+    expect(await read(() => Promise.resolve(picture))).toEqual(caption);
+    expect(await read(() => Promise.reject(new Error("broken page")))).toEqual([...caption, "Mast"]);
   });
 
   it("marks the word that the voice says", async () => {
