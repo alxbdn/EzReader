@@ -28,7 +28,7 @@
   - Codex or GPT: `Co-Authored-By: Codex <noreply@openai.com>` (GitHub account `codex`).
   - Antigravity or Gemini: Google has no GitHub account for it, so add no trailer. `noreply@google.com` and `antigravity@google.com` belong to unrelated GitHub users. Name the agent in the PR body instead.
 - Keep these trailers in the squash commit message when you merge, and sign the PR body with your short model name alongside the human author.
-- Run the local CI checks (`npm run build`, `npm test`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, plus `src-tauri/shell-ext` when modified) before opening or updating a PR.
+- Do not run tests, linters or builds on Alex's computer when GitHub Actions runs them. Push the branch, open the PR, and read the checks there. The local checks in `.github/CONTRIBUTING.md` are for other contributors. Run locally, once, only what CI cannot do.
 
 ## CI and dependencies
 
