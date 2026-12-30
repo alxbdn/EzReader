@@ -1,5 +1,5 @@
 import { Modal } from "./modal";
-import { ICON_OCR, ICON_PAGE_DOWN, ICON_PAGE_UP } from "./icons";
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_OCR } from "./icons";
 
 export interface OcrWord { text: string; x: number; y: number; w: number; h: number }
 export interface OcrLine { text: string; words: OcrWord[] }
@@ -61,12 +61,12 @@ export class OcrModal extends Modal {
     this.nav = this.el("div", "ocr-nav");
     this.prevBtn = this.el("button", "icon-btn");
     this.prevBtn.type = "button";
-    this.prevBtn.innerHTML = ICON_PAGE_UP;
+    this.prevBtn.innerHTML = ICON_CHEVRON_UP;
     this.title(this.prevBtn, "ttPagePrev", "Previous page");
     this.prevBtn.addEventListener("click", () => this.go(this.page - 1));
     this.nextBtn = this.el("button", "icon-btn");
     this.nextBtn.type = "button";
-    this.nextBtn.innerHTML = ICON_PAGE_DOWN;
+    this.nextBtn.innerHTML = ICON_CHEVRON_DOWN;
     this.title(this.nextBtn, "ttPageNext", "Next page");
     this.nextBtn.addEventListener("click", () => this.go(this.page + 1));
     this.pageLabel = this.el("span", "ocr-page");

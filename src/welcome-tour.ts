@@ -1,4 +1,4 @@
-import { ICON_CHECK, ICON_MODE_ANNOTATE, ICON_MODE_EDIT, ICON_READ_ALOUD, ICON_SIDEBAR, ICON_TOUR_CHAPTERS, ICON_TOUR_SETTINGS } from "./icons";
+import { ICON_CHECK, ICON_MODE_ANNOTATE, ICON_MODE_EDIT, ICON_READ_ALOUD, ICON_SIDEBAR, ICON_TOC, ICON_TOUR_SETTINGS } from "./icons";
 import type { Translations } from "./i18n";
 import { TABS_PICTURE, WINDOWS_PICTURE } from "./opening-choice";
 import type { OpeningMode } from "./settings";
@@ -37,7 +37,7 @@ const ICONS: Record<Exclude<TourStep, "end">, string> = {
   annotate: ICON_MODE_ANNOTATE,
   edit: ICON_MODE_EDIT,
   panel: ICON_SIDEBAR,
-  chapters: ICON_TOUR_CHAPTERS,
+  chapters: ICON_TOC,
 };
 
 function boxOf(selector: string, pad: number): Box | null {

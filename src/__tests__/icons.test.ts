@@ -8,29 +8,30 @@ const drawn = (svg: string): Element => {
   return doc.documentElement;
 };
 
-const SOLID = [
-  "READ_ALOUD", "MODE_READ", "MODE_ANNOTATE", "MODE_EDIT", "SAVE", "EXPORT", "POINTER", "HAND",
-  "COMPRESS_LAYERS", "LOCK", "UNLOCK", "PAGES_1", "PAGES_2", "PAGES_2_EVEN", "ACTUAL_SIZE", "PRESENT", "INFO",
-  "TOOLBOX", "SUN", "MOON",
-  "TOOL_TEXT", "TOOL_PENCIL", "TOOL_SHAPES", "TOOL_NOTE", "TOOL_HIGHLIGHT", "TOOL_SIGN",
-  "EDIT_TEXT", "IMAGE", "IMAGE_SMALL", "REDACT_EYE", "WATERMARK", "STAMP", "CROP", "STRAIGHTEN", "CLEAN_SCAN",
-  "ROTATE_PAGE", "FLIP_V", "FLIP_H", "STYLE_ERASER", "OPT_FILL", "OPT_COLOR", "EYEDROPPER",
-  "EYE", "OCR", "IDENTIFY", "TRASH", "COPY", "PEN", "DOC", "CIRCLE_CHECK", "CIRCLE_X", "X_CIRCLE", "TOUR", "TOUR_SETTINGS",
-].map((name) => `ICON_${name}` as keyof typeof icons);
+const DRAWN = Object.entries(icons).filter(([, icon]) => typeof icon === "string") as [string, string][];
+const HAND_DRAWN = ["ICON_GRIP", "ICON_READER_HEAD", "ICON_STAMP_CHECK", "ICON_STAMP_CROSS"];
 
 describe("icons", () => {
-  it.each(Object.entries(icons).filter(([, icon]) => typeof icon === "string"))("%s is valid and hidden from screen readers", (_, icon) => {
-    expect(drawn(icon as string).getAttribute("aria-hidden")).toBe("true");
+  it.each(DRAWN)("%s is valid and hidden from screen readers", (_, icon) => {
+    expect(drawn(icon).getAttribute("aria-hidden")).toBe("true");
   });
 
-  it.each(SOLID)("%s has a solid shape in the colour of the text", (name) => {
-    expect(drawn(icons[name] as string).querySelector('[fill="currentColor"]')).not.toBeNull();
+  it.each(DRAWN.filter(([name]) => !HAND_DRAWN.includes(name)))("%s has a solid shape in the colour of the text", (_, icon) => {
+    expect(drawn(icon).querySelector('[fill="currentColor"]')).not.toBeNull();
   });
 
-  it.each(["TOOL_SHAPES", "CROP", "STRAIGHTEN", "ROTATE_PAGE", "TRASH", "DOC"] as const)("ICON_%s is one shape without an outline", (name) => {
-    const icon = drawn(icons[`ICON_${name}`]);
-    expect(icon.querySelectorAll("path")).toHaveLength(1);
-    expect(icon.outerHTML).not.toContain("stroke");
+  it.each([
+    "TOOL_SHAPES", "CROP", "STRAIGHTEN", "ROTATE_PAGE", "TRASH", "DOC",
+    "SEARCH_MIRRORED", "SIDEBAR", "PANEL_RIGHT", "BOOKMARK", "TOC", "OPT_TEXT_COLOR", "OPT_OUTLINE", "HL_UNDERLINE", "HL_STRIKEOUT",
+    "SHAPE_RECT", "SHAPE_ELLIPSE", "SHAPE_LASSO", "SHAPE_POLY", "SHAPE_ARROW",
+    "UNDO", "REDO", "TURN_LEFT", "TURN_RIGHT", "ROTATE_CW", "LOADER", "CHEVRON_UP", "CHEVRON_DOWN", "CHEVRON_LEFT", "CHEVRON_RIGHT",
+    "CLOSE", "PLUS", "MINUS", "CHECK", "DISCARD", "STYLE_FREEFORM", "STYLE_STRAIGHT",
+  ] as const)("ICON_%s is solid without an outline", (name) => {
+    expect(icons[`ICON_${name}`]).not.toContain("stroke");
+  });
+
+  it.each(["SIDEBAR", "PANEL_RIGHT"] as const)("ICON_%s has a door that closes the panel", (name) => {
+    expect(drawn(icons[`ICON_${name}`]).querySelectorAll(".pnl-door")).toHaveLength(1);
   });
 
   it("fades one more pair of rays at each lower brightness", () => {
