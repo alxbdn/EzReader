@@ -639,7 +639,6 @@ mod tests {
             asset("ezreader.deb"),
             asset("ezreader.dmg"),
             asset("ezreader.exe"),
-            asset("ezreader.flatpak"),
             asset("ezreader.intoto.jsonl"),
             asset("ezreader.msix"),
         ];

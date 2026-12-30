@@ -46,13 +46,6 @@ curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 
 sudo apt install ./ezreader.deb
 ```
 
-**Flatpak.** These commands install the sandboxed version. To update it, type the same commands again.
-
-```bash
-curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*\.flatpak' | xargs curl -L -o ezreader.flatpak
-flatpak install --user ./ezreader.flatpak
-```
-
 **AppImage.** This version does not need an installation:
 
 ```bash
@@ -70,7 +63,6 @@ Each [release](https://github.com/alxbdn/EzReader/releases/latest) contains thes
 | | `ezreader.msix` | Package for the Microsoft Store. Windows does not install it directly, because only the Store signs it. |
 | **Linux** | `ezreader.deb` | Package for Debian and Ubuntu |
 | | `ezreader.AppImage` | One file for all distributions. Make it executable with `chmod +x`. |
-| | `ezreader.flatpak` | Sandboxed Flatpak package |
 | **macOS** | `ezreader.dmg` | Disk image for Intel and Apple Silicon |
 | **All** | `ezreader.intoto.jsonl` | Signed build provenance of the files above |
 | | `ezreader-reports.zip` | Security and performance reports |

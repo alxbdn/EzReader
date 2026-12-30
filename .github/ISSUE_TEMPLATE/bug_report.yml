@@ -34,7 +34,6 @@ body:
         - macOS (.dmg)
         - Linux (.deb)
         - Linux (.AppImage)
-        - Linux (.flatpak)
     validations:
       required: true
   - type: input

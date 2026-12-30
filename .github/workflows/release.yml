@@ -221,11 +221,10 @@ jobs:
             ezreader.msix
             ezreader.deb
             ezreader.AppImage
-            ezreader.flatpak
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Let versions up to 1.8.1 find the installer
+      - name: Let versions up to 1.8.1 find their update
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -238,9 +237,10 @@ jobs:
             echo "The latest release already has the short names"
             exit 0
           fi
-          OLD_NAME="ezreader-${VERSION}-win-x64-setup.exe"
-          cp ezreader.exe "$OLD_NAME"
-          gh release upload "$TAG" --clobber "$OLD_NAME"
+          cp ezreader.exe "ezreader-${VERSION}-win-x64-setup.exe"
+          cp ezreader.deb "ezreader_${VERSION}_amd64.deb"
+          gh release upload "$TAG" --clobber \
+            "ezreader-${VERSION}-win-x64-setup.exe" "ezreader_${VERSION}_amd64.deb"
 
   macos-attach:
     needs: [build, draft, macos]
@@ -267,7 +267,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l macos provenance
-          for system in windows linux flatpak macos; do
+          for system in windows linux macos; do
             jq -c . "provenance/${system}.intoto.jsonl"
           done > ezreader.intoto.jsonl
           gh release upload "$TAG" --clobber macos/ezreader.dmg ezreader.intoto.jsonl

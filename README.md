@@ -60,7 +60,7 @@ Download the `.dmg` file from the [latest release](https://github.com/alxbdn/EzR
 
 ### Linux
 
-Download the `.deb`, `.flatpak` or `.AppImage` file from the [latest release](https://github.com/alxbdn/EzReader/releases/latest).
+Download the `.deb` or `.AppImage` file from the [latest release](https://github.com/alxbdn/EzReader/releases/latest).
 
 For other files, updates and file verification, read the [installation guide](docs/install.md).
 

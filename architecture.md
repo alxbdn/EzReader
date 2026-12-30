@@ -74,7 +74,7 @@ A separate program (`ezreader-voice.exe`) that turns text into speech with [Pock
 
 ## Build and release
 
-- `npm run tauri build` produces the app for the current platform; GitHub Actions builds Windows (installer, MSIX), Linux (`.deb`, AppImage, Flatpak) and the macOS universal `.dmg` for each release and attaches them all to the same GitHub release, under names without a version ([ADR 0016](docs/adr/0016-release-files-have-short-fixed-names.md)).
+- `npm run tauri build` produces the app for the current platform; GitHub Actions builds Windows (installer, MSIX), Linux (`.deb`, AppImage) and the macOS universal `.dmg` for each release and attaches them all to the same GitHub release, under names without a version ([ADR 0016](docs/adr/0016-release-files-have-short-fixed-names.md)).
 - Releases come only from the *Bump & Release* and *Release* workflows. See [SECURITY.md](.github/SECURITY.md#how-ezreader-is-checked) and [GOVERNANCE.md](.github/GOVERNANCE.md#releases).
 
 ## Tests

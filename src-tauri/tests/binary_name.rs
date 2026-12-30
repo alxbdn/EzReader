@@ -1,5 +1,4 @@
 const MANIFEST: &str = include_str!("../Cargo.toml");
-const FLATPAK_MANIFEST: &str = include_str!("../../flatpak/io.github.alxbdn.EzReader.yml");
 const FLATPAK_DESKTOP: &str = include_str!("../../flatpak/io.github.alxbdn.EzReader.desktop");
 const FLATPAK_METAINFO: &str = include_str!("../../flatpak/io.github.alxbdn.EzReader.metainfo.xml");
 
@@ -17,15 +16,6 @@ fn binary_name() -> String {
 #[test]
 fn the_binary_is_called_ezreader() {
     assert_eq!(binary_name(), "ezreader");
-}
-
-#[test]
-fn the_flatpak_runs_the_same_binary() {
-    assert!(
-        FLATPAK_MANIFEST.contains(&format!("command: {}", binary_name())),
-        "flatpak/io.github.alxbdn.EzReader.yml must run `{}`",
-        binary_name()
-    );
 }
 
 #[test]
