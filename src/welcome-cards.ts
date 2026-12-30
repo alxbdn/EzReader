@@ -7,6 +7,10 @@ const LINE = "#d4d4d8";
 const SCAN_LINE = "#a1a1aa";
 const ARROW = "#8e8e96";
 const PAPER_EDGE = "rgba(0, 0, 0, .1)";
+const PRIVATE_WORD = "#8e8e96";
+const SCAN_SECONDS = 6;
+const WAVE_SECONDS_PER_KEY = 0.16;
+const KEY_ROW_WEIGHT = 1.4;
 
 type Point = readonly [number, number];
 
@@ -25,48 +29,98 @@ function sheet(x: number, y: number, width: number, height: number): string {
 }
 
 function listen(): string {
-  let dots = "";
+  let columns = "";
   for (let column = 1; column < 29; column++) {
     const loudness = Math.abs(Math.sin(column * 0.55) * 0.6 + Math.sin(column * 1.27 + 1) * 0.45) * Math.sin((Math.PI * column) / 29);
     const reach = Math.round(loudness * 5.2);
-    for (let row = 5 - reach; row <= 5 + reach; row++) {
-      dots += `<circle cx="${5 + column * DOT}" cy="${9 + row * DOT}" r="3.7"/>`;
-    }
+    const size = 2 * reach + 1;
+    const scale = (change: number): string => ((2 * Math.max(0, Math.min(5, reach + change)) + 1) / size).toFixed(3);
+    const last = reach > 0 && reach < 4 ? 1 : -1;
+    columns += `<rect class="welcome-wave" x="${column * DOT}" y="${59 - size * 5}" width="${DOT}" height="${size * DOT}" style="--a:${scale(-1)};--b:${scale(-2)};--c:${scale(last)};animation-delay:-${((column * 0.37) % 1.6).toFixed(2)}s"/>`;
   }
-  return `<g fill="${RED}">${dots}</g>`;
+  return `<defs><clipPath id="welcome-wave-columns">${columns}</clipPath><pattern id="welcome-wave-dots" width="${DOT}" height="${DOT}" y="4" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="3.7" fill="${RED}"/></pattern></defs>`
+    + `<rect width="${WIDTH}" height="${HEIGHT}" clip-path="url(#welcome-wave-columns)" fill="url(#welcome-wave-dots)"/>`;
 }
 
 function edit(): string {
   return sheet(52, 24, 196, 120)
     + bar(72, 44, 96)
     + `<text x="71" y="92" textLength="95" lengthAdjust="spacingAndGlyphs" font-family="Georgia, serif" font-size="34" font-weight="700" fill="${INK}">Hello</text>`
-    + `<rect x="171" y="62" width="3.4" height="38" rx="1.7" fill="${RED}"/>`
+    + `<defs><clipPath id="welcome-edit-line"><path d="M54 58h192v46H54z"/></clipPath></defs>`
+    + `<g clip-path="url(#welcome-edit-line)"><g class="welcome-typing"><path d="M166 58h100v46H166z" fill="#fff"/><rect class="welcome-caret" x="171" y="62" width="3.4" height="38" rx="1.7" fill="${RED}"/></g></g>`
     + bar(72, 112, 140);
 }
 
 function redact(): string {
-  const hidden = { fill: RED, height: 13 };
+  const words = [[140, 38, 88], [110, 80, 64], [124, 102, 104]] as const;
   return sheet(52, 20, 196, 130)
-    + bar(72, 40, 60) + bar(140, 38, 88, hidden)
+    + bar(72, 40, 60)
     + bar(72, 62, 120)
-    + bar(72, 82, 30) + bar(110, 80, 64, hidden) + bar(182, 82, 46)
-    + bar(72, 104, 44) + bar(124, 102, 104, hidden);
+    + bar(72, 82, 30) + bar(182, 82, 46)
+    + bar(72, 104, 44)
+    + words.map(([x, y, width], i) => `${bar(x, y + 2, width, { fill: PRIVATE_WORD })}<g class="welcome-redaction-${i + 1}">${bar(x, y, width, { fill: RED, height: 13 })}</g>`).join("");
+}
+
+const along = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+type Quad = readonly [Point, Point, Point, Point];
+
+const outline = (quad: Quad): string => `M${quad.map((corner) => corner.map(n).join(" ")).join("L")}Z`;
+
+function lineOn([topLeft, topRight, bottomRight, bottomLeft]: Quad, down: number, start: number, end: number): string {
+  const onPage = (across: number): string =>
+    along(along(topLeft, topRight, across), along(bottomLeft, bottomRight, across), down).map(n).join(" ");
+  return `M${onPage(start)}L${onPage(end)}`;
 }
 
 function straighten(): string {
-  const [topLeft, topRight, bottomRight, bottomLeft]: Point[] = [[62, 26], [122, 16], [132, 104], [50, 112]];
-  const corners = [topLeft!, topRight!, bottomRight!, bottomLeft!];
-  const between = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  const onPage = (across: number, down: number): string =>
-    between(between(topLeft!, topRight!, across), between(bottomLeft!, bottomRight!, across), down).map(n).join(" ");
-  const line = (down: number, end: number): string => `M${onPage(0.18, down)}L${onPage(end, down)}`;
+  return `<g class="welcome-scan-still">${scanBeforeAfter()}</g><g class="welcome-scan-moving">${scanInMotion()}</g>`;
+}
+
+function scanBeforeAfter(): string {
+  const page: Quad = [[62, 26], [122, 16], [132, 104], [50, 112]];
+  const line = (down: number, end: number): string => lineOn(page, down, 0.18, end);
   const straight = { height: 6.5 };
-  return `<path d="M${corners.map((corner) => corner.join(" ")).join("L")}Z" fill="#e4e4e7" stroke="${RED}" stroke-width="2.4" stroke-linejoin="round"/>`
+  return `<path d="${outline(page)}" fill="#e4e4e7" stroke="${RED}" stroke-width="2.4" stroke-linejoin="round"/>`
     + `<path d="${line(0.2, 0.62)}${line(0.38, 0.82)}${line(0.56, 0.82)}${line(0.74, 0.5)}" stroke="${SCAN_LINE}" stroke-width="6.5" stroke-linecap="round"/>`
-    + corners.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="6" fill="${RED}"/>`).join("")
+    + page.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="6" fill="${RED}"/>`).join("")
     + `<path class="welcome-art-arrow" d="M152 64h22m-8-8 8 8-8 8"/>`
     + sheet(192, 16, 72, 96)
     + bar(204, 32, 34, { fill: INK, height: 6.5 }) + bar(204, 50, 48, straight) + bar(204, 68, 48, straight) + bar(204, 86, 26, straight);
+}
+
+function animate(attribute: string, frames: readonly (readonly [number, string | number])[], ease = ""): string {
+  const spline = ease ? ` calcMode="spline" keySplines="${frames.slice(1).map(() => ease).join(";")}"` : "";
+  return `<animate attributeName="${attribute}" dur="${SCAN_SECONDS}s" repeatCount="indefinite"${spline} keyTimes="${frames.map(([time]) => time).join(";")}" values="${frames.map(([, value]) => value).join(";")}"/>`;
+}
+
+function scanInMotion(): string {
+  const crooked: Quad = [[92, 34], [178, 10], [212, 96], [84, 118]];
+  const [topLeft, topRight, bottomRight, bottomLeft]: Quad = [[108, 12], [192, 12], [192, 116], [108, 116]];
+  const flat: Quad = [topLeft, topRight, bottomRight, bottomLeft];
+  const first: Quad = [crooked[0], topRight, crooked[2], crooked[3]];
+  const second: Quad = [topLeft, topRight, crooked[2], crooked[3]];
+  const third: Quad = [topLeft, topRight, bottomRight, crooked[3]];
+  const steps: (readonly [number, Quad])[] = [
+    [0, crooked], [0.08, crooked], [0.18, first], [0.22, first], [0.32, second], [0.36, second],
+    [0.46, third], [0.5, third], [0.6, flat], [0.965, flat], [0.966, crooked], [1, crooked],
+  ];
+  const follow = (attribute: string, value: (quad: Quad) => string | number): string =>
+    animate(attribute, steps.map(([time, quad]) => [time, value(quad)] as const), ".4 0 .2 1");
+  const turn = (attribute: string, before: string | number, after: string | number, from = 0.58, to = 0.66): string =>
+    animate(attribute, [[0, before], [from, before], [to, after], [0.965, after], [0.966, before], [1, before]]);
+  const moving = (attributes: string, shape: (quad: Quad) => string, more = ""): string =>
+    `<path ${attributes} stroke-linejoin="round" stroke-linecap="round" d="${shape(flat)}">${more}${follow("d", shape)}</path>`;
+  const heading = (quad: Quad): string => lineOn(quad, 0.2, 0.17, 0.6);
+  const text = (quad: Quad): string => lineOn(quad, 0.4, 0.17, 0.83) + lineOn(quad, 0.58, 0.17, 0.83) + lineOn(quad, 0.76, 0.17, 0.5);
+  const corners = flat.map(([x, y], i) =>
+    `<circle cx="${x}" cy="${y}" r="6" fill="${RED}">${follow("cx", (quad) => quad[i]![0])}${follow("cy", (quad) => quad[i]![1])}</circle>`).join("");
+  return animate("opacity", [[0, 1], [0.93, 1], [0.96, 0], [0.97, 0], [1, 1]])
+    + `<path d="${outline(flat)}" fill="none" stroke="rgba(0, 0, 0, .12)" stroke-width="6" stroke-linejoin="round">${turn("opacity", 0, 1, 0.62, 0.7)}</path>`
+    + moving(`fill="#fff" stroke="#fff" stroke-width="4"`, outline, turn("fill", "#dcdce0", "#ffffff") + turn("stroke", "#dcdce0", "#ffffff"))
+    + moving(`fill="none" stroke="${INK}" stroke-width="7"`, heading, turn("stroke", "#8e8e96", INK))
+    + moving(`fill="none" stroke="${LINE}" stroke-width="7"`, text, turn("stroke", "#b4b4bb", LINE))
+    + `<g>${turn("opacity", 1, 0, 0.64, 0.7)}${moving(`fill="none" stroke="${RED}" stroke-width="2.4"`, outline)}${corners}</g>`;
 }
 
 function foldedSheet(x: number, y: number, width: number, height: number, radius: number, fold: number): string {
@@ -107,17 +161,40 @@ function compact(): string {
     const barb = (turn: number): string => `${n(x + dx - Math.cos(angle + turn) * head)} ${n(y + dy - Math.sin(angle + turn) * head)}`;
     return `M${n(x - dx)} ${n(y - dy)}L${tip}M${barb(0.6)}L${tip}L${barb(-0.6)}`;
   }).join("");
-  return `<path d="${foldedSheet(big.x, big.y, big.width, big.height, 7, big.fold)}" fill="#fff" stroke="${PAPER_EDGE}"/>`
-    + `<path d="${arrows}" fill="none" stroke="${ARROW}" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>`
-    + `<path d="${foldedSheet(small.x, small.y, small.width, small.height, 5, 11)}" fill="${RED}"/>`
-    + `<path d="M${small.x + 8} ${small.y + 20}h17M${small.x + 8} ${small.y + 30}h11" stroke="#fff" stroke-width="4" stroke-linecap="round"/>`;
+  return `<g class="welcome-big-file"><path d="${foldedSheet(big.x, big.y, big.width, big.height, 7, big.fold)}" fill="#fff" stroke="${PAPER_EDGE}"/>`
+    + `<path class="welcome-squeeze" d="${arrows}" fill="none" stroke="${ARROW}" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/></g>`
+    + `<g class="welcome-small-file"><path d="${foldedSheet(small.x, small.y, small.width, small.height, 5, 11)}" fill="${RED}"/>`
+    + `<path d="M${small.x + 8} ${small.y + 20}h17M${small.x + 8} ${small.y + 30}h11" stroke="#fff" stroke-width="4" stroke-linecap="round"/></g>`;
 }
 
 const PICTURES: Record<string, () => string> = { listen, edit, redact, straighten, compact };
+
+function timeKeyWave(board: HTMLElement): void {
+  const rows = [...board.querySelectorAll<HTMLElement>(".kb-row")].map((row) => {
+    const keys = [...row.querySelectorAll<HTMLElement>(".kb-key")].map((key) => ({
+      key,
+      width: key.classList.contains("kb-space") ? 6.5 : Number(key.style.flexGrow) || 1,
+    }));
+    const total = keys.reduce((sum, { width }) => sum + width, 0);
+    let left = -total / 2;
+    return keys.map(({ key, width }) => {
+      left += width;
+      return { key, across: left - width / 2 };
+    });
+  });
+  rows.forEach((row, i) => {
+    for (const { key, across } of row) {
+      const distance = Math.hypot(across, (rows.length - 1 - i) * KEY_ROW_WEIGHT);
+      key.style.setProperty("--wave-delay", `${(distance * WAVE_SECONDS_PER_KEY).toFixed(2)}s`);
+    }
+  });
+}
 
 export function mountWelcomeCards(screen: HTMLElement): void {
   for (const art of screen.querySelectorAll<HTMLElement>("[data-art]")) {
     const draw = PICTURES[art.dataset.art!];
     if (draw) art.innerHTML = picture(art.dataset.art!, draw());
   }
+  const board = screen.querySelector<HTMLElement>(".kb-board");
+  if (board) timeKeyWave(board);
 }
