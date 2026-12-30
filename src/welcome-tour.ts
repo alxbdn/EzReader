@@ -1,9 +1,9 @@
-import { ICON_CHECK, ICON_MODE_ANNOTATE, ICON_MODE_EDIT, ICON_SIDEBAR, ICON_TOUR_CHAPTERS, ICON_TOUR_SETTINGS } from "./icons";
+import { ICON_CHECK, ICON_MODE_ANNOTATE, ICON_MODE_EDIT, ICON_READ_ALOUD, ICON_SIDEBAR, ICON_TOUR_CHAPTERS, ICON_TOUR_SETTINGS } from "./icons";
 import type { Translations } from "./i18n";
 import { TABS_PICTURE, WINDOWS_PICTURE } from "./opening-choice";
 import type { OpeningMode } from "./settings";
 
-export type TourStep = "start" | "annotate" | "edit" | "panel" | "chapters" | "end";
+export type TourStep = "start" | "listen" | "annotate" | "edit" | "panel" | "chapters" | "end";
 
 export interface TourStage {
   enter(): void;
@@ -19,6 +19,7 @@ export interface WelcomeTourDeps {
   setDefaultReader(): Promise<void>;
   confirmsDefaultReader: boolean;
   quickLookAvailable(): Promise<boolean>;
+  readAloudAvailable(): Promise<boolean>;
   canEdit(): boolean;
   stage: TourStage;
 }
@@ -26,12 +27,13 @@ export interface WelcomeTourDeps {
 interface Box { left: number; top: number; right: number; bottom: number }
 
 const STORAGE_KEY = "ezreader.welcome-tour";
-const STEPS: readonly TourStep[] = ["start", "annotate", "edit", "panel", "chapters", "end"];
+const STEPS: readonly TourStep[] = ["start", "listen", "annotate", "edit", "panel", "chapters", "end"];
 const GAP = 18;
 const EDGE = 16;
 
 const ICONS: Record<Exclude<TourStep, "end">, string> = {
   start: ICON_TOUR_SETTINGS,
+  listen: ICON_READ_ALOUD,
   annotate: ICON_MODE_ANNOTATE,
   edit: ICON_MODE_EDIT,
   panel: ICON_SIDEBAR,
@@ -65,6 +67,7 @@ function chaptersBox(): Box | null {
 
 export function litBoxes(step: TourStep): Box[] {
   const found = step === "annotate" || step === "edit" ? toolBoxes(step)
+    : step === "listen" ? [boxOf("#context-toolbar .read-aloud-opener", 3), boxOf("#viewer-area > .read-aloud-player", 4)]
     : step === "panel" ? [boxOf("#page-sidebar .side-tabs", -3), pagesBox()]
     : step === "chapters" ? [boxOf("#page-sidebar .sb-outline", 3), chaptersBox()]
     : [];
@@ -78,6 +81,9 @@ export function cardPlace(step: TourStep, lit: readonly Box[], card: { width: nu
   if (lit.length > 0 && (step === "annotate" || step === "edit")) {
     left = panelRight + GAP;
     top = Math.max(...lit.map((b) => b.bottom)) + GAP;
+  } else if (lit.length > 0 && step === "listen") {
+    left = Math.min(...lit.map((b) => b.left));
+    top = Math.min(...lit.map((b) => b.bottom)) + GAP;
   } else if (lit.length > 0) {
     left = Math.max(...lit.map((b) => b.right)) + GAP;
     top = Math.min(...lit.map((b) => b.top)) + (step === "panel" ? 8 : 0);
@@ -145,16 +151,18 @@ export class WelcomeTour {
   async start(): Promise<void> {
     if (this.isOpen || this.starting) return;
     this.starting = true;
-    const [isDefault, quickLook] = await Promise.all([
+    const [isDefault, quickLook, readsAloud] = await Promise.all([
       this.d.isDefaultReader().catch(() => true),
       this.d.quickLookAvailable().catch(() => false),
+      this.d.readAloudAvailable().catch(() => false),
     ]);
     this.starting = false;
     this.asksDefault = !isDefault;
     this.showsQuickLook = quickLook;
     this.never = false;
     this.makeDefault = false;
-    this.steps = this.d.canEdit() ? STEPS : STEPS.filter((s) => s !== "annotate" && s !== "edit");
+    const canEdit = this.d.canEdit();
+    this.steps = STEPS.filter((s) => s === "listen" ? readsAloud : canEdit || (s !== "annotate" && s !== "edit"));
     this.index = 0;
     this.whenClosed = new Promise((resolve) => { this.announceClosed = resolve; });
     this.previousFocus = document.activeElement as HTMLElement | null;
@@ -219,7 +227,7 @@ export class WelcomeTour {
   private header(step: Exclude<TourStep, "end">): HTMLElement {
     const t = this.d.texts();
     const titles: Record<typeof step, string> = {
-      start: t.tourStartTitle, annotate: t.modeAnnotate ?? "Annotate", edit: t.modeEdit ?? "Edit", panel: t.tourPanelTitle, chapters: t.tourChaptersTitle,
+      start: t.tourStartTitle, listen: t.ttReadAloud ?? "Read aloud", annotate: t.modeAnnotate ?? "Annotate", edit: t.modeEdit ?? "Edit", panel: t.tourPanelTitle, chapters: t.tourChaptersTitle,
     };
     const head = make("div", "tour-head");
     const icon = make("span", "tour-icon");
@@ -234,6 +242,7 @@ export class WelcomeTour {
     const t = this.d.texts();
     switch (step) {
       case "start": return this.startBody(t);
+      case "listen": return [paragraph(t.tourListenStart), paragraph(t.tourListenSentence), paragraph(t.tourListenPlayer)];
       case "annotate": return [paragraph(t.tourAnnotateText)];
       case "edit": return [paragraph(t.tourEditText)];
       case "panel": return [paragraph(t.tourPanelOpen), paragraph(t.tourPanelReorder), paragraph(t.tourPanelDrag)];

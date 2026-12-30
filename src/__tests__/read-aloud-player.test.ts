@@ -72,6 +72,27 @@ describe("ReadAloudPlayer", () => {
     expect(notes).toEqual([]);
   });
 
+  it("shows itself for the welcome tour without a voice, then goes back as it was", async () => {
+    await player.detect();
+    const start = vi.spyOn(host, "startVoice");
+    player.demonstrate(true, true);
+    expect([player.el.hidden, options().hidden, player.active, player.el.classList.contains("demo")]).toEqual([false, false, false, true]);
+    expect([titled("Previous sentence").disabled, titled("Next sentence").disabled]).toEqual([false, false]);
+    player.demonstrate(false);
+    expect([player.el.hidden, options().hidden, player.el.classList.contains("demo")]).toEqual([true, true, false]);
+    expect(start).not.toHaveBeenCalled();
+    expect(opener().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("shows the voices of the interface language in the welcome tour", () => {
+    document.documentElement.lang = "fr";
+    player.demonstrate(true, true);
+    expect(player.reading.language).toBe("fr");
+    expect(voices()).toEqual(["Amélie*", "Alex"]);
+    expect(localStorage.length).toBe(0);
+    document.documentElement.lang = "";
+  });
+
   it("has no button to close it", async () => {
     await player.toggle();
     expect([...player.el.querySelectorAll("button")].map((b) => b.title).filter((title) => /stop|close|hide/i.test(title))).toEqual([]);

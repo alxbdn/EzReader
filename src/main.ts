@@ -914,7 +914,8 @@ const pdfReadAloud = new PdfReadAloud({
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
 toolbar.addReadAloud(pdfReadAloud.player.opener);
-void pdfReadAloud.player.detect().then((available) => {
+const voicesDetected = pdfReadAloud.player.detect();
+void voicesDetected.then((available) => {
   canReadAloud = available;
   epubReader.setVoices(available);
   toolbar.showReadAloud(available);
@@ -1278,11 +1279,14 @@ function layOutPages(columns: number | null, even: boolean, scroll: "vertical" |
   toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
 }
 
+const TOUR_ROOM_FOR_VOICES = 900;
+
 const tourStage = {
   before: null as { mode: AppMode; columns: number | null; even: boolean; scroll: "vertical" | "horizontal"; page: number; panel: boolean; outline: boolean } | null,
 
   enter(): void {
     if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
+    pdfReadAloud.player.stop();
     workbench.clearActiveTool();
     this.before = {
       mode: toolbar.currentMode,
@@ -1303,6 +1307,7 @@ const tourStage = {
     toolbar.setBlocker(null);
     toolbar.setMode(step === "annotate" || step === "edit" ? step : mode);
     toolbar.setBlocker(() => tour.nudge());
+    pdfReadAloud.player.demonstrate(step === "listen", window.innerWidth >= TOUR_ROOM_FOR_VOICES);
     const panelStep = step === "panel" || step === "chapters";
     const wantsPanel = panelStep || panel;
     const wantsOutline = panelStep ? step === "chapters" : outline;
@@ -1341,6 +1346,7 @@ const tour: WelcomeTour = new WelcomeTour({
     const { available, enabled } = await quickLookState();
     return available && enabled;
   },
+  readAloudAvailable: () => voicesDetected,
   canEdit: () => !toolbar.isReadOnly,
   stage: tourStage,
 });

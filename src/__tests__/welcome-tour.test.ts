@@ -18,6 +18,7 @@ function build(over: Partial<WelcomeTourDeps> = {}, chosen: OpeningMode | null =
     setDefaultReader: vi.fn(async () => {}),
     confirmsDefaultReader: true,
     quickLookAvailable: async () => true,
+    readAloudAvailable: async () => true,
     canEdit: () => true,
     stage: { enter: vi.fn(), show: vi.fn((s: TourStep) => { steps.push(s); }), leave: vi.fn() },
     ...over,
@@ -63,7 +64,7 @@ describe("welcome tour", () => {
     expect(deps.chooseOpening).toHaveBeenCalledWith("windows");
     expect($(".tour-next")!.hasAttribute("aria-disabled")).toBe(false);
     click(".tour-next");
-    expect(steps.at(-1)).toBe("annotate");
+    expect(steps.at(-1)).toBe("listen");
   });
 
   it("keeps an earlier choice", async () => {
@@ -72,14 +73,14 @@ describe("welcome tour", () => {
     expect($('.tour-choice[data-mode="tabs"]')!.getAttribute("aria-checked")).toBe("true");
     expect($(".tour-pill")).toBeNull();
     click(".tour-next");
-    expect(steps.at(-1)).toBe("annotate");
+    expect(steps.at(-1)).toBe("listen");
   });
 
   it("walks through every step and never comes back by itself", async () => {
     const deps = build({}, "tabs");
     await tour.offer();
-    for (let i = 0; i < 5; i++) click(".tour-next");
-    expect(steps).toEqual(["start", "annotate", "edit", "panel", "chapters", "end"]);
+    for (let i = 0; i < 6; i++) click(".tour-next");
+    expect(steps).toEqual(["start", "listen", "annotate", "edit", "panel", "chapters", "end"]);
     expect(text()).toContain("from the Tools menu");
     expect($(".tour-startup")!.textContent).toBe("EzReader Quick Look starts with Windows.\nKeep it on in your startup apps for this feature to work.");
     click(".tour-next");
@@ -122,7 +123,7 @@ describe("welcome tour", () => {
     const deps = build({}, "tabs");
     await tour.start();
     click(".tour-default input");
-    for (let i = 0; i < 5; i++) click(".tour-next");
+    for (let i = 0; i < 6; i++) click(".tour-next");
     expect(text()).toContain("Windows will now ask you");
     expect(deps.setDefaultReader).not.toHaveBeenCalled();
     click(".tour-next");
@@ -133,7 +134,7 @@ describe("welcome tour", () => {
     build({ isDefaultReader: async () => true, quickLookAvailable: async () => { throw new Error("mac"); } }, "tabs");
     await tour.start();
     expect($(".tour-default")).toBeNull();
-    for (let i = 0; i < 5; i++) click(".tour-next");
+    for (let i = 0; i < 6; i++) click(".tour-next");
     expect($(".tour-tip")).toBeNull();
   });
 
@@ -142,9 +143,26 @@ describe("welcome tour", () => {
     await tour.offer();
     expect(tour.isOpen).toBe(false);
     await tour.start();
-    expect($(".tour-count")!.textContent).toBe("1 / 4");
+    expect($(".tour-count")!.textContent).toBe("1 / 5");
     click(".tour-next");
-    expect(steps.at(-1)).toBe("panel");
+    click(".tour-next");
+    expect(steps).toEqual(["start", "listen", "panel"]);
+  });
+
+  it("explains the sound button, the sentences and the mini player", async () => {
+    build({}, "tabs");
+    await tour.start();
+    click(".tour-next");
+    expect($("h2")!.textContent).toBe("Read aloud");
+    expect([...document.querySelectorAll(".tour-text b")].map((b) => b.textContent)).toEqual(["Click the sound button", "Click a sentence", "Drag the mini player"]);
+  });
+
+  it.each([["are missing", async () => false], ["cannot be checked", async () => { throw new Error("no"); }]])("leaves Read aloud out when the voices %s", async (_, readAloudAvailable) => {
+    build({ readAloudAvailable }, "tabs");
+    await tour.start();
+    expect($(".tour-count")!.textContent).toBe("1 / 6");
+    click(".tour-next");
+    expect(steps).toEqual(["start", "annotate"]);
   });
 
   it("keeps app shortcuts away and moves with the arrows", async () => {
@@ -157,7 +175,7 @@ describe("welcome tour", () => {
     click(".tour-next");
     press("ArrowRight");
     press("ArrowLeft");
-    expect(steps).toEqual(["start", "annotate", "edit", "annotate"]);
+    expect(steps).toEqual(["start", "listen", "annotate", "listen"]);
     window.removeEventListener("keydown", app);
   });
 
@@ -195,6 +213,7 @@ describe("card place", () => {
   it("stands clear of what it points at", () => {
     expect(cardPlace("annotate", [box], card, room, 210)).toEqual({ left: 228, top: 108 });
     expect(cardPlace("chapters", [box], card, room, 210)).toEqual({ left: 218, top: 50 });
+    expect(cardPlace("listen", [{ left: 48, top: 45, right: 88, bottom: 85 }, { left: 620, top: 300, right: 990, bottom: 590 }], card, room, 210)).toEqual({ left: 48, top: 103 });
     expect(cardPlace("end", [], card, room, 210)).toEqual({ left: 300, top: 200 });
   });
   it("stays in the window", () => {

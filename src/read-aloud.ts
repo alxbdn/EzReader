@@ -167,6 +167,12 @@ export class ReadAloud {
     this.events.changed();
   }
 
+  useFallbackLanguage(): void {
+    if (this.active) return;
+    this._language = this.fallbackLanguage();
+    this._voice = savedVoice(this._language);
+  }
+
   setVoice(language: ReadingLanguage, voice: Voice): void {
     this._language = language;
     this._voice = voice;
