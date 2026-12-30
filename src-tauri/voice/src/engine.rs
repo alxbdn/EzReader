@@ -3,7 +3,7 @@ use crate::pack::Pack;
 use crate::text::spoken_form;
 use crate::Result;
 use ptts::flow_lm::{FlowLMState, NormalRng, StepInput};
-use ptts::plan::{self, Chunk, EosPolicy, FadeIn};
+use ptts::plan::{self, Chunk, FadeIn};
 use ptts::preprocess::Normalize;
 use ptts::tok::Tok;
 use ptts::transformer::StreamingTransformerState;
@@ -25,6 +25,8 @@ const GROUPED_TOKENS: usize = 50;
 const LONGEST_CHUNK_TOKENS: usize = 80;
 const FRAMES_BEFORE_END: usize = 6;
 const EXTRA_FRAMES_AFTER_END: usize = 2;
+const FRAMES_THAT_CONFIRM_AN_EARLY_END: usize = 3;
+const EARLY_FRAMES_PER_TOKEN: f64 = 2.4;
 
 type Latent = Tensor<f32, CpuDevice>;
 type VoiceState = StreamingTransformerState<f32, CpuDevice>;
@@ -40,6 +42,34 @@ fn style_for(spoken: &str) -> Style {
         FEW_WORDS_STYLE
     } else {
         SENTENCE_STYLE
+    }
+}
+
+struct Ending {
+    early_until: usize,
+    tail: usize,
+    start: Option<usize>,
+}
+
+impl Ending {
+    fn of(chunk: &Chunk) -> Self {
+        Self::new(chunk.tokens.len(), chunk.frames_after_eos)
+    }
+
+    fn new(tokens: usize, frames_after_end: usize) -> Self {
+        let early_until = (tokens as f64 * EARLY_FRAMES_PER_TOKEN).ceil() as usize;
+        Self { early_until, tail: frames_after_end + EXTRA_FRAMES_AFTER_END, start: None }
+    }
+
+    fn stops_at(&mut self, frame: usize, says_end: bool) -> bool {
+        if let Some(start) = self.start {
+            let is_confirmed = start >= self.early_until || frame - start >= FRAMES_THAT_CONFIRM_AN_EARLY_END;
+            if says_end || is_confirmed {
+                return frame - start >= self.tail;
+            }
+        }
+        self.start = (says_end && frame >= FRAMES_BEFORE_END).then_some(frame);
+        false
     }
 }
 
@@ -134,7 +164,7 @@ impl Speaker {
         sender: Sender<Latent>,
     ) -> Result<()> {
         let mut random = NormalRng::new(style.temperature, style.seed)?;
-        let mut end = EosPolicy::new(chunk.frames_after_eos + EXTRA_FRAMES_AFTER_END);
+        let mut ending = Ending::of(chunk);
         let mut previous: Option<Latent> = None;
         for frame in 0..chunk.frame_budget {
             let input = match &previous {
@@ -142,7 +172,7 @@ impl Speaker {
                 Some(latent) => StepInput::Latent(latent),
             };
             let (latent, says_end) = self.model.generate_step(state, input, &mut random)?;
-            if end.should_stop(says_end && frame >= FRAMES_BEFORE_END) {
+            if ending.stops_at(frame, says_end) {
                 break;
             }
             if sender.send(latent.clone()).is_err() {
@@ -179,5 +209,34 @@ mod tests {
             assert_eq!(style_for(few), FEW_WORDS_STYLE);
         }
         assert_eq!(style_for("Je peux lire cette phrase."), SENTENCE_STYLE);
+    }
+
+    fn stop(tokens: usize, frames_after_end: usize, ends: &[(usize, usize)]) -> Option<usize> {
+        let mut ending = Ending::new(tokens, frames_after_end);
+        (0..200).find(|frame| ending.stops_at(*frame, ends.iter().any(|&(from, to)| (from..to).contains(frame))))
+    }
+
+    #[test]
+    fn a_short_and_early_end_does_not_cut_the_next_sentence() {
+        assert_eq!(stop(18, 1, &[(34, 35), (60, 77)]), Some(63));
+        assert_eq!(stop(14, 1, &[(15, 16), (40, 52)]), Some(43));
+    }
+
+    #[test]
+    fn a_long_end_stops_a_fast_voice_as_soon_as_before() {
+        assert_eq!(stop(17, 1, &[(20, 30)]), Some(23));
+        assert_eq!(stop(17, 1, &[(20, 23)]), Some(23));
+        assert_eq!(stop(3, 3, &[(8, 20)]), Some(13));
+    }
+
+    #[test]
+    fn a_short_end_stops_the_voice_when_the_text_had_time_to_be_said() {
+        assert_eq!(stop(14, 1, &[(64, 65)]), Some(67));
+        assert_eq!(stop(11, 1, &[(32, 34), (45, 46)]), Some(35));
+    }
+
+    #[test]
+    fn the_first_frames_never_end_the_voice() {
+        assert_eq!(stop(2, 3, &[(0, 3)]), None);
     }
 }
