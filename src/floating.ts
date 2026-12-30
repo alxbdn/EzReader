@@ -14,6 +14,8 @@ function savedSpot(key: string): Spot {
 }
 
 export class Floating {
+  private cornered = false;
+
   constructor(
     private readonly el: HTMLElement,
     private readonly head: HTMLElement,
@@ -28,7 +30,12 @@ export class Floating {
     }
   }
 
-  place(spot: Spot = savedSpot(this.key)): void {
+  keepInCorner(on: boolean): void {
+    this.cornered = on;
+    this.place();
+  }
+
+  place(spot: Spot = this.cornered ? CORNER : savedSpot(this.key)): void {
     if (this.el.hidden) return;
     const room = this.room();
     this.el.style.maxWidth = `${Math.max(0, room.clientWidth - 2 * MARGIN)}px`;

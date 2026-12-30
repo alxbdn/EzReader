@@ -30,7 +30,8 @@ test.describe("welcome tour", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`points at the real tools, then leaves the window as it was (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
-      await firstLaunch(page, { defaultReader: false });
+      await page.addInitScript(() => localStorage.setItem("ezreader.readAloud.spot", JSON.stringify({ x: 0, y: 0 })));
+      await firstLaunch(page, { defaultReader: false, readAloud: true });
       const card = page.locator(".tour-card");
       const next = page.locator(".tour-next");
       const shot = async (name: string) => {
@@ -43,43 +44,56 @@ test.describe("welcome tour", () => {
       const before = { mode: await mode(page), panel: await page.locator("#page-sidebar").getAttribute("class") };
       await next.click({ force: true });
       await page.keyboard.press("Escape");
-      await expect(card).toContainText("1 / 6");
+      await expect(card).toContainText("1 / 7");
       await page.locator('.tour-choice[data-mode="tabs"]').click();
       await clearOfLight(page);
       await shot("1-start");
 
       await next.click();
+      const player = page.locator("#viewer-area > .read-aloud-player");
+      await expect(card).toContainText("Drag the mini player");
+      await expect(player).toBeVisible();
+      await expect(player.locator(".read-aloud-options")).toBeVisible();
+      await expect(player).toHaveCSS("opacity", "1");
+      expect(await rings(page)).toBe(2);
+      await clearOfLight(page);
+      await shot("2-listen");
+
+      await next.click();
+      await expect(player).toBeHidden();
       expect(await mode(page)).toBe("annotate");
       expect(await rings(page)).toBe(2);
       await clearOfLight(page);
-      await shot("2-annotate");
+      await shot("3-annotate");
 
       await next.click();
       expect(await mode(page)).toBe("edit");
       expect(await rings(page)).toBe(2);
       await clearOfLight(page);
-      await shot("3-edit");
+      await shot("4-edit");
 
       await next.click();
       await expect(page.locator(".page-sidebar-list")).toBeVisible();
       await expect.poll(() => rings(page)).toBe(2);
       await clearOfLight(page);
-      await shot("4-panel");
+      await shot("5-panel");
 
       await next.click();
       await expect(page.locator(".sb-outline-item").first()).toBeVisible();
       await expect.poll(() => rings(page)).toBe(2);
       await clearOfLight(page);
-      await shot("5-chapters");
+      await shot("6-chapters");
 
       await next.click();
       await expect(card).toContainText("Preview without opening");
-      await shot("6-end");
+      await shot("7-end");
       await next.click();
       await expect(card).toHaveCount(0);
       expect(await mode(page)).toBe(before.mode);
       expect(await page.locator("#page-sidebar").getAttribute("class")).toBe(before.panel);
       await expect(page.locator(".sb-outline-body")).toBeHidden();
+      expect(await calls(page)).not.toContain("start_voice");
+      expect(await page.evaluate(() => localStorage.getItem("ezreader.readAloud.spot"))).toBe('{"x":0,"y":0}');
       await expect(page.locator(".side-tab.dirty")).toHaveCount(0);
 
       await page.locator("[data-menu-id=tools]").click();
@@ -122,9 +136,13 @@ test.describe("welcome tour", () => {
       await page.addInitScript(() => {
         if (!localStorage.getItem("pdf-rider-settings")) localStorage.setItem("pdf-rider-settings", JSON.stringify({ language: "de" }));
       });
-      await firstLaunch(page);
+      await firstLaunch(page, { readAloud: true });
       await page.locator(".tour-choice").first().click();
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 7; i++) {
+        if (i === 1) {
+          await expect(page.locator("#viewer-area > .read-aloud-player")).toBeVisible();
+          await clearOfLight(page);
+        }
         const inside = await page.locator(".tour-card").evaluate((el) => {
           const r = el.getBoundingClientRect();
           return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;

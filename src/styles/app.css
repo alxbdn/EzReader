@@ -4084,7 +4084,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   animation: pop-in 0.16s ease-out;
 }
 .read-aloud-player[hidden], .read-aloud-player [hidden] { display: none; }
-.read-aloud-player:is(:hover, .awake, .asks, .dragging, :has(:focus-visible), :has([aria-haspopup][aria-expanded="true"])) { opacity: 1; transition: opacity 0.12s ease; }
+.read-aloud-player:is(:hover, .awake, .asks, .demo, .dragging, :has(:focus-visible), :has([aria-haspopup][aria-expanded="true"])) { opacity: 1; transition: opacity 0.12s ease; }
 .read-aloud-player.dragging { cursor: grabbing; box-shadow: 0 18px 36px -6px rgba(0, 0, 0, 0.5); }
 .read-aloud-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 10px; }
 .read-aloud-grip { flex-shrink: 0; color: #71717a; }

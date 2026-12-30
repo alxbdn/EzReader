@@ -99,6 +99,8 @@ export class ReadAloudPlayer {
   private t: Translations | null = null;
   private available = false;
   private asksLanguage = false;
+  private demo = false;
+  private foldedBefore = true;
   private wantedLanguage: ReadingLanguage | null = null;
   private wasState = "";
   private pulse = 0;
@@ -158,7 +160,7 @@ export class ReadAloudPlayer {
     return at === this.opener || (this.el.contains(at) && at!.matches("button"));
   }
 
-  private get shown(): boolean { return this.active || this.asksLanguage; }
+  private get shown(): boolean { return this.active || this.asksLanguage || this.demo; }
 
   async detect(): Promise<boolean> {
     this.available = await this.deps.host.readAloudAvailable().catch(() => false);
@@ -190,6 +192,18 @@ export class ReadAloudPlayer {
     this.asksLanguage = false;
     this.reading.stop();
     this.render();
+  }
+
+  demonstrate(on: boolean, unfolded = false): void {
+    if (on === this.demo) return;
+    if (on) {
+      this.foldedBefore = this.options.hidden === true;
+      this.reading.useFallbackLanguage();
+    }
+    this.demo = on;
+    this.options.hidden = on ? !unfolded : this.foldedBefore;
+    this.render();
+    this.place.keepInCorner(on);
   }
 
   handleKey(e: KeyboardEvent): boolean {
@@ -258,6 +272,7 @@ export class ReadAloudPlayer {
     this.el.classList.toggle("open", open);
     this.el.classList.toggle("speaking", state === "playing");
     this.el.classList.toggle("asks", this.asksLanguage);
+    this.el.classList.toggle("demo", this.demo);
     this.el.setAttribute("aria-label", this.text("ttReadAloud"));
     this.el.setAttribute("aria-busy", String(state === "starting"));
 
@@ -271,7 +286,7 @@ export class ReadAloudPlayer {
     this.more.setAttribute("aria-expanded", String(open));
     this.play.innerHTML = reads ? ICON_PAUSE : ICON_PLAY;
     this.play.disabled = state === "starting";
-    for (const b of [this.back, this.forward]) b.disabled = !active || state === "starting";
+    for (const b of [this.back, this.forward]) b.disabled = !this.demo && (!active || state === "starting");
 
     const share = place ? place.page / Math.max(1, place.pages) : 0;
     this.bar.style.width = `${share * 100}%`;
