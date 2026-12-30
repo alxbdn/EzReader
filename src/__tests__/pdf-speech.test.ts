@@ -69,10 +69,10 @@ describe("PdfSpeech", () => {
   });
 
   it("reads the caption of a figure and not the words inside it", async () => {
-    const page = [...text("The ship came home at dusk after a long day."), item("Figure 1. The ship", 50, 200, 8), item("Mast", 100, 260, 7)];
+    const page = [...text("The ship came home at dusk after a long day."), item("Figure 1. The ship.", 50, 200, 8), item("Mast", 100, 260, 7)];
     const picture = { fnArray: [OPS.save, OPS.transform, OPS.paintImageXObject, OPS.restore], argsArray: [null, [200, 0, 0, 100, 50, HEIGHT - 320], ["ship"], null] };
     const read = (operators: () => Promise<unknown>) => all(new PdfSpeech(documentOf([page], {}, operators), view, readScan));
-    const caption = ["The ship came home at dusk after a long day.", "Figure 1.", "The ship"];
+    const caption = ["The ship came home at dusk after a long day.", "Figure 1.", "The ship."];
     expect(await read(() => Promise.resolve(picture))).toEqual(caption);
     expect(await read(() => Promise.reject(new Error("broken page")))).toEqual([...caption, "Mast"]);
   });
