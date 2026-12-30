@@ -25,6 +25,7 @@ const CHECK_TEXT: [&str; 7] = [
 fn main() {
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
     xn::set_num_threads(threads.min(MOST_THREADS));
+    std::env::set_var("XN_THREADPOOL", "0");
     let checking = std::env::args().any(|argument| argument == "--check");
     let outcome = voices_folder().and_then(|folder| match argument_after("--mp3") {
         _ if checking => check(folder),
