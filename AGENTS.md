@@ -18,6 +18,9 @@
 ## Workflow
 
 - Write commits, PR titles, PR descriptions, branch names and docs in English.
+- Never commit or push credentials (tokens, passwords, private keys, `.env` files) or personal data (a private email address, a phone number, a postal address). This repository is public. The rule covers files, commit and squash messages, tags, PRs, issues, comments, logs and screenshots.
+- Before each commit, push and merge, read the diff and the message for them. Take the `Signed-off-by` address from `git config user.email`, never from your context, and make sure that it is a GitHub noreply address.
+- If a secret or a personal address gets out, tell Alex at once. A new commit does not remove it from the history, and an exposed credential must be revoked.
 - Branch from `origin/main`, include an automated regression test, and open one focused PR per change.
 - Never put Claude session links (`claude.ai/code/session_...`) or `Claude-Session:` lines in commits, PRs, issues or comments.
 - Merge your own PR once every check is green, it has no conflicts and no reviewer requested changes. Do not merge while a check is still running.
