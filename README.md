@@ -42,8 +42,6 @@ Read aloud, MP3 files and Quick look are available on Windows.
 
 EzReader also annotates, signs, compares, converts and protects your PDFs. It opens EPUB books, CBZ comics, Markdown files and web pages.
 
-[See all the features](https://github.com/alxbdn/EzReader/wiki/Features)
-
 ## Install
 
 ### Windows
