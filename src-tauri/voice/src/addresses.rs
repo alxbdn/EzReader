@@ -134,7 +134,7 @@ mod tests {
             ("Voir https://www.ameli.fr/a/b/pdf_2021.pdf ici.", "Voir ameli point èf ère ici."),
             ("impots.gouv.fr (rubrique)", "Impots point gouv point èf ère, rubrique."),
             ("Le site de l’ameli.fr, d'oms.org.", "Le site de l'ameli point èf ère, d'oms point org."),
-            ("Mail : jean.dupont@gmail.com", "Mail, jean point dupont arobaze gmail point com."),
+            ("Mail : jean.dupont@example.com", "Mail, jean point dupont arobaze example point com."),
             ("Ouvrez rapport_final.pdf.", "Ouvrez rapport final point pé dé èf."),
         ] {
             assert_eq!(spoken_form(written, French), spoken);
