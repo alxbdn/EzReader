@@ -1,9 +1,8 @@
-import { ICON_CLOSE, ICON_EYE, ICON_PEN, ICON_PLUS } from "./icons";
+import { ICON_CLOSE, ICON_DOC, ICON_EYE, ICON_PEN, ICON_PLUS } from "./icons";
 import type { DocTab } from "./doc-workspace";
 import { splitFileName } from "./file-paths";
 
 const DRAG_THRESHOLD_PX = 5;
-const ICON_DOC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>`;
 
 export interface SideTabsLabels {
   close: string;

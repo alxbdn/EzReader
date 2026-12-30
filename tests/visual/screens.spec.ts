@@ -65,6 +65,16 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page).toHaveScreenshot(`annotate-shapes-${scheme}.png`);
     });
 
+    for (const [mode, group] of [["annotate", "note"], ["edit", "rotate"]]) {
+      test(`${mode} tool icons`, async ({ page }) => {
+        await start(page, { doc: true });
+        await page.click(`[data-mode=${mode}]`);
+        await page.click(`[data-group=${group}]`);
+        await page.mouse.move(0, 0);
+        await expect(page.locator("#context-toolbar")).toHaveScreenshot(`tools-${mode}-${scheme}.png`);
+      });
+    }
+
     for (const menu of ["file", "edit", "view", "tools"]) {
       test(`${menu} menu`, async ({ page }) => {
         await start(page, { doc: true });

@@ -1,8 +1,6 @@
-import { ICON_EYE, ICON_PEN } from "./icons";
+import { ICON_EYE, ICON_PAGES_2, ICON_PEN } from "./icons";
 import { splitFileName } from "./file-paths";
 import { VIEWER_PADDING } from "./window-fit";
-
-const ICON_SPLIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>`;
 
 export interface CompanionSource {
   path: string;
@@ -182,7 +180,7 @@ export class SplitView {
       left: `${zone.left + half}px`, top: `${zone.top}px`, width: `${half}px`, height: `${zone.height}px`,
     });
     const hint = this.labels.dropHint.replace("{name}", name).replace("{other}", other);
-    this.dropEl.innerHTML = `<div class="split-drop-zone"><span class="split-drop-tile">${ICON_SPLIT}</span><span class="split-drop-title"></span><span class="split-drop-hint"></span></div>`;
+    this.dropEl.innerHTML = `<div class="split-drop-zone"><span class="split-drop-tile">${ICON_PAGES_2}</span><span class="split-drop-title"></span><span class="split-drop-hint"></span></div>`;
     this.dropEl.querySelector(".split-drop-title")!.textContent = this.labels.dropTitle;
     this.dropEl.querySelector(".split-drop-hint")!.textContent = hint;
     this.dropEl.hidden = false;
