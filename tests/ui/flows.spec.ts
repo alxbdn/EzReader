@@ -164,7 +164,7 @@ test.describe("document", () => {
     expect(cut).toEqual([]);
   });
 
-  test("export stays beside save, and actual size folds before the toolbox shows", async ({ page }) => {
+  test("export stays beside save, and the tools go into the toolbox all at once", async ({ page }) => {
     await start(page, { doc: true });
     const seen = new Set<string>();
     for (let width = 1200; width >= 720; width -= 8) {
@@ -173,13 +173,12 @@ test.describe("document", () => {
       const state = await page.evaluate(() => {
         const shown = (selector: string) => document.querySelector<HTMLElement>(selector)!.offsetWidth > 0;
         const save = document.querySelector(".tb-save")!;
-        return { exportBesideSave: save.nextElementSibling!.classList.contains("tb-export") && shown(".tb-export"), real: shown(".tb-real"), more: shown(".tb-more") };
+        return { exportBesideSave: save.nextElementSibling!.classList.contains("tb-export") && shown(".tb-export"), tools: [...document.querySelectorAll<HTMLElement>(".tb-actions .icon-btn")].filter((b) => b.offsetWidth > 0).length, box: shown(".toolbox") };
       });
       expect(state.exportBesideSave, `${width}`).toBe(true);
-      expect(state.real && state.more, `${width}`).toBe(false);
-      seen.add(`${state.real}-${state.more}`);
+      seen.add(`${state.tools}-${state.box}`);
     }
-    expect([...seen]).toEqual(["true-false", "false-false", "false-true"]);
+    expect([...seen]).toEqual(["8-false", "0-true"]);
   });
 
   test("one button switches between text selection and the hand", async ({ page }) => {
@@ -213,46 +212,59 @@ test.describe("document", () => {
     await expect(label).toHaveText("150 %");
   });
 
-  test("more tools menu", async ({ page }) => {
+  test("the toolbox shows the tools in a grid when the window is narrow", async ({ page }) => {
     await start(page, { doc: true });
-    const more = page.locator(".tb-more");
-    const menu = page.locator(".tb-more-menu");
-    const inline = page.locator(".tb-actions .icon-btn:not([hidden])");
-    await expect(inline).toHaveCount(7);
+    const button = page.locator(".toolbox-btn");
+    const panel = page.locator(".toolbox-panel");
+    const inline = page.locator(".tb-actions .icon-btn");
+    await expect(inline).toHaveCount(8);
     await expect(inline.first()).toBeVisible();
-    await expect(more).toBeHidden();
-    for (let i = 0; i < 7; i++) {
+    await expect(button).toBeHidden();
+    for (let i = 0; i < 8; i++) {
       await inline.nth(i).click();
       await settle(page, 300);
       await dismiss(page);
     }
     await page.setViewportSize({ width: 720, height: 860 });
-    await expect(more).toBeVisible();
+    await expect(button).toBeVisible();
     await expect(inline.first()).toBeHidden();
-    await expect(page.locator(".tb-actions .tb-pages")).toBeVisible();
-    await more.click();
-    await expect(menu).toHaveClass(/open/);
-    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await button.click();
+    await expect(panel).toBeVisible();
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    const tiles = panel.locator(".toolbox-tile");
+    await expect(tiles).toHaveCount(7);
+    const lefts = new Set(await tiles.evaluateAll((all) => all.map((t) => Math.round(t.getBoundingClientRect().left))));
+    expect(lefts.size).toBe(3);
     await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("End");
-    await page.keyboard.press("Home");
-    await page.keyboard.press("ArrowUp");
+    await expect(tiles.nth(3)).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(menu).not.toHaveClass(/open/);
-    await expect(more).toBeFocused();
-    await more.click();
+    await expect(panel).toBeHidden();
+    await expect(button).toBeFocused();
+    await button.click();
     await page.mouse.click(300, 400);
-    await expect(menu).not.toHaveClass(/open/);
-    const entries = menu.locator(".menu-entry:not([hidden])");
-    const count = await entries.count();
-    expect(count).toBe(5);
-    for (let i = 0; i < count; i++) {
-      await more.click();
-      await entries.nth(i).click();
-      await expect(menu).not.toHaveClass(/open/);
+    await expect(panel).toBeHidden();
+
+    await button.click();
+    const pages = panel.locator("[data-tool=pages]");
+    const before = await pages.getAttribute("title");
+    await pages.click();
+    await expect(pages).not.toHaveAttribute("title", before!);
+    await expect(panel).toBeVisible();
+    await panel.locator("input[type=range]").fill("60");
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--page-brightness"))).toBe("0.6");
+    await page.keyboard.press("Escape");
+
+    for (const id of ["compress", "password", "real-size", "present", "info"]) {
+      await button.click();
+      await panel.locator(`[data-tool=${id}]`).click();
+      await expect(panel).toBeHidden();
       await settle(page, 300);
       await dismiss(page);
     }
+    await button.click();
+    await panel.locator("[data-tool=tour]").click();
+    await expect(panel).toBeHidden();
+    await expect(page.locator(".tour-choice, .tour-next").first()).toBeVisible();
   });
 
   test("page sidebar", async ({ page }) => {
