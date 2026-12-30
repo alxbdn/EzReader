@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fetchOriginal, originalUrl, packStamp } from "./build-voice.mjs";
+import { fetchOriginal, originalUrl, otherMacTarget, packStamp } from "./build-voice.mjs";
 
 const list = JSON.parse(readFileSync("src-tauri/voice/originals.json", "utf8"));
 const digest = (text) => createHash("sha256").update(text).digest("hex");
@@ -44,6 +44,13 @@ describe("voice files", () => {
   it("replaces a damaged original", async () => {
     writeFileSync(join(folder, "a.bin"), "weig");
     expect(await fetchOriginal("owner/models", file, folder, async () => new Response("weights"))).toBe("downloaded");
+  });
+
+  it("adds the other processor only to the universal macOS program", () => {
+    expect(otherMacTarget("universal-apple-darwin", "arm64")).toBe("x86_64-apple-darwin");
+    expect(otherMacTarget("universal-apple-darwin", "x64")).toBe("aarch64-apple-darwin");
+    expect(otherMacTarget("aarch64-apple-darwin", "arm64")).toBeNull();
+    expect(otherMacTarget(undefined, "arm64")).toBeNull();
   });
 
   it("makes the voice files again when a source changes, not when line ends do", () => {

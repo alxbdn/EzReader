@@ -27,7 +27,7 @@ Open a book or a PDF, then select **Read aloud**. A natural voice reads the text
 - **MP3 files.** Save a book as an MP3 file, and listen to it on your phone or in your car.
 - **No connection.** The voices operate on your computer.
 
-Read aloud, MP3 files and Quick look are available on Windows.
+Read aloud and MP3 files are available on Windows, macOS and Linux. Quick look is available on Windows.
 
 ## Features
 
