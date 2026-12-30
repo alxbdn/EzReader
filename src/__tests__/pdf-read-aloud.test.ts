@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageBox } from "../pdf-speech";
 import { PdfReadAloud } from "../pdf-read-aloud";
 import { PdfSpokenView } from "../pdf-spoken-view";
@@ -113,6 +113,8 @@ describe("PdfReadAloud", () => {
 
   const click = (target: Element, y: number) => target.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 60, clientY: y }));
   const marks = () => scroller.querySelectorAll(".spoken-mark").length;
+
+  afterEach(() => reader.player.stop());
 
   it("puts its player over the pages", () => {
     expect(document.body.lastElementChild).toBe(reader.player.el);
