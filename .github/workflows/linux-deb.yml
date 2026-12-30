@@ -141,18 +141,14 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p dist-artifacts
           cp "src-tauri/target/release/bundle/deb/EzReader_${VERSION}_amd64.deb" \
-             "dist-artifacts/ezreader_${VERSION}_amd64.deb"
-          cp "src-tauri/target/release/ezreader" \
-             "dist-artifacts/ezreader-portable-${VERSION}-linux-x64"
+             dist-artifacts/ezreader.deb
           ls -lh dist-artifacts/
 
       - name: Upload Debian package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ezreader-linux-deb-${{ steps.version.outputs.version }}
-          path: |
-            dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
-            dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
+          path: dist-artifacts/ezreader.deb
           if-no-files-found: error
       - name: Stage the AppImage
         shell: bash
@@ -160,13 +156,13 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p dist-artifacts
           cp "src-tauri/target/release/bundle/appimage/EzReader_${VERSION}_amd64.AppImage" \
-             "dist-artifacts/ezreader-${VERSION}-linux-x64.AppImage"
-          ls -lh "dist-artifacts/ezreader-${VERSION}-linux-x64.AppImage"
+             dist-artifacts/ezreader.AppImage
+          ls -lh dist-artifacts/ezreader.AppImage
       - name: Upload the AppImage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ezreader-linux-appimage-${{ steps.version.outputs.version }}
-          path: dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
+          path: dist-artifacts/ezreader.AppImage
           if-no-files-found: error
 
       - name: Attest build provenance
@@ -175,16 +171,15 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
-            dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
+            dist-artifacts/ezreader.deb
+            dist-artifacts/ezreader.AppImage
 
       - name: Stage provenance
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.for_release == true
         shell: bash
         run: |
           cp "${{ steps.attest.outputs.bundle-path }}" \
-             "dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux.intoto.jsonl"
+             dist-artifacts/linux.intoto.jsonl
 
       - name: Hand the files to the Release workflow
         if: inputs.for_release == true
@@ -192,10 +187,16 @@ jobs:
         with:
           name: release-linux
           path: |
-            dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
-            dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux.intoto.jsonl
+            dist-artifacts/ezreader.deb
+            dist-artifacts/ezreader.AppImage
+          if-no-files-found: error
+
+      - name: Hand the provenance to the Release workflow
+        if: inputs.for_release == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-provenance-linux
+          path: dist-artifacts/linux.intoto.jsonl
           if-no-files-found: error
 
       - name: Publish to GitHub Release
@@ -208,10 +209,9 @@ jobs:
           generate_release_notes: false
           prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
           files: |
-            dist-artifacts/ezreader_${{ steps.version.outputs.version }}_amd64.deb
-            dist-artifacts/ezreader-portable-${{ steps.version.outputs.version }}-linux-x64
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.AppImage
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux.intoto.jsonl
+            dist-artifacts/ezreader.deb
+            dist-artifacts/ezreader.AppImage
+            dist-artifacts/linux.intoto.jsonl
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -261,7 +261,7 @@ jobs:
       - name: Prepare the manifest
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: python3 -I scripts/flatpak-local.py "$VERSION" "deb/ezreader_${VERSION}_amd64.deb" flatpak-build
+        run: python3 -I scripts/flatpak-local.py "$VERSION" deb/ezreader.deb flatpak-build
 
       - name: Build the Flatpak
         run: |
@@ -274,22 +274,17 @@ jobs:
 
       - name: Bundle the Flatpak
         shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist-artifacts
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-            flatpak-repo "dist-artifacts/ezreader-${VERSION}-linux-x64.flatpak" io.github.alxbdn.EzReader
-          cp flatpak-build/io.github.alxbdn.EzReader.metainfo.xml dist-artifacts/
+            flatpak-repo dist-artifacts/ezreader.flatpak io.github.alxbdn.EzReader
           ls -lh dist-artifacts/
 
       - name: Upload the Flatpak artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ezreader-linux-flatpak-${{ steps.version.outputs.version }}
-          path: |
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.flatpak
-            dist-artifacts/io.github.alxbdn.EzReader.metainfo.xml
+          path: dist-artifacts/ezreader.flatpak
           if-no-files-found: error
 
       - name: Attest build provenance
@@ -297,14 +292,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.for_release == true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.flatpak
+          subject-path: dist-artifacts/ezreader.flatpak
 
       - name: Stage provenance
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.for_release == true
         shell: bash
         run: |
           cp "${{ steps.attest.outputs.bundle-path }}" \
-             "dist-artifacts/ezreader-${{ steps.version.outputs.version }}-flatpak.intoto.jsonl"
+             dist-artifacts/flatpak.intoto.jsonl
 
       - name: Hand the files to the Release workflow
         if: inputs.for_release == true
@@ -312,9 +307,15 @@ jobs:
         with:
           name: release-linux-flatpak
           path: |
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.flatpak
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-flatpak.intoto.jsonl
-            dist-artifacts/io.github.alxbdn.EzReader.metainfo.xml
+            dist-artifacts/ezreader.flatpak
+          if-no-files-found: error
+
+      - name: Hand the provenance to the Release workflow
+        if: inputs.for_release == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-provenance-flatpak
+          path: dist-artifacts/flatpak.intoto.jsonl
           if-no-files-found: error
 
       - name: Publish to GitHub Release
@@ -326,8 +327,7 @@ jobs:
           draft: true
           generate_release_notes: false
           files: |
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-linux-x64.flatpak
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-flatpak.intoto.jsonl
-            dist-artifacts/io.github.alxbdn.EzReader.metainfo.xml
+            dist-artifacts/ezreader.flatpak
+            dist-artifacts/flatpak.intoto.jsonl
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

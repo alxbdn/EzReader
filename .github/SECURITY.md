@@ -11,7 +11,7 @@ Security fixes go into the latest release. Please update to it before reporting 
 
 **Support period.** Security updates are free, for every version, on every channel. A major version (1.x today) receives them for as long as it is the current one, and for at least 12 months after the next major version comes out. Every update within a major version is a drop-in replacement, so staying on the latest release keeps you supported. The end date of a major version's support is announced here and on the releases page at least 6 months in advance.
 
-**How updates reach you.** The Microsoft Store updates EzReader for you; Homebrew does with `brew upgrade --cask ezreader`. The GitHub build checks for a new version at start-up and installs it in one click, after checking the downloaded file against the SHA-256 digest GitHub publishes for it.
+**How updates reach you.** The Microsoft Store updates EzReader for you. The GitHub build checks for a new version at start-up and installs it in one click, after checking the downloaded file against the SHA-256 digest GitHub publishes for it.
 
 ## Reporting a vulnerability
 

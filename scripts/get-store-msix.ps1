@@ -17,4 +17,5 @@ New-Item -ItemType Directory -Force $out | Out-Null
 gh run download $runId --repo $Repo --name $Name --dir $out
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "Store package ready: $(Resolve-Path (Join-Path $out "ezreader-$Version-win-x64.msix"))" -ForegroundColor Green
+$package = Get-ChildItem $out -Filter "ezreader*.msix" | Sort-Object LastWriteTime | Select-Object -Last 1
+Write-Host "Store package ready: $($package.FullName)" -ForegroundColor Green

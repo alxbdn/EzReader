@@ -13,7 +13,7 @@ export interface UpdateBadgeDeps {
 
 type State = "hidden" | "current" | "outdated" | "downloading" | "ready" | "installing";
 
-const SILENT: ReadonlySet<UpdateChannel> = new Set(["installer", "portable", "homebrew", "dmg", "store"]);
+const SILENT: ReadonlySet<UpdateChannel> = new Set(["installer", "dmg", "store"]);
 
 export class UpdateBadge {
   readonly el: HTMLButtonElement;

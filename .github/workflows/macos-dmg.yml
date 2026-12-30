@@ -132,22 +132,18 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist"
 
       - name: Stage disk image
-        id: stage
         shell: bash
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           mkdir -p dist-artifacts
-          DMG="ezreader-${VERSION}-macos-universal.dmg"
-          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/EzReader_*_universal.dmg "dist-artifacts/${DMG}"
-          shasum -a 256 "dist-artifacts/${DMG}" | tee "dist-artifacts/${DMG}.sha256"
-          echo "dmg=${DMG}" >> "$GITHUB_OUTPUT"
+          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/EzReader_*_universal.dmg dist-artifacts/ezreader.dmg
+          shasum -a 256 dist-artifacts/ezreader.dmg
           ls -lh dist-artifacts/
 
       - name: Upload disk image artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ezreader-macos-${{ steps.version.outputs.version }}
-          path: dist-artifacts/${{ steps.stage.outputs.dmg }}
+          path: dist-artifacts/ezreader.dmg
           if-no-files-found: error
 
       - name: Attest build provenance
@@ -156,14 +152,14 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist-artifacts/${{ steps.stage.outputs.dmg }}
+            dist-artifacts/ezreader.dmg
 
       - name: Stage provenance
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true || inputs.for_release == true
         shell: bash
         run: |
           cp "${{ steps.attest.outputs.bundle-path }}" \
-             "dist-artifacts/ezreader-${{ steps.version.outputs.version }}-macos.intoto.jsonl"
+             dist-artifacts/macos.intoto.jsonl
 
       - name: Hand the files to the Release workflow
         if: inputs.for_release == true
@@ -171,8 +167,15 @@ jobs:
         with:
           name: release-macos
           path: |
-            dist-artifacts/${{ steps.stage.outputs.dmg }}
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-macos.intoto.jsonl
+            dist-artifacts/ezreader.dmg
+          if-no-files-found: error
+
+      - name: Hand the provenance to the Release workflow
+        if: inputs.for_release == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-provenance-macos
+          path: dist-artifacts/macos.intoto.jsonl
           if-no-files-found: error
 
       - name: Publish to GitHub Release
@@ -185,7 +188,7 @@ jobs:
           generate_release_notes: false
           prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
           files: |
-            dist-artifacts/${{ steps.stage.outputs.dmg }}
-            dist-artifacts/ezreader-${{ steps.version.outputs.version }}-macos.intoto.jsonl
+            dist-artifacts/ezreader.dmg
+            dist-artifacts/macos.intoto.jsonl
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

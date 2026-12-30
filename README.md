@@ -56,9 +56,7 @@ Or get EzReader from the [Microsoft Store](https://apps.microsoft.com/detail/9P9
 
 ### macOS
 
-```bash
-brew install --cask alxbdn/ezreader/ezreader
-```
+Download the `.dmg` file from the [latest release](https://github.com/alxbdn/EzReader/releases/latest). macOS blocks EzReader at the first start: the [installation guide](docs/install.md#macos) tells you how to open it.
 
 ### Linux
 

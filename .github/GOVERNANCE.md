@@ -6,7 +6,7 @@ EzReader is a small open-source project with one maintainer and one backup maint
 
 | Role | Who | Responsibilities |
 |------|-----|------------------|
-| **Maintainer** | Alexandre Boudon ([@alxbdn](https://github.com/alxbdn)) | Sets the direction and the [roadmap](ROADMAP.md). Reviews and merges pull requests. Triages issues. Publishes releases and the Microsoft Store, Homebrew and Linux packages. Handles vulnerability reports as described in [SECURITY.md](SECURITY.md). Enforces the [code of conduct](CODE_OF_CONDUCT.md). Keeps the documentation current. |
+| **Maintainer** | Alexandre Boudon ([@alxbdn](https://github.com/alxbdn)) | Sets the direction and the [roadmap](ROADMAP.md). Reviews and merges pull requests. Triages issues. Publishes releases and the Microsoft Store and Linux packages. Handles vulnerability reports as described in [SECURITY.md](SECURITY.md). Enforces the [code of conduct](CODE_OF_CONDUCT.md). Keeps the documentation current. |
 | **Backup maintainer** | Mathieu De Sousa ([@mdesousa-fr](https://github.com/mdesousa-fr)) | Holds admin access to the repository so that the project never depends on one account. Takes over the maintainer's tasks if the maintainer is unavailable (see [Continuity](#continuity)). Does not merge or release while the maintainer is active, unless the maintainer asks. |
 | **Contributor** | Anyone | Reports bugs, suggests ideas, and sends pull requests following [CONTRIBUTING.md](CONTRIBUTING.md). |
 | **Security reporter** | Anyone | Reports vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), and is credited in the advisory unless they prefer otherwise. |
@@ -28,7 +28,7 @@ The project must be able to create and close issues, accept changes and publish 
 
 - The backup maintainer has **admin access to the GitHub repository**, so they can manage issues, merge pull requests, run the release workflow and change settings without any credential from the maintainer.
 - Releases are built and published by GitHub Actions from the repository alone: no signing key or build machine lives on the maintainer's computer. Build provenance uses GitHub's keyless signing.
-- The accounts that publish outside GitHub (Microsoft Partner Center for the Store, the `alxbdn/homebrew-ezreader` tap) are listed in a private recovery note held by the backup maintainer, with how to transfer them. The GitHub release and the Linux and Windows downloads keep working without them.
+- The account that publishes outside GitHub (Microsoft Partner Center for the Store) is listed in a private recovery note held by the backup maintainer, with how to transfer it. The GitHub release and its downloads keep working without it.
 - If the maintainer is unreachable for 30 days, or confirms they are stepping down, the backup maintainer becomes the maintainer, updates this file and announces it in a pinned issue.
 
 ## Changing this document

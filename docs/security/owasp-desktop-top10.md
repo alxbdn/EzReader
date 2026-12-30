@@ -25,7 +25,7 @@ EzReader's untrusted input is the documents it opens. Nothing from a document is
 - **HTML injection in the interface**: `innerHTML` is only used with the app's own icons or to clear an element; document text and file names go through `textContent`.
 - **Content Security Policy** in `src-tauri/tauri.conf.json`: `script-src 'self'`, `object-src 'none'`, no remote `connect-src`.
 - **Links in documents**: `open_url` (`src-tauri/src/commands/shell.rs`) only lets through http(s) addresses with a host and no user name, in their parsed and percent-encoded form, and hands them to the browser through `ShellExecuteW` on Windows (no command line to parse). `file:`, `javascript:`, `ms-settings:` and other schemes are refused, with tests.
-- **Commands**: external programs (`lp`, `lpstat`, `xdg-mime`, `curl`, `brew`) are started with `std::process::Command` and separate arguments, never through a shell string.
+- **Commands**: external programs (`lp`, `lpstat`, `xdg-mime`, `curl`) are started with `std::process::Command` and separate arguments, never through a shell string.
 - **Path traversal**: see DA5.
 
 ## DA2. Broken authentication and session management ➖

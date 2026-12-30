@@ -63,7 +63,7 @@ modules:
           type: json
           url: https://api.github.com/repos/alxbdn/ezreader/releases/latest
           version-query: .tag_name | sub("^v"; "")
-          url-query: .assets[] | select(.name == "ezreader_" + $version + "_amd64.deb") | .browser_download_url
+          url-query: .assets[] | select(.name == "ezreader.deb") | .browser_download_url
           is-main-source: true
       - type: file
         path: io.github.alxbdn.EzReader.desktop

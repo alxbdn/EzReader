@@ -30,11 +30,11 @@ body:
       label: How you installed it
       options:
         - Microsoft Store
-        - Windows installer (setup .exe)
-        - Windows portable app
-        - macOS (Homebrew or disk image)
+        - Windows installer (.exe)
+        - macOS (.dmg)
         - Linux (.deb)
-        - Linux portable app
+        - Linux (.AppImage)
+        - Linux (.flatpak)
     validations:
       required: true
   - type: input

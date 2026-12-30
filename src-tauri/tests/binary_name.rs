@@ -2,7 +2,6 @@ const MANIFEST: &str = include_str!("../Cargo.toml");
 const FLATPAK_MANIFEST: &str = include_str!("../../flatpak/io.github.alxbdn.EzReader.yml");
 const FLATPAK_DESKTOP: &str = include_str!("../../flatpak/io.github.alxbdn.EzReader.desktop");
 const FLATPAK_METAINFO: &str = include_str!("../../flatpak/io.github.alxbdn.EzReader.metainfo.xml");
-const LINUX_DEB_WORKFLOW: &str = include_str!("../../.github/workflows/linux-deb.yml");
 
 fn binary_name() -> String {
     let after_bin = MANIFEST.split("[[bin]]").nth(1).expect("Cargo.toml declares a [[bin]] section");
@@ -48,15 +47,6 @@ fn the_appstream_metainfo_declares_the_same_binary() {
     assert!(
         FLATPAK_METAINFO.contains(&format!("<binary>{}</binary>", binary_name())),
         "the AppStream metainfo must declare `{}` as its binary",
-        binary_name()
-    );
-}
-
-#[test]
-fn the_deb_workflow_ships_the_same_binary() {
-    assert!(
-        LINUX_DEB_WORKFLOW.contains(&format!("target/release/{}", binary_name())),
-        "the .deb workflow must package `{}`",
         binary_name()
     );
 }
