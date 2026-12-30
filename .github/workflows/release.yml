@@ -160,7 +160,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: ./.github/workflows/linux-deb.yml
+    uses: ./.github/workflows/linux-appimage.yml
     with:
       for_release: true
       release_tag: ${{ github.ref_name }}
@@ -219,7 +219,6 @@ jobs:
           files: |
             ezreader.exe
             ezreader.msix
-            ezreader.deb
             ezreader.AppImage
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -237,10 +236,9 @@ jobs:
             echo "The latest release already has the short names"
             exit 0
           fi
-          cp ezreader.exe "ezreader-${VERSION}-win-x64-setup.exe"
-          cp ezreader.deb "ezreader_${VERSION}_amd64.deb"
-          gh release upload "$TAG" --clobber \
-            "ezreader-${VERSION}-win-x64-setup.exe" "ezreader_${VERSION}_amd64.deb"
+          OLD_NAME="ezreader-${VERSION}-win-x64-setup.exe"
+          cp ezreader.exe "$OLD_NAME"
+          gh release upload "$TAG" --clobber "$OLD_NAME"
 
   macos-attach:
     needs: [build, draft, macos]

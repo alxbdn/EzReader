@@ -130,11 +130,18 @@ describe("update badge", () => {
     expect(el.dataset["state"]).toBe("ready");
   });
 
-  it.each(["deb", "other"] as const)("leaves %s updates to a click", async (channel) => {
-    const { badge, el, deps } = setUp({ check: async () => status({ channel }) });
+  it("leaves updates of an unknown install to a click", async () => {
+    const { badge, el, deps } = setUp({ check: async () => status({ channel: "other" }) });
     await badge.refresh();
     expect(deps.prepare).not.toHaveBeenCalled();
     expect(el.dataset["state"]).toBe("outdated");
+  });
+
+  it.each(["installer", "appImage", "dmg", "store"] as const)("downloads %s updates on its own", async (channel) => {
+    const { badge, el, deps } = setUp({ check: async () => status({ channel }), prepare: vi.fn(async () => "ready" as const) });
+    await badge.refresh();
+    expect(deps.prepare).toHaveBeenCalledOnce();
+    expect(el.dataset["state"]).toBe("ready");
   });
 
   it("does not download when up to date", async () => {

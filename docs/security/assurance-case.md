@@ -53,7 +53,7 @@ flowchart LR
 | Fail-safe defaults | Document scripts off; a path not in the grants is refused; an update that fails its digest is deleted. | `src/pdf-options.ts`, `src-tauri/src/grants.rs`, `src-tauri/src/commands/update.rs` |
 | Complete mediation | Every file command checks every path through `grants::check`. | `src-tauri/src/grants.rs` and its tests |
 | Open design | All code, workflows and this analysis are public. | this repository |
-| Separation of privilege | The interface cannot reach files; only the Rust side can, after the grant check. Linux updates ask for the admin password through `pkexec`. | `src-tauri/capabilities/default.json` |
+| Separation of privilege | The interface cannot reach files; only the Rust side can, after the grant check. | `src-tauri/capabilities/default.json` |
 | Least privilege | The app never runs elevated; CI tokens are read-only except for the jobs that publish. | `.github/workflows/` |
 | Least common mechanism | Each document's temp copies are separate and removed at exit. | `src-tauri/src/tempfiles.rs` |
 | Psychological acceptability | Security needs no setting: the safe behavior is the only behavior. | — |

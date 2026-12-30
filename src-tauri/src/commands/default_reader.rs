@@ -219,7 +219,13 @@ fn default_pdf_reader() -> bool {
 
 #[cfg(test)]
 mod default_reader_tests {
-    use super::{package_family_from_exe, prog_id_is_ours};
+    use super::{desktop_entry, package_family_from_exe, prog_id_is_ours};
+
+    #[test]
+    fn the_desktop_entry_starts_the_given_file() {
+        let entry = desktop_entry(std::path::Path::new("/home/a/My apps/ezreader.AppImage"));
+        assert!(entry.contains("\nExec=\"/home/a/My apps/ezreader.AppImage\" %F\n"), "{entry}");
+    }
 
     #[test]
     fn family_comes_from_the_windowsapps_folder() {
@@ -410,15 +416,11 @@ pub fn register_pdf_handler() -> CmdResult<()> {
         if let Some(parent) = desktop_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let exe = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
-        let desktop = format!(
-            "[Desktop Entry]\nType=Application\nName=EzReader\nComment=PDF Reader and Editor\nExec=\"{exe}\" %F\nTerminal=false\nMimeType=application/pdf;text/html;\nCategories=Office;Viewer;\n"
-        );
-        std::fs::write(&desktop_path, desktop).map_err(|e| e.to_string())?;
+        let program = match crate::commands::update::appimage() {
+            Some(file) => file,
+            None => std::env::current_exe().map_err(|e| e.to_string())?,
+        };
+        std::fs::write(&desktop_path, desktop_entry(&program)).map_err(|e| e.to_string())?;
 
         let status = std::process::Command::new("xdg-mime")
             .args(["default", "ezreader.desktop", "application/pdf"])
@@ -429,6 +431,14 @@ pub fn register_pdf_handler() -> CmdResult<()> {
         }
         Ok(())
     }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn desktop_entry(program: &std::path::Path) -> String {
+    let program = program.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "[Desktop Entry]\nType=Application\nName=EzReader\nComment=PDF Reader and Editor\nExec=\"{program}\" %F\nTerminal=false\nMimeType=application/pdf;text/html;\nCategories=Office;Viewer;\n"
+    )
 }
 
 #[cfg(not(target_os = "windows"))]

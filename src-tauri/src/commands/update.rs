@@ -16,7 +16,7 @@ const STORE_PAGE: &str = "ms-windows-store://pdp/?productid=9P9PVN4DRVS8";
 pub enum Channel {
     Store,
     Installer,
-    Deb,
+    AppImage,
     Dmg,
     Other,
 }
@@ -48,6 +48,7 @@ pub enum Prepared {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
     Installer(PathBuf),
+    Swapped(PathBuf),
     Dmg(PathBuf),
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Store,
@@ -106,7 +107,7 @@ fn is_newer(latest: &str, current: &str) -> bool {
 fn asset_name(channel: Channel) -> Option<&'static str> {
     match channel {
         Channel::Installer => Some("ezreader.exe"),
-        Channel::Deb => Some("ezreader.deb"),
+        Channel::AppImage => Some("ezreader.AppImage"),
         Channel::Dmg => Some("ezreader.dmg"),
         Channel::Store | Channel::Other => None,
     }
@@ -117,13 +118,13 @@ fn pick_asset(assets: &[Asset], channel: Channel) -> Option<&Asset> {
     assets.iter().find(|a| a.name == wanted)
 }
 
-fn classify(os: &str, exe: &str, has_uninstaller: bool) -> Channel {
+fn classify(os: &str, exe: &str, has_uninstaller: bool, in_appimage: bool) -> Channel {
     let exe = exe.replace('\\', "/").to_ascii_lowercase();
     match os {
         "windows" if exe.contains("/windowsapps/") => Channel::Store,
         "windows" if has_uninstaller => Channel::Installer,
         "macos" => Channel::Dmg,
-        "linux" if exe.starts_with("/usr/") => Channel::Deb,
+        "linux" if in_appimage => Channel::AppImage,
         _ => Channel::Other,
     }
 }
@@ -135,7 +136,22 @@ fn current_exe() -> Option<PathBuf> {
 fn detect_channel() -> Channel {
     let Some(exe) = current_exe() else { return Channel::Other };
     let dir = exe.parent().unwrap_or(Path::new("."));
-    classify(std::env::consts::OS, &exe.to_string_lossy(), dir.join("uninstall.exe").exists())
+    classify(std::env::consts::OS, &exe.to_string_lossy(), dir.join("uninstall.exe").exists(), appimage().is_some())
+}
+
+pub(crate) fn appimage() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let file = PathBuf::from(std::env::var_os("APPIMAGE")?);
+    let mount = PathBuf::from(std::env::var_os("APPDIR")?);
+    appimage_of(&current_exe()?, &file, &mount)
+}
+
+fn appimage_of(exe: &Path, file: &Path, mount: &Path) -> Option<PathBuf> {
+    let mount = mount.canonicalize().ok()?;
+    let file = file.canonicalize().ok()?;
+    (exe.starts_with(mount) && file.is_file()).then_some(file)
 }
 
 fn in_flatpak() -> bool {
@@ -278,7 +294,7 @@ pub async fn prepare_update(app: tauri::AppHandle) -> CmdResult<Prepared> {
 }
 
 fn installs_silently(channel: Channel) -> bool {
-    matches!(channel, Channel::Installer | Channel::Dmg | Channel::Store)
+    matches!(channel, Channel::Installer | Channel::AppImage | Channel::Dmg | Channel::Store)
 }
 
 fn stage(channel: Channel, version: &str) -> Result<Option<Pending>, String> {
@@ -297,6 +313,7 @@ fn stage(channel: Channel, version: &str) -> Result<Option<Pending>, String> {
     }
     let Some(asset) = pick_asset(&release.assets, channel) else { return Ok(None) };
     match channel {
+        Channel::AppImage => swap_appimage(asset, version).map(|file| Some(Pending::Swapped(file))),
         Channel::Installer | Channel::Dmg => {
             let dest = std::env::temp_dir().join(&asset.name);
             download(asset, &dest, version)?;
@@ -319,6 +336,11 @@ fn apply(pending: Pending, relaunch: bool) -> Result<(), String> {
         Pending::Installer(path) => {
             let args: &[&str] = if relaunch { &INSTALLER_ARGS } else { &SILENT_INSTALLER_ARGS };
             quiet(&path).args(args).spawn().map_err(|e| format!("could not start the installer ({e})"))?;
+        }
+        Pending::Swapped(file) => {
+            if relaunch {
+                start_after(&file, std::process::id())?;
+            }
         }
         #[cfg(target_os = "macos")]
         Pending::Dmg(path) => {
@@ -395,7 +417,11 @@ fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
             quiet(&dest).args(INSTALLER_ARGS).spawn().map_err(|e| format!("could not start the installer ({e})"))?;
             Ok(UpdateOutcome::Restarting)
         }
-        Channel::Deb => install_deb(asset, version),
+        Channel::AppImage => {
+            let Ok(file) = swap_appimage(asset, version) else { return open_release_page() };
+            start_after(&file, std::process::id())?;
+            Ok(UpdateOutcome::Restarting)
+        }
         Channel::Dmg => {
             let dest = std::env::temp_dir().join(&asset.name);
             download(asset, &dest, version)?;
@@ -406,34 +432,41 @@ fn run_update(channel: Channel, version: &str) -> CmdResult<UpdateOutcome> {
     }
 }
 
-#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+fn swap_appimage(asset: &Asset, version: &str) -> Result<PathBuf, String> {
+    let file = appimage().ok_or("could not find EzReader's own file")?;
+    let new = with_suffix(&file, ".new");
+    download(asset, &new, version)?;
+    put_in_place(&new, &file)?;
+    Ok(file)
+}
+
+fn put_in_place(new: &Path, file: &Path) -> Result<(), String> {
+    let placed = std::fs::metadata(file)
+        .and_then(|old| std::fs::set_permissions(new, old.permissions()))
+        .and_then(|()| std::fs::rename(new, file));
+    placed.map_err(|e| {
+        let _ = std::fs::remove_file(new);
+        format!("could not replace EzReader ({e})")
+    })
+}
+
+const START_WHEN_GONE: &str =
+    r#"n=0; while kill -0 "$1" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n+1)); done; exec "$0""#;
+
+fn start_after(program: &Path, pid: u32) -> Result<(), String> {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", START_WHEN_GONE]).arg(program).arg(pid.to_string());
+    for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        cmd.env_remove(name);
+    }
+    cmd.spawn().map_err(|e| format!("could not restart EzReader ({e})"))?;
+    Ok(())
+}
+
 fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(suffix);
     PathBuf::from(s)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn install_deb(asset: &Asset, version: &str) -> CmdResult<UpdateOutcome> {
-    let dest = std::env::temp_dir().join(&asset.name);
-    download(asset, &dest, version)?;
-    let status = Command::new("pkexec").args(["apt-get", "install", "-y"]).arg(&dest).status();
-    match status {
-        Ok(s) if s.success() => {
-            let exe = current_exe().ok_or("could not find EzReader's own file")?;
-            Command::new(exe).spawn().map_err(|e| format!("could not restart EzReader ({e})"))?;
-            Ok(UpdateOutcome::Restarting)
-        }
-        _ => {
-            shell_open(&dest.to_string_lossy())?;
-            Ok(UpdateOutcome::Opened)
-        }
-    }
-}
-
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn install_deb(_asset: &Asset, _version: &str) -> CmdResult<UpdateOutcome> {
-    open_release_page()
 }
 
 #[cfg(target_os = "macos")]
@@ -636,7 +669,6 @@ mod tests {
     fn each_channel_gets_its_file() {
         let assets = [
             asset("ezreader.AppImage"),
-            asset("ezreader.deb"),
             asset("ezreader.dmg"),
             asset("ezreader.exe"),
             asset("ezreader.intoto.jsonl"),
@@ -644,7 +676,7 @@ mod tests {
         ];
         let name = |c| pick_asset(&assets, c).map(|a| a.name.as_str());
         assert_eq!(name(Channel::Installer), Some("ezreader.exe"));
-        assert_eq!(name(Channel::Deb), Some("ezreader.deb"));
+        assert_eq!(name(Channel::AppImage), Some("ezreader.AppImage"));
         assert_eq!(name(Channel::Dmg), Some("ezreader.dmg"));
         assert_eq!(name(Channel::Store), None);
         assert_eq!(name(Channel::Other), None);
@@ -654,7 +686,7 @@ mod tests {
     fn the_release_holds_the_files_the_updater_asks_for() {
         let workflow = include_str!("../../../.github/workflows/release.yml");
         let published: Vec<&str> = workflow.lines().map(str::trim).collect();
-        for channel in [Channel::Installer, Channel::Deb] {
+        for channel in [Channel::Installer, Channel::AppImage] {
             let name = asset_name(channel).unwrap();
             assert!(published.contains(&name), "release.yml does not publish {name}");
         }
@@ -665,14 +697,17 @@ mod tests {
     #[test]
     fn channel_comes_from_where_the_app_lives() {
         let store = r"C:\Program Files\WindowsApps\AlexBoudon.EzReader_1.1.0.0_x64__8wekyb3d8bbwe\EzReader.exe";
-        assert_eq!(classify("windows", store, false), Channel::Store);
-        assert_eq!(classify("windows", r"C:\Users\a\AppData\Local\EzReader\ezreader.exe", true), Channel::Installer);
-        assert_eq!(classify("windows", r"C:\Users\a\Downloads\ezreader-portable.exe", false), Channel::Other);
-        assert_eq!(classify("macos", "/Applications/EzReader.app/Contents/MacOS/ezreader", false), Channel::Dmg);
-        assert_eq!(classify("linux", "/usr/bin/ezreader", false), Channel::Deb);
-        assert_eq!(classify("linux", "/home/a/bin/ezreader", false), Channel::Other);
-        assert_eq!(classify("linux", "/tmp/.mount_x/usr/bin/ezreader", false), Channel::Other);
-        assert_eq!(classify("linux", "/app/bin/ezreader", false), Channel::Other);
+        assert_eq!(classify("windows", store, false, false), Channel::Store);
+        assert_eq!(
+            classify("windows", r"C:\Users\a\AppData\Local\EzReader\ezreader.exe", true, false),
+            Channel::Installer
+        );
+        assert_eq!(classify("windows", r"C:\Users\a\Downloads\ezreader-portable.exe", false, false), Channel::Other);
+        assert_eq!(classify("macos", "/Applications/EzReader.app/Contents/MacOS/ezreader", false, false), Channel::Dmg);
+        assert_eq!(classify("linux", "/usr/bin/ezreader", false, false), Channel::Other);
+        assert_eq!(classify("linux", "/home/a/bin/ezreader", false, false), Channel::Other);
+        assert_eq!(classify("linux", "/tmp/.mount_x/usr/bin/ezreader", false, true), Channel::AppImage);
+        assert_eq!(classify("linux", "/app/bin/ezreader", false, false), Channel::Other);
     }
 
     #[test]
@@ -730,15 +765,13 @@ mod tests {
 
     #[test]
     fn only_quiet_channels_update_on_their_own() {
-        for c in [Channel::Installer, Channel::Dmg, Channel::Store] {
+        for c in [Channel::Installer, Channel::AppImage, Channel::Dmg, Channel::Store] {
             assert!(installs_silently(c), "{c:?}");
         }
         #[cfg(not(target_os = "windows"))]
         assert_eq!(stage(Channel::Store, "1.0.0"), Ok(None));
-        for c in [Channel::Deb, Channel::Other] {
-            assert!(!installs_silently(c), "{c:?}");
-            assert_eq!(stage(c, "1.0.0"), Ok(None));
-        }
+        assert!(!installs_silently(Channel::Other));
+        assert_eq!(stage(Channel::Other, "1.0.0"), Ok(None));
     }
 
     #[test]
@@ -763,6 +796,71 @@ mod tests {
         assert!(bundle_is_replaceable(Path::new("/Users/a/Applications/EzReader.app")));
         assert!(!bundle_is_replaceable(Path::new("/Volumes/EzReader/EzReader.app")));
         assert!(!bundle_is_replaceable(Path::new("/private/var/folders/x/AppTranslocation/1/d/EzReader.app")));
+    }
+
+    #[test]
+    fn an_appimage_is_found_only_from_inside_its_mount() {
+        let dir = std::env::temp_dir().join(format!("ezreader-appimage-{}", std::process::id()));
+        let (mount, elsewhere) = (dir.join("mount"), dir.join("elsewhere"));
+        std::fs::create_dir_all(&mount).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let file = dir.join("ezreader.AppImage");
+        std::fs::write(&file, b"image").unwrap();
+        let exe = |root: &Path| root.canonicalize().unwrap().join("usr/bin/ezreader");
+        assert_eq!(appimage_of(&exe(&mount), &file, &mount), Some(file.canonicalize().unwrap()));
+        assert_eq!(appimage_of(&exe(&elsewhere), &file, &mount), None);
+        assert_eq!(appimage_of(&exe(&mount), &dir.join("gone.AppImage"), &mount), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_version_takes_the_place_of_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("ezreader-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, new) = (dir.join("ezreader.AppImage"), dir.join("ezreader.AppImage.new"));
+        std::fs::write(&file, b"old").unwrap();
+        std::fs::write(&new, b"new").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        put_in_place(&new, &file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert!(!new.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        std::fs::write(&new, b"newer").unwrap();
+        assert!(put_in_place(&new, &dir.join("gone")).is_err());
+        assert!(!new.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_new_version_starts_once_the_old_one_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ezreader-restart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (program, started) = (dir.join("program"), dir.join("started"));
+        std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", started.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut old = Command::new("sleep").arg("1").spawn().unwrap();
+        start_after(&program, old.id()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(!started.exists());
+        old.wait().unwrap();
+        for _ in 0..50 {
+            if started.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(started.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -792,9 +890,7 @@ mod tests {
         assert!(installs_silently(Channel::Installer));
         assert!(installs_silently(Channel::Dmg));
         assert!(installs_silently(Channel::Store));
-        assert!(!installs_silently(Channel::Deb));
         assert!(!installs_silently(Channel::Other));
-        assert_eq!(stage(Channel::Deb, "1.0.0"), Ok(None));
         assert_eq!(stage(Channel::Other, "1.0.0"), Ok(None));
         #[cfg(not(target_os = "windows"))]
         assert_eq!(stage(Channel::Store, "1.0.0"), Ok(None));
