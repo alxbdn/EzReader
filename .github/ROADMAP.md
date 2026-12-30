@@ -1,6 +1,6 @@
 # Roadmap
 
-What EzReader plans for the next twelve months, in rough order. Plans change; the [issues](https://github.com/alxbdn/EzReader/issues) and [pull requests](https://github.com/alxbdn/EzReader/pulls) show what is in progress. What EzReader will not do is just as stable: no account, no telemetry, no AI features, nothing sent off the computer.
+What EzReader plans for the next twelve months, in rough order. Plans change; the [issues](https://github.com/alxbdn/EzReader/issues) and [pull requests](https://github.com/alxbdn/EzReader/pulls) show what is in progress. What EzReader will not do is just as stable: no account, no telemetry, nothing sent off the computer.
 
 ## Trust and security
 

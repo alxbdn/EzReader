@@ -15,7 +15,7 @@ EzReader is a small open-source project with one maintainer and one backup maint
 
 - **Day-to-day changes** (bug fixes, small features, dependency updates) are decided by the maintainer through pull request review. A change is merged once CI passes: tests, Clippy, the security scans and the load test.
 - **Larger changes** (new features, a change of file format, a new platform, a new dependency with network or file access) start as an issue so that anyone can comment before the work begins. The maintainer decides, and writes down the reason in the issue.
-- **Principles that guide every decision**: EzReader works offline, collects no data, has no AI features and no account, and stays small and fast. A proposal that breaks one of these is declined.
+- **Principles that guide every decision**: EzReader works offline, collects no data, needs no account, and stays fast. A proposal that breaks one of these is declined.
 - **Disagreements** are discussed in the issue or pull request. The maintainer has the final say and explains it.
 
 ## Releases
