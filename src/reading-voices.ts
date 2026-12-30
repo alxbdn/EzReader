@@ -1,21 +1,23 @@
 import { READING_LANGUAGES, readingLanguage, type ReadingLanguage } from "./reading-language";
 
 export const VOICE_NAMES = {
-  amelie: "Amélie", alex: "Alex", ashley: "Ashley", brad: "Brad", carmen: "Carmen", pablo: "Pablo", heidi: "Heidi", hans: "Hans",
-  bianca: "Bianca", mario: "Mario", maria: "Maria", joao: "João", anneke: "Anneke", kees: "Kees",
+  orlane: "Orlane", loic: "Loïc", violet: "Violet", brad: "Brad", carmen: "Carmen", pablo: "Pablo", heidi: "Heidi", hans: "Hans",
+  bianca: "Bianca", mario: "Mario", cristina: "Cristina", joao: "João", anneke: "Anneke", kees: "Kees",
 } as const;
 
 export type Voice = keyof typeof VOICE_NAMES;
 
 export const VOICES: Record<ReadingLanguage, readonly [Voice, Voice]> = {
-  fr: ["amelie", "alex"],
-  en: ["ashley", "brad"],
+  fr: ["orlane", "loic"],
+  en: ["violet", "brad"],
   es: ["carmen", "pablo"],
   de: ["heidi", "hans"],
   it: ["bianca", "mario"],
-  pt: ["maria", "joao"],
+  pt: ["cristina", "joao"],
   nl: ["anneke", "kees"],
 };
+
+const RENAMED: Record<string, Voice> = { alex: "loic" };
 
 export interface VoiceChoice {
   language: ReadingLanguage;
@@ -46,8 +48,8 @@ export function saveSpeed(speed: number): void {
 }
 
 export function savedVoice(language: ReadingLanguage): Voice {
-  const saved = load(`${VOICE_KEY}.${language}`);
-  return VOICES[language].find((voice) => voice === saved) ?? VOICES[language][0];
+  const saved = load(`${VOICE_KEY}.${language}`) ?? "";
+  return VOICES[language].find((voice) => voice === (RENAMED[saved] ?? saved)) ?? VOICES[language][0];
 }
 
 export function saveVoice(language: ReadingLanguage, voice: Voice): void {

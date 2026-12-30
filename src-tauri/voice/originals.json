@@ -68,12 +68,6 @@
       "sha256": "4bc1c0d4d54f9480183e94c94cfabf74fd89b0912537d4ef607d1982c4a381ec"
     },
     {
-      "name": "it.mario.voice.safetensors",
-      "path": "languages/italian/embeddings/giovanni.safetensors",
-      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
-      "sha256": "5cede7852c7076f611750e4a8d3c95d19c6386852abc55940b3279f775fc5f9b"
-    },
-    {
       "name": "pt.safetensors",
       "path": "languages/portuguese/model.safetensors",
       "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
@@ -84,12 +78,6 @@
       "path": "languages/portuguese/tokenizer.json",
       "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
       "sha256": "b33e269f7f042a763080d71ba087d74d2f6759674b238a723c028e436b1a25ab"
-    },
-    {
-      "name": "pt.maria.voice.safetensors",
-      "path": "languages/portuguese/embeddings/lola.safetensors",
-      "revision": "0fc18535ef60b43603130f82832a2b6dbbe6b04b",
-      "sha256": "0169b537f8a562907eacba75bfa35ce645fa88f9f2e7da3b29aa35af8ac10bad"
     },
     {
       "name": "nl.safetensors",

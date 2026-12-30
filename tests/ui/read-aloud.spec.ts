@@ -38,7 +38,7 @@ test.describe("Read aloud in a book", () => {
     await speaker(page).click();
     await expect(player(page)).toBeVisible();
     await expect.poll(() => marked(page)).toBe("The pier");
-    expect((await spoken(page))[0]).toEqual({ language: "en", voice: "ashley", text: "The pier" });
+    expect((await spoken(page))[0]).toEqual({ language: "en", voice: "violet", text: "The pier" });
     await player(page).getByRole("button", { name: "Next sentence" }).click();
     await expect.poll(() => marked(page)).toBe("The old lighthouse stood at the end of the pier, white and silent.");
     await player(page).getByRole("button", { name: "Previous sentence" }).click();
@@ -116,11 +116,11 @@ test.describe("Read aloud in a book", () => {
       await box.getByRole("menuitemradio", { name: to }).click();
       await expect(box.getByRole("menuitemradio")).toHaveCount(0);
     };
-    await expect(box.getByRole("radio", { checked: true })).toHaveText("Ashley");
+    await expect(box.getByRole("radio", { checked: true })).toHaveText("Violet");
     await pick("English", "Français");
-    await expect(box.getByRole("radio")).toHaveText(["Amélie", "Alex"]);
-    await box.getByRole("radio", { name: "Alex" }).click();
-    await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "alex" });
+    await expect(box.getByRole("radio")).toHaveText(["Orlane", "Loïc"]);
+    await box.getByRole("radio", { name: "Loïc" }).click();
+    await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "loic" });
     await pick("Français", "English");
     await box.getByRole("radio", { name: "Brad" }).click();
     await speaker(page).click();

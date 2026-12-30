@@ -1,6 +1,6 @@
 import type { ReadingLanguage } from "./reading-language";
 
-const LETTERS_PER_SECOND: Record<ReadingLanguage, number> = { fr: 21, en: 18, es: 15.5, de: 17.5, it: 17, pt: 14, nl: 15.5 };
+const LETTERS_PER_SECOND: Record<ReadingLanguage, number> = { fr: 21, en: 20.5, es: 15.5, de: 17.5, it: 14.5, pt: 14, nl: 15.5 };
 const USUAL_PACE = 0.15;
 const PACE_KEY = "ezreader.readAloud.pace";
 

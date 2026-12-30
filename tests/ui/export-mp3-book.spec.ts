@@ -63,7 +63,7 @@ test.describe("Export a book as MP3", () => {
     await expect(toast(page)).toHaveText("Saved as Test Book.mp3", { timeout: 20_000 });
     await expect(card(page)).toHaveCount(0);
     const [job] = await jobs(page);
-    expect(job).toMatchObject({ language: "en", voice: "ashley", speed: 1, output: "/docs/Test Book.mp3" });
+    expect(job).toMatchObject({ language: "en", voice: "violet", speed: 1, output: "/docs/Test Book.mp3" });
     const chapter = (n: number, link: string[] = []) => [
       `Chapter ${n}`,
       ...Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1} of chapter ${n}, with enough words to fill a line of the reader.`),
