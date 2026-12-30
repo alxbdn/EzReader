@@ -13,6 +13,7 @@ import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-contr
 import {
   ICON_INFO,
   ICON_TOOLBOX,
+  ICON_TOUR,
   ICON_ACTUAL_SIZE,
   ICON_PRESENT,
   ICON_MODE_READ,
@@ -31,6 +32,7 @@ import {
 } from "./icons";
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
+import { Toolbox, type ToolboxTool } from "./toolbox";
 import { blockedWhileProtected } from "./read-only";
 import type { RedactPatternKind } from "./redact-patterns";
 
@@ -148,18 +150,15 @@ export class Toolbar {
   private zoom!: ZoomControl;
   readonly brightness = new BrightnessButton();
   private pages!: PagesButton;
-  private infoEntry!: HTMLButtonElement;
-  private moreBtn!: HTMLButtonElement;
-  private moreMenu!: HTMLElement;
+  private toolbox!: Toolbox;
   private sidebarBtn!: HTMLButtonElement;
   private saveBtn!: HTMLButtonElement;
-  private lockEntry!: HTMLButtonElement;
   private lockBtn!: HTMLButtonElement;
   private infoBtn!: HTMLButtonElement;
   private themeSwitch!: ThemeSwitch;
   private idleParts: HTMLElement[] = [];
   private rowFit: ResizeObserver | null = null;
-  private lockTexts = { on: "Remove the password…", off: "Protect with a password…" };
+  private lockTexts = { on: "Remove protection", off: "Protect" };
   private lockTitles = { on: "Protected: remove the password", off: "Protect with a password" };
   private locked = false;
 
@@ -195,13 +194,16 @@ export class Toolbar {
     this._i18nText.forEach((key, el)  => { const v = t[key]; if (v !== undefined) el.textContent = v; });
     this._i18nTitle.forEach((key, el) => { const v = t[key]; if (v !== undefined) el.title = v; });
     this.lockTitles = { on: t.ttLockOn ?? "Protected: remove the password", off: t.ttLockOff ?? "Protect with a password" };
-    this.lockTexts = { on: t.moreUnprotect ?? "Remove the password…", off: t.moreProtect ?? "Protect with a password…" };
+    this.lockTexts = { on: t.pwRemoveOk ?? "Remove protection", off: t.pwProtectOk ?? "Protect" };
     this.setProtected(this.locked);
     const shift = t.kbdShift ?? "Shift";
     for (const [el, raw] of this.shortcutEls) el.textContent = raw.replace("Shift", shift);
     this.syncPointerBtn();
     this.zoom.applyTranslations(t);
     this.pages.applyTranslations(t);
+    this.syncPagesTile();
+    this.toolbox.setTitle(t.ttMore ?? "More tools");
+    this.brightness.setTitle(t.settingsBrightness ?? "Page brightness");
     this.themeSwitch.applyTranslations(t);
     this.search.applyTranslations(t);
     this.macMenu?.applyTranslations(t);
@@ -265,11 +267,16 @@ export class Toolbar {
   updateLayout(columns: number | null, mode: "vertical" | "horizontal", shown: number = columns ?? 1, even = false): void {
     const two = mode === "vertical" && shown >= 2;
     this.pages.show(!two ? "1" : even ? "2-even" : "2-odd");
+    this.syncPagesTile();
     this.setMark("cols-1", mode === "vertical" && columns === 1);
     this.setMark("cols-2", mode === "vertical" && columns === 2 && !even);
     this.setMark("cols-2-even", mode === "vertical" && columns === 2 && even);
     this.setMark("scroll-vertical", mode === "vertical");
     this.setMark("scroll-horizontal", mode === "horizontal");
+  }
+
+  private syncPagesTile(): void {
+    this.toolbox.show("pages", { icon: this.pages.icon, title: this.pages.el.title });
   }
 
   private setMark(id: string, on: boolean): void {
@@ -281,8 +288,7 @@ export class Toolbar {
   }
 
   setInfoOpen(open: boolean): void {
-    this.infoEntry.classList.toggle("current", open);
-    this.infoEntry.setAttribute("aria-current", String(open));
+    this.toolbox.show("info", { current: open });
     this.infoBtn.classList.toggle("active", open);
     this.infoBtn.setAttribute("aria-pressed", String(open));
   }
@@ -294,15 +300,13 @@ export class Toolbar {
 
   setProtected(on: boolean): void {
     this.locked = on;
-    if (!this.lockEntry) return;
-    const [icon, label] = Array.from(this.lockEntry.children) as HTMLElement[];
-    icon!.innerHTML = on ? ICON_LOCK : ICON_UNLOCK;
-    label!.textContent = on ? this.lockTexts.on : this.lockTexts.off;
-    this.lockEntry.classList.toggle("on", on);
-    this.lockEntry.title = on ? this.lockTitles.on : this.lockTitles.off;
-    this.lockBtn.innerHTML = on ? ICON_LOCK : ICON_UNLOCK;
+    const icon = on ? ICON_LOCK : ICON_UNLOCK;
+    const title = on ? this.lockTitles.on : this.lockTitles.off;
+    this.toolbox.show("password", { icon, title, on });
+    this.toolbox.label("password").textContent = on ? this.lockTexts.on : this.lockTexts.off;
+    this.lockBtn.innerHTML = icon;
     this.lockBtn.classList.toggle("on", on);
-    this.lockBtn.title = this.lockEntry.title;
+    this.lockBtn.title = title;
   }
 
   private syncThemeMark(): void {
@@ -678,8 +682,6 @@ export class Toolbar {
       },
     }, { min: MIN_SCALE, max: MAX_SCALE });
 
-    this.reg(this.brightness.button, undefined, "settingsBrightness");
-
     this.pages = new PagesButton((next: Spread) => {
       this.emit({ type: "columns", n: next === "1" ? 1 : 2, even: next === "2-even" });
     });
@@ -697,52 +699,7 @@ export class Toolbar {
     const modeSeg = this.segment(...this.modeBtns);
     modeSeg.classList.add("mode-segment");
 
-    this.moreBtn = this.btn(ICON_TOOLBOX, "More tools", "icon-btn tb-square tb-more");
-    this.reg(this.moreBtn, undefined, "ttMore");
-    this.moreBtn.setAttribute("aria-haspopup", "menu");
-    this.moreBtn.setAttribute("aria-expanded", "false");
-    this.moreBtn.addEventListener("click", () => this.toggleMoreMenu());
-    this.moreMenu = document.createElement("div");
-    this.moreMenu.className = "tb-more-menu";
-    this.moreMenu.setAttribute("role", "menu");
-    const moreEntry = (icon: string, text: string, key: keyof Translations | null, e: ToolbarEvent, shortcut?: string): HTMLButtonElement => {
-      const entry = document.createElement("button");
-      entry.className = "menu-entry";
-      entry.setAttribute("role", "menuitem");
-      const ic = document.createElement("span");
-      ic.className = "more-icon";
-      ic.innerHTML = icon;
-      const label = document.createElement("span");
-      label.className = "more-label";
-      label.textContent = text;
-      if (key) this.reg(label, key);
-      entry.append(ic, label);
-      if (shortcut) {
-        const sc = document.createElement("span");
-        sc.className = "shortcut";
-        sc.textContent = shortcut;
-        entry.append(sc);
-      }
-      entry.addEventListener("click", () => { this.closeMoreMenu(); this.emit(e); });
-      return entry;
-    };
-    const moreSep = document.createElement("div");
-    moreSep.className = "menu-sep";
-    this.lockEntry = moreEntry(ICON_UNLOCK, this.lockTexts.off, null, { type: "password" });
-    this.lockEntry.classList.add("more-lock");
-    this.infoEntry = moreEntry(ICON_INFO, "Document info", "ttInfo", { type: "info" });
-    this.moreMenu.append(
-      moreEntry(ICON_COMPRESS_LAYERS, "Compress…", "moreCompress", { type: "compress" }),
-      this.lockEntry,
-      moreSep,
-      moreEntry(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
-      moreEntry(ICON_PRESENT, "Present", "menuPresent", { type: "present" }, "F5"),
-      this.infoEntry,
-    );
-    this.setupMoreMenu();
-    const moreWrap = document.createElement("div");
-    moreWrap.className = "tb-more-wrap";
-    moreWrap.append(this.moreBtn, this.moreMenu);
+    this.toolbox = this.buildToolbox();
 
     const action = (icon: string, title: string, key: keyof Translations, e: ToolbarEvent): HTMLButtonElement => {
       const b = this.btn(icon, title, "icon-btn");
@@ -756,16 +713,15 @@ export class Toolbar {
     this.infoBtn = action(ICON_INFO, "Document info", "ttInfo", { type: "info" });
     const exportBtn = action(ICON_EXPORT, "Export or convert (pictures, Word, Excel…)", "ttExport", { type: "export" });
     exportBtn.classList.add("tb-square", "tb-export");
-    const realBtn = action(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" });
-    realBtn.classList.add("tb-real");
     const actions = this.segment(
       action(ICON_COMPRESS_LAYERS, "Compress PDF", "ttCompress", { type: "compress" }),
       this.lockBtn,
       this.brightness.el,
       this.pages.el,
-      realBtn,
+      action(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
       action(ICON_PRESENT, "Present (F5)", "ttPresent", { type: "present" }),
       this.infoBtn,
+      action(ICON_TOUR, "Welcome tour", "tourMenu", { type: "tour" }),
     );
     actions.classList.add("tb-actions");
 
@@ -778,7 +734,7 @@ export class Toolbar {
 
     const right = document.createElement("div");
     right.className = "toolbar-group tb-right";
-    right.append(moreWrap, this.search.el, this.themeSwitch.el);
+    right.append(this.toolbox.el, this.search.el, this.themeSwitch.el);
 
     const left = document.createElement("div");
     left.className = "toolbar-group tb-left";
@@ -792,7 +748,7 @@ export class Toolbar {
     main.append(left, right);
     this.idleParts = [
       ...Array.from(left.children).filter((el) => el !== this.sidebarBtn) as HTMLElement[],
-      moreWrap, this.search.el,
+      this.toolbox.el, this.search.el,
     ];
     this.updateLayout(null, "vertical");
     this.syncModeBtns();
@@ -804,57 +760,31 @@ export class Toolbar {
     }
   }
 
-  private toggleMoreMenu(): void {
-    if (this.moreMenu.classList.contains("open")) { this.closeMoreMenu(); return; }
-    this.closeAllMenus();
-    this.moreMenu.classList.add("open");
-    this.moreBtn.classList.add("open");
-    this.moreBtn.setAttribute("aria-expanded", "true");
-    this.moreMenu.querySelector<HTMLButtonElement>(".menu-entry:not(:disabled, [hidden])")?.focus();
-  }
-
-  private closeMoreMenu(): void {
-    if (!this.moreMenu.classList.contains("open")) return;
-    this.moreMenu.classList.remove("open");
-    this.moreBtn.classList.remove("open");
-    this.moreBtn.setAttribute("aria-expanded", "false");
-  }
-
-  private setupMoreMenu(): void {
-    document.addEventListener("mousedown", (e) => {
-      const target = e.target as Node;
-      if (this.moreMenu.contains(target) || this.moreBtn.contains(target)) return;
-      this.closeMoreMenu();
-    });
-    window.addEventListener("blur", () => this.closeMoreMenu());
-    this.moreMenu.addEventListener("keydown", (e) => {
-      const entries = Array.from(this.moreMenu.querySelectorAll<HTMLButtonElement>(".menu-entry:not(:disabled, [hidden])"));
-      const at = entries.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === "Escape") {
-        this.closeMoreMenu();
-        this.moreBtn.focus();
-      } else if (e.key === "ArrowDown") {
-        entries[(at + 1) % entries.length]?.focus();
-      } else if (e.key === "ArrowUp") {
-        entries[(at - 1 + entries.length) % entries.length]?.focus();
-      } else if (e.key === "Home") {
-        entries[0]?.focus();
-      } else if (e.key === "End") {
-        entries[entries.length - 1]?.focus();
-      } else if (e.key === "Tab") {
-        this.closeMoreMenu();
-        return;
-      } else {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-    });
+  private buildToolbox(): Toolbox {
+    const send = (e: ToolbarEvent) => () => this.emit(e);
+    const tools: (ToolboxTool & { label: keyof Translations; name: string; title?: keyof Translations })[] = [
+      { id: "compress", icon: ICON_COMPRESS_LAYERS, label: "compressTitle", name: "Compress", title: "ttCompress", run: send({ type: "compress" }) },
+      { id: "password", icon: ICON_UNLOCK, label: "pwProtectOk", name: "Protect", run: send({ type: "password" }) },
+      { id: "pages", icon: this.pages.icon, label: "sbTitle", name: "Pages", run: () => this.pages.el.click(), staysOpen: true },
+      { id: "real-size", icon: ICON_ACTUAL_SIZE, label: "menuActualSize", name: "Actual size", title: "ttRealSize", run: send({ type: "zoom-real" }) },
+      { id: "present", icon: ICON_PRESENT, label: "menuPresent", name: "Present", title: "ttPresent", run: send({ type: "present" }) },
+      { id: "info", icon: ICON_INFO, label: "ttInfo", name: "Document info", title: "ttInfo", run: send({ type: "info" }) },
+      { id: "tour", icon: ICON_TOUR, label: "tourMenu", name: "Welcome tour", title: "tourMenu", run: send({ type: "tour" }) },
+    ];
+    const toolbox = new Toolbox(ICON_TOOLBOX, tools, this.brightness.createBar(), () => this.closeAllMenus());
+    toolbox.setTitle("More tools");
+    for (const { id, label, name, title } of tools) {
+      const text = toolbox.label(id);
+      text.textContent = name;
+      if (id !== "password") this.reg(text, label);
+      if (title) this.reg(text.parentElement!, undefined, title);
+    }
+    return toolbox;
   }
 
   private fitMainRow(main: HTMLElement): void {
-    const levels = ["tb-no-real", "tb-fold", "tb-dense", "tb-no-pages", "tb-no-brightness"];
-    const searchOpen = [250, 250, 190, 160, 120, 120];
+    const levels = ["tb-fold", "tb-dense", "tb-search-small"];
+    const searchOpen = [250, 190, 160, 120];
     const pill = this.search.el;
     const open = pill.classList.contains("open");
     const [left, right] = Array.from(main.children) as HTMLElement[];
@@ -872,6 +802,7 @@ export class Toolbar {
     main.classList.remove(...levels);
     let level = 0;
     while (level < levels.length && overflow(level) > 0) main.classList.add(levels[level++]);
+    if (level === 0) this.toolbox.close();
     const w = `${searchOpen[level]}px`;
     if (pill.style.getPropertyValue("--search-open-w") !== w) pill.style.setProperty("--search-open-w", w);
   }

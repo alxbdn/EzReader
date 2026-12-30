@@ -36,12 +36,6 @@ test.describe("Read aloud in a PDF", () => {
 
   test("lets the arrow keys go over the hidden menu items", async ({ page }) => {
     await openPaper(page, { readAloud: false });
-    await page.setViewportSize({ width: 720, height: 860 });
-    await page.locator(".tb-more").click();
-    const last = page.locator(".tb-more-menu .menu-entry").last();
-    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
-    await expect(last).toBeFocused();
-    await page.keyboard.press("Escape");
     await page.locator(".menubar-item", { hasText: "Tools" }).click();
     const tour = page.locator(".menu-entry", { hasText: "Welcome tour" });
     for (let i = 0; i < 9 && !(await tour.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("ArrowDown");

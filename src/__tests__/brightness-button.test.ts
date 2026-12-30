@@ -45,4 +45,26 @@ describe("BrightnessButton", () => {
     b.value = Number.NaN;
     expect(b.value).toBe(100);
   });
+
+  it("keeps its second slider in step with the first one", () => {
+    const { b, range } = mount(80);
+    const bar = b.createBar();
+    const second = bar.querySelector<HTMLInputElement>("input[type=range]")!;
+    const input = vi.fn<(v: number) => void>(), commit = vi.fn<(v: number) => void>();
+    b.onInput(input); b.onCommit(commit);
+    expect(second.value).toBe("80");
+    second.value = "50";
+    second.dispatchEvent(new Event("input"));
+    second.dispatchEvent(new Event("change"));
+    expect(b.value).toBe(50);
+    expect(range.value).toBe("50");
+    expect(input).toHaveBeenLastCalledWith(50);
+    expect(commit).toHaveBeenLastCalledWith(50);
+    expect(bar.querySelector<HTMLElement>(".brightness-bar-icon")!.dataset["level"]).toBe("1");
+    b.value = 90;
+    expect(second.value).toBe("90");
+    expect(bar.querySelector(".brightness-val")!.textContent).toBe("90 %");
+    b.setTitle("Luminosité");
+    expect(second.getAttribute("aria-label")).toBe("Luminosité");
+  });
 });
