@@ -75,6 +75,15 @@ for (const scheme of ["light", "dark"] as const) {
       });
     }
 
+    test("toolbox in a narrow window", async ({ page }) => {
+      await page.setViewportSize({ width: 740, height: 480 });
+      await start(page, { doc: true, readAloud: true });
+      await page.click(".tb-more");
+      await page.mouse.move(0, 0);
+      await expect(page).toHaveScreenshot(`toolbox-${scheme}.png`);
+      await expect(page.locator(".tb-more-menu")).toHaveScreenshot(`toolbox-panel-${scheme}.png`);
+    });
+
     for (const menu of ["file", "edit", "view", "tools"]) {
       test(`${menu} menu`, async ({ page }) => {
         await start(page, { doc: true });
