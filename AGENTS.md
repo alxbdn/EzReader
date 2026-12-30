@@ -11,7 +11,7 @@
 
 ## UI
 
-- Follow the `ezdesign` skill for any UI change (CSS, dialogs, toolbars, panels, icons, welcome screen, UI copy).
+- Follow the `ez-design` skill for any UI change (CSS, dialogs, toolbars, panels, icons, welcome screen, UI copy).
 - For a new interaction (drag, resize, preview), agree on a mockup or a two-line spec before coding it.
 - Attach before/after screenshots, light and dark, to every PR that changes the UI.
 
