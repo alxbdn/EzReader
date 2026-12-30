@@ -67,6 +67,13 @@ jobs:
             patchelf \
             libssl-dev \
             cups-client \
+            libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-alsa \
+            gstreamer1.0-pulseaudio \
+            gstreamer1.0-tools \
             xdg-utils
 
       - name: Setup Node.js
@@ -83,7 +90,15 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            src-tauri/voice
+
+      - name: Cache the read aloud voices
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/voice/pack
+          key: voices-${{ hashFiles('src-tauri/voice/originals.json', 'src-tauri/voice/recorded/*', 'src-tauri/voice/NOTICE.txt', 'src-tauri/voice/src/bin/pack.rs', 'src-tauri/voice/src/language.rs', 'src-tauri/voice/src/pack.rs') }}
 
       - name: Resolve version
         id: version
@@ -143,6 +158,18 @@ jobs:
           cp "src-tauri/target/release/bundle/appimage/EzReader_${VERSION}_amd64.AppImage" \
              dist-artifacts/ezreader.AppImage
           ls -lh dist-artifacts/ezreader.AppImage
+      - name: Check read aloud in the AppImage
+        shell: bash
+        run: |
+          APPIMAGE="$PWD/dist-artifacts/ezreader.AppImage"
+          cd "$RUNNER_TEMP"
+          "$APPIMAGE" --appimage-extract > /dev/null
+          squashfs-root/usr/bin/ezreader-voice --check --voices squashfs-root/usr/bin/../lib/EzReader/voices
+          PLUGINS="$(dirname "$(find squashfs-root -name libgstcoreelements.so | head -1)")"
+          for plugin in audioconvert audioresample autodetect alsa pulseaudio; do
+            ls "$PLUGINS/libgst${plugin}.so"
+          done
+
       - name: Upload the AppImage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

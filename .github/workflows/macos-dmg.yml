@@ -68,7 +68,15 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            src-tauri/voice
+
+      - name: Cache the read aloud voices
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/voice/pack
+          key: voices-${{ hashFiles('src-tauri/voice/originals.json', 'src-tauri/voice/recorded/*', 'src-tauri/voice/NOTICE.txt', 'src-tauri/voice/src/bin/pack.rs', 'src-tauri/voice/src/language.rs', 'src-tauri/voice/src/pack.rs') }}
 
       - name: Resolve version
         id: version
@@ -130,6 +138,16 @@ jobs:
           [[ "$ARCHS" == *x86_64* && "$ARCHS" == *arm64* ]]
           codesign --verify --deep --strict "$APP"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist"
+
+      - name: Check read aloud in the app
+        shell: bash
+        run: |
+          MACOS="src-tauri/target/universal-apple-darwin/release/bundle/macos/EzReader.app/Contents/MacOS"
+          ARCHS="$(lipo -archs "$MACOS/ezreader-voice")"
+          echo "Architectures: $ARCHS"
+          [[ "$ARCHS" == *x86_64* && "$ARCHS" == *arm64* ]]
+          sysctl -n machdep.cpu.brand_string
+          "$MACOS/ezreader-voice" --check --voices "$MACOS/../Resources/voices"
 
       - name: Stage disk image
         shell: bash

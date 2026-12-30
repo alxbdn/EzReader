@@ -14,6 +14,7 @@ const recorded = join(crate, "recorded");
 const pack = join(crate, "pack");
 const stamp = join(pack, "stamp.txt");
 const release = join(crate, "target", "release");
+const macProgram = join(crate, "target", "bundle", "ezreader-voice");
 const exe = (name) => join(release, process.platform === "win32" ? `${name}.exe` : name);
 
 export function originalUrl(repository, file) {
@@ -61,10 +62,33 @@ function run(command, args) {
   if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`);
 }
 
+export function otherMacTarget(triple, arch) {
+  if (triple !== "universal-apple-darwin") return null;
+  return arch === "arm64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin";
+}
+
+function compile(...options) {
+  run("cargo", ["build", "--release", "--locked", "--manifest-path", join(crate, "Cargo.toml"), "--config", join(crate, "avx2.toml"), ...options]);
+}
+
+function makeMacProgram() {
+  const parts = [exe("ezreader-voice")];
+  const other = otherMacTarget(process.env.TAURI_ENV_TARGET_TRIPLE, process.arch);
+  if (other) {
+    compile("--bin", "ezreader-voice", "--target", other);
+    parts.push(join(crate, "target", other, "release", "ezreader-voice"));
+  }
+  mkdirSync(dirname(macProgram), { recursive: true });
+  run("lipo", ["-create", ...parts, "-output", macProgram]);
+  run("codesign", ["--force", "--sign", "-", macProgram]);
+}
+
 async function main() {
-  const manifest = join(crate, "Cargo.toml");
-  run("cargo", ["build", "--release", "--locked", "--manifest-path", manifest, "--config", join(crate, "avx2.toml")]);
-  if (process.env.TAURI_ENV_DEBUG === "true") {
+  const onMac = process.platform === "darwin";
+  if (onMac) process.env.MACOSX_DEPLOYMENT_TARGET ??= "11.0";
+  compile();
+  if (onMac) makeMacProgram();
+  if (process.env.TAURI_ENV_DEBUG === "true" && process.platform === "win32") {
     console.log("Debug build: the voice files are not needed.");
     return;
   }
@@ -79,7 +103,7 @@ async function main() {
     for (const name of ["NOTICE.txt", "LAME-LICENSE.txt"]) copyFileSync(join(crate, name), join(pack, name));
     writeFileSync(stamp, wanted);
   }
-  run(exe("ezreader-voice"), ["--check", "--voices", pack]);
+  run(onMac ? macProgram : exe("ezreader-voice"), ["--check", "--voices", pack]);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

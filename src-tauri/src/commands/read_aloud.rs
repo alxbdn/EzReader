@@ -8,8 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::Manager;
 
-const PROGRAM: &str = "ezreader-voice.exe";
-const VOICES: &str = "voices";
+const PROGRAM: &str = if cfg!(windows) { "ezreader-voice.exe" } else { "ezreader-voice" };
 const VOICE_FILE: &str = "fr.weights";
 const MOST_AUDIO_BYTES: usize = 1 << 20;
 
@@ -150,7 +149,16 @@ fn program_in(folder: &Path, voices: &Path) -> Option<(PathBuf, PathBuf)> {
 
 pub(super) fn voice_command(in_background: bool) -> CmdResult<Command> {
     let (program, voices) = installed_program().ok_or("the voices are not installed")?;
+    #[cfg(windows)]
     let mut command = Command::new(program);
+    #[cfg(not(windows))]
+    let mut command = if in_background {
+        let mut polite = Command::new("nice");
+        polite.args(["-n", "10"]).arg(program);
+        polite
+    } else {
+        Command::new(program)
+    };
     command.arg("--voices").arg(voices);
     #[cfg(windows)]
     {
@@ -159,18 +167,24 @@ pub(super) fn voice_command(in_background: bool) -> CmdResult<Command> {
         const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
         command.creation_flags(CREATE_NO_WINDOW | if in_background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 });
     }
-    #[cfg(not(windows))]
-    let _ = in_background;
     Ok(command)
 }
 
+fn voices_from_program(os: &str) -> &'static str {
+    match os {
+        "macos" => "../Resources/voices",
+        "linux" => "../lib/EzReader/voices",
+        _ => "voices",
+    }
+}
+
 fn installed_program() -> Option<(PathBuf, PathBuf)> {
-    if !cfg!(windows) || !processor_is_fast_enough() {
+    if !processor_is_fast_enough() {
         return None;
     }
     let app = std::env::current_exe().ok()?;
     let folder = app.parent()?;
-    program_in(folder, &folder.join(VOICES)).or_else(|| {
+    program_in(folder, &folder.join(voices_from_program(std::env::consts::OS))).or_else(|| {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("voice");
         cfg!(debug_assertions).then(|| program_in(&source.join("target/release"), &source.join("pack")))?
     })
@@ -189,7 +203,7 @@ fn processor_is_fast_enough() -> bool {
 
 #[cfg(not(target_arch = "x86_64"))]
 fn processor_is_fast_enough() -> bool {
-    false
+    cfg!(target_arch = "aarch64")
 }
 
 #[tauri::command(async)]
@@ -285,13 +299,30 @@ mod tests {
     #[test]
     fn the_program_needs_its_voices() {
         let folder = std::env::temp_dir().join(format!("ezreader-read-aloud-{}", std::process::id()));
-        let voices = folder.join(VOICES);
+        let voices = folder.join("voices");
         std::fs::create_dir_all(&voices).unwrap();
         std::fs::write(folder.join(PROGRAM), b"").unwrap();
         assert_eq!(program_in(&folder, &voices), None);
         std::fs::write(voices.join(VOICE_FILE), b"").unwrap();
         assert_eq!(program_in(&folder, &voices), Some((folder.join(PROGRAM), voices)));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    fn packaged(config: &str, system: &str) -> Vec<String> {
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        let files = config.pointer(&format!("/bundle/{system}/files")).and_then(|files| files.as_object());
+        files.unwrap().keys().cloned().collect()
+    }
+
+    #[test]
+    fn the_packages_hold_the_program_and_its_voices_where_the_app_looks() {
+        let linux = packaged(include_str!("../../tauri.linux.conf.json"), "linux/appimage");
+        assert_eq!(linux, ["/usr/bin/ezreader-voice", "/usr/lib/EzReader/voices"]);
+        assert_eq!(voices_from_program("linux"), "../lib/EzReader/voices");
+        let macos = packaged(include_str!("../../tauri.macos.conf.json"), "macOS");
+        assert_eq!(macos, ["MacOS/ezreader-voice", "Resources/voices"]);
+        assert_eq!(voices_from_program("macos"), "../Resources/voices");
+        assert_eq!(voices_from_program("windows"), "voices");
     }
 
     fn echo(state: &Arc<ReadAloud>, window: &str) -> mpsc::Receiver<String> {

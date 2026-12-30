@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "npm run build:voice"
+  },
+  "bundle": {
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/bin/ezreader-voice": "voice/target/release/ezreader-voice",
+          "/usr/lib/EzReader/voices": "voice/pack"
+        }
+      }
+    }
+  }
+}
