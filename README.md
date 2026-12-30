@@ -7,6 +7,7 @@
 **Listen to your ebooks. Read, sign and edit your PDFs.**<br>
 Your files stay on your computer. No account, no cloud, no telemetry.
 
+<a href="https://www.buymeacoffee.com/alxbdn"><img src=".github/readme/coffee.svg" width="56" alt="Buy me a coffee"></a>&emsp;&emsp;
 <a href="#windows"><img src=".github/readme/windows.svg" width="56" alt="Install on Windows"></a>&nbsp;&nbsp;
 <a href="#macos"><img src=".github/readme/macos.svg" width="56" alt="Install on macOS"></a>&nbsp;&nbsp;
 <a href="#linux"><img src=".github/readme/linux.svg" width="56" alt="Install on Linux"></a>
