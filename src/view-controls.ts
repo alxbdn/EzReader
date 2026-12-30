@@ -38,6 +38,7 @@ export class PagesButton {
   }
 
   get state(): Spread { return this.spread; }
+  get icon(): string { return SPREAD_ICON[this.spread]; }
 
   show(spread: Spread): void {
     this.spread = spread;
