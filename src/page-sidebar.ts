@@ -1,4 +1,4 @@
-import { ICON_TRASH, ICON_TURN_LEFT } from "./icons";
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
 import { renderBookmarkRows, syncPageRibbon } from "./bookmarks";
 import { slideIn } from "./motion";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
@@ -12,12 +12,6 @@ const DRAG_THRESHOLD_PX = 5;
 const AUTOSCROLL_EDGE_PX = 48;
 const AUTOSCROLL_STEP_PX = 14;
 
-const svg = (body: string, size = 12, stroke = 2.5): string =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-const ICON_OUTLINE = svg(`<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>`, 13, 2);
-const ICON_PLUS_LG = svg(`<path d="M12 5v14"/><path d="M5 12h14"/>`, 22, 2);
-const ICON_UP     = svg(`<path d="m18 15-6-6-6 6"/>`, 13, 2.5);
-const ICON_DOWN   = svg(`<path d="m6 9 6 6 6-6"/>`, 13, 2.5);
 const HOLD_DELAY_MS = 500;
 const HOLD_REPEAT_MS = 45;
 
@@ -148,7 +142,7 @@ export class PageSidebar {
 
     this.outlineBtn = document.createElement("button");
     this.outlineBtn.className = "sb-pill sb-icon-pill sb-outline";
-    this.outlineBtn.innerHTML = ICON_OUTLINE;
+    this.outlineBtn.innerHTML = ICON_TOC;
     this.title(this.outlineBtn, "sbOutlineHint", "Document structure");
     this.outlineBtn.addEventListener("click", () => this.setOutlineMode(!this.outlineMode));
 
@@ -165,7 +159,7 @@ export class PageSidebar {
 
     this.addCard = document.createElement("button");
     this.addCard.className = "page-sidebar-add";
-    this.addCard.innerHTML = ICON_PLUS_LG;
+    this.addCard.innerHTML = ICON_PLUS;
     const addLabel = document.createElement("span");
     this.text(addLabel, "sbAppendPdf", "Add a file");
     this.addCard.append(addLabel);
@@ -405,8 +399,8 @@ export class PageSidebar {
   private buildPageNav(): HTMLElement {
     const pill = document.createElement("div");
     pill.className = "page-nav-pill";
-    const prev = this.navArrow(ICON_UP, -1, "ttPagePrev", "Previous page (hold to scroll)");
-    const next = this.navArrow(ICON_DOWN, 1, "ttPageNext", "Next page (hold to scroll)");
+    const prev = this.navArrow(ICON_CHEVRON_UP, -1, "ttPagePrev", "Previous page (hold to scroll)");
+    const next = this.navArrow(ICON_CHEVRON_DOWN, 1, "ttPageNext", "Next page (hold to scroll)");
     this.pageInput = document.createElement("input");
     this.pageInput.className = "page-nav-input";
     this.pageInput.inputMode = "numeric";
