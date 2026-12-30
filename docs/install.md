@@ -73,6 +73,8 @@ The file names do not change between versions. Version 1.8.1 and earlier version
 
 The opening screen shows a green check when your version is the latest one. If a new version is available, the opening screen shows an **Update** button.
 
+EzReader downloads the new version on its own and installs it when you close it. This applies to the Windows installer, the Microsoft Store, the disk image and the AppImage. For the `.deb` package, click **Update** and type your password. The AppImage must be in a folder that you can change.
+
 You can also update EzReader with a command:
 
 - **Microsoft Store:** `winget upgrade --id 9P9PVN4DRVS8`

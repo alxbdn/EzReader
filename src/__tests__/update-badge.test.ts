@@ -137,6 +137,13 @@ describe("update badge", () => {
     expect(el.dataset["state"]).toBe("outdated");
   });
 
+  it.each(["installer", "appImage", "dmg", "store"] as const)("downloads %s updates on its own", async (channel) => {
+    const { badge, el, deps } = setUp({ check: async () => status({ channel }), prepare: vi.fn(async () => "ready" as const) });
+    await badge.refresh();
+    expect(deps.prepare).toHaveBeenCalledOnce();
+    expect(el.dataset["state"]).toBe("ready");
+  });
+
   it("does not download when up to date", async () => {
     const { badge, deps } = setUp({ check: async () => status({ upToDate: true }) });
     await badge.refresh();
