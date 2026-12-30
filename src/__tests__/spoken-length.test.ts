@@ -7,17 +7,17 @@ describe("the length of a spoken text", () => {
   afterEach(() => { document.documentElement.lang = ""; });
 
   it("follows the letters and the speed", () => {
-    expect(listeningSeconds(1800, "en", 1)).toBe(100);
-    expect(listeningSeconds(1800, "en", 2)).toBe(50);
-    expect(lettersIn(50, "en", 2)).toBe(1800);
+    expect(listeningSeconds(2100, "fr", 1)).toBe(100);
+    expect(listeningSeconds(2100, "fr", 2)).toBe(50);
+    expect(lettersIn(50, "fr", 2)).toBe(2100);
   });
 
   it("learns how fast this computer works", () => {
-    expect(makingSeconds(1800, "en")).toBe(15);
-    rememberPace(1800, "en", 60);
-    expect(makingSeconds(1800, "en")).toBe(60);
+    expect(makingSeconds(2100, "fr")).toBe(15);
+    rememberPace(2100, "fr", 60);
+    expect(makingSeconds(2100, "fr")).toBe(60);
     localStorage.setItem("ezreader.readAloud.pace", "nonsense");
-    expect(makingSeconds(1800, "en")).toBe(15);
+    expect(makingSeconds(2100, "fr")).toBe(15);
   });
 
   it("is written in the language of the person", () => {

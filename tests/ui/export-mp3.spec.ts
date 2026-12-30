@@ -58,13 +58,13 @@ test.describe("Export as MP3", () => {
     await openExport(page);
     await expect(summary(page)).toHaveText(/^1 MP3 file \(harbour\.mp3\), about .+ of listening\. Ready in about .+\.$/);
     await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("en");
-    await expect(box(page).getByRole("radio", { name: "Ashley" })).toBeChecked();
+    await expect(box(page).getByRole("radio", { name: "Violet" })).toBeChecked();
     await ok(page).click();
     await expect(box(page)).toBeHidden();
     await expect(toast(page)).toHaveText("Saved as harbour.mp3");
     await expect(card(page)).toHaveCount(0);
     const [job] = await jobs(page);
-    expect(job).toMatchObject({ language: "en", voice: "ashley", speed: 1, output: "/docs/harbour.mp3" });
+    expect(job).toMatchObject({ language: "en", voice: "violet", speed: 1, output: "/docs/harbour.mp3" });
     expect(job!.sentences).toHaveLength(11);
     expect(job!.sentences[0]).toEqual({ text: "The lights of the harbour", pause: 0.35 });
     expect(job!.sentences[1]).toEqual({ text: "The old lighthouse stood at the end of the pier, white and silent.", pause: 0.05 });
@@ -79,18 +79,18 @@ test.describe("Export as MP3", () => {
     await box(page).getByRole("slider").fill("0");
     await expect(summary(page)).not.toHaveText(before!);
     await box(page).getByRole("combobox", { name: "Language" }).selectOption("fr");
-    await box(page).getByRole("radio", { name: "Alex" }).click();
+    await box(page).getByRole("radio", { name: "Loïc" }).click();
     await box(page).getByRole("textbox").fill("2");
     await expect(summary(page)).toContainText("listening");
     await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("fr");
     await ok(page).click();
     await expect.poll(() => jobs(page)).toHaveLength(1);
     const [job] = await jobs(page);
-    expect(job).toMatchObject({ language: "fr", voice: "alex", speed: 0.75 });
+    expect(job).toMatchObject({ language: "fr", voice: "loic", speed: 0.75 });
     expect(job!.sentences.map((s) => s.text)).toEqual(["The ships waited outside until morning.", "The town never forgot that long night."]);
     await openExport(page);
     await box(page).getByRole("combobox", { name: "Language" }).selectOption("fr");
-    await expect(box(page).getByRole("radio", { name: "Alex" })).toBeChecked();
+    await expect(box(page).getByRole("radio", { name: "Loïc" })).toBeChecked();
   });
 
   test("plays a sample, changes its voice and stops it with the dialog", async ({ page }) => {
@@ -102,7 +102,7 @@ test.describe("Export as MP3", () => {
     await box(page).getByRole("button", { name: "Listen to a sample" }).click();
     await expect(box(page).getByRole("button", { name: "Stop" })).toBeVisible();
     await expect(page.locator("#viewer-area .read-aloud-player")).toBeHidden();
-    await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("ashley");
+    await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("violet");
     await box(page).getByRole("radio", { name: "Brad" }).click();
     await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("brad");
     await expect(box(page).getByRole("radio", { name: "Brad" })).toBeFocused();

@@ -100,7 +100,7 @@ mod tests {
     fn every_language_has_its_files() {
         let names = files();
         assert_eq!(names.len(), 7 * 4);
-        for voice in ["fr.amelie.voice", "fr.alex.voice", "en.ashley.voice", "pt.joao.voice", "nl.kees.voice"] {
+        for voice in ["fr.orlane.voice", "fr.loic.voice", "en.violet.voice", "pt.cristina.voice", "nl.kees.voice"] {
             assert!(names.contains(&voice.to_string()), "{voice}");
         }
     }

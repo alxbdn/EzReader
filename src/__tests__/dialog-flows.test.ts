@@ -172,7 +172,7 @@ describe("Export flow", () => {
       flow.open();
       expect(openBook).toHaveBeenCalledWith(book, audio);
       expect(book.toPdf).not.toHaveBeenCalled();
-      const choice = { language: "fr", voice: "alex", speed: 1 } as const;
+      const choice = { language: "fr", voice: "loic", speed: 1 } as const;
       run({ kind: "audio", pages: [1, 2], choice });
       await settle();
       expect(audio.run).toHaveBeenCalledWith([1, 2], choice, "Candide");

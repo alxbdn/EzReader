@@ -31,8 +31,8 @@ const ODD_TEXTS = [
   "one  two   three", "tab\tand\nline", "A, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z.",
 ];
 const UNREADABLE = [
-  "hello", "{", "null", "[]", "{}", '{"type":"open","path":"x"}', '{"type":"speak"}', '{"type":"speak","id":-1,"language":"en","voice":"ashley","text":"no"}',
-  '{"type":"speak","id":1,"language":"xx","voice":"ashley","text":"no"}', '{"type":"cancel","through":"all"}', "x".repeat(200_000),
+  "hello", "{", "null", "[]", "{}", '{"type":"open","path":"x"}', '{"type":"speak"}', '{"type":"speak","id":-1,"language":"en","voice":"violet","text":"no"}',
+  '{"type":"speak","id":1,"language":"xx","voice":"violet","text":"no"}', '{"type":"cancel","through":"all"}', "x".repeat(200_000),
 ];
 
 const voices = Object.fromEntries(Object.keys(SENTENCES).map((language) => [

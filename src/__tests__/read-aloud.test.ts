@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReadAloud, type Sentence, type SpeechSource } from "../read-aloud";
+import { savedVoice } from "../reading-voices";
 import { readSound, type SpokenRequest, type VoiceHost, type VoiceMessage } from "../speaker";
 import { SAMPLE_RATE } from "../time-stretch";
 import type { AudioOutput } from "../voice-player";
@@ -106,7 +107,7 @@ describe("ReadAloud", () => {
     expect(await reading.start(source)).toBe("started");
     await listen(4);
     expect(host.said.map((r) => r.text)).toEqual(["Un.", "Deux.", "Trois."]);
-    expect(host.said[0]).toMatchObject({ language: "fr", voice: "amelie" });
+    expect(host.said[0]).toMatchObject({ language: "fr", voice: "orlane" });
     expect(source.shown).toEqual(["Un.", "Deux.", "Trois.", null]);
     expect(reading.state).toBe("stopped");
     expect(host.stopped).toBe(1);
@@ -196,28 +197,34 @@ describe("ReadAloud", () => {
 
   it("says the sentence again with the voice of the new language", async () => {
     await reading.start(new FakeSource(["Un.", "Deux."]));
-    reading.setVoice("en", "ashley");
-    expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "ashley", language: "en" });
-    reading.setVoice("fr", "amelie");
-    expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "amelie", language: "fr" });
+    reading.setVoice("en", "violet");
+    expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "violet", language: "en" });
+    reading.setVoice("fr", "orlane");
+    expect(host.said.filter((r) => r.text === "Un.").at(-1)).toMatchObject({ voice: "orlane", language: "fr" });
   });
 
   it("remembers the voice of each language for the next reading", async () => {
     await reading.start(new FakeSource(["Un."]));
     reading.setVoice("en", "brad");
-    reading.setVoice("fr", "alex");
+    reading.setVoice("fr", "loic");
     reading.stop();
     await reading.start(new FakeSource(["One."], "en", "One."));
     expect(host.said.at(-1)).toMatchObject({ language: "en", voice: "brad" });
     await reading.start(new FakeSource(["Un."]));
-    expect(host.said.at(-1)).toMatchObject({ language: "fr", voice: "alex" });
+    expect(host.said.at(-1)).toMatchObject({ language: "fr", voice: "loic" });
   });
 
   it("reads with the first voice when the saved one is unknown", async () => {
     localStorage.setItem("ezreader.readAloud.voice.fr", "charles");
     await reading.start(new FakeSource(["Un."]));
-    expect(host.said.at(-1)).toMatchObject({ language: "fr", voice: "amelie" });
+    expect(host.said.at(-1)).toMatchObject({ language: "fr", voice: "orlane" });
   });
+
+  it.each([["fr", "alex", "loic"], ["fr", "amelie", "orlane"], ["en", "ashley", "violet"], ["pt", "maria", "cristina"]] as const)(
+    "a person who chose the %s voice %s hears %s", (language, old, now) => {
+      localStorage.setItem(`ezreader.readAloud.voice.${language}`, old);
+      expect(savedVoice(language)).toBe(now);
+    });
 
   it("goes faster at once and remembers the speed", async () => {
     const source = new FakeSource(["Un.", "Deux.", "Trois."]);

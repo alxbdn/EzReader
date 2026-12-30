@@ -9,7 +9,7 @@ import { fakeBackend, fakeFeedback } from "./fake-backend";
 
 const FRENCH = "Il était une fois une petite fille qui vivait dans un village avec sa mère et sa grand-mère.";
 const messages = createMessages(() => "en");
-const choice = { language: "fr", voice: "alex", speed: 1.5 } as const;
+const choice = { language: "fr", voice: "loic", speed: 1.5 } as const;
 
 function pagesOf(texts: (string | null)[], declared: string | null = null) {
   const sentences = (page: number): Sentence[] => (texts[page - 1] ?? FRENCH).split("|").filter(Boolean)
@@ -149,7 +149,7 @@ describe("AudioExport", () => {
     await audio.listen([7, 8, 9, 10], choice, (state) => states.push(state));
     expect(source.sentencesOn.mock.calls.flat()).toEqual([7, 8, 9]);
     expect(quiet).toHaveBeenCalledBefore(vi.mocked(host.startVoice));
-    expect(host.say).toHaveBeenCalledWith(expect.objectContaining({ language: "fr", voice: "alex" }));
+    expect(host.say).toHaveBeenCalledWith(expect.objectContaining({ language: "fr", voice: "loic" }));
     expect(states.at(-1)).toBe("playing");
     audio.silence();
     expect(states.at(-1)).toBe("stopped");
