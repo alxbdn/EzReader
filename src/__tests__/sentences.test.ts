@@ -17,6 +17,8 @@ describe("splitSentences", () => {
     ["pt-BR", "O Sr. Silva viu a Dra. Costa. Eles falaram."],
     ["nl", "Dhr. Jansen zag mevr. De Vries. Ze praatten."],
     ["fr-FR", "M. Dupont est là. Il parle."],
+    ["fr", "Voir p. ex. Paris et la vit. D. Il fait beau."],
+    ["fr", "Voir www.ameli.fr et doctolib.fr. Il fait beau."],
   ])("keeps a title with its name in %s", (language, text) => {
     expect(cut(text, language)).toHaveLength(2);
   });
