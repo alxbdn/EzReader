@@ -6,7 +6,7 @@ EzReader is a PDF reader and editor that works entirely on your computer. This p
 
 ## In short
 
-EzReader does not collect, send, sell or share any personal data. It has no account, no analytics, no telemetry, no ads and no AI features. Your documents never leave your computer unless you send them somewhere yourself.
+EzReader does not collect, send, sell or share any personal data. It has no account, no analytics, no telemetry and no ads. Your documents never leave your computer unless you send them somewhere yourself.
 
 ## Your documents
 
