@@ -37,7 +37,7 @@ xattr -dr com.apple.quarantine /Applications/EzReader.app
 
 ## Linux
 
-EzReader operates on x64 computers.
+EzReader operates on x64 computers with glibc 2.39 or later. Examples are Ubuntu 24.04, Debian 13 and Fedora 40, and later versions.
 
 EzReader is one AppImage file for all distributions. It does not need an installation. These commands download it and start it:
 

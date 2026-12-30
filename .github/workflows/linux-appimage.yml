@@ -43,7 +43,7 @@ jobs:
     uses: ./.github/workflows/changes.yml
 
   build-appimage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     permissions:
@@ -93,6 +93,7 @@ jobs:
           workspaces: |
             src-tauri
             src-tauri/voice
+          key: ubuntu-24.04
 
       - name: Cache the read aloud voices
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -158,12 +159,30 @@ jobs:
           cp "src-tauri/target/release/bundle/appimage/EzReader_${VERSION}_amd64.AppImage" \
              dist-artifacts/ezreader.AppImage
           ls -lh dist-artifacts/ezreader.AppImage
-      - name: Check read aloud in the AppImage
+      - name: Check the oldest Linux that can start the AppImage
         shell: bash
+        env:
+          NEWEST_GLIBC: '2.39'
         run: |
           APPIMAGE="$PWD/dist-artifacts/ezreader.AppImage"
           cd "$RUNNER_TEMP"
           "$APPIMAGE" --appimage-extract > /dev/null
+          needs() { { objdump -T "$1" 2>/dev/null || true; } | { grep -o 'GLIBC_[0-9.]*' || true; } | sort -uV | tail -1 | cut -d_ -f2; }
+          [[ -n "$(needs squashfs-root/usr/bin/ezreader)" ]]
+          failed=0
+          while read -r file; do
+            version="$(needs "$file")"
+            if [[ -n "$version" && "$(printf '%s\n' "$version" "$NEWEST_GLIBC" | sort -V | tail -1)" != "$NEWEST_GLIBC" ]]; then
+              echo "::error::$file needs glibc $version"
+              failed=1
+            fi
+          done < <(find squashfs-root/usr -type f \( -name '*.so*' -o -perm -u+x \))
+          exit "$failed"
+
+      - name: Check read aloud in the AppImage
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
           squashfs-root/usr/bin/ezreader-voice --check --voices squashfs-root/usr/bin/../lib/EzReader/voices
           PLUGINS="$(dirname "$(find squashfs-root -name libgstcoreelements.so | head -1)")"
           for plugin in audioconvert audioresample autodetect alsa pulseaudio; do
