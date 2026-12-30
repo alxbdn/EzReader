@@ -96,37 +96,34 @@ jobs:
         shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" \
-             "ezreader-${VERSION}-win-x64-setup.exe"
-          cp "store/EzReader_${VERSION}.0_x64.msix" \
-             "ezreader-${VERSION}-win-x64.msix"
+          cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" ezreader.exe
+          cp "store/EzReader_${VERSION}.0_x64.msix" ezreader.msix
 
       - name: Attest build provenance
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            ezreader-${{ steps.version.outputs.version }}-win-x64-setup.exe
-            ezreader-${{ steps.version.outputs.version }}-win-x64.msix
+            ezreader.exe
+            ezreader.msix
 
       - name: Stage provenance
         shell: bash
         run: |
-          cp "${{ steps.attest.outputs.bundle-path }}" \
-             "ezreader-${{ steps.version.outputs.version }}-windows.intoto.jsonl"
+          cp "${{ steps.attest.outputs.bundle-path }}" windows.intoto.jsonl
 
       - name: Upload provenance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-provenance
-          path: ezreader-${{ steps.version.outputs.version }}-windows.intoto.jsonl
+          name: release-provenance-windows
+          path: windows.intoto.jsonl
           if-no-files-found: error
 
       - name: Upload Store package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: store-msix-${{ steps.version.outputs.version }}
-          path: ezreader-${{ steps.version.outputs.version }}-win-x64.msix
+          path: ezreader.msix
           retention-days: 90
           if-no-files-found: error
 
@@ -146,8 +143,8 @@ jobs:
         with:
           name: release-packages
           path: |
-            ezreader-${{ steps.version.outputs.version }}-win-x64-setup.exe
-            ezreader-${{ steps.version.outputs.version }}-win-x64.msix
+            ezreader.exe
+            ezreader.msix
           if-no-files-found: error
 
   install-test:
@@ -220,18 +217,30 @@ jobs:
           body_path: release-body.md
           fail_on_unmatched_files: true
           files: |
-            ezreader-${{ needs.build.outputs.version }}-win-x64-setup.exe
-            ezreader-${{ needs.build.outputs.version }}-win-x64.msix
-            ezreader-${{ needs.build.outputs.version }}-windows.intoto.jsonl
-            ezreader_${{ needs.build.outputs.version }}_amd64.deb
-            ezreader-portable-${{ needs.build.outputs.version }}-linux-x64
-            ezreader-${{ needs.build.outputs.version }}-linux-x64.AppImage
-            ezreader-${{ needs.build.outputs.version }}-linux.intoto.jsonl
-            ezreader-${{ needs.build.outputs.version }}-linux-x64.flatpak
-            ezreader-${{ needs.build.outputs.version }}-flatpak.intoto.jsonl
-            io.github.alxbdn.EzReader.metainfo.xml
+            ezreader.exe
+            ezreader.msix
+            ezreader.deb
+            ezreader.AppImage
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Let versions up to 1.8.1 find their update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          published="$(gh api "repos/${GH_REPO}/releases/latest" --jq '.assets[].name')"
+          if grep -qx 'ezreader.exe' <<<"$published"; then
+            echo "The latest release already has the short names"
+            exit 0
+          fi
+          cp ezreader.exe "ezreader-${VERSION}-win-x64-setup.exe"
+          cp ezreader.deb "ezreader_${VERSION}_amd64.deb"
+          gh release upload "$TAG" --clobber \
+            "ezreader-${VERSION}-win-x64-setup.exe" "ezreader_${VERSION}_amd64.deb"
 
   macos-attach:
     needs: [build, draft, macos]
@@ -244,18 +253,24 @@ jobs:
           name: release-macos
           path: macos
 
-      - name: Attach the disk image to the draft
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-provenance-*
+          path: provenance
+          merge-multiple: true
+
+      - name: Attach the disk image and the provenance to the draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          ls -l macos
-          gh release upload "$TAG" --clobber \
-            "macos/ezreader-${VERSION}-macos-universal.dmg" \
-            "macos/ezreader-${VERSION}-macos.intoto.jsonl"
+          ls -l macos provenance
+          for system in windows linux macos; do
+            jq -c . "provenance/${system}.intoto.jsonl"
+          done > ezreader.intoto.jsonl
+          gh release upload "$TAG" --clobber macos/ezreader.dmg ezreader.intoto.jsonl
 
   reports:
     needs: draft

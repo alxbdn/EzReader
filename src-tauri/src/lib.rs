@@ -129,7 +129,6 @@ pub fn run() {
         .setup(move |app| {
             app.manage(commands::recovery::store_for(app.handle())?);
             std::thread::spawn(tempfiles::sweep_leftovers);
-            std::thread::spawn(commands::update::remove_leftover);
             let handle = app.handle().clone();
             std::thread::spawn(move || commands::quick_look::resume_quick_look(handle));
             for path in &startup_files {

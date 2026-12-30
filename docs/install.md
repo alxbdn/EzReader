@@ -15,7 +15,7 @@ winget install --id 9P9PVN4DRVS8 --source msstore --accept-package-agreements
 To install EzReader without the Store, type these commands in PowerShell. They download the latest installer from GitHub and start it.
 
 ```powershell
-$u = (irm https://api.github.com/repos/alxbdn/EzReader/releases/latest).assets.browser_download_url -like '*-win-x64-setup.exe'
+$u = @((irm https://api.github.com/repos/alxbdn/EzReader/releases/latest).assets.browser_download_url -like '*.exe')[0]
 iwr "$u" -OutFile "$env:TEMP\ezreader-setup.exe"; & "$env:TEMP\ezreader-setup.exe"
 ```
 
@@ -23,13 +23,7 @@ iwr "$u" -OutFile "$env:TEMP\ezreader-setup.exe"; & "$env:TEMP\ezreader-setup.ex
 
 EzReader operates on macOS 11 or later, on Intel and Apple Silicon.
 
-To install EzReader with [Homebrew](https://brew.sh), type this command in Terminal:
-
-```bash
-brew install --cask alxbdn/ezreader/ezreader
-```
-
-To install EzReader without Homebrew, download the disk image from the [latest release](https://github.com/alxbdn/EzReader/releases/latest).
+Download the disk image (`.dmg`) from the [latest release](https://github.com/alxbdn/EzReader/releases/latest). Open it and move EzReader to the Applications folder.
 
 Apple did not notarize the disk image. As a result, macOS blocks EzReader at the first start.
 
@@ -48,22 +42,15 @@ EzReader operates on x64 computers.
 **Debian and Ubuntu.** These commands download the latest package and install it:
 
 ```bash
-curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*_amd64\.deb' | xargs curl -LO
-sudo apt install ./ezreader_*_amd64.deb
+curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*\.deb' | xargs curl -L -o ezreader.deb
+sudo apt install ./ezreader.deb
 ```
 
-**Flatpak.** These commands install the sandboxed version. To update it, type the same commands again.
+**AppImage.** This version does not need an installation:
 
 ```bash
-curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*-linux-x64\.flatpak' | xargs curl -LO
-flatpak install --user ./ezreader-*-linux-x64.flatpak
-```
-
-**Portable app.** This version does not need an installation:
-
-```bash
-curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*-linux-x64"' | tr -d '"' | xargs curl -L -o ezreader
-chmod +x ezreader && ./ezreader
+curl -sL https://api.github.com/repos/alxbdn/EzReader/releases/latest | grep -o 'https://[^"]*\.AppImage' | xargs curl -L -o ezreader.AppImage
+chmod +x ezreader.AppImage && ./ezreader.AppImage
 ```
 
 ## Files of a release
@@ -72,12 +59,15 @@ Each [release](https://github.com/alxbdn/EzReader/releases/latest) contains thes
 
 | System | File | Description |
 |--------|------|-------------|
-| **Windows** | `ezreader-<version>-win-x64-setup.exe` | Installer |
-| **Linux** | `ezreader_<version>_amd64.deb` | Package for Debian and Ubuntu |
-| | `ezreader-<version>-linux-x64.AppImage` | One file for all distributions. Make it executable with `chmod +x`. |
-| | `ezreader-<version>-linux-x64.flatpak` | Sandboxed Flatpak package |
-| | `ezreader-portable-<version>-linux-x64` | Portable app. Make it executable with `chmod +x`. |
-| **macOS** | `ezreader-<version>-macos-universal.dmg` | Disk image for Intel and Apple Silicon |
+| **Windows** | `ezreader.exe` | Installer |
+| | `ezreader.msix` | Package for the Microsoft Store. Windows does not install it directly, because only the Store signs it. |
+| **Linux** | `ezreader.deb` | Package for Debian and Ubuntu |
+| | `ezreader.AppImage` | One file for all distributions. Make it executable with `chmod +x`. |
+| **macOS** | `ezreader.dmg` | Disk image for Intel and Apple Silicon |
+| **All** | `ezreader.intoto.jsonl` | Signed build provenance of the files above |
+| | `ezreader-reports.zip` | Security and performance reports |
+
+The file names do not change between versions. Version 1.8.1 and earlier versions have longer file names.
 
 ## Update
 
@@ -86,7 +76,6 @@ The opening screen shows a green check when your version is the latest one. If a
 You can also update EzReader with a command:
 
 - **Microsoft Store:** `winget upgrade --id 9P9PVN4DRVS8`
-- **Homebrew:** `brew upgrade --cask ezreader`
 - **GitHub:** type the installation commands again.
 
 ## Check a file

@@ -95,8 +95,8 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p packages
-          cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" "packages/ezreader-${VERSION}-win-x64-setup.exe"
-          cp "store/EzReader_${VERSION}.0_x64.msix" "packages/ezreader-${VERSION}-win-x64.msix"
+          cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" packages/ezreader.exe
+          cp "store/EzReader_${VERSION}.0_x64.msix" packages/ezreader.msix
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -124,6 +124,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version || needs.build.outputs.version }}
         run: |
-          $setup = Get-ChildItem packages -Filter "*-setup.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $setup = Get-ChildItem packages -Filter "*.exe" | Select-Object -First 1 -ExpandProperty FullName
           $msix = Get-ChildItem packages -Filter "*.msix" | Select-Object -First 1 -ExpandProperty FullName
           ./scripts/install-test.ps1 -Setup $setup -Msix $msix -Version $env:VERSION

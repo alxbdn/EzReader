@@ -24,5 +24,5 @@ What EzReader plans for the next twelve months, in rough order. Plans change; th
 
 ## Platforms
 
-- Packages for more Linux distributions (Flatpak, then RPM).
+- Packages for more Linux distributions (a Flatpak built from the source code, then RPM).
 - Keep Windows 10 and 11, macOS 11 and later, and current Ubuntu and Debian releases supported.

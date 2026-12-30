@@ -28,12 +28,12 @@ function Get-PreviousRelease {
         if (-not $tag -or $LASTEXITCODE -ne 0) { return $null }
         $dir = Join-Path $work "previous"
         New-Item -ItemType Directory -Force $dir | Out-Null
-        gh release download $tag --repo $Repo --dir $dir --pattern "*-setup.exe" --pattern "*.msix" --clobber
+        gh release download $tag --repo $Repo --dir $dir --pattern "*.exe" --pattern "*.msix" --clobber
         if ($LASTEXITCODE -ne 0) { return $null }
         return [pscustomobject]@{
             Tag = $tag
             Version = $tag.TrimStart("v")
-            Setup = Get-ChildItem $dir -Filter "*-setup.exe" | Select-Object -First 1 -ExpandProperty FullName
+            Setup = Get-ChildItem $dir -Filter "*.exe" | Select-Object -First 1 -ExpandProperty FullName
             Msix = Get-ChildItem $dir -Filter "*.msix" | Select-Object -First 1 -ExpandProperty FullName
         }
     } catch {
