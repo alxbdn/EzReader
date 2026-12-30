@@ -1968,6 +1968,90 @@ kbd,
   background: var(--selection);
 }
 
+.welcome-scan-moving { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-wave {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: welcome-wave 1.6s step-end infinite;
+  }
+  .welcome-typing { animation: welcome-typing 6s step-end infinite; }
+  .welcome-caret { animation: welcome-caret 6s step-end infinite; }
+  .welcome-redaction-1 { animation: welcome-redaction-1 6s cubic-bezier(0.3, 0, 0.2, 1) infinite; }
+  .welcome-redaction-2 { animation: welcome-redaction-2 6s cubic-bezier(0.3, 0, 0.2, 1) infinite; }
+  .welcome-redaction-3 { animation: welcome-redaction-3 6s cubic-bezier(0.3, 0, 0.2, 1) infinite; }
+  .welcome-big-file,
+  .welcome-squeeze,
+  .welcome-small-file { transform-origin: 150px 64px; }
+  .welcome-big-file { animation: welcome-big-file 5s infinite; }
+  .welcome-squeeze { animation: welcome-squeeze 5s infinite; }
+  .welcome-small-file { animation: welcome-small-file 5s ease-out infinite; }
+  .welcome-scan-still { display: none; }
+  .welcome-scan-moving { display: inline; }
+  .kb-key:not(.kb-space) { animation: welcome-key-wave 3.6s ease-out var(--wave-delay, 0s) infinite; }
+  .kb-key.kb-space { animation: welcome-space 3.6s ease-in-out infinite; }
+  #welcome-screen .welcome-art * { animation-play-state: paused; }
+}
+
+@keyframes welcome-wave {
+  25% { transform: scaleY(var(--a)); }
+  50% { transform: scaleY(var(--b)); }
+  75% { transform: scaleY(var(--c)); }
+}
+@keyframes welcome-typing {
+  0%, 96% { transform: translateX(-95px); }
+  10% { transform: translateX(-65.3px); }
+  14% { transform: translateX(-45.7px); }
+  18% { transform: translateX(-33.5px); }
+  22% { transform: translateX(-21.4px); }
+  26% { transform: none; }
+}
+@keyframes welcome-caret {
+  0%, 42%, 58%, 74% { opacity: 1; }
+  34%, 50%, 66% { opacity: 0; }
+}
+@keyframes welcome-redaction-1 {
+  0%, 12% { clip-path: inset(0 100% 0 0 round 6.5px); opacity: 1; }
+  21%, 92% { clip-path: inset(0 0 0 0 round 6.5px); opacity: 1; }
+  98%, 100% { clip-path: inset(0 0 0 0 round 6.5px); opacity: 0; }
+}
+@keyframes welcome-redaction-2 {
+  0%, 25% { clip-path: inset(0 100% 0 0 round 6.5px); opacity: 1; }
+  34%, 92% { clip-path: inset(0 0 0 0 round 6.5px); opacity: 1; }
+  98%, 100% { clip-path: inset(0 0 0 0 round 6.5px); opacity: 0; }
+}
+@keyframes welcome-redaction-3 {
+  0%, 38% { clip-path: inset(0 100% 0 0 round 6.5px); opacity: 1; }
+  47%, 92% { clip-path: inset(0 0 0 0 round 6.5px); opacity: 1; }
+  98%, 100% { clip-path: inset(0 0 0 0 round 6.5px); opacity: 0; }
+}
+@keyframes welcome-big-file {
+  0%, 22% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4); }
+  50% { transform: scale(0.3); opacity: 1; }
+  51%, 80% { transform: scale(0.3); opacity: 0; }
+  81% { transform: none; opacity: 0; }
+  92%, 100% { transform: none; opacity: 1; }
+}
+@keyframes welcome-squeeze {
+  6%, 18% { transform: scale(0.93); }
+  0%, 12%, 22%, 100% { transform: none; }
+}
+@keyframes welcome-small-file {
+  0%, 48%, 68%, 100% { transform: none; }
+  54% { transform: scale(1.28); }
+  62% { transform: scale(0.95); }
+}
+@keyframes welcome-space {
+  0%, 9%, 27%, 100% { transform: none; }
+  15%, 19% { transform: translateY(2px) scale(0.965, 0.86); }
+}
+@keyframes welcome-key-wave {
+  0%, 17%, 27%, 38%, 100% { background: var(--background); }
+  21% { background: color-mix(in srgb, var(--selection) 80%, var(--background)); }
+  31% { background: color-mix(in srgb, var(--selection) 45%, var(--background)); }
+}
+
 #status-bar { flex-shrink: 0; }
 
 .welcome-footer {
