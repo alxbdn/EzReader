@@ -1,6 +1,5 @@
+import { ICON_EYEDROPPER } from "./icons";
 import { hexToRgb, rgbToHex, type RgbColor } from "./models";
-
-const EYEDROPPER_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>`;
 
 export function pickScreenColor(cancelEl?: Element | null): Promise<string | null> {
   return new Promise((resolve) => {
@@ -333,7 +332,7 @@ class HsvPicker {
     this.dropper = document.createElement("button");
     this.dropper.type = "button";
     this.dropper.className = "cp-dropper";
-    this.dropper.innerHTML = EYEDROPPER_ICON;
+    this.dropper.innerHTML = ICON_EYEDROPPER;
     this.dropper.setAttribute("aria-pressed", "false");
     this.dropper.addEventListener("click", () => {
       if (this.dropper.classList.contains("on")) return;

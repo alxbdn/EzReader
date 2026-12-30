@@ -1298,6 +1298,7 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.5l4.5-5' fill='none' stroke='%23E53935' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
 }
 
+.sb-delete svg { width: 14px; height: 14px; }
 .sb-delete:not(:disabled) { color: var(--destructive); }
 .sb-delete:not(:disabled):hover { background: var(--destructive-muted); }
 
