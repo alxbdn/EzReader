@@ -18,8 +18,9 @@ use xn::{CpuDevice, Tensor};
 pub const SAMPLE_RATE: usize = 24_000;
 
 const FRAME_RATE: f64 = 12.5;
-const TEMPERATURE: f32 = 0.3;
-const SEED: u64 = 42;
+const SENTENCE_STYLE: Style = Style { temperature: 0.3, seed: 42 };
+const FEW_WORDS_STYLE: Style = Style { temperature: 0.1, seed: 1 };
+const FEW_WORDS: usize = 3;
 const GROUPED_TOKENS: usize = 50;
 const LONGEST_CHUNK_TOKENS: usize = 80;
 const FRAMES_BEFORE_END: usize = 6;
@@ -27,6 +28,20 @@ const EXTRA_FRAMES_AFTER_END: usize = 2;
 
 type Latent = Tensor<f32, CpuDevice>;
 type VoiceState = StreamingTransformerState<f32, CpuDevice>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Style {
+    temperature: f32,
+    seed: u64,
+}
+
+fn style_for(spoken: &str) -> Style {
+    if spoken.split_whitespace().count() <= FEW_WORDS {
+        FEW_WORDS_STYLE
+    } else {
+        SENTENCE_STYLE
+    }
+}
 
 #[derive(Clone)]
 struct SharedTokenizer(Arc<Tok>);
@@ -78,8 +93,9 @@ impl Speaker {
             return Ok(());
         }
         let chunks = plan::chunks(&self.tokenizer, &spoken, Normalize::OFF, GROUPED_TOKENS, FRAME_RATE)?;
+        let style = style_for(&spoken);
         for chunk in plan::fit(chunks, LONGEST_CHUNK_TOKENS, &self.tokenizer, FRAME_RATE)? {
-            if !self.speak_chunk(state, &chunk, listener)? {
+            if !self.speak_chunk(state, &chunk, style, listener)? {
                 break;
             }
         }
@@ -90,6 +106,7 @@ impl Speaker {
         &self,
         voice: &VoiceState,
         chunk: &Chunk,
+        style: Style,
         listener: &mut (dyn FnMut(&[f32]) -> bool + Send),
     ) -> Result<bool> {
         let heard = match voice.layer_states.first() {
@@ -102,15 +119,21 @@ impl Speaker {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             let decoder = scope.spawn(move || self.decode(receiver, listener));
-            let generated = self.generate(&mut state, chunk, sender);
+            let generated = self.generate(&mut state, chunk, style, sender);
             let decoded = decoder.join().map_err(|_| "the audio decoder stopped")?;
             generated?;
             decoded
         })
     }
 
-    fn generate(&self, state: &mut TTSState<Q80F32>, chunk: &Chunk, sender: Sender<Latent>) -> Result<()> {
-        let mut random = NormalRng::new(TEMPERATURE, SEED)?;
+    fn generate(
+        &self,
+        state: &mut TTSState<Q80F32>,
+        chunk: &Chunk,
+        style: Style,
+        sender: Sender<Latent>,
+    ) -> Result<()> {
+        let mut random = NormalRng::new(style.temperature, style.seed)?;
         let mut end = EosPolicy::new(chunk.frames_after_eos + EXTRA_FRAMES_AFTER_END);
         let mut previous: Option<Latent> = None;
         for frame in 0..chunk.frame_budget {
@@ -143,5 +166,18 @@ impl Speaker {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_few_words_are_said_with_less_chance() {
+        for few in ["Vraiment ?", "Chapitre quatre.", "Oh my God!"] {
+            assert_eq!(style_for(few), FEW_WORDS_STYLE);
+        }
+        assert_eq!(style_for("Je peux lire cette phrase."), SENTENCE_STYLE);
     }
 }

@@ -31,6 +31,7 @@ question|réponse|section|table|voiture|maison|ville|image|lettre|tonne|étape|�
 
 static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     compile(&[
+        (r"(^|[^\w.,$€£])(\d[\d,]*(?:\.\d+)?)\s?([€£])\B", |c| format!("{}{}{}", &c[1], &c[3], &c[2])),
         (r"\bpp\.\s*(\d)", |c| format!("pages {}", &c[1])),
         (r"\b(?:p\.\s*|p\s)(\d)", |c| format!("page {}", &c[1])),
         (r"\b([Cc]f\.?|[Ss]ee) p(\d)", |c| format!("{} page {}", &c[1], &c[2])),
@@ -313,6 +314,10 @@ mod tests {
             ("7:00 PM", "7 PM"),
             ("555-123-4567", "five five five, one two three, four five six seven"),
             ("$1 or $1500", "one dollar or $1500"),
+            ("5€, 12.50 £", "€5, £12.50"),
+            ("5€ 6€", "€5 €6"),
+            ("1€ each", "one euro each"),
+            ("$5 and €5", "$5 and €5"),
         ] {
             assert_eq!(expand(written, English), read);
         }
