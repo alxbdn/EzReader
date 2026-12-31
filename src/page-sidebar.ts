@@ -582,7 +582,7 @@ export class PageSidebar {
       return {
         id: page,
         label: name ?? this.pageLabel(page),
-        pageText: name ? this.pageSuffix(page) : undefined,
+        pageText: name ? String(page) : undefined,
         hint,
         active: page === this.current,
       };
@@ -598,10 +598,6 @@ export class PageSidebar {
     return fmt(this.t("epubPageN", "Page {n}"), { n: page });
   }
 
-  private pageSuffix(page: number): string {
-    return fmt(this.t("sbBookmarkPage", "p.{n}"), { n: page });
-  }
-
   private startMarkRename(page: number): void {
     const row = this.marksList.querySelector<HTMLElement>(`[data-mark="${page}"]`);
     if (!row || this.markRename) return;
@@ -611,10 +607,10 @@ export class PageSidebar {
       (commit, byKey) => this.endMarkRename(commit, byKey),
     );
     input.maxLength = 120;
-    const suffix = document.createElement("span");
-    suffix.className = "side-tab-ext";
-    suffix.textContent = this.pageSuffix(page);
-    field.append(suffix);
+    const badge = document.createElement("span");
+    badge.className = "epub-mark-page";
+    badge.textContent = String(page);
+    field.append(badge);
     const editing = document.createElement("div");
     editing.className = row.className;
     editing.dataset["mark"] = String(page);

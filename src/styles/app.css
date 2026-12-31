@@ -4265,6 +4265,20 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .sb-bookmarks { flex-shrink: 0; padding: 0 8px 8px; border-bottom: 1px solid var(--border); }
 .sb-marks-title { padding: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
 .sb-marks { display: flex; flex-direction: column; gap: 2px; max-height: 150px; margin: 0 -8px; padding: 0 8px; overflow-y: auto; scrollbar-width: thin; }
+.sb-mark .epub-mark-page {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  corner-shape: squircle;
+  background: var(--background);
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+}
 .sb-marks[hidden], .sb-marks-empty[hidden] { display: none; }
 .sb-marks-empty { padding: 0 4px 4px; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
 @keyframes epub-ribbon-in {

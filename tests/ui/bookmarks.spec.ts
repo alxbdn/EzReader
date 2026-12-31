@@ -63,7 +63,7 @@ test("double-click a bookmark to rename it, also when it is not the page on scre
   await page.keyboard.type("My results");
   await page.keyboard.press("Enter");
   await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("My results");
-  await expect(row(page, 2).locator(".epub-mark-page")).toHaveText("p.2");
+  await expect(row(page, 2).locator(".epub-mark-page")).toHaveText("2");
   await expect(row(page, 2)).toBeFocused();
 
   await page.reload();

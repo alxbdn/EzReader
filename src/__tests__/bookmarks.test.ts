@@ -82,7 +82,7 @@ describe("Shared Bookmarks module (EPUB + PDF)", () => {
     type("  Results ", "Enter");
     expect(renamed.mock.lastCall).toEqual([2, "Results"]);
     expect(row().querySelector(".epub-mark-label")!.textContent).toBe("Results");
-    expect(row().querySelector(".epub-mark-page")!.textContent).toBe("p.2");
+    expect(row().querySelector(".epub-mark-page")!.textContent).toBe("2");
     type("Other", "Escape");
     expect(renamed).toHaveBeenCalledTimes(1);
     type("Page 2", "Enter");
