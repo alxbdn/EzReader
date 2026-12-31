@@ -41,6 +41,15 @@ describe("toolbar on a protected document", () => {
     expect(events.at(-1)).toEqual({ type: "mode-change", mode: "read" });
   });
 
+  it("refuses to look for fields and still lets the person bookmark a page", () => {
+    const { toolbar, events, refused } = mount();
+    toolbar.setReadOnly(true);
+    toolbar.dispatch({ type: "find-fields" });
+    toolbar.dispatch({ type: "bookmark" });
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([{ type: "bookmark" }]);
+  });
+
   it("lets everything through again once the password is removed", () => {
     const { toolbar, refused } = mount();
     toolbar.setReadOnly(true);

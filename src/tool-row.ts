@@ -59,6 +59,11 @@ import {
   ICON_LOCK,
   ICON_REDACT_EYE,
   ICON_STAMP,
+  ICON_BOOKMARK,
+  ICON_FORM,
+  ICON_PRINT,
+  ICON_IDENTIFY,
+  ICON_SETTINGS,
 } from "./icons";
 import { tintedPng } from "./stamp-maker";
 import { scopePages, type PageScope, type ScopePages } from "./adjust-view";
@@ -131,6 +136,9 @@ export class ToolRow {
   private stampImgs = new Map<string, HTMLImageElement>();
 
   private groupBtns = new Map<ToolGroup, HTMLButtonElement>();
+  private readSeg: HTMLElement;
+  private bookmarkBtn: HTMLButtonElement;
+  private bookmarked = false;
   private annotateSeg: HTMLElement;
   private editSeg: HTMLElement;
   private panels = new Map<ToolGroup, HTMLElement>();
@@ -203,7 +211,6 @@ export class ToolRow {
     this.state = state;
     this.row = document.createElement("div");
     this.row.className = "tb-row tb-tools";
-    this.row.hidden = true;
     this.options = document.createElement("div");
     this.options.className = "tb-row tb-options";
     this.options.hidden = true;
@@ -216,6 +223,17 @@ export class ToolRow {
       ["highlight", ICON_TOOL_HIGHLIGHT, "toolHighlight", "Highlighter"],
       ["sign", ICON_TOOL_SIGN, "toolSign", "Sign"],
     ];
+    this.readSeg = this.segment("tool-seg read-tools");
+    this.bookmarkBtn = this.actionButton("bookmark", ICON_BOOKMARK, "toolBookmark", "Bookmark");
+    this.readSeg.append(
+      this.bookmarkBtn,
+      this.actionButton("find-fields", ICON_FORM, "toolForm", "Form", "ttForm", "Find the fields to fill in"),
+      this.actionButton("print", ICON_PRINT, "menuPrint", "Print"),
+      this.actionButton("identify-copy", ICON_IDENTIFY, "idTitle", "Identify a copy"),
+      this.actionButton("settings", ICON_SETTINGS, "menuSettings", "Settings"),
+    );
+    this.syncBookmark();
+
     this.annotateSeg = this.segment("tool-seg");
     for (const [g, icon, key, fb] of defs) this.annotateSeg.append(this.groupButton(g, icon, key, fb));
     this.editSeg = document.createElement("div");
@@ -269,7 +287,7 @@ export class ToolRow {
     this.validate.append(ok, no);
     this.validate.addEventListener("animationend", () => this.validate.classList.remove("shake"));
 
-    this.row.append(this.annotateSeg, this.editSeg, this.hint, this.summary, this.validate);
+    this.row.append(this.readSeg, this.annotateSeg, this.editSeg, this.hint, this.summary, this.validate);
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitRow()).observe(this.row);
 
     this.buildTextPanel();
@@ -295,6 +313,21 @@ export class ToolRow {
     if (this.group) this.clearTool();
     this.panel = null;
     this.syncAll();
+  }
+
+  setBookmarked(on: boolean): void {
+    if (on === this.bookmarked) return;
+    this.bookmarked = on;
+    this.syncBookmark();
+  }
+
+  private syncBookmark(): void {
+    const b = this.bookmarkBtn;
+    b.classList.toggle("active", this.bookmarked);
+    b.setAttribute("aria-pressed", String(this.bookmarked));
+    b.title = this.bookmarked
+      ? this.tr("ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)")
+      : this.tr("ttEpubBookmark", "Bookmark this page (Ctrl+B)");
   }
 
   setPending(pending: boolean): void {
@@ -427,6 +460,7 @@ export class ToolRow {
     if (this.redactQuery) this.redactQuery.placeholder = this.tr("redactFindPlaceholder", "Word or phrase…");
     this.renderSignatures();
     this.renderStamps();
+    this.syncBookmark();
     this.syncHint();
     this.syncSummary();
   }
@@ -1081,7 +1115,7 @@ export class ToolRow {
   }
 
   private syncAll(): void {
-    this.row.hidden = this.mode === "read";
+    this.readSeg.hidden = this.mode !== "read";
     this.annotateSeg.hidden = this.mode !== "annotate";
     this.editSeg.hidden = this.mode !== "edit";
     for (const [g, b] of this.groupBtns) {
@@ -1187,14 +1221,9 @@ export class ToolRow {
       stamp: ["hintStamp", "Click on the page to stamp."],
       rotate: ["hintRotate", "Pick the pages, then turn them left or right."],
     };
-    if (!this.pending && !this.group && this.mode === "edit") {
-      this.hint.textContent = this.tr("hintEditPick", "Pick a tool. Crop, Straighten and Rotate work on this page, the selected pages or all of them.");
-      this.fitRow();
-      return;
-    }
-    const [key, fb] = this.pending ? ["hintPending", "Validate or discard your changes to continue."] as [Key, string]
-      : this.group ? hints[this.group] : ["hintPick", "Pick a tool."] as [Key, string];
-    this.hint.textContent = this.tr(key, fb);
+    const hint: [Key, string] | null = this.pending ? ["hintPending", "Validate or discard your changes to continue."]
+      : this.group ? hints[this.group] : null;
+    this.hint.textContent = hint ? this.tr(...hint) : "";
     this.fitRow();
   }
 
@@ -1296,6 +1325,20 @@ export class ToolRow {
     this.title(b, ttKey, ttFb);
     b.addEventListener("click", () => this.pickGroup(g));
     this.groupBtns.set(g, b);
+    return b;
+  }
+
+  private actionButton(type: "bookmark" | "find-fields" | "print" | "identify-copy" | "settings", icon: string, key: Key, fb: string, ttKey: Key = key, ttFb: string = fb): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tool-btn";
+    b.dataset["action"] = type;
+    b.innerHTML = icon;
+    const label = document.createElement("span");
+    this.text(label, key, fb);
+    b.append(label);
+    this.title(b, ttKey, ttFb);
+    b.addEventListener("click", () => this.emit({ type }));
     return b;
   }
 

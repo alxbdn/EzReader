@@ -286,6 +286,7 @@ const activeDoc = new ActiveDocument(
     showBookmarks: (pages) => {
       viewer.setBookmarks(pages);
       pageSidebar.setBookmarks(pages);
+      workbench.setBookmarked(pages.includes(viewer.currentPage));
     },
     confirmBreakingSignatures: async () => {
       if (!signatureBanner.hasSignatures) return true;
@@ -635,9 +636,10 @@ const derivedFiles = new DerivedFiles({
 function pageRoom(): { width: number; height: number } {
   const scroll = document.getElementById("viewer-scroll")!;
   const horizontal = viewer.scrollMode === "horizontal";
+  const bar = scrollbarSize();
   return {
-    width: scroll.clientWidth,
-    height: scroll.offsetHeight - (horizontal ? scrollbarSize() : 0),
+    width: scroll.offsetWidth - bar,
+    height: scroll.offsetHeight - (horizontal ? bar : 0),
   };
 }
 
@@ -792,6 +794,7 @@ let placeTimer = 0;
 document.getElementById("viewer-scroll")!.addEventListener("focused-page-changed", (e: Event) => {
   const { page } = (e as CustomEvent<{ page: number }>).detail;
   pageSidebar.setCurrentPage(page);
+  workbench.setBookmarked(activeDoc.isBookmarked(page));
   workbench.refreshRotate();
   clearTimeout(placeTimer);
   placeTimer = window.setTimeout(() => activeDoc.rememberPlace(), 250);
@@ -1164,6 +1167,16 @@ function showThumbnails(reload = false): void {
 
 function togglePdfBookmark(page = viewer.currentPage): void {
   if (viewer.isLoaded()) activeDoc.toggleBookmark(page);
+}
+
+async function goToFirstField(): Promise<void> {
+  const doc = viewer.document;
+  if (!doc) return;
+  const field = await viewer.findFields();
+  if (viewer.document !== doc) return;
+  if (!field) { showToast(msg("msgNoFields")); return; }
+  field.scrollIntoView({ block: "center" });
+  field.focus({ preventScroll: true });
 }
 
 toolbar.search.onSearch((query) => void pdfSearch.search(query));
@@ -1630,6 +1643,14 @@ toolbar.on(async (e) => {
 
     case "redact-pattern":
       await markDocumentRedactions((text) => findPatternMatches(text, e.pattern));
+      break;
+
+    case "bookmark":
+      togglePdfBookmark();
+      break;
+
+    case "find-fields":
+      await goToFirstField();
       break;
 
     case "identify-copy":

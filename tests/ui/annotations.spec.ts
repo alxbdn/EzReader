@@ -241,6 +241,7 @@ test.describe("annotation editing", () => {
   test("make a text box longer on a turned page", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
+    await settle(page, 500);
     await page.locator("#viewer-scroll .page-wrapper").nth(2).evaluate((el) => el.scrollIntoView({ block: "start" }));
     await settle(page, 500);
     const box = await pageBox(page, 2);

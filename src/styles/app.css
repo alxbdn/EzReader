@@ -433,7 +433,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
   flex-wrap: nowrap;
   animation: tb-unfold 0.18s ease-out;
 }
-.tb-tools[hidden], .tb-tool-group[hidden], .tool-seg[hidden] { display: none; }
+.tb-tool-group[hidden], .tool-seg[hidden] { display: none; }
 
 @keyframes tb-unfold {
   from { opacity: 0; transform: translateY(-4px); }
@@ -3444,7 +3444,7 @@ body.mac .titlebar-logo { display: none !important; }
 .brightness-bar .brightness-val { min-width: 0; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .toolbox-panel.open { animation: none; } }
 
-body.read-only .mode-btn:not([data-mode="read"]) { opacity: 0.45; }
+body.read-only :is(.mode-btn:not([data-mode="read"]), .tool-btn[data-action="find-fields"]) { opacity: 0.45; }
 body.read-only .page-form-layer { pointer-events: none; }
 body.read-only .page-form-layer .form-field.flat { display: none; }
 
