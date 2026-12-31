@@ -60,10 +60,14 @@ test("double-click a bookmark to rename it, also when it is not the page on scre
   const field = page.locator(".sb-marks input");
   await expect(field).toBeFocused();
   await expect(field).toHaveValue("Page 2");
+  const box = async (selector: string) => (await page.locator(`.sb-mark.renaming ${selector}`).boundingBox())!;
+  const [edit, number] = [await box(".side-tab-field"), await box(".epub-mark-page")];
+  expect(edit.x + edit.width).toBeLessThan(number.x);
   await page.keyboard.type("My results");
   await page.keyboard.press("Enter");
   await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("My results");
   await expect(row(page, 2).locator(".epub-mark-page")).toHaveText("2");
+  expect((await row(page, 2).locator(".epub-mark-page").boundingBox())!.x).toBe(number.x);
   await expect(row(page, 2)).toBeFocused();
 
   await page.reload();

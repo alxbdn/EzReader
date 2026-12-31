@@ -4486,6 +4486,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .side-tab-close:hover, .sb-mark .epub-mark-remove:hover { background: var(--accent); color: var(--foreground); }
 .side-tab.active .side-tab-close, .side-tab:hover .side-tab-close,
 .sb-mark.current .epub-mark-remove, .sb-mark:hover .epub-mark-remove { visibility: visible; }
+.sb-mark.renaming .epub-mark-remove { visibility: hidden; }
 .side-tab.dragging { z-index: 1; background: var(--popover); box-shadow: var(--shadow-md); }
 .side-tab.torn { opacity: 0.5; }
 .side-tab-open { cursor: pointer; }

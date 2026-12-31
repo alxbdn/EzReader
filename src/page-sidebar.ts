@@ -610,11 +610,10 @@ export class PageSidebar {
     const badge = document.createElement("span");
     badge.className = "epub-mark-page";
     badge.textContent = String(page);
-    field.append(badge);
     const editing = document.createElement("div");
-    editing.className = row.className;
+    editing.className = `${row.className} renaming`;
     editing.dataset["mark"] = String(page);
-    editing.append(row.querySelector(".epub-mark-icon")!, field);
+    editing.append(row.querySelector(".epub-mark-icon")!, field, badge, row.querySelector(".epub-mark-remove")!);
     row.replaceWith(editing);
     this.markRename = { page, input };
     input.focus();
