@@ -23,7 +23,7 @@ describe("the voice files", () => {
 
   it("never come from the same recording", () => {
     const sources = notice.flatMap((line) => /reader \d+|donation \S+|ready voice "\w+"|datasets, "\w+"/.exec(line) ?? []);
-    expect(sources).toHaveLength(7);
+    expect(sources).toHaveLength(6);
     expect(new Set(sources).size).toBe(sources.length);
     const contents = recorded.map((name) => createHash("sha256").update(readFileSync(`${RECORDED}/${name}`)).digest("hex"));
     expect(new Set(contents).size).toBe(recorded.length);

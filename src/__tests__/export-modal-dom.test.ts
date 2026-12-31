@@ -79,7 +79,7 @@ describe("export dialog: MP3", () => {
     await settle();
     expect(summary()).toBe("1 MP3 file (report.mp3), about 48 minutes of listening. Ready in about 7 minutes.");
     modal.okBtn.click();
-    expect(requests).toEqual([{ kind: "audio", pages: Array.from({ length: 40 }, (_, i) => i + 1), choice: { language: "fr", voice: "orlane", speed: 1 } }]);
+    expect(requests).toEqual([{ kind: "audio", pages: Array.from({ length: 40 }, (_, i) => i + 1), choice: { language: "fr", voice: "victoire", speed: 1 } }]);
   });
 
   it("keeps the language that the person chose", async () => {

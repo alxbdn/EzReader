@@ -107,10 +107,10 @@ test.describe("Export a book as MP3", () => {
     await format(page, "MP3").click();
     await expect(summary(page)).toContainText("listening");
     const before = (await spoken(page)).length;
-    await box(page).getByRole("radio", { name: "Brad" }).click();
+    await box(page).getByRole("radio", { name: "Oliver" }).click();
     await box(page).getByRole("button", { name: "Listen to a sample" }).click();
     await expect(player).toBeHidden();
-    await expect.poll(async () => (await spoken(page)).slice(before).find((s) => s.voice === "brad")?.text).toBe("The pier");
+    await expect.poll(async () => (await spoken(page)).slice(before).find((s) => s.voice === "oliver")?.text).toBe("The pier");
     await page.keyboard.press("Escape");
     await expect(box(page)).toBeHidden();
     await expect(position(page)).toHaveText(/^1 \//);

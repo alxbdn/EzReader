@@ -79,18 +79,18 @@ test.describe("Export as MP3", () => {
     await box(page).getByRole("slider").fill("0");
     await expect(summary(page)).not.toHaveText(before!);
     await box(page).getByRole("combobox", { name: "Language" }).selectOption("fr");
-    await box(page).getByRole("radio", { name: "Loïc" }).click();
+    await box(page).getByRole("radio", { name: "Arthur" }).click();
     await box(page).getByRole("textbox").fill("2");
     await expect(summary(page)).toContainText("listening");
     await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("fr");
     await ok(page).click();
     await expect.poll(() => jobs(page)).toHaveLength(1);
     const [job] = await jobs(page);
-    expect(job).toMatchObject({ language: "fr", voice: "loic", speed: 0.75 });
+    expect(job).toMatchObject({ language: "fr", voice: "arthur", speed: 0.75 });
     expect(job!.sentences.map((s) => s.text)).toEqual(["The ships waited outside until morning.", "The town never forgot that long night."]);
     await openExport(page);
     await box(page).getByRole("combobox", { name: "Language" }).selectOption("fr");
-    await expect(box(page).getByRole("radio", { name: "Loïc" })).toBeChecked();
+    await expect(box(page).getByRole("radio", { name: "Arthur" })).toBeChecked();
   });
 
   test("plays a sample, changes its voice and stops it with the dialog", async ({ page }) => {
@@ -103,9 +103,9 @@ test.describe("Export as MP3", () => {
     await expect(box(page).getByRole("button", { name: "Stop" })).toBeVisible();
     await expect(page.locator("#viewer-area .read-aloud-player")).toBeHidden();
     await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("violet");
-    await box(page).getByRole("radio", { name: "Brad" }).click();
-    await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("brad");
-    await expect(box(page).getByRole("radio", { name: "Brad" })).toBeFocused();
+    await box(page).getByRole("radio", { name: "Oliver" }).click();
+    await expect.poll(async () => (await spoken(page)).at(-1)?.voice).toBe("oliver");
+    await expect(box(page).getByRole("radio", { name: "Oliver" })).toBeFocused();
     const stops = await calls(page, "stop_voice");
     await page.keyboard.press("Escape");
     await expect(box(page)).toBeHidden();

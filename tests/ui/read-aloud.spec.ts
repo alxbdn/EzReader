@@ -118,14 +118,14 @@ test.describe("Read aloud in a book", () => {
     };
     await expect(box.getByRole("radio", { checked: true })).toHaveText("Violet");
     await pick("English", "Français");
-    await expect(box.getByRole("radio")).toHaveText(["Orlane", "Loïc"]);
-    await box.getByRole("radio", { name: "Loïc" }).click();
-    await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "loic" });
+    await expect(box.getByRole("radio")).toHaveText(["Victoire", "Arthur"]);
+    await box.getByRole("radio", { name: "Arthur" }).click();
+    await expect.poll(async () => (await spoken(page)).slice(-1)[0]).toMatchObject({ language: "fr", voice: "arthur" });
     await pick("Français", "English");
-    await box.getByRole("radio", { name: "Brad" }).click();
+    await box.getByRole("radio", { name: "Oliver" }).click();
     await speaker(page).click();
     await speaker(page).click();
-    await expect(box.getByRole("radio", { checked: true })).toHaveText("Brad");
+    await expect(box.getByRole("radio", { checked: true })).toHaveText("Oliver");
     await expect(speed).toHaveText("1.25×");
   });
 

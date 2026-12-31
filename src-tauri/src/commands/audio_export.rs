@@ -184,13 +184,12 @@ mod tests {
     #[test]
     fn a_job_is_every_sentence_and_its_pause_then_the_end() {
         let job: AudioJob = serde_json::from_str(
-            r#"{"language":"fr","voice":"loic","speed":1.25,"sentences":[{"text":"Un \"mot\"\n.","pause":0.5}]}"#,
+            r#"{"language":"fr","voice":"arthur","speed":1.25,"sentences":[{"text":"Un \"mot\"\n.","pause":0.5}]}"#,
         )
         .unwrap();
         let lines: Vec<serde_json::Value> =
             job.requests().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        let speak =
-            serde_json::json!({ "type": "speak", "id": 1, "language": "fr", "voice": "loic", "text": "Un \"mot\"\n." });
+        let speak = serde_json::json!({ "type": "speak", "id": 1, "language": "fr", "voice": "arthur", "text": "Un \"mot\"\n." });
         let expected =
             [speak, serde_json::json!({ "type": "pause", "seconds": 0.5 }), serde_json::json!({ "type": "finish" })];
         assert_eq!(lines, expected);
