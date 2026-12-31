@@ -519,6 +519,7 @@ async function waitForPages(count) {
 
 async function selectPage(number) {
   const thumb = `.page-sidebar-thumb[data-page='${number}']`;
+  await driver.executeScript((css) => document.querySelector(css).scrollIntoView({ block: "nearest" }), thumb);
   await driver.actions().move({ origin: await driver.findElement(By.css(thumb)) }).perform();
   await click(`${thumb} .page-sidebar-check`);
   await waitFor(`page ${number} to be selected`, (css) => document.querySelector(css).classList.contains("selected"), 5000, thumb);
