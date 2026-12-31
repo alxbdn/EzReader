@@ -6,6 +6,7 @@ import type { ShownDocument } from "./doc-workspace";
 import { errorCode } from "./errors";
 import { fileNameOf, isValidFileStem, splitFileName, withFileName } from "./file-paths";
 import type { Messages } from "./messages";
+import { savedField } from "./flat-form";
 import { isRedaction, type Annotation, type FormFieldValue, type RedactAnnotation, type StoredAnnotation } from "./models";
 import { PageEditor, type HistorySnapshot, type PageTransform } from "./page-editor";
 import { picturesDocument } from "./pictures";
@@ -368,7 +369,7 @@ export class ActiveDocument {
     this.session = new DocumentSession(
       {
         annotations: () => this.annotations.all(),
-        formFields: () => [...this.formValues.entries()].map(([name, value]): FormFieldValue => ({ name, value })),
+        formFields: () => [...this.formValues.entries()].map(([name, value]) => savedField(name, value)),
       },
       host,
     );

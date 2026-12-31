@@ -842,6 +842,29 @@ describe("saving", () => {
     await task.destroy();
     assert.ok(values.includes("Ada Lovelace"), JSON.stringify(values));
   });
+
+  test("a form without fields can be filled and gets real fields", async () => {
+    const file = copyOf("flat-form.pdf");
+    await launch(file);
+    await waitForDocument(3);
+    await waitFor("the window to appear", () => !document.getElementById("app").classList.contains("booting"));
+    await waitFor("the fields that were found", () => !!document.querySelector(".page-form-layer .flat.comb"));
+    await waitForStillPage();
+    await click(".page-form-layer .flat[aria-label=surname]");
+    await (await driver.switchTo().activeElement()).sendKeys("LOVELACE");
+    await click(".page-form-layer .flat[aria-label=Eight]");
+    await ctrl("s");
+    assert.match(await toast(), /Saved/);
+    const task = getDocument({ data: new Uint8Array(readFileSync(file)), isEvalSupported: false, verbosity: 0 });
+    const doc = await task.promise;
+    const fields = (await (await doc.getPage(1)).getAnnotations()).filter((a) => a.subtype === "Widget");
+    await task.destroy();
+    const value = (label) => fields.find((f) => f.alternativeText === label)?.fieldValue;
+    assert.equal(value("surname"), "LOVELACE");
+    assert.equal(value("Eight"), "Yes");
+    assert.equal(value("Single scull"), "Off");
+    assert.equal(fields.length, 10);
+  });
 });
 
 describe("pages", () => {

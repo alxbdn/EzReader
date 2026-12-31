@@ -5,6 +5,7 @@ use lopdf::{dictionary, Document, Object, Stream};
 
 use crate::commands::security::decrypt_pdf;
 use crate::pdf::document::{page_count, read_annotations, save_annotated, strip_annotation_streams};
+use crate::pdf::forms::{FlatPlace, PlaceKind};
 use crate::pdf::models::Annotation;
 use crate::pdf::writer::FormFieldValue;
 use crate::test_util::assert_lengths_consistent;
@@ -20,6 +21,7 @@ const CORPUS: &[(&str, u32)] = &[
     ("encrypted-owner-only.pdf", 2),
     ("encrypted-rc4-128.pdf", 2),
     ("encrypted-rc4-40.pdf", 2),
+    ("flat-form.pdf", 3),
     ("foreign-annotations.pdf", 1),
     ("form-acroform.pdf", 1),
     ("incremental-updates.pdf", 2),
@@ -105,9 +107,9 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
     }
     let fields = if name.starts_with("form-") {
         vec![
-            FormFieldValue { name: "nom".into(), value: "Martin".into() },
-            FormFieldValue { name: "accepte".into(), value: "true".into() },
-            FormFieldValue { name: "pays".into(), value: "Suisse".into() },
+            FormFieldValue { name: "nom".into(), value: "Martin".into(), place: None },
+            FormFieldValue { name: "accepte".into(), value: "true".into(), place: None },
+            FormFieldValue { name: "pays".into(), value: "Suisse".into(), place: None },
         ]
     } else {
         vec![]
@@ -269,16 +271,116 @@ fn a_huge_document_opens_and_saves_in_reasonable_time() {
     }
 }
 
+fn flat(page: u32, kind: PlaceKind, rect: [f64; 4], cells: u32, value: &str) -> FormFieldValue {
+    let place = FlatPlace { page, kind, rect, cells, size: 9.6, label: "Prénom".into() };
+    FormFieldValue { name: String::new(), value: value.into(), place: Some(place) }
+}
+
+fn widgets(doc: &Document) -> Vec<(String, lopdf::Dictionary)> {
+    let form = doc.dereference(doc.catalog().unwrap().get(b"AcroForm").unwrap()).unwrap().1.as_dict().unwrap();
+    let mut found = Vec::new();
+    for field in form.get(b"Fields").unwrap().as_array().unwrap() {
+        let field = doc.dereference(field).unwrap().1.as_dict().unwrap().clone();
+        let name = String::from_utf8_lossy(field.get(b"T").unwrap().as_str().unwrap()).into_owned();
+        found.push((name, field));
+    }
+    found
+}
+
+fn drawn(doc: &Document, widget: &lopdf::Dictionary) -> lopdf::Stream {
+    let picture = widget.get(b"AP").unwrap().as_dict().unwrap().get(b"N").unwrap();
+    let picture = match picture {
+        Object::Dictionary(states) => states.get(widget.get(b"AS").unwrap().as_name().unwrap()).unwrap(),
+        single => single,
+    };
+    let mut stream = doc.dereference(picture).unwrap().1.as_stream().unwrap().clone();
+    stream.decompress().ok();
+    stream
+}
+
+#[test]
+fn a_flat_form_gets_real_fields_once() {
+    let out = out_dir("flat-form");
+    let input = corpus_dir().join("flat-form.pdf");
+    let first = out.join("first.pdf");
+    let again = out.join("again.pdf");
+    let fields = |surname: &str, eight: &str| {
+        vec![
+            flat(1, PlaceKind::Comb, [72.0, 728.0, 312.5, 744.0], 20, surname),
+            flat(1, PlaceKind::Check, [88.8, 603.2, 96.7, 611.1], 0, eight),
+            flat(1, PlaceKind::Text, [110.0, 536.5, 300.0, 552.5], 0, ""),
+            flat(2, PlaceKind::Comb, [83.3, 120.0, 99.3, 168.5], 4, "A12"),
+        ]
+    };
+    save_annotated(&s(&input), &s(&first), annotations(1), fields("LEFÈVRE", "Yes")).unwrap();
+    assert_lengths_consistent(&s(&first));
+
+    let doc = Document::load(&first).unwrap();
+    let saved = widgets(&doc);
+    let names: Vec<&str> = saved.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["EzReader-1-1", "EzReader-1-2", "EzReader-1-3", "EzReader-2-1"]);
+    let text = |i: usize| String::from_utf8_lossy(&drawn(&doc, &saved[i].1).content).into_owned();
+    assert!(text(0).contains("(L) Tj") && text(0).contains("(\\310) Tj"), "one letter in each box: {}", text(0));
+    assert_eq!(saved[0].1.get(b"MaxLen").unwrap().as_i64().unwrap(), 20);
+    assert_eq!(saved[1].1.get(b"AS").unwrap().as_name().unwrap(), b"Yes");
+    assert!(text(1).contains(" l\n"), "the cross is drawn");
+    assert!(!text(2).contains("(A"), "an empty line stays empty");
+    let turned = drawn(&doc, &saved[3].1);
+    let numbers = |key: &[u8]| -> Vec<f32> {
+        turned.dict.get(key).unwrap().as_array().unwrap().iter().map(|n| n.as_float().unwrap() as f32).collect()
+    };
+    assert_eq!(numbers(b"Matrix"), [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], "upright on a turned page");
+    assert_eq!(numbers(b"BBox"), [0.0, 0.0, 48.5, 16.0]);
+    let pages = doc.get_pages();
+    let on_page = |n: u32| doc.get_dictionary(pages[&n]).unwrap().get(b"Annots").unwrap().as_array().unwrap().len();
+    assert!(on_page(1) >= 3 && on_page(2) == 1);
+
+    save_annotated(&s(&first), &s(&again), annotations(1), fields("MARTIN", "false")).unwrap();
+    let doc = Document::load(&again).unwrap();
+    let saved = widgets(&doc);
+    assert_eq!(saved.len(), 4, "a second save changes the same fields");
+    assert_eq!(saved[0].1.get(b"V").unwrap().as_str().unwrap(), b"MARTIN");
+    assert_eq!(saved[1].1.get(b"AS").unwrap().as_name().unwrap(), b"Off");
+    std::fs::remove_dir_all(&out).ok();
+}
+
+#[test]
+fn new_fields_join_the_form_a_document_already_has() {
+    let out = out_dir("joined-form");
+    let saved = out.join("joined.pdf");
+    let filled = FormFieldValue { name: "nom".into(), value: "Martin".into(), place: None };
+    let added = flat(1, PlaceKind::Text, [72.0, 400.0, 200.0, 416.0], 0, "Liège");
+    save_annotated(&s(&corpus_dir().join("form-acroform.pdf")), &s(&saved), vec![], vec![filled, added]).unwrap();
+    let doc = Document::load(&saved).unwrap();
+    let all = widgets(&doc);
+    let value =
+        |name: &str| all.iter().find(|(n, _)| n == name).unwrap().1.get(b"V").unwrap().as_str().unwrap().to_vec();
+    assert_eq!(value("nom"), b"Martin");
+    assert_eq!(&value("EzReader-1-1")[..2], &[0xFE, 0xFF]);
+    assert!(all.iter().any(|(name, _)| name == "pays"), "the other fields stay");
+    std::fs::remove_dir_all(&out).ok();
+}
+
+#[test]
+fn a_field_on_a_missing_page_is_refused() {
+    let out = out_dir("missing-page");
+    let target = out.join("never.pdf");
+    let field = flat(9, PlaceKind::Text, [0.0, 0.0, 10.0, 10.0], 0, "x");
+    assert!(save_annotated(&s(&corpus_dir().join("flat-form.pdf")), &s(&target), vec![], vec![field]).is_err());
+    assert!(!target.exists());
+    std::fs::remove_dir_all(&out).ok();
+}
+
 #[test]
 fn filled_form_reads_back_with_its_appearances() {
     let out = out_dir("filled-form");
     let input = corpus_dir().join("form-acroform.pdf");
     let saved = out.join("form-acroform.filled.pdf");
     let fields = vec![
-        FormFieldValue { name: "nom".into(), value: "Lefèvre (Élodie)".into() },
-        FormFieldValue { name: "accepte".into(), value: "true".into() },
-        FormFieldValue { name: "civilite".into(), value: "mme".into() },
-        FormFieldValue { name: "pays".into(), value: "Belgique".into() },
+        FormFieldValue { name: "nom".into(), value: "Lefèvre (Élodie)".into(), place: None },
+        FormFieldValue { name: "accepte".into(), value: "true".into(), place: None },
+        FormFieldValue { name: "civilite".into(), value: "mme".into(), place: None },
+        FormFieldValue { name: "pays".into(), value: "Belgique".into(), place: None },
     ];
     save_annotated(&s(&input), &s(&saved), vec![], fields).unwrap();
     assert_lengths_consistent(&s(&saved));
