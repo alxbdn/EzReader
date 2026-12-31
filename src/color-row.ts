@@ -271,6 +271,8 @@ export class SliderRow {
 
   setLabel(text: string): void { this.label.textContent = text; }
 
+  setMin(min: number): void { this.input.min = String(min); }
+
   set(v: number): void {
     this.input.value = String(Math.round(v));
     this.show();

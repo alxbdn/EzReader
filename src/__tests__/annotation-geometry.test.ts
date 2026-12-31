@@ -39,6 +39,8 @@ const rect = (x: number, y: number, width: number, height: number): Annotation =
   ({ kind: "rect", page: 1, x, y, width, height, color, strokeWidth: 1 });
 const signature = (): SignatureAnnotation =>
   ({ kind: "signature", page: 1, x: 100, y: 100, width: 100, height: 50, imageData: "" }) as SignatureAnnotation;
+const cross = (size: number): Annotation =>
+  ({ kind: "stamp", page: 1, x: 100, y: 100, width: size, height: size, mark: "cross", color });
 const text = (): TextAnnotation => ({
   kind: "text", page: 1, x: 100, y: 500, width: 80, content: "a", color, fontSize: 10,
   bold: false, italic: false, underline: false, alignment: "left",
@@ -115,6 +117,25 @@ describe("resizing", () => {
     const ann = rect(100, 100, 50, 50);
     drag(ann, "se", -500, -500, page());
     expect(ann).toMatchObject({ x: 100, y: 140, width: 10, height: 10 });
+  });
+
+  it.each(["nw", "ne", "se", "sw"] as const)("shrinks a check or cross to 1 mm from its %s corner", (handle) => {
+    const ann = cross(20);
+    drag(ann, handle, handle.includes("w") ? 500 : -500, handle.includes("n") ? 500 : -500, page());
+    expect(ann).toMatchObject({ width: expect.closeTo(72 / 25.4), height: expect.closeTo(72 / 25.4) });
+  });
+
+  it.each([0.5, 0.78, 1, 2])("leaves room to move a 1 mm mark between its handles at zoom %d", (scale) => {
+    const ann = cross(72 / 25.4), view = page(0, scale), box = selectionBox(ann, view);
+    const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+    for (const [dx, dy] of [[0, 0], [-2, -2], [2, -2], [2, 2], [-2, 2]]) {
+      expect(handleAt(ann, x + dx, y + dy, view)).toBeNull();
+      expect(annotationAt([ann], x + dx, y + dy, view)).toBe(ann);
+    }
+    for (const handle of ["nw", "ne", "se", "sw"] as const) {
+      const at = handlePosition(box, handle);
+      expect(handleAt(ann, at.x, at.y, view)).toBe(handle);
+    }
   });
 
   it("offers a handle only where one is drawn", () => {
