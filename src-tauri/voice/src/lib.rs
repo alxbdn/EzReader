@@ -1,3 +1,4 @@
+pub mod addresses;
 pub mod capitals;
 pub mod counting;
 pub mod engine;

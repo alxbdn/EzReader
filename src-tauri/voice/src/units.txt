@@ -1,0 +1,111 @@
+km | kilometer/kilometers | kilomètre/kilomètres | kilómetro/kilómetros | Kilometer | chilometro/chilometri | quilômetro/quilômetros | kilometer
+m | meter/meters | mètre/mètres | metro/metros | Meter | metro/metri | metro/metros | meter
+dm | decimeter/decimeters | décimètre/décimètres | decímetro/decímetros | Dezimeter | decimetro/decimetri | decímetro/decímetros | decimeter
+cm | centimeter/centimeters | centimètre/centimètres | centímetro/centímetros | Zentimeter | centimetro/centimetri | centímetro/centímetros | centimeter
+mm | millimeter/millimeters | millimètre/millimètres | milímetro/milímetros | Millimeter | millimetro/millimetri | milímetro/milímetros | millimeter
+µm | micrometer/micrometers | micromètre/micromètres | micrómetro/micrómetros | Mikrometer | micrometro/micrometri | micrômetro/micrômetros | micrometer
+nm | nanometer/nanometers | nanomètre/nanomètres | nanómetro/nanómetros | Nanometer | nanometro/nanometri | nanômetro/nanômetros | nanometer
+kg | kilogram/kilograms | kilo/kilos | kilo/kilos | Kilo | chilo/chili | quilo/quilos | kilo
+g | gram/grams | gramme/grammes | gramo/gramos | Gramm | grammo/grammi | grama/gramas | gram
+dg | decigram/decigrams | décigramme/décigrammes | decigramo/decigramos | Dezigramm | decigrammo/decigrammi | decigrama/decigramas | decigram
+cg | centigram/centigrams | centigramme/centigrammes | centigramo/centigramos | Zentigramm | centigrammo/centigrammi | centigrama/centigramas | centigram
+mg | milligram/milligrams | milligramme/milligrammes | miligramo/miligramos | Milligramm | milligrammo/milligrammi | miligrama/miligramas | milligram
+µg | microgram/micrograms | microgramme/microgrammes | microgramo/microgramos | Mikrogramm | microgrammo/microgrammi | micrograma/microgramas | microgram
+mcg | microgram/micrograms | microgramme/microgrammes | microgramo/microgramos | Mikrogramm | microgrammo/microgrammi | micrograma/microgramas | microgram
+ng | nanogram/nanograms | nanogramme/nanogrammes | nanogramo/nanogramos | Nanogramm | nanogrammo/nanogrammi | nanograma/nanogramas | nanogram
+pg | picogram/picograms | picogramme/picogrammes | picogramo/picogramos | Pikogramm | picogrammo/picogrammi | picograma/picogramas | picogram
+t | - | tonne/tonnes | tonelada/toneladas | Tonne/Tonnen | tonnellata/tonnellate | tonelada/toneladas | ton
+ha | hectare/hectares | hectare/hectares | hectárea/hectáreas | Hektar | ettaro/ettari | hectare/hectares | hectare
+hl | hectoliter/hectoliters | hectolitre/hectolitres | hectolitro/hectolitros | Hektoliter | ettolitro/ettolitri | hectolitro/hectolitros | hectoliter
+l | liter/liters | litre/litres | litro/litros | Liter | litro/litri | litro/litros | liter
+L | liter/liters | litre/litres | litro/litros | Liter | litro/litri | litro/litros | liter
+dl | deciliter/deciliters | décilitre/décilitres | decilitro/decilitros | Deziliter | decilitro/decilitri | decilitro/decilitros | deciliter
+dL | deciliter/deciliters | décilitre/décilitres | decilitro/decilitros | Deziliter | decilitro/decilitri | decilitro/decilitros | deciliter
+cl | centiliter/centiliters | centilitre/centilitres | centilitro/centilitros | Zentiliter | centilitro/centilitri | centilitro/centilitros | centiliter
+cL | centiliter/centiliters | centilitre/centilitres | centilitro/centilitros | Zentiliter | centilitro/centilitri | centilitro/centilitros | centiliter
+ml | milliliter/milliliters | millilitre/millilitres | mililitro/mililitros | Milliliter | millilitro/millilitri | mililitro/mililitros | milliliter
+mL | milliliter/milliliters | millilitre/millilitres | mililitro/mililitros | Milliliter | millilitro/millilitri | mililitro/mililitros | milliliter
+µl | microliter/microliters | microlitre/microlitres | microlitro/microlitros | Mikroliter | microlitro/microlitri | microlitro/microlitros | microliter
+µL | microliter/microliters | microlitre/microlitres | microlitro/microlitros | Mikroliter | microlitro/microlitri | microlitro/microlitros | microliter
+mol | mole/moles | mole/moles | mol/moles | Mol | mole/moli | mol/mols | mol
+mmol | millimole/millimoles | millimole/millimoles | milimol/milimoles | Millimol | millimole/millimoli | milimol/milimols | millimol
+µmol | micromole/micromoles | micromole/micromoles | micromol/micromoles | Mikromol | micromole/micromoli | micromol/micromols | micromol
+nmol | nanomole/nanomoles | nanomole/nanomoles | nanomol/nanomoles | Nanomol | nanomole/nanomoli | nanomol/nanomols | nanomol
+mEq | milliequivalent/milliequivalents | milliéquivalent/milliéquivalents | miliequivalente/miliequivalentes | Milliäquivalent | milliequivalente/milliequivalenti | miliequivalente/miliequivalentes | milli-equivalent
+U | unit/units | unité/unités | unidad/unidades | Einheit/Einheiten | unità | unidade/unidades | eenheid/eenheden
+UI | international unit/international units | unité internationale/unités internationales | unidad internacional/unidades internacionales | - | unità internazionale/unità internazionali | unidade internacional/unidades internacionais | -
+IU | international unit/international units | unité internationale/unités internationales | unidad internacional/unidades internacionales | internationale Einheit/internationale Einheiten | unità internazionale/unità internazionali | unidade internacional/unidades internacionais | internationale eenheid/internationale eenheden
+IE | - | - | - | internationale Einheit/internationale Einheiten | - | - | internationale eenheid/internationale eenheden
+kcal | kilocalorie/kilocalories | kilocalorie/kilocalories | kilocaloría/kilocalorías | Kilokalorie/Kilokalorien | chilocaloria/chilocalorie | quilocaloria/quilocalorias | kilocalorie/kilocalorieën
+cal | calorie/calories | calorie/calories | caloría/calorías | Kalorie/Kalorien | caloria/calorie | caloria/calorias | calorie/calorieën
+kJ | kilojoule/kilojoules | kilojoule/kilojoules | kilojulio/kilojulios | Kilojoule | chilojoule | quilojoule/quilojoules | kilojoule
+kWh | kilowatt hour/kilowatt hours | kilowattheure/kilowattheures | kilovatio hora/kilovatios hora | Kilowattstunde/Kilowattstunden | chilowattora | quilowatt-hora/quilowatts-hora | kilowattuur
+MWh | megawatt hour/megawatt hours | mégawattheure/mégawattheures | megavatio hora/megavatios hora | Megawattstunde/Megawattstunden | megawattora | megawatt-hora/megawatts-hora | megawattuur
+W | watt/watts | watt/watts | vatio/vatios | Watt | watt | watt/watts | watt
+kW | kilowatt/kilowatts | kilowatt/kilowatts | kilovatio/kilovatios | Kilowatt | chilowatt | quilowatt/quilowatts | kilowatt
+MW | megawatt/megawatts | mégawatt/mégawatts | megavatio/megavatios | Megawatt | megawatt | megawatt/megawatts | megawatt
+GW | gigawatt/gigawatts | gigawatt/gigawatts | gigavatio/gigavatios | Gigawatt | gigawatt | gigawatt/gigawatts | gigawatt
+V | volt/volts | volt/volts | voltio/voltios | Volt | volt | volt/volts | volt
+kV | kilovolt/kilovolts | kilovolt/kilovolts | kilovoltio/kilovoltios | Kilovolt | chilovolt | quilovolt/quilovolts | kilovolt
+mV | millivolt/millivolts | millivolt/millivolts | milivoltio/milivoltios | Millivolt | millivolt | milivolt/milivolts | millivolt
+mA | milliamp/milliamps | milliampère/milliampères | miliamperio/miliamperios | Milliampere | milliampere | miliampere/miliamperes | milliampère
+mAh | milliamp hour/milliamp hours | milliampère-heure/milliampères-heure | miliamperio hora/miliamperios hora | Milliamperestunde/Milliamperestunden | milliamperora | miliampere-hora/miliamperes-hora | milliampère-uur
+Ω | ohm/ohms | ohm/ohms | ohmio/ohmios | Ohm | ohm | ohm/ohms | ohm
+kΩ | kilohm/kilohms | kilo-ohm/kilo-ohms | kiloohmio/kiloohmios | Kiloohm | chiloohm | quilo-ohm/quilo-ohms | kilo-ohm
+Hz | hertz | hertz | hercio/hercios | Hertz | hertz | hertz | hertz
+kHz | kilohertz | kilohertz | kilohercio/kilohercios | Kilohertz | chilohertz | quilohertz | kilohertz
+MHz | megahertz | mégahertz | megahercio/megahercios | Megahertz | megahertz | megahertz | megahertz
+GHz | gigahertz | gigahertz | gigahercio/gigahercios | Gigahertz | gigahertz | gigahertz | gigahertz
+dB | decibel/decibels | décibel/décibels | decibelio/decibelios | Dezibel | decibel | decibel/decibéis | decibel
+mmHg | millimeter of mercury/millimeters of mercury | millimètre de mercure/millimètres de mercure | milímetro de mercurio/milímetros de mercurio | Millimeter Quecksilber | millimetro di mercurio/millimetri di mercurio | milímetro de mercúrio/milímetros de mercúrio | millimeter kwik
+cmH2O | centimeter of water/centimeters of water | centimètre d'eau/centimètres d'eau | centímetro de agua/centímetros de agua | Zentimeter Wassersäule | centimetro d'acqua/centimetri d'acqua | centímetro de água/centímetros de água | centimeter water
+Pa | pascal/pascals | pascal/pascals | pascal/pascales | Pascal | pascal | pascal/pascais | pascal
+bar | bar/bars | bar/bars | bar/bares | Bar | bar | bar/bars | bar
+hPa | hectopascal/hectopascals | hectopascal/hectopascals | hectopascal/hectopascales | Hektopascal | ettopascal | hectopascal/hectopascais | hectopascal
+kPa | kilopascal/kilopascals | kilopascal/kilopascals | kilopascal/kilopascales | Kilopascal | chilopascal | quilopascal/quilopascais | kilopascal
+MPa | megapascal/megapascals | mégapascal/mégapascals | megapascal/megapascales | Megapascal | megapascal | megapascal/megapascais | megapascal
+bpm | beat per minute/beats per minute | battement par minute/battements par minute | latido por minuto/latidos por minuto | Schlag pro Minute/Schläge pro Minute | battito al minuto/battiti al minuto | batimento por minuto/batimentos por minuto | slag per minuut/slagen per minuut
+rpm | revolution per minute/revolutions per minute | tour par minute/tours par minute | revolución por minuto/revoluciones por minuto | Umdrehung pro Minute/Umdrehungen pro Minute | giro al minuto/giri al minuto | rotação por minuto/rotações por minuto | toer per minuut/toeren per minuut
+px | pixel/pixels | pixel/pixels | píxel/píxeles | Pixel | pixel | pixel/pixels | pixel/pixels
+kB | kilobyte/kilobytes | kilo-octet/kilo-octets | kilobyte/kilobytes | Kilobyte | kilobyte | kilobyte/kilobytes | kilobyte
+KB | kilobyte/kilobytes | kilo-octet/kilo-octets | kilobyte/kilobytes | Kilobyte | kilobyte | kilobyte/kilobytes | kilobyte
+MB | megabyte/megabytes | mégaoctet/mégaoctets | megabyte/megabytes | Megabyte | megabyte | megabyte/megabytes | megabyte
+GB | gigabyte/gigabytes | gigaoctet/gigaoctets | gigabyte/gigabytes | Gigabyte | gigabyte | gigabyte/gigabytes | gigabyte
+TB | terabyte/terabytes | téraoctet/téraoctets | terabyte/terabytes | Terabyte | terabyte | terabyte/terabytes | terabyte
+Ko | - | kilo-octet/kilo-octets | - | - | - | - | -
+ko | - | kilo-octet/kilo-octets | - | - | - | - | -
+Mo | - | mégaoctet/mégaoctets | - | - | - | - | -
+Go | - | gigaoctet/gigaoctets | - | - | - | - | -
+To | - | téraoctet/téraoctets | - | - | - | - | -
+Mb | megabit/megabits | mégabit/mégabits | megabit/megabits | Megabit | megabit | megabit/megabits | megabit
+Gb | gigabit/gigabits | gigabit/gigabits | gigabit/gigabits | Gigabit | gigabit | gigabit/gigabits | gigabit
+Mbit | megabit/megabits | mégabit/mégabits | megabit/megabits | Megabit | megabit | megabit/megabits | megabit
+Gbit | gigabit/gigabits | gigabit/gigabits | gigabit/gigabits | Gigabit | gigabit | gigabit/gigabits | gigabit
+h | hour/hours | heure/heures | hora/horas | Stunde/Stunden | ora/ore | hora/horas | uur
+hr | hour/hours | - | - | - | - | - | -
+hrs | hour/hours | - | - | - | - | - | -
+min | minute/minutes | minute/minutes | minuto/minutos | Minute/Minuten | minuto/minuti | minuto/minutos | minuut/minuten
+mn | - | minute/minutes | - | - | - | - | -
+s | second/seconds | seconde/secondes | segundo/segundos | Sekunde/Sekunden | secondo/secondi | segundo/segundos | seconde/seconden
+sec | second/seconds | seconde/secondes | - | - | secondo/secondi | - | seconde/seconden
+ms | millisecond/milliseconds | milliseconde/millisecondes | milisegundo/milisegundos | Millisekunde/Millisekunden | millisecondo/millisecondi | milissegundo/milissegundos | milliseconde/milliseconden
+µs | microsecond/microseconds | microseconde/microsecondes | microsegundo/microsegundos | Mikrosekunde/Mikrosekunden | microsecondo/microsecondi | microssegundo/microssegundos | microseconde/microseconden
+j | - | jour/jours | - | - | - | - | -
+d | day/days | - | día/días | Tag/Tage | - | dia/dias | dag/dagen
+wk | week/weeks | - | - | - | - | - | -
+sem | - | semaine/semaines | semana/semanas | - | - | - | -
+mo | month/months | - | - | - | - | - | -
+an | - | an/ans | - | - | - | - | -
+yr | year/years | - | - | - | - | - | -
+mph | mile per hour/miles per hour | - | - | - | - | - | -
+mi | mile/miles | - | - | - | - | - | -
+lb | pound/pounds | - | - | - | - | - | -
+lbs | pound/pounds | - | - | - | - | - | -
+oz | ounce/ounces | - | - | - | - | - | -
+ft | foot/feet | - | - | - | - | - | -
+yd | yard/yards | - | - | - | - | - | -
+tbsp | tablespoon/tablespoons | - | - | - | - | - | -
+tsp | teaspoon/teaspoons | - | - | - | - | - | -
+càs | - | cuillère à soupe/cuillères à soupe | - | - | - | - | -
+cs | - | cuillère à soupe/cuillères à soupe | - | - | - | - | -
+càc | - | cuillère à café/cuillères à café | - | - | - | - | -

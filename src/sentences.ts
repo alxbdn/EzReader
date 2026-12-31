@@ -7,7 +7,7 @@ export interface TextSpan {
 
 const SHORT_FORMS: Record<string, readonly string[]> = {
   en: ["mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "no", "vol", "fig", "p", "pp", "chap", "ch", "ed", "jr", "sr", "inc", "ltd"],
-  fr: ["m", "mm", "mme", "mlle", "dr", "me", "pr", "st", "ste", "cf", "etc", "p", "pp", "chap", "vol", "fig", "art", "av", "apr", "éd", "ibid", "op", "cit", "n"],
+  fr: ["m", "mm", "mme", "mlle", "dr", "me", "pr", "st", "ste", "cf", "etc", "p", "pp", "chap", "vol", "fig", "art", "av", "apr", "éd", "ibid", "op", "cit", "n", "ex", "env", "tél", "vit", "réf"],
   es: ["sr", "sra", "srta", "sres", "dr", "dra", "d", "dña", "ud", "uds", "vd", "vds", "prof", "pág", "págs", "p", "pp", "cap", "art", "vol", "fig", "núm", "nro", "n", "av", "avda", "aprox", "cf", "tel", "a.c", "d.c", "p.ej", "ee.uu"],
   de: ["hr", "hrn", "fr", "dr", "prof", "st", "nr", "s", "kap", "abb", "bd", "art", "abs", "vgl", "bzw", "ca", "ggf", "evtl", "inkl", "z.b", "d.h", "u.a", "o.ä", "i.d.r", "chr", "v.chr", "n.chr", "tel", "str", "geb", "gest", "hrsg", "mio", "mrd"],
   it: ["sig", "sigg", "sig.ra", "sig.na", "dott", "dott.ssa", "dr", "prof", "prof.ssa", "avv", "ing", "arch", "on", "pag", "pagg", "p", "pp", "cap", "art", "vol", "fig", "n", "cfr", "ca", "es", "tel", "a.c", "d.c"],

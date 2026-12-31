@@ -1,9 +1,10 @@
+use crate::addresses::read_addresses;
 use crate::capitals::read_capitals;
 use crate::language::Language;
 use crate::numbers::spell_digits;
 use crate::roman::read_numerals;
 use crate::shorthand::{expand, starts_with_month};
-use crate::units::read_units;
+use crate::units::{read_rates, read_units};
 use ptts::preprocess::{normalize_text, Rules};
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
@@ -23,10 +24,33 @@ static SECTION: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DASH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([^\s.,;:!?…])\s+[–—]\s+").expect("valid pattern"));
 
+static BARE_DECIMAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s(\[=<>≤≥~±-])\.(\d)").expect("valid pattern"));
+static COMPARISON: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\p{L}\p{N}\s(\[«“.,;%])([<>])\s?(=?)\s?(-?\d)").expect("valid pattern"));
+
+fn read_comparisons(text: &str, language: Language) -> String {
+    let whole = if language == Language::English { BARE_DECIMAL.replace_all(text, "${1}0.$2") } else { text.into() };
+    let less = ["less than", "inférieur à", "menor que", "kleiner als", "minore di", "menor que", "kleiner dan"];
+    let more = ["greater than", "supérieur à", "mayor que", "größer als", "maggiore di", "maior que", "groter dan"];
+    let compared = COMPARISON.replace_all(&whole, |c: &Captures| match (&c[2], &c[3]) {
+        ("<", "") => format!("{} {} {}", &c[1], language.pick(less), &c[4]),
+        (">", "") => format!("{} {} {}", &c[1], language.pick(more), &c[4]),
+        ("<", _) => format!("{}≤{}", &c[1], &c[4]),
+        _ => format!("{}≥{}", &c[1], &c[4]),
+    });
+    compared.replace("  ", " ").trim_start().to_string()
+}
+
 pub fn spoken_form(text: &str, language: Language) -> String {
     let clean = text.replace(['\u{ad}', '\u{200b}'], "");
-    let titled = read_capitals(&read_numerals(clean.trim(), language));
-    let measured = read_units(&titled, language);
+    let addressed = read_addresses(clean.trim(), language);
+    let compared = read_comparisons(&addressed, language);
+    let titled = read_capitals(&read_numerals(&read_rates(&compared, language), language));
+    let measured = match language {
+        Language::English | Language::French => read_units(&titled, language),
+        _ => titled,
+    };
     let sectioned = SECTION.replace(&measured, |c: &Captures| {
         let number = c[1].trim_end_matches(['.', ')']);
         let comma = if starts_with_month(&c[2]) { "" } else { "," };
@@ -258,6 +282,26 @@ mod tests {
         ] {
             assert_eq!(spoken_form(text, language), spoken);
         }
+    }
+
+    #[test]
+    fn a_comparison_keeps_its_sign() {
+        for (text, language, spoken) in [
+            ("p<0,05", French, "P inférieur à zéro virgule zéro cinq."),
+            ("p < 0,05", French, "P inférieur à zéro virgule zéro cinq."),
+            ("(<5 ans)", French, "Inférieur à cinq ans."),
+            ("P < .001", English, "P less than zero point zero zero one."),
+            ("P = .03", English, "P equals zero point zero three."),
+            ("aged >65 years", English, "Aged greater than sixty-five years."),
+            ("p<0,05", Language::German, "P kleiner als null Komma null fünf."),
+            ("p<0,05", Language::Spanish, "P menor que cero coma cero cinco."),
+            ("> 65 anni", Language::Italian, "Maggiore di sessantacinque anni."),
+            ("> 65 anos", Language::Portuguese, "Maior que sessenta e cinco anos."),
+            ("> 65 jaar", Language::Dutch, "Groter dan vijfenzestig jaar."),
+        ] {
+            assert_eq!(spoken_form(text, language), spoken);
+        }
+        assert!(spoken_form("p <= 0,05", French).starts_with("P inférieur ou égal à"));
     }
 
     #[test]

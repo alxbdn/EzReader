@@ -1,6 +1,7 @@
 use crate::counting::{count, rank, spanish_before_a_name};
 use crate::language::Language;
 use crate::numbers::one_by_one;
+use crate::units::read_units;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 use Language::{Dutch, German, Italian, Portuguese, Spanish};
@@ -251,178 +252,9 @@ const NL_SHORT: &[(&str, &str)] = &[
     (r"\s*&\s*", " en "),
 ];
 
-type UnitNames = (&'static str, [[&'static str; 2]; 5]);
+type Currency = (&'static str, [[&'static str; 2]; 5]);
 
-const UNITS: &[UnitNames] = &[
-    (
-        "km",
-        [
-            ["kilómetro", "kilómetros"],
-            ["Kilometer", "Kilometer"],
-            ["chilometro", "chilometri"],
-            ["quilômetro", "quilômetros"],
-            ["kilometer", "kilometer"],
-        ],
-    ),
-    (
-        "cm",
-        [
-            ["centímetro", "centímetros"],
-            ["Zentimeter", "Zentimeter"],
-            ["centimetro", "centimetri"],
-            ["centímetro", "centímetros"],
-            ["centimeter", "centimeter"],
-        ],
-    ),
-    (
-        "mm",
-        [
-            ["milímetro", "milímetros"],
-            ["Millimeter", "Millimeter"],
-            ["millimetro", "millimetri"],
-            ["milímetro", "milímetros"],
-            ["millimeter", "millimeter"],
-        ],
-    ),
-    ("m", [["metro", "metros"], ["Meter", "Meter"], ["metro", "metri"], ["metro", "metros"], ["meter", "meter"]]),
-    ("kg", [["kilo", "kilos"], ["Kilo", "Kilo"], ["chilo", "chili"], ["quilo", "quilos"], ["kilo", "kilo"]]),
-    (
-        "mg",
-        [
-            ["miligramo", "miligramos"],
-            ["Milligramm", "Milligramm"],
-            ["milligrammo", "milligrammi"],
-            ["miligrama", "miligramas"],
-            ["milligram", "milligram"],
-        ],
-    ),
-    ("g", [["gramo", "gramos"], ["Gramm", "Gramm"], ["grammo", "grammi"], ["grama", "gramas"], ["gram", "gram"]]),
-    (
-        "ha",
-        [
-            ["hectárea", "hectáreas"],
-            ["Hektar", "Hektar"],
-            ["ettaro", "ettari"],
-            ["hectare", "hectares"],
-            ["hectare", "hectare"],
-        ],
-    ),
-    (
-        "cl",
-        [
-            ["centilitro", "centilitros"],
-            ["Zentiliter", "Zentiliter"],
-            ["centilitro", "centilitri"],
-            ["centilitro", "centilitros"],
-            ["centiliter", "centiliter"],
-        ],
-    ),
-    (
-        "ml",
-        [
-            ["mililitro", "mililitros"],
-            ["Milliliter", "Milliliter"],
-            ["millilitro", "millilitri"],
-            ["mililitro", "mililitros"],
-            ["milliliter", "milliliter"],
-        ],
-    ),
-    ("l", [["litro", "litros"], ["Liter", "Liter"], ["litro", "litri"], ["litro", "litros"], ["liter", "liter"]]),
-    ("h", [["hora", "horas"], ["Stunde", "Stunden"], ["ora", "ore"], ["hora", "horas"], ["uur", "uur"]]),
-    (
-        "min",
-        [
-            ["minuto", "minutos"],
-            ["Minute", "Minuten"],
-            ["minuto", "minuti"],
-            ["minuto", "minutos"],
-            ["minuut", "minuten"],
-        ],
-    ),
-    (
-        "s",
-        [
-            ["segundo", "segundos"],
-            ["Sekunde", "Sekunden"],
-            ["secondo", "secondi"],
-            ["segundo", "segundos"],
-            ["seconde", "seconden"],
-        ],
-    ),
-    (
-        "ms",
-        [
-            ["milisegundo", "milisegundos"],
-            ["Millisekunde", "Millisekunden"],
-            ["millisecondo", "millisecondi"],
-            ["milissegundo", "milissegundos"],
-            ["milliseconde", "milliseconden"],
-        ],
-    ),
-    (
-        "kWh",
-        [
-            ["kilovatio hora", "kilovatios hora"],
-            ["Kilowattstunde", "Kilowattstunden"],
-            ["chilowattora", "chilowattora"],
-            ["quilowatt-hora", "quilowatts-hora"],
-            ["kilowattuur", "kilowattuur"],
-        ],
-    ),
-    (
-        "kW",
-        [
-            ["kilovatio", "kilovatios"],
-            ["Kilowatt", "Kilowatt"],
-            ["chilowatt", "chilowatt"],
-            ["quilowatt", "quilowatts"],
-            ["kilowatt", "kilowatt"],
-        ],
-    ),
-    ("W", [["vatio", "vatios"], ["Watt", "Watt"], ["watt", "watt"], ["watt", "watts"], ["watt", "watt"]]),
-    ("Hz", [["hercio", "hercios"], ["Hertz", "Hertz"], ["hertz", "hertz"], ["hertz", "hertz"], ["hertz", "hertz"]]),
-    (
-        "GHz",
-        [
-            ["gigahercio", "gigahercios"],
-            ["Gigahertz", "Gigahertz"],
-            ["gigahertz", "gigahertz"],
-            ["gigahertz", "gigahertz"],
-            ["gigahertz", "gigahertz"],
-        ],
-    ),
-    (
-        "MB",
-        [
-            ["megabyte", "megabytes"],
-            ["Megabyte", "Megabyte"],
-            ["megabyte", "megabyte"],
-            ["megabyte", "megabytes"],
-            ["megabyte", "megabyte"],
-        ],
-    ),
-    (
-        "GB",
-        [
-            ["gigabyte", "gigabytes"],
-            ["Gigabyte", "Gigabyte"],
-            ["gigabyte", "gigabyte"],
-            ["gigabyte", "gigabytes"],
-            ["gigabyte", "gigabyte"],
-        ],
-    ),
-    (
-        "TB",
-        [
-            ["terabyte", "terabytes"],
-            ["Terabyte", "Terabyte"],
-            ["terabyte", "terabyte"],
-            ["terabyte", "terabytes"],
-            ["terabyte", "terabyte"],
-        ],
-    ),
-];
-const CURRENCIES: &[UnitNames] = &[
+const CURRENCIES: &[Currency] = &[
     ("€", [["euro", "euros"], ["Euro", "Euro"], ["euro", "euro"], ["euro", "euros"], ["euro", "euro"]]),
     (
         "$",
@@ -483,12 +315,6 @@ static RANGE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|[^\w/.,-])(\d{1,4}
 static FRACTION: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|[^\d/])(\d{1,3})/(\d{1,3})($|[^\d/])"));
 static ORDINAL_SIGN: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(\d{1,3})\.?([ºª°])($|[^CF\w])"));
 static DUTCH_RANK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(\d{1,3})(?:e|de|ste)\b"));
-static MEASURE: LazyLock<Regex> = LazyLock::new(|| {
-    let mut signs: Vec<&str> = UNITS.iter().map(|unit| unit.0).collect();
-    signs.sort_by_key(|sign| std::cmp::Reverse(sign.len()));
-    let signs = signs.join("|");
-    pattern(&format!(r"(^|[^\w.,/])(\d+(?:,\d+)?)(\s?)({signs})([²³]?)(?:/({signs}))?($|[^\p{{L}}\d'’/²³^])"))
-});
 static NUMBER_THEN_WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"(^|[^\d.,/:-])(\d{1,12})(\s)(\p{L}[\p{L}-]+)"));
 
 fn number(digits: &str) -> u64 {
@@ -499,8 +325,8 @@ fn only_digits(text: &str) -> String {
     text.chars().filter(char::is_ascii_digit).collect()
 }
 
-fn unit(table: &[UnitNames], sign: &str, one: bool, language: Language) -> &'static str {
-    table.iter().find(|unit| unit.0 == sign).map_or("", |unit| unit.1[place(language)][usize::from(!one)])
+fn currency(sign: &str, one: bool, language: Language) -> &'static str {
+    CURRENCIES.iter().find(|unit| unit.0 == sign).map_or("", |unit| unit.1[place(language)][usize::from(!one)])
 }
 
 fn german_rank(day: u64, before: Option<&str>) -> String {
@@ -537,7 +363,7 @@ fn full_date(before: Option<&str>, day: &str, month: &str, year: &str, language:
 
 fn money(whole: &str, cents: Option<&str>, sign: &str, language: Language) -> String {
     let one = whole == "1" && cents.is_none_or(|cents| number(cents) == 0);
-    let name = unit(CURRENCIES, sign.trim_start_matches("US"), one, language);
+    let name = currency(sign.trim_start_matches("US"), one, language);
     let link = match language {
         Spanish => " con ",
         Italian | Portuguese => " e ",
@@ -710,7 +536,7 @@ pub fn expand(text: &str, language: Language) -> String {
     };
     let text = MONEY_BEFORE.replace_all(&text, |c: &Captures| match c.get(4) {
         Some(scale) => {
-            let name = unit(CURRENCIES, c[1].trim_start_matches("US"), false, language);
+            let name = currency(c[1].trim_start_matches("US"), false, language);
             let decimals = c.get(3).map_or_else(String::new, |cents| format!(",{}", cents.as_str()));
             format!("{}{decimals}{} {name}{}", &c[2], scale.as_str(), &c[5])
         }
@@ -721,28 +547,7 @@ pub fn expand(text: &str, language: Language) -> String {
     let text = PERCENT.replace_all(&text, |c: &Captures| {
         format!("{} {}", &c[1], ["por ciento", "Prozent", "per cento", "por cento", "procent"][at])
     });
-    let text = MEASURE.replace_all(&text, |c: &Captures| {
-        if c[3].is_empty() && matches!(&c[4], "s" | "m" | "l" | "g" | "h") {
-            return c[0].to_string();
-        }
-        let power = match &c[5] {
-            "²" => ["cuadrados", "Quadrat", "quadrati", "quadrados", "vierkante"][at],
-            "³" => ["cúbicos", "Kubik", "cubi", "cúbicos", "kubieke"][at],
-            _ => "",
-        };
-        let name = unit(UNITS, &c[4], &c[2] == "1", language);
-        let whole = match (power, language) {
-            ("", _) => name.to_string(),
-            (_, German) => format!("{power}{}", name.to_lowercase()),
-            (_, Dutch) => format!("{power} {name}"),
-            _ => format!("{name} {power}"),
-        };
-        let per = c.get(6).map_or_else(String::new, |other| {
-            format!(" {} {}", ["por", "pro", "per", "por", "per"][at], unit(UNITS, other.as_str(), true, language))
-        });
-        let per = if language == Italian { per.replace("per ora", "all'ora") } else { per };
-        format!("{}{} {whole}{per}{}", &c[1], &c[2], &c[7])
-    });
+    let text = read_units(&text, language);
     let text = ORDINAL_SIGN.replace_all(&text, |c: &Captures| {
         if !matches!(language, Spanish | Italian | Portuguese) {
             return c[0].to_string();

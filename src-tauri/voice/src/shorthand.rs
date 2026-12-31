@@ -26,8 +26,8 @@ const SHORT_MONTHS: [(&str, &str); 12] = [
     ("Dec", "December"),
 ];
 const FEMININE: &str = "page|fois|heure|minute|seconde|semaine|journée|année|personne|femme|fille|ligne|partie|figure|\
-question|réponse|section|table|voiture|maison|ville|image|lettre|tonne|étape|étoile|marche|pièce|place|porte|voix|chose|\
-\\p{L}+(?:tion|sion|ité|ette|ance|ence)";
+question|réponse|section|table|voiture|maison|ville|image|lettre|tonne|étape|étoile|marche|pièce|place|porte|voix|chose|cuillère|\
+\\p{L}*calorie|\\p{L}*mole|\\p{L}+seconde|\\p{L}+(?:tion|sion|ité|ette|ance|ence)";
 
 static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     compile(&[
@@ -41,7 +41,6 @@ static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
         (r"\b([Vv])ol\.\s*(\w)", |c| format!("{}olume {}", &c[1], &c[2])),
         (r"\b[Nn]o\.\s*(\d)", |c| format!("number {}", &c[1])),
         (r"\s*&\s*", |_| " and ".into()),
-        (r"(\p{Nd})\s*>\s*(\p{Nd})", |c| format!("{} greater than {}", &c[1], &c[2])),
         (r"(\d)\^\{?(\d+)\}?", |c| format!("{} to the power of {}", &c[1], &c[2])),
         (r"(\d)\s*([apAP])\.?[mM]\b\.?", |c| format!("{} {}M", &c[1], c[2].to_uppercase())),
         (r"\b(\d{1,2}):00\s([AP]M)\b", |c| format!("{} {}", &c[1], &c[2])),
@@ -98,6 +97,25 @@ static ENGLISH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
 
 static FRENCH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
     compile(&[
+        (r"\b24\s?h(?:eures)?\s?/\s?24\b", |_| "24 heures sur 24".into()),
+        (r"\b7\s?j(?:ours)?\s?/\s?7\b", |_| "7 jours sur 7".into()),
+        (r"\bMM\.\s(\p{Lu})", |c| format!("Messieurs {}", &c[1])),
+        (r"\bDr\.?\s(\p{Lu})", |c| format!("Docteur {}", &c[1])),
+        (r"\bPr\.?\s(\p{Lu})", |c| format!("Professeur {}", &c[1])),
+        (r"\bMe\s(\p{Lu}\p{Ll})", |c| format!("Maître {}", &c[1])),
+        (r"\bSt([\s-])(\p{Lu}\p{Ll})", |c| format!("Saint{}{}", &c[1], &c[2])),
+        (r"\bSte([\s-])(\p{Lu}\p{Ll})", |c| format!("Sainte{}{}", &c[1], &c[2])),
+        (r"\b[Pp](?:ar\s|\.\s?)ex\.", |_| "par exemple".into()),
+        (r"\bc\.?-?à-?d\b\.?", |_| "c'est-à-dire".into()),
+        (r"\b([Ee])nv\.\s?(\d)", |c| format!("{}nviron {}", &c[1], &c[2])),
+        (r"\b([Mm])ax\.\s?(\d)", |c| format!("{}aximum {}", &c[1], &c[2])),
+        (r"\b([Mm])in\.\s?(\d)", |c| format!("{}inimum {}", &c[1], &c[2])),
+        (r"\b([Tt])él\.", |c| format!("{}éléphone", &c[1])),
+        (r"\b([Vv])it\.\s?(\p{Lu})", |c| format!("{}itamine {}", &c[1], &c[2])),
+        (r"(\d)\s?hab\.", |c| format!("{} habitants", &c[1])),
+        (r"\bN\.\s?B\.", |_| "Nota bene".into()),
+        (r"\bRDV\b", |_| "rendez-vous".into()),
+        (r"\bSVP\b", |_| "s'il vous plaît".into()),
         (r"\bav\.\s?J\.?-?\s?C\.?", |_| "avant Jésus-Christ".into()),
         (r"\bapr\.\s?J\.?-?\s?C\.?", |_| "après Jésus-Christ".into()),
         (r"(\d\s?[hH]\s?(?:[0-5]\d)?)\s?[–-]\s?(\d{1,2}\s?[hH])", |c| format!("{} à {}", &c[1], &c[2])),
@@ -120,8 +138,6 @@ static FRENCH: LazyLock<Vec<Shorthand>> = LazyLock::new(|| {
         (r"\b[Cc]f(?:\.\s*|\s)(\w)", |c| format!("voir {}", &c[1])),
         (r"(\d)\s*%", |c| format!("{} pour cent", &c[1])),
         (r"\s*&\s*", |_| " et ".into()),
-        (r"\s<\s*(\d)", |c| format!(" inférieur à {}", &c[1])),
-        (r"\s>\s*(\d)", |c| format!(" supérieur à {}", &c[1])),
         (r"(\d)\^\{?(\d+)\}?", |c| format!("{} puissance {}", &c[1], &c[2])),
         (r"(\d),(\d{4,})\b", |c| format!("{} virgule {}", &c[1], one_by_one(&c[2], Language::French))),
         (r"\b(\d{4})-(\d{2})-(\d{2})\b", |c| format!("{}/{}/{}", &c[3], &c[2], &c[1])),
@@ -274,7 +290,6 @@ mod tests {
             ("1 h 30 min", "une heure trente"),
             ("la 2nde guerre", "la seconde guerre"),
             ("Nos 5 et 6", "Numéros 5 et 6"),
-            ("p < 0,05", "p inférieur à 0,05"),
             ("2021-05-03", "03/05/2021"),
             ("1.234.567 habitants", "1234567 habitants"),
             ("3/4 et 1/2", "trois quarts et un demi"),
@@ -285,6 +300,13 @@ mod tests {
             ("Ça coûte 1 €", "Ça coûte un euro"),
             ("il y a 1 page et 21 pages", "il y a une page et vingt et une pages"),
             ("11 pages", "11 pages"),
+            ("24h/24, 7j/7", "24 heures sur 24, 7 jours sur 7"),
+            ("le Dr Martin, le Pr Durand et Me Petit", "le Docteur Martin, le Professeur Durand et Maître Petit"),
+            ("rue St Pierre, à Ste-Marie", "rue Saint Pierre, à Sainte-Marie"),
+            ("p. ex. ceci, c.-à-d. cela", "par exemple ceci, c'est-à-dire cela"),
+            ("env. 10 personnes, max. 5", "environ 10 personnes, maximum 5"),
+            ("la vit. D, RDV demain", "la vitamine D, rendez-vous demain"),
+            ("1 kilocalorie et 1 unité", "une kilocalorie et une unité"),
         ] {
             assert_eq!(expand(written, French), read);
         }
