@@ -42,6 +42,7 @@ import { offerRecovery } from "./recovery-offer";
 import { OpeningChoice } from "./opening-choice";
 import { WelcomeTour, type TourStep } from "./welcome-tour";
 import { PageSidebar } from "./page-sidebar";
+import { bookmarkLabels } from "./bookmarks";
 import { DocSearch } from "./doc-search";
 import { PdfSearch } from "./pdf-search";
 import { formatPageRange } from "./page-range";
@@ -1016,6 +1017,7 @@ function applyLanguage(language: string): void {
   passwordModal.applyTranslations(t);
   signCertModal.applyTranslations(t);
   signatureBanner.applyTranslations(t);
+  viewer.applyTranslations(t);
   pageSidebar.applyTranslations(t);
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
@@ -1452,11 +1454,12 @@ function handActive(): boolean {
 
 function updateHandMode(): void {
   viewerScroll.classList.toggle("hand-mode", handActive());
+  viewerScroll.classList.toggle("tool-active", toolState.tool !== "select" || signaturePlacement.active);
 }
 
 viewerScroll.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !handActive()) return;
-  if ((e.target as HTMLElement).closest("input, textarea, select, a, button")) return;
+  if ((e.target as HTMLElement).closest("input, textarea, select, a, button, .page-mark")) return;
   e.preventDefault();
   panStart = { x: e.clientX, y: e.clientY, left: viewerScroll.scrollLeft, top: viewerScroll.scrollTop, id: e.pointerId };
   viewerScroll.setPointerCapture(e.pointerId);
@@ -1555,6 +1558,8 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
 pageSidebar.onGoTo((page, instant) => viewer.goToPage(page, instant ? "instant" : "smooth"));
 pageSidebar.onDestination((dest) => void viewer.goToDestination(dest));
 pageSidebar.onBookmarkRemove((page) => activeDoc.removeBookmark(page));
+pageSidebar.onBookmarkToggle(togglePdfBookmark);
+viewer.onBookmarkToggle(togglePdfBookmark);
 
 pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
 toolbar.updateSidebar(pageSidebar.visible);
@@ -2156,10 +2161,8 @@ async function moveTabToNewWindow(id: number): Promise<void> {
 
 function bookmarkMenuLabel(marked: boolean): string {
   const t = getTranslations(settingsModal.getSettings().language);
-  const raw = marked
-    ? (t.ttEpubBookmarkRemove ?? "Remove the bookmark (Ctrl+B)")
-    : (t.ttEpubBookmark ?? "Bookmark this page (Ctrl+B)");
-  return raw.replace(/\s*\([^)]*\)\s*$/, "");
+  const labels = bookmarkLabels(t);
+  return (marked ? labels.remove : labels.add).replace(/\s*\([^)]*\)\s*$/, "");
 }
 
 function thumbMenu(page: number): ContextItem[] {

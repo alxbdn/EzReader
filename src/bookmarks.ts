@@ -1,4 +1,5 @@
 import { ICON_BOOKMARK, ICON_CLOSE } from "./icons";
+import type { Translations } from "./i18n";
 import type { PageSlot } from "./tauri-bridge";
 
 export interface BookmarkEntry {
@@ -41,7 +42,29 @@ export function renderBookmarkRows(
   }
 }
 
-export function syncPageRibbon(host: HTMLElement, marked: boolean, cls = "epub-ribbon pdf-ribbon"): void {
+export interface BookmarkLabels {
+  add: string;
+  remove: string;
+}
+
+export function bookmarkLabels(t: Translations | null): BookmarkLabels {
+  return {
+    add: t?.ttEpubBookmark ?? "Bookmark this page (Ctrl+B)",
+    remove: t?.ttEpubBookmarkRemove ?? "Remove the bookmark (Ctrl+B)",
+  };
+}
+
+export function buildBookmarkCorner(cls = "page-mark"): HTMLElement {
+  const corner = document.createElement("span");
+  corner.className = cls;
+  corner.setAttribute("aria-hidden", "true");
+  return corner;
+}
+
+export function syncPageRibbon(host: HTMLElement, marked: boolean, labels: BookmarkLabels, cls = "epub-ribbon pdf-ribbon"): void {
+  const corner = host.querySelector<HTMLElement>(":scope > .page-mark");
+  const title = marked ? labels.remove : labels.add;
+  if (corner && corner.title !== title) corner.title = title;
   const existing = host.querySelector<HTMLElement>(":scope > .pdf-ribbon, :scope > .pdf-thumb-ribbon");
   if (marked) {
     if (!existing) {

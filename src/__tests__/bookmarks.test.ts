@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { PageBookmarkStore, renderBookmarkRows, syncPageRibbon } from "../bookmarks";
+import { PageBookmarkStore, bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncPageRibbon } from "../bookmarks";
 import { PageSidebar } from "../page-sidebar";
 
 describe("Shared Bookmarks module (EPUB + PDF)", () => {
@@ -52,16 +52,58 @@ describe("Shared Bookmarks module (EPUB + PDF)", () => {
     expect(row.classList.contains("current")).toBe(true);
     expect(row.querySelector(".epub-mark-label")!.textContent).toBe("Page 3");
 
+    const labels = bookmarkLabels(null);
     const wrapper = document.createElement("div");
-    syncPageRibbon(wrapper, true);
+    wrapper.append(buildBookmarkCorner());
+    syncPageRibbon(wrapper, true, labels);
     expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(1);
-    syncPageRibbon(wrapper, true);
+    syncPageRibbon(wrapper, true, labels);
     expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(1);
-    syncPageRibbon(wrapper, false);
+    expect(wrapper.querySelector<HTMLElement>(".page-mark")!.title).toBe(labels.remove);
+    syncPageRibbon(wrapper, false, labels);
+    expect(wrapper.querySelector<HTMLElement>(".page-mark")!.title).toBe(labels.add);
     expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(0);
   });
 
-  it("shows PDF bookmarks in PageSidebar outline view and supports jump and remove", () => {
+  it("keeps the bookmarks section open in both sidebar views, with a tip when it is empty", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const sidebar = new PageSidebar(root);
+    const fakeDoc = { numPages: 2, getOutline: vi.fn(async () => [{ title: "One" }]) } as never;
+    sidebar.load(fakeDoc, [{ width: 600, height: 800 }, { width: 600, height: 800 }]);
+    const shown = (sel: string) => !root.querySelector(sel)!.closest("[hidden]");
+
+    for (const outline of [false, true]) {
+      sidebar.setOutlineMode(outline);
+      sidebar.setBookmarks([]);
+      expect([".sb-marks-title", ".sb-marks-empty", ".sb-marks"].map(shown)).toEqual([true, true, false]);
+      sidebar.setBookmarks([2]);
+      expect([".sb-marks-title", ".sb-marks-empty", ".sb-marks"].map(shown)).toEqual([true, false, true]);
+    }
+  });
+
+  it("toggles a bookmark from the corner of a thumbnail without showing or selecting the page", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const sidebar = new PageSidebar(root);
+    sidebar.load({ numPages: 2 } as never, [{ width: 600, height: 800 }, { width: 600, height: 800 }]);
+    const toggle = vi.fn();
+    const goTo = vi.fn();
+    sidebar.onBookmarkToggle(toggle);
+    sidebar.onGoTo(goTo);
+
+    const corner = root.querySelector<HTMLElement>('.page-sidebar-thumb[data-page="2"] .page-mark')!;
+    corner.click();
+    expect(toggle.mock.calls).toEqual([[2]]);
+    expect(goTo).not.toHaveBeenCalled();
+    expect(sidebar.selection).toEqual([]);
+
+    sidebar.setBusy(true);
+    corner.click();
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows PDF bookmarks in PageSidebar and supports jump and remove", () => {
     const root = document.createElement("aside");
     document.body.append(root);
     const sidebar = new PageSidebar(root);
