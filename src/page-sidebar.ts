@@ -187,6 +187,9 @@ export class PageSidebar {
     this.marksList = document.createElement("nav");
     this.marksList.className = "sb-marks";
     this.marksList.hidden = true;
+    this.marksList.addEventListener("mousedown", (e) => {
+      if ((e.target as Element).closest(".epub-mark-remove")) e.preventDefault();
+    });
     const markPage = (e: Event): number => {
       const target = e.target as HTMLElement;
       return target.closest(".epub-mark-remove") ? 0 : Number(target.closest<HTMLElement>("[data-mark]")?.dataset["mark"] ?? 0);
@@ -207,6 +210,7 @@ export class PageSidebar {
       if (!row) return;
       const page = Number(row.dataset["mark"]);
       if (target.closest(".epub-mark-remove")) {
+        this.endMarkRename(false, false);
         for (const cb of this.bookmarkRemoveHandlers) cb(page);
       } else {
         for (const cb of this.goToHandlers) cb(page, false);

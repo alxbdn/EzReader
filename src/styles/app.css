@@ -4285,8 +4285,8 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   color: var(--muted-foreground);
 }
 .sb-mark .epub-mark-label, .sb-mark .side-tab-field { grid-column: 2; margin-left: 4px; }
-.sb-mark .epub-mark-page { grid-column: 3; justify-self: end; padding: 0 4px; font-weight: 500; }
-.sb-mark .epub-mark-remove { grid-column: 4; visibility: hidden; }
+.sb-mark .epub-mark-page { grid-column: 3; justify-self: end; display: block; align-content: center; padding: 0 4px; font-weight: 500; line-height: 20px; text-align: center; text-box: trim-both cap alphabetic; }
+.sb-mark .epub-mark-remove { grid-column: 4; visibility: visible; cursor: pointer; }
 .sb-mark .epub-mark-remove:hover { border-color: transparent; background: var(--destructive-muted); color: var(--destructive); }
 .sb-marks[hidden], .sb-marks-empty[hidden] { display: none; }
 .sb-marks-empty { padding: 0 4px 4px; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
@@ -4493,9 +4493,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 }
 .side-tab-close svg { width: 13px; height: 13px; }
 .side-tab-close:hover { background: var(--accent); color: var(--foreground); }
-.side-tab.active .side-tab-close, .side-tab:hover .side-tab-close,
-.sb-mark.current .epub-mark-remove, .sb-mark:hover .epub-mark-remove { visibility: visible; }
-.sb-mark.renaming .epub-mark-remove { visibility: hidden; }
+.side-tab.active .side-tab-close, .side-tab:hover .side-tab-close { visibility: visible; }
 .side-tab.dragging { z-index: 1; background: var(--popover); box-shadow: var(--shadow-md); }
 .side-tab.torn { opacity: 0.5; }
 .side-tab-open { cursor: pointer; }

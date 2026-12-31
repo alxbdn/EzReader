@@ -82,11 +82,19 @@ test("double-click a bookmark to rename it, also when it is not the page on scre
   await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("My results");
   await expect(row(page, 1).locator(".epub-mark-label")).toHaveText("Page 1");
 
+  await expect(page.locator(".sb-mark .epub-mark-remove:visible")).toHaveCount(2);
   await row(page, 2).focus();
   await page.keyboard.press("F2");
   await field.fill("");
   await page.keyboard.press("Enter");
   await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("Page 2");
+
+  await row(page, 2).dblclick();
+  await page.keyboard.type("Dropped");
+  await row(page, 2).locator(".epub-mark-remove").click();
+  await expect(row(page, 2)).toHaveCount(0);
+  await expect(field).toHaveCount(0);
+  await expect(row(page, 1)).toBeVisible();
 });
 
 test("the ribbon keeps its share of the page at every zoom", async ({ page }) => {
