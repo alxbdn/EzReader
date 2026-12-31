@@ -189,7 +189,12 @@ function edges(shades: Float32Array, width: number, height: number, deep: number
     }
   }
   const depth = new Float32Array(shades.length);
-  for (let i = width; i < shades.length - width; i++) if (steps[i]! > steps[i - width]! && steps[i]! >= steps[i + width]!) depth[i] = steps[i]!;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 0; x < width; x++) {
+      const here = steps[y * width + x]!;
+      if (here > steps[(y - 1) * width + x]! && here >= steps[(y + 1) * width + x]!) depth[y * width + x] = here;
+    }
+  }
   return depth;
 }
 
