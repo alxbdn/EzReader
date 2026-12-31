@@ -36,7 +36,7 @@ Read aloud and MP3 files are available on Windows, macOS and Linux. Quick look i
 ><img src=".github/readme/card-look.svg" width="276" alt="Quick look. Select a PDF in File Explorer, then press Space."
 ><img src=".github/readme/card-edit.svg" width="276" alt="Edit the text. Click the text in a PDF, then change it."
 ><img src=".github/readme/card-redact.svg" width="276" alt="Remove private data. Find emails and IBANs, then remove them."
-><img src=".github/readme/card-straighten.svg" width="276" alt="Straighten scans. Make crooked pages straight, white and sharp."
+><img src=".github/readme/card-straighten.svg" width="276" alt="Straighten scans. Make crooked pages straight and sharp."
 ><img src=".github/readme/card-small.svg" width="276" alt="Make files small. Set a maximum size and keep the best quality.">
 </p>
 
