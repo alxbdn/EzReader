@@ -112,6 +112,42 @@ test.describe("annotation editing", () => {
     expect(colors.blend).toBe("normal");
   });
 
+  test("a right-click on a highlight gives any color, and one undo takes a whole drag back", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    await panelOpen(page);
+    await page.click("[data-group=highlight]");
+    await selectWords(page, 0, 2);
+    await expect(rows(page)).toHaveCount(1);
+    const before = (await saved(page))[0]!.color;
+    await page.keyboard.press("Escape");
+    await panelOpen(page);
+
+    const span = (await page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span").first().boundingBox())!;
+    await page.mouse.click(span.x + 5, span.y + span.height / 2, { button: "right" });
+    const custom = page.locator(".sel-pill-swatch.custom");
+    const field = page.locator(".sel-pill .cp-sv");
+    await page.click(".sel-pill-color");
+    await custom.click();
+    await expect(field).toBeVisible();
+    await page.locator(".sel-pill .cp-hue").fill("200");
+    const hued = (await saved(page))[0]!.color!;
+    expect(hued.b).toBeGreaterThan(hued.r);
+
+    const box = (await field.boundingBox())!;
+    await drag(page, [box.x + 20, box.y + 60], [box.x + box.width - 2, box.y + 2]);
+    await expect(field).toBeVisible();
+    await expect(custom).toHaveClass(/active/);
+    const vivid = (await saved(page))[0]!.color!;
+    expect(vivid.b).toBeGreaterThan(240);
+    expect(vivid.r).toBeLessThan(20);
+
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.color).toEqual(hued);
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.color).toEqual(before);
+  });
+
   test("restyle a selected shape and text box from the panel", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
