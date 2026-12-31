@@ -181,6 +181,48 @@ def flat_form():
     c.showPage()
     c.save()
 
+def scanned_form():
+    img = Image.new("L", (1240, 1754), 238)
+    d = ImageDraw.Draw(img)
+    title, font = ImageFont.truetype(FONT, 34), ImageFont.truetype(FONT, 22)
+
+    def boxes(x, y, count, side=34):
+        d.line((x, y + side, x + count * side, y + side), fill=40, width=2)
+        for i in range(count + 1):
+            d.line((x + i * side, y, x + i * side, y + side), fill=40, width=2)
+
+    d.text((150, 130), "Rowing club membership", fill=30, font=title)
+    d.text((150, 226), "Surname", fill=30, font=font)
+    boxes(300, 218, 20)
+    d.text((150, 296), "Date of birth", fill=30, font=font)
+    boxes(330, 288, 2)
+    boxes(430, 288, 2)
+    boxes(530, 288, 4)
+    d.text((150, 380), "Boat I want to row:", fill=30, font=font)
+    for i, boat in enumerate(("Single scull", "Double scull", "Eight")):
+        d.rectangle((170, 430 + i * 50, 192, 452 + i * 50), outline=40, width=2)
+        d.text((210, 428 + i * 50), boat, fill=30, font=font)
+    d.text((150, 610), "Coach", fill=30, font=font)
+    d.line((240, 636, 700, 636), fill=40, width=2)
+    d.text((150, 680), "Town", fill=30, font=font)
+    d.line((240, 706, 700, 706), fill=40, width=2)
+    for i in range(8):
+        d.text((150, 800 + i * 40), LOREM[: 70 + i], fill=30, font=font)
+    img = img.rotate(0.4, fillcolor=238, resample=Image.BICUBIC)
+    rnd = random.Random(11)
+    px = img.load()
+    for _ in range(20000):
+        x, y = rnd.randrange(img.width), rnd.randrange(img.height)
+        px[x, y] = max(0, min(255, px[x, y] + rnd.randrange(-30, 18)))
+    buf = io.BytesIO()
+    img.filter(ImageFilter.GaussianBlur(0.6)).save(buf, "JPEG", quality=70)
+    buf.seek(0)
+    from reportlab.lib.utils import ImageReader
+    c = canvas.Canvas(out("scanned-form.pdf"), pagesize=A4, invariant=1)
+    c.drawImage(ImageReader(buf), 0, 0, *A4)
+    c.showPage()
+    c.save()
+
 def unicode_links_outlines():
     pdfmetrics.registerFont(TTFont("DejaVu", FONT))
     c = canvas.Canvas(out("unicode-links-outlines.pdf"), pagesize=A4, invariant=1)
@@ -266,6 +308,7 @@ def main():
     scanned()
     forms()
     flat_form()
+    scanned_form()
     unicode_links_outlines()
     existing_annotations()
     encrypted()

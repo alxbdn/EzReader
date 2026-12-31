@@ -18,7 +18,7 @@ const ANY_SIGN = /[^\s.\u2026_:;,()/\-\u2013\u2014\u2022*|\u221a]/;
 const NOT_LETTERS = /[\p{Cc}\p{Cn}\ufffd]/u;
 const SIGNATURE = /signature|signed|handtekening|unterschrift|firma\b|assinatura|podpis|подпис|imza|allekirjoitus|underskrift|sign here|签名|簽名|署名|서명|توقيع/i;
 
-interface Word {
+export interface Word {
   text: string;
   x: number;
   right: number;
@@ -26,7 +26,7 @@ interface Word {
   size: number;
 }
 
-interface Found {
+export interface Found {
   kind: FlatPlace["kind"];
   box: Box;
   cells: number;
@@ -79,7 +79,7 @@ export function filledPlaces(values: ReadonlyMap<string, string>, page: number):
   return places;
 }
 
-function wordsOf(items: readonly unknown[], transform: readonly number[]): Word[] {
+export function wordsOf(items: readonly unknown[], transform: readonly number[]): Word[] {
   const [a, b, c, d, e, f] = transform as [number, number, number, number, number, number];
   const words: Word[] = [];
   for (const raw of items) {
@@ -99,7 +99,7 @@ const namedBy = (words: readonly Word[]): RegExp =>
 
 const overlap = (a: { x: number; right: number }, b: { x: number; right: number }) => Math.min(a.right, b.right) - Math.max(a.x, b.x);
 
-function part(word: Word, from: number, to = word.text.length): Word {
+export function part(word: Word, from: number, to = word.text.length): Word {
   const width = word.right - word.x;
   return {
     ...word,
@@ -420,11 +420,9 @@ export function fieldsIn(words: readonly Word[], drawn: Rules): Found[] {
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
-export async function findFlatFields(page: PDFPageProxy, items: readonly unknown[]): Promise<FlatPlace[]> {
+export function placesOn(page: PDFPageProxy, fields: readonly Found[]): FlatPlace[] {
   const viewport = page.getViewport({ scale: 1, rotation: page.rotate });
-  const words = wordsOf(items, viewport.transform);
-  const rules = await rulesOn(page, viewport.transform);
-  return fieldsIn(words, rules).map(({ kind, box, cells, size, label }, i) => {
+  return fields.map(({ kind, box, cells, size, label }, i) => {
     const [x0, y0] = viewport.convertToPdfPoint(box.x, box.y) as [number, number];
     const [x1, y1] = viewport.convertToPdfPoint(box.right, box.bottom) as [number, number];
     return {
@@ -432,4 +430,10 @@ export async function findFlatFields(page: PDFPageProxy, items: readonly unknown
       rect: [round(Math.min(x0, x1)), round(Math.min(y0, y1)), round(Math.max(x0, x1)), round(Math.max(y0, y1))],
     };
   });
+}
+
+export async function findFlatFields(page: PDFPageProxy, items: readonly unknown[]): Promise<FlatPlace[]> {
+  const { transform } = page.getViewport({ scale: 1, rotation: page.rotate });
+  const words = wordsOf(items, transform);
+  return placesOn(page, fieldsIn(words, await rulesOn(page, transform)));
 }
