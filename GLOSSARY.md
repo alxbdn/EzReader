@@ -83,10 +83,6 @@ _Avoid_: Rasterization
 Correcting the perspective of a photographed or skewed page.
 _Avoid_: Deskew, rotate
 
-**Clean scan**:
-Making a scanned page easier to read: whiter paper, darker text, less noise.
-_Avoid_: Enhance, filter
-
 **Text layer**:
 Invisible text placed over a scanned page so that it can be searched and copied.
 _Avoid_: OCR result

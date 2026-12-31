@@ -200,7 +200,7 @@ export function reproject(from: number[], to: number[]): [number, number, number
 
 export interface AdjustSetting {
   page: number;
-  mode: "crop" | "straighten" | "clean";
+  mode: "crop" | "straighten";
   crop: { l: number; t: number; r: number; b: number };
   flipH: boolean;
   flipV: boolean;
@@ -238,7 +238,6 @@ export async function buildPageAdjustments(
   const crops: PageAdjust[] = [];
   const warps: { page: number; quad: Quad }[] = [];
   for (const s of settings) {
-    if (s.mode === "clean") continue;
     if (s.mode === "straighten") {
       warps.push({ page: s.page, quad: s.quad });
       continue;

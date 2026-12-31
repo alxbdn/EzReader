@@ -70,7 +70,7 @@ pub fn add_picture(doc: &mut Document, picture: &PagePicture) -> Result<(ObjectI
     Ok((img_id, fill(picture.view, PICTURE_NAME)))
 }
 
-pub fn fill([x0, y0, x1, y1]: [f64; 4], name: &str) -> String {
+fn fill([x0, y0, x1, y1]: [f64; 4], name: &str) -> String {
     format!("q {} 0 0 {} {} {} cm /{name} Do Q\n", fmt(x1 - x0), fmt(y1 - y0), fmt(x0), fmt(y0))
 }
 

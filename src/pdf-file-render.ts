@@ -5,13 +5,11 @@ import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { RedactAnnotation } from "./models";
 import { readDots, type DotReading } from "./watermark";
-import type { CleanScanPageInput, PagePicture, StraightenedPage } from "./tauri-bridge";
+import type { PagePicture, StraightenedPage } from "./tauri-bridge";
 import type { Rect, Size } from "./print-layout";
 import { moveTextRuns, pageMap, reproject, warpToRect, type Point } from "./page-adjustment";
 
 const MAX_CANVAS_PIXELS = 40e6;
-const MAX_CLEAN_SCAN_PIXELS = 12e6;
-const MAX_CLEAN_SCAN_SIDE = 7990;
 
 export async function openPdfFile(filePath: string): Promise<PDFDocumentProxy> {
   return (await pdfjsLib()).getDocument({ ...SAFE_PDF, url: convertFileSrc(filePath) + `?t=${Date.now()}` }).promise;
@@ -29,11 +27,6 @@ export async function withPdfFile<T>(filePath: string, use: (doc: PDFDocumentPro
 export function cappedScale(page: PDFPageProxy, dpi: number): number {
   const unit = page.getViewport({ scale: 1, rotation: 0 });
   return Math.min(dpi / 72, Math.sqrt(MAX_CANVAS_PIXELS / (unit.width * unit.height)));
-}
-
-export function cleanScanScale(page: PDFPageProxy, dpi: number): number {
-  const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
-  return Math.min(dpi / 72, Math.sqrt(MAX_CLEAN_SCAN_PIXELS / (width * height)), MAX_CLEAN_SCAN_SIDE / Math.max(width, height));
 }
 
 async function paintOnWhite(page: PDFPageProxy, viewport: PageViewport, settings?: CanvasRenderingContext2DSettings, size: Size = viewport): Promise<HTMLCanvasElement> {
@@ -238,28 +231,6 @@ export function renderStraightenedPages(
 
       out.push({ ...bakedPage(pageNum, page, dst), map, text });
       src.width = src.height = dst.width = dst.height = 0;
-      page.cleanup();
-    }
-    return out;
-  });
-}
-
-export function renderPagesForCleanScan(
-  filePath: string,
-  pageNumbers: number[],
-  dpi = 300,
-): Promise<CleanScanPageInput[]> {
-  return withPdfFile(filePath, async (doc) => {
-    const out: CleanScanPageInput[] = [];
-    for (const pageNum of pageNumbers) {
-      if (!inRange(doc, pageNum)) continue;
-      const page = await doc.getPage(pageNum);
-      const scale = cleanScanScale(page, dpi);
-      const flat = page.getViewport({ scale, rotation: 0 });
-      const canvas = await paintOnWhite(page, flat);
-      const imageBase64 = canvas.toDataURL("image/png").split(",")[1];
-      canvas.width = canvas.height = 0;
-      out.push({ page: pageNum, imageBase64, view: viewOf(page) });
       page.cleanup();
     }
     return out;
