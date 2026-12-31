@@ -19,6 +19,8 @@ const HIGHLIGHT_PAD = 2;
 const HIT_PAD = 5;
 const HIGHLIGHT_HIT_PAD = 3;
 const MIN_SIZE_PT = 10;
+export const MIN_MARK_MM = 1;
+const MIN_MARK_PT = (MIN_MARK_MM * 72) / 25.4;
 const REACHABLE = 24;
 
 const CLOCKWISE: readonly ResizeHandle[] = ["n", "ne", "e", "se", "s", "sw", "w", "nw"];
@@ -98,9 +100,12 @@ export function handlesFor(ann: Annotation, rotation: number): readonly ResizeHa
 
 export function handleAt(ann: Annotation, x: number, y: number, view: PageView): ResizeHandle | null {
   const box = selectionBox(ann, view);
+  const inX = Math.min(HANDLE_REACH, (box.right - box.left) / 4);
+  const inY = Math.min(HANDLE_REACH, (box.bottom - box.top) / 4);
   return handlesFor(ann, view.rotation).find((h) => {
     const p = handlePosition(box, h);
-    return Math.abs(x - p.x) <= HANDLE_REACH && Math.abs(y - p.y) <= HANDLE_REACH;
+    return x - p.x <= (h.includes("w") ? inX : HANDLE_REACH) && p.x - x <= (h.includes("e") ? inX : HANDLE_REACH)
+      && y - p.y <= (h.includes("n") ? inY : HANDLE_REACH) && p.y - y <= (h.includes("s") ? inY : HANDLE_REACH);
   }) ?? null;
 }
 
@@ -131,13 +136,14 @@ export function resizer(ann: Annotation, handle: ResizeHandle, rotation: number)
   const height = ann.kind === "text" ? 0 : ann.height;
   const right = left + width, top = bottom + height;
   const keepsRatio = KEEPS_RATIO.has(ann.kind) && width > 0 && height > 0;
+  const min = ann.kind === "stamp" ? MIN_MARK_PT : MIN_SIZE_PT;
 
   return (pdfX, pdfY) => {
-    if (side.includes("e")) ann.width = Math.max(MIN_SIZE_PT, pdfX - left);
-    if (side.includes("w")) ann.width = Math.max(MIN_SIZE_PT, right - pdfX);
+    if (side.includes("e")) ann.width = Math.max(min, pdfX - left);
+    if (side.includes("w")) ann.width = Math.max(min, right - pdfX);
     if (ann.kind !== "text") {
-      if (side.includes("n")) ann.height = Math.max(MIN_SIZE_PT, pdfY - bottom);
-      if (side.includes("s")) ann.height = Math.max(MIN_SIZE_PT, top - pdfY);
+      if (side.includes("n")) ann.height = Math.max(min, pdfY - bottom);
+      if (side.includes("s")) ann.height = Math.max(min, top - pdfY);
       if (keepsRatio) {
         const factor = Math.max(ann.width / width, ann.height / height);
         ann.width = width * factor;

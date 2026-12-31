@@ -1,8 +1,9 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { drag, pageBox, settle } from "./helpers";
+import { harbourPaper, PAGE } from "./pdf-file";
 
-type Saved = { kind: string; page: number; color?: { r: number; g: number; b: number }; opacity?: number; strokeWidth?: number; content?: string; bold?: boolean; fontFamily?: string; points?: [number, number][]; x: number; y: number; width?: number };
+type Saved = { kind: string; page: number; color?: { r: number; g: number; b: number }; opacity?: number; strokeWidth?: number; content?: string; bold?: boolean; fontFamily?: string; points?: [number, number][]; x: number; y: number; width?: number; height?: number };
 
 async function saved(page: Page): Promise<Saved[]> {
   await page.evaluate(() => {
@@ -289,6 +290,48 @@ test.describe("annotation editing", () => {
     await expect(rows(page)).toHaveCount(0);
     await page.keyboard.press("Control+z");
     await expect(rows(page)).toHaveCount(1);
+  });
+
+  test("make a cross small enough for a printed check box", async ({ page }) => {
+    await start(page, { stub: { startupFile: "/docs/form.pdf" }, files: { "form.pdf": harbourPaper() } });
+    await expect(page.locator("#viewer-scroll .page-wrapper")).toHaveCount(2);
+    await page.click("[data-mode=edit]");
+    await panelOpen(page);
+    await page.click(".edit-tools [data-group=stamp]");
+    await page.click("[data-mark=cross]");
+    const size = slider(page, 0);
+    await expect(size).toHaveAttribute("min", "1");
+    const box = await pageBox(page);
+    const scale = box.width / PAGE.width;
+    const at = (b: { x: number; y: number }, dx: number): [number, number] => [b.x + dx, b.y + 300];
+    await size.fill("1");
+    await page.mouse.click(...at(box, 200));
+    await size.fill("8");
+    await page.mouse.click(...at(box, 300));
+    await expect(rows(page)).toHaveCount(2);
+    const smallest = 72 / 25.4;
+    const placed = await saved(page);
+    expect(placed[0]!.width).toBeCloseTo(smallest, 2);
+    expect(placed[1]!.width).toBeCloseTo(8 * smallest, 2);
+
+    await page.keyboard.press("Escape");
+    await panelOpen(page);
+    await settle(page, 300);
+    const now = await pageBox(page);
+    const small = at(now, 200), large = at(now, 300);
+    await page.mouse.click(...large);
+    const reach = 4 * smallest * scale + 5;
+    await drag(page, [large[0] + reach, large[1] + reach], [large[0] - reach, large[1] - reach]);
+    const resized = (await saved(page))[1]!;
+    expect(resized.width).toBeCloseTo(smallest, 2);
+    expect(resized.height).toBeCloseTo(smallest, 2);
+
+    await page.mouse.click(...small);
+    await drag(page, small, [small[0] + 60, small[1] + 40]);
+    const moved = (await saved(page))[0]!;
+    expect(moved.width).toBeCloseTo(smallest, 2);
+    expect(Math.abs(moved.x - (placed[0]!.x + 60 / scale))).toBeLessThan(1.5);
+    expect(Math.abs(moved.y - (placed[0]!.y - 40 / scale))).toBeLessThan(1.5);
   });
 
   test("finish a shape released past the page edge", async ({ page }) => {
