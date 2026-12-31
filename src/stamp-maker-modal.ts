@@ -1,7 +1,8 @@
 import { Modal, type Key } from "./modal";
-import { ICON_IMAGE_SMALL, ICON_STAMP } from "./icons";
+import { ICON_CROP, ICON_IMAGE_SMALL, ICON_STAMP, ICON_STRAIGHTEN, ICON_UNDO } from "./icons";
 import { colorKey, hexToRgb, STAMP_PRESETS, type RgbColor } from "./models";
-import { DEFAULT_CUTOUT, hasTransparency, makeStamp, type Pixels } from "./stamp-maker";
+import { DEFAULT_CUTOUT, hasTransparency, makeStamp, regionSize, type Pixels } from "./stamp-maker";
+import { StampCropper, type StampCropMode } from "./stamp-cropper";
 import { STAMP_NAME_MAX } from "./stamp-store";
 
 export interface StampSource {
@@ -27,7 +28,10 @@ export function stampName(path: string): string {
 export class StampMakerModal extends Modal {
   private fileName: HTMLElement;
   private fileMeta: HTMLElement;
-  private before: HTMLImageElement;
+  private cropper: StampCropper;
+  private cropBtns = new Map<StampCropMode, HTMLButtonElement>();
+  private cropHint: HTMLElement;
+  private undoBtn: HTMLButtonElement;
   private after: HTMLCanvasElement;
   private strength: HTMLInputElement;
   private strengthVal: HTMLElement;
@@ -45,6 +49,12 @@ export class StampMakerModal extends Modal {
   private result: HTMLCanvasElement | null = null;
   private frame = 0;
   private handlers: ((s: NewStamp) => void)[] = [];
+  private onUndoKey = (e: KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z" || e.target === this.nameInput) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    this.cropper.undo();
+  };
 
   constructor(private pick: () => Promise<StampSource | null>) {
     super("stamp-maker-box", "stmTitle", "Create a stamp", "stmOk", "Add to my stamps", ICON_STAMP);
@@ -62,16 +72,35 @@ export class StampMakerModal extends Modal {
     file.append(fileBox, change);
 
     const pics = this.el("div", "stm-pics");
-    this.before = this.el("img");
-    this.before.alt = "";
+    this.cropper = new StampCropper(() => this.changed());
     this.after = this.el("canvas");
-    const arrow = this.el("span", "stm-arrow");
-    arrow.textContent = "›";
-    pics.append(
-      this.figure(this.before, "stm-pic", "stmBefore", "Imported picture"),
-      arrow,
-      this.figure(this.after, "stm-pic stm-checker", "stmAfter", "Cut-out stamp"),
-    );
+    const tools = this.el("div", "stm-tools");
+    const modes = this.el("div", "toolbar-segment opt-seg stm-modes");
+    for (const [mode, icon, key, fb] of [["crop", ICON_CROP, "toolCrop", "Crop"], ["straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"]] as const) {
+      const b = this.el("button", "opt-btn");
+      b.type = "button";
+      b.dataset["crop"] = mode;
+      b.innerHTML = icon;
+      b.append(this.el("span", "stm-mode-name", key, fb));
+      this.title(b, key, fb);
+      b.addEventListener("click", () => this.cropper.setMode(mode));
+      this.cropBtns.set(mode, b);
+      modes.append(b);
+    }
+    this.undoBtn = this.el("button", "icon-btn stm-undo");
+    this.undoBtn.type = "button";
+    this.undoBtn.innerHTML = ICON_UNDO;
+    this.title(this.undoBtn, "ttUndo", "Undo (Ctrl+Z)");
+    this.undoBtn.addEventListener("click", () => this.cropper.undo());
+    tools.append(modes, this.undoBtn);
+    this.cropHint = this.el("span", "wm-hint stm-crop-hint");
+    const picture = this.el("div", "stm-figure");
+    picture.append(this.cropper.el, tools, this.cropHint);
+    const preview = this.el("figure", "stm-figure");
+    const frame = this.el("div", "stm-pic stm-checker");
+    frame.append(this.after);
+    preview.append(frame, this.el("figcaption", "wm-hint stm-preview", "stmPreview", "Preview"));
+    pics.append(picture, preview);
 
     const cut = this.el("div", "ez-field");
     const cutHead = this.el("div", "stm-row");
@@ -143,6 +172,16 @@ export class StampMakerModal extends Modal {
     if (await this.load(src)) this.show();
   }
 
+  protected override show(): void {
+    super.show();
+    window.addEventListener("keydown", this.onUndoKey, true);
+  }
+
+  override close(): void {
+    super.close();
+    window.removeEventListener("keydown", this.onUndoKey, true);
+  }
+
   showError(text: string): void {
     this.error.textContent = text;
     this.error.hidden = false;
@@ -172,21 +211,36 @@ export class StampMakerModal extends Modal {
     this.img = img;
     this.source = src;
     this.error.hidden = true;
-    this.before.src = img.src;
     this.fileName.textContent = src.name;
-    this.fileMeta.textContent = `${src.kind.toUpperCase()} · ${img.width} × ${img.height}`;
     if (!this.nameInput.value.trim()) this.nameInput.value = stampName(src.name);
     const clear = src.kind !== "jpeg" && sees(img);
     this.strength.value = String(clear ? 0 : DEFAULT_CUTOUT);
-    this.changed();
+    this.cropper.load(img);
     return true;
   }
 
   protected override refresh(): void {
+    this.cropper.labelCorners([
+      this.tr("adjCornerTL", "Top left corner"), this.tr("adjCornerTR", "Top right corner"),
+      this.tr("adjCornerBR", "Bottom right corner"), this.tr("adjCornerBL", "Bottom left corner"),
+    ]);
     if (this.source) this.changed();
   }
 
   private changed(): void {
+    if (this.img && this.source) {
+      const region = this.cropper.region();
+      const { w, h } = region ? regionSize(region) : { w: this.img.width, h: this.img.height };
+      this.fileMeta.textContent = `${this.source.kind.toUpperCase()} · ${Math.round(w)} × ${Math.round(h)}`;
+    }
+    for (const [mode, b] of this.cropBtns) {
+      b.classList.toggle("active", mode === this.cropper.mode);
+      b.setAttribute("aria-pressed", String(mode === this.cropper.mode));
+    }
+    this.undoBtn.disabled = !this.cropper.canUndo;
+    this.cropHint.textContent = this.cropper.mode === "crop"
+      ? this.tr("stmCropHint", "Draw a box around the stamp, or drag the handles.")
+      : this.tr("stmStraightenHint", "Drag a corner to adjust.");
     const v = Number(this.strength.value);
     this.strengthVal.textContent = v === 0 ? this.tr("stmOff", "Off") : v === DEFAULT_CUTOUT ? this.tr("stmAuto", "Auto") : `${v} %`;
     this.strengthNote.textContent = v === 0
@@ -203,7 +257,7 @@ export class StampMakerModal extends Modal {
   private render(): void {
     if (!this.img) return;
     const v = Number(this.strength.value);
-    this.result = makeStamp(this.img, { cutout: v === 0 ? null : v, color: this.recolorOn ? this.color : null });
+    this.result = makeStamp(this.img, { cutout: v === 0 ? null : v, color: this.recolorOn ? this.color : null }, this.cropper.region());
     const r = this.result;
     if (r) {
       this.after.width = r.width;
@@ -216,14 +270,6 @@ export class StampMakerModal extends Modal {
 
   private syncOk(): void {
     this.okBtn.disabled = !this.result || !this.nameInput.value.trim();
-  }
-
-  private figure(pic: HTMLElement, cls: string, key: Key, fb: string): HTMLElement {
-    const f = this.el("figure", "stm-figure");
-    const frame = this.el("div", cls);
-    frame.append(pic);
-    f.append(frame, this.el("figcaption", "wm-hint", key, fb));
-    return f;
   }
 }
 

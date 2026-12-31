@@ -7,8 +7,9 @@ export interface Pixels {
 }
 
 export type Point = [number, number];
+export type Quad = [Point, Point, Point, Point];
 
-export function squareToQuad(quad: [Point, Point, Point, Point]): (u: number, v: number) => Point {
+export function squareToQuad(quad: Quad): (u: number, v: number) => Point {
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = quad;
   const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
   const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
@@ -60,14 +61,14 @@ export function apply3(m: Mat3, [x, y]: Point): Point {
   return [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w];
 }
 
-export function straightenMap(quad: [Point, Point, Point, Point], width: number, height: number): Mat3 {
+export function straightenMap(quad: Quad, width: number, height: number): Mat3 {
   const px = quad.map(([x, y]) => [x * width, y * height] as Point) as [Point, Point, Point, Point];
   const H = quadMatrix(px);
   const toPixels: Mat3 = [width, 0, 0, 0, height, 0, 0, 0, 1];
   return mul3(toPixels, invert3(H));
 }
 
-function quadMatrix(q: [Point, Point, Point, Point]): Mat3 {
+function quadMatrix(q: Quad): Mat3 {
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
   const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
   const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
@@ -84,10 +85,12 @@ function quadMatrix(q: [Point, Point, Point, Point]): Mat3 {
   ];
 }
 
-export function warpToRect(src: Pixels, quad: [Point, Point, Point, Point], width: number, height: number): Pixels {
+export function warpToRect(src: Pixels, quad: Quad, width: number, height: number, seeThrough = false): Pixels {
   const out = new Uint8ClampedArray(width * height * 4);
   const map = squareToQuad(quad);
   const { data, width: sw, height: sh } = src;
+  const opacity = (x: number, y: number): number =>
+    x < 0 || y < 0 || x >= sw || y >= sh ? 0 : data[(y * sw + x) * 4 + 3];
   const px = (x: number, y: number, ch: number): number =>
     x < 0 || y < 0 || x >= sw || y >= sh ? 255 : data[(y * sw + x) * 4 + ch];
   for (let y = 0; y < height; y++) {
@@ -98,6 +101,16 @@ export function warpToRect(src: Pixels, quad: [Point, Point, Point, Point], widt
       const x0 = Math.floor(sx), y0 = Math.floor(sy);
       const tx = sx - x0, ty = sy - y0;
       const o = (y * width + x) * 4;
+      if (seeThrough) {
+        const tl = (1 - tx) * (1 - ty) * opacity(x0, y0), tr = tx * (1 - ty) * opacity(x0 + 1, y0);
+        const bl = (1 - tx) * ty * opacity(x0, y0 + 1), br = tx * ty * opacity(x0 + 1, y0 + 1);
+        const alpha = tl + tr + bl + br;
+        for (let ch = 0; ch < 3 && alpha > 0; ch++) {
+          out[o + ch] = (tl * px(x0, y0, ch) + tr * px(x0 + 1, y0, ch) + bl * px(x0, y0 + 1, ch) + br * px(x0 + 1, y0 + 1, ch)) / alpha;
+        }
+        out[o + 3] = alpha;
+        continue;
+      }
       for (let ch = 0; ch < 3; ch++) {
         const top = px(x0, y0, ch) * (1 - tx) + px(x0 + 1, y0, ch) * tx;
         const bottom = px(x0, y0 + 1, ch) * (1 - tx) + px(x0 + 1, y0 + 1, ch) * tx;
@@ -153,7 +166,7 @@ export interface TextItemLike {
   height: number;
 }
 
-export function pageMap(shownTransform: number[], quad: [Point, Point, Point, Point], width: number, height: number): Mat3 {
+export function pageMap(shownTransform: number[], quad: Quad, width: number, height: number): Mat3 {
   const toPixels = affine3(shownTransform);
   return mul3(invert3(toPixels), mul3(straightenMap(quad, width, height), toPixels));
 }
@@ -191,7 +204,7 @@ export interface AdjustSetting {
   crop: { l: number; t: number; r: number; b: number };
   flipH: boolean;
   flipV: boolean;
-  quad: [Point, Point, Point, Point];
+  quad: Quad;
 }
 
 export interface ViewportLike {
@@ -221,9 +234,9 @@ export function cropAdjustment(s: AdjustSetting, vp: ViewportLike, rotation: num
 export async function buildPageAdjustments(
   doc: DocLike,
   settings: AdjustSetting[],
-): Promise<{ crops: PageAdjust[]; warps: { page: number; quad: [Point, Point, Point, Point] }[] }> {
+): Promise<{ crops: PageAdjust[]; warps: { page: number; quad: Quad }[] }> {
   const crops: PageAdjust[] = [];
-  const warps: { page: number; quad: [Point, Point, Point, Point] }[] = [];
+  const warps: { page: number; quad: Quad }[] = [];
   for (const s of settings) {
     if (s.mode === "clean") continue;
     if (s.mode === "straighten") {

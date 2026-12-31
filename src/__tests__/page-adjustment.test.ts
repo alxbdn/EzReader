@@ -30,6 +30,17 @@ describe("squareToQuad", () => {
 });
 
 describe("warpToRect", () => {
+  it("keeps the opacity of a see-through picture and leaves the outside empty", () => {
+    const src: Pixels = { data: new Uint8ClampedArray([200, 0, 0, 255, 0, 0, 0, 0]), width: 2, height: 1 };
+    const whole = warpToRect(src, [[0, 0], [2, 0], [2, 1], [0, 1]], 2, 1, true);
+    expect([...whole.data]).toEqual([200, 0, 0, 255, 0, 0, 0, 0]);
+    const between = warpToRect(src, [[0.5, 0], [1.5, 0], [1.5, 1], [0.5, 1]], 1, 1, true);
+    expect([...between.data]).toEqual([200, 0, 0, 128]);
+    const outside = warpToRect(src, [[5, 0], [6, 0], [6, 1], [5, 1]], 1, 1, true);
+    expect(outside.data[3]).toBe(0);
+    expect(warpToRect(src, [[5, 0], [6, 0], [6, 1], [5, 1]], 1, 1).data[3]).toBe(255);
+  });
+
   it("straightens a tilted dark square into the whole picture", () => {
     const src = blank(40, 40);
     const quad: [number, number][] = [[10, 8], [30, 12], [28, 32], [8, 28]];

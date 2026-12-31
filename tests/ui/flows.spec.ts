@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { dismiss, drag, pageBox, settle, tryClick } from "./helpers";
+import { STAMP_PHOTO_SCRIPT } from "./stamp-photo";
 
 const SKIP = /wc-close|wc-min|wc-max/;
 
@@ -561,7 +562,7 @@ test.describe("documents", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.locator(".stm-file-name")).toHaveText("recu.svg");
     await expect(dialog.locator("input.ez-input")).toHaveValue("recu");
-    await expect(dialog.locator("canvas")).toHaveAttribute("data-ready", "true");
+    await expect(dialog.locator(".stm-checker canvas")).toHaveAttribute("data-ready", "true");
     await dialog.locator(".stm-seg .opt-btn").nth(1).click();
     await dialog.locator(".stm-swatches .color-swatch").nth(3).click();
     await dialog.locator(".btn-primary").click();
@@ -581,6 +582,71 @@ test.describe("documents", () => {
     await page.locator(".stamp-chip").hover();
     await page.locator(".stamp-chip .sig-chip-del").click();
     await expect(page.locator(".stamp-chip")).toHaveCount(0);
+  });
+
+  test("crop and straighten the photo of a stamp", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.evaluate(STAMP_PHOTO_SCRIPT);
+    await page.click("[data-mode=edit]");
+    await page.click(".edit-tools [data-group=stamp]");
+    await page.click(".stamp-new");
+    const dialog = page.locator(".stamp-maker-box");
+    const size = dialog.locator(".stm-file-meta");
+    const undo = dialog.locator(".stm-undo");
+    await expect(size).toHaveText("JPEG · 1134 × 2016");
+    await expect(undo).toBeDisabled();
+    const pixels = async () => (await size.textContent())!.match(/\d+/g)!.map(Number);
+    const slant = () => dialog.locator(".stm-checker canvas").evaluate((el) => {
+      const c = el as HTMLCanvasElement;
+      const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+      const first = (x: number) => {
+        for (let y = 0; y < c.height; y++) if (data[(y * c.width + Math.round(x)) * 4 + 3]! > 128) return y;
+        return c.height;
+      };
+      return Math.abs(first(c.width * 0.25) - first(c.width * 0.75)) / c.height;
+    });
+
+    const stage = (await dialog.locator(".stm-stage").boundingBox())!;
+    const k = (stage.height - 26) / 2016;
+    const at = (x: number, y: number) => [stage.x + stage.width / 2 + (x - 567) * k, stage.y + stage.height / 2 + (y - 1008) * k] as const;
+    await page.mouse.move(...at(160, 590));
+    await page.mouse.down();
+    await page.mouse.move(...at(600, 800), { steps: 4 });
+    await page.mouse.move(...at(985, 1075), { steps: 4 });
+    await page.mouse.up();
+    const cropped = await pixels();
+    expect(cropped[0]).toBeGreaterThan(780);
+    expect(cropped[0]).toBeLessThan(870);
+    expect(await slant()).toBeGreaterThan(0.08);
+
+    await dialog.locator("[data-crop=straighten]").click();
+    await expect(dialog.locator(".adj-corner")).toHaveCount(4);
+    expect(await slant()).toBeLessThan(0.03);
+    const straight = await pixels();
+    expect(straight[0]! / straight[1]!).toBeGreaterThan(2.1);
+    expect(straight[0]! / straight[1]!).toBeLessThan(2.7);
+
+    await dialog.locator("[data-crop=crop]").click();
+    await expect(dialog.locator(".adj-cropbox")).toBeVisible();
+    expect(await slant()).toBeLessThan(0.03);
+    await dialog.locator("[data-crop=straighten]").click();
+    const corner = dialog.locator(".adj-corner").first();
+    await corner.focus();
+    const placed = await corner.getAttribute("style");
+    await page.keyboard.press("Shift+ArrowRight");
+    expect(await corner.getAttribute("style")).not.toBe(placed);
+
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Control+z");
+    expect(await pixels()).toEqual(cropped);
+    await undo.click();
+    await expect(size).toHaveText("JPEG · 1134 × 2016");
+    await expect(undo).toBeDisabled();
+
+    await dialog.locator("[data-crop=straighten]").click();
+    expect(await slant()).toBeLessThan(0.03);
+    await dialog.locator(".btn-primary").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".stamp-chip")).toHaveCount(1);
   });
 
   test("crop this page, the selection or all pages", async ({ page }) => {

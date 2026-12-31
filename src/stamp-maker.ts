@@ -1,6 +1,7 @@
 import type { RgbColor } from "./models";
+import { warpToRect, type Pixels, type Point, type Quad } from "./page-adjustment";
 
-export interface Pixels { data: Uint8ClampedArray; width: number; height: number }
+export type { Pixels };
 
 export const STAMP_MAX_SIDE = 600;
 export const DEFAULT_CUTOUT = 50;
@@ -14,9 +15,8 @@ export function hasTransparency(px: Pixels): boolean {
   return clear > (data.length / 4) * 0.01;
 }
 
-export function paperColor(px: Pixels): RgbColor | null {
+function middleColor(px: Pixels, ring: number): RgbColor | null {
   const { data, width: w, height: h } = px;
-  const ring = Math.max(1, Math.round(Math.min(w, h) * 0.04));
   const rs: number[] = [], gs: number[] = [], bs: number[] = [];
   const take = (x: number, y: number) => {
     const i = (y * w + x) * 4;
@@ -31,6 +31,17 @@ export function paperColor(px: Pixels): RgbColor | null {
   if (rs.length === 0) return null;
   const median = (a: number[]) => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
   return { r: median(rs), g: median(gs), b: median(bs) };
+}
+
+export function paperColor(px: Pixels): RgbColor | null {
+  return middleColor(px, Math.max(1, Math.round(Math.min(px.width, px.height) * 0.04)));
+}
+
+export function croppedPaper(px: Pixels): RgbColor | null {
+  const edge = paperColor(px), all = middleColor(px, Math.max(px.width, px.height));
+  if (!edge || !all) return edge ?? all;
+  const light = (c: RgbColor) => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+  return light(all) > light(edge) ? all : edge;
 }
 
 export function cutOut(px: Pixels, paper: RgbColor, strength: number): void {
@@ -100,31 +111,56 @@ export interface StampSettings {
   color: RgbColor | null;
 }
 
-export function makeStamp(img: CanvasImageSource & { width: number; height: number }, settings: StampSettings): HTMLCanvasElement | null {
-  const k = fitScale(img.width, img.height);
-  const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+export type StampPicture = CanvasImageSource & { width: number; height: number };
+
+export function regionSize(q: Quad): { w: number; h: number } {
+  const side = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  return { w: Math.max(side(q[0], q[1]), side(q[3], q[2])), h: Math.max(side(q[0], q[3]), side(q[1], q[2])) };
+}
+
+export function isUpright(q: Quad): boolean {
+  const same = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  return same(q[0][0], q[3][0]) && same(q[1][0], q[2][0]) && same(q[0][1], q[1][1]) && same(q[3][1], q[2][1]);
+}
+
+export function regionPixels(img: StampPicture, q: Quad, max = STAMP_MAX_SIDE): Pixels | null {
+  const { w, h } = regionSize(q);
+  const k = fitScale(w, h, max);
+  const width = Math.max(1, Math.round(w * k)), height = Math.max(1, Math.round(h * k));
+  const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  const bw = Math.max(...xs) - x0, bh = Math.max(...ys) - y0;
+  const upright = isUpright(q);
   const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
+  c.width = upright ? width : Math.max(1, Math.ceil(bw * k));
+  c.height = upright ? height : Math.max(1, Math.ceil(bh * k));
   const ctx = c.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
-  ctx.drawImage(img, 0, 0, w, h);
-  const id = ctx.getImageData(0, 0, w, h);
-  const px: Pixels = { data: id.data, width: w, height: h };
+  ctx.imageSmoothingQuality = "high";
+  const kx = c.width / bw, ky = c.height / bh;
+  ctx.drawImage(img, -x0 * kx, -y0 * ky, img.width * kx, img.height * ky);
+  const px: Pixels = { data: ctx.getImageData(0, 0, c.width, c.height).data, width: c.width, height: c.height };
+  c.width = c.height = 0;
+  if (upright) return px;
+  return warpToRect(px, q.map(([x, y]): Point => [(x - x0) * kx, (y - y0) * ky]) as Quad, width, height, true);
+}
+
+export function makeStamp(img: StampPicture, settings: StampSettings, region: Quad | null = null): HTMLCanvasElement | null {
+  const px = regionPixels(img, region ?? [[0, 0], [img.width, 0], [img.width, img.height], [0, img.height]]);
+  if (!px) return null;
   if (settings.cutout !== null) {
-    const paper = paperColor(px);
+    const paper = region ? croppedPaper(px) : paperColor(px);
     if (paper) cutOut(px, paper, settings.cutout);
   }
   if (settings.color) recolor(px, settings.color);
   const box = visibleBounds(px);
   if (!box) return null;
-  ctx.putImageData(id, 0, 0);
-  if (box.w === w && box.h === h) return c;
   const out = document.createElement("canvas");
   out.width = box.w;
   out.height = box.h;
-  out.getContext("2d")!.drawImage(c, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
-  c.width = c.height = 0;
+  const id = new ImageData(px.width, px.height);
+  id.data.set(px.data);
+  out.getContext("2d")!.putImageData(id, -box.x, -box.y);
   return out;
 }
 
