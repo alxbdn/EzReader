@@ -120,23 +120,6 @@ export interface OcrPageLayer {
   words: OcrPageWord[];
 }
 
-export type CleanScanMode = "color" | "gray" | "bw";
-
-export interface CleanScanOptions {
-  mode: CleanScanMode;
-  deskew: boolean;
-  whiten: boolean;
-  removeBorders: boolean;
-  despeckle: boolean;
-  quality?: number;
-}
-
-export interface CleanScanPageInput {
-  page: number;
-  imageBase64: string;
-  view: [number, number, number, number];
-}
-
 export interface CertificateSummary {
   id: string;
   subject: string;
@@ -271,11 +254,6 @@ export interface IpcCommands {
   estimate_compression: { args: { inputPath: string }; result: CompressEstimate };
   straighten_pages: { args: { inputPath: string; outputPath: string; pages: StraightenedPage[] }; result: void };
   embed_ocr_text: { args: { inputPath: string; outputPath: string; layers: OcrPageLayer[] }; result: void };
-  preview_clean_scan: { args: { imageBase64: string; options: CleanScanOptions }; result: string };
-  clean_scan_pages: {
-    args: { inputPath: string; outputPath: string; pages: CleanScanPageInput[]; options: CleanScanOptions };
-    result: void;
-  };
   redact_pages: {
     args: {
       inputPath: string;
@@ -582,19 +560,6 @@ export async function straightenPages(inputPath: string, outputPath: string, pag
 
 export async function embedOcrText(inputPath: string, outputPath: string, layers: OcrPageLayer[]): Promise<void> {
   return call("embed_ocr_text", { inputPath, outputPath, layers });
-}
-
-export async function previewCleanScan(imageBase64: string, options: CleanScanOptions): Promise<string> {
-  return call("preview_clean_scan", { imageBase64, options });
-}
-
-export async function cleanScanPages(
-  inputPath: string,
-  outputPath: string,
-  pages: CleanScanPageInput[],
-  options: CleanScanOptions,
-): Promise<void> {
-  return call("clean_scan_pages", { inputPath, outputPath, pages, options });
 }
 
 export async function redactPages(

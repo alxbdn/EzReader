@@ -1,6 +1,5 @@
 pub mod annotation_layer;
 pub mod cert_store;
-pub mod clean_scan;
 pub mod compress;
 pub mod document;
 pub mod erase_text;

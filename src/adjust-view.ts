@@ -2,20 +2,9 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { Translations } from "./i18n";
 import { contentBounds, warpToRect, type Pixels, type Point, type Quad } from "./page-adjustment";
 import { CROP_HANDLES, dragRect, type CropHandle, type CropRect } from "./crop-rect";
-import { ICON_CLEAN_SCAN, ICON_CROP, ICON_FLIP_H, ICON_FLIP_V, ICON_STRAIGHTEN } from "./icons";
-import { previewCleanScan, type CleanScanMode, type CleanScanOptions } from "./tauri-bridge";
+import { ICON_CROP, ICON_FLIP_H, ICON_FLIP_V, ICON_STRAIGHTEN } from "./icons";
 
-export type AdjustKind = "crop" | "straighten" | "clean";
-
-export const DEFAULT_CLEAN_OPTIONS: CleanScanOptions = {
-  mode: "color",
-  deskew: true,
-  whiten: true,
-  removeBorders: true,
-  despeckle: true,
-  quality: 85,
-};
-
+export type AdjustKind = "crop" | "straighten";
 
 export interface PageSetting {
   page: number;
@@ -24,8 +13,6 @@ export interface PageSetting {
   flipH: boolean;
   flipV: boolean;
   quad: Quad;
-  clean?: CleanScanOptions;
-  runOcr?: boolean;
 }
 
 type Key = keyof Translations;
@@ -53,7 +40,6 @@ export function defaultScope(p: ScopePages): PageScope {
 }
 
 export function changesPage(s: PageSetting): boolean {
-  if (s.mode === "clean") return true;
   if (s.mode === "crop") {
     return s.flipH || s.flipV || s.crop.l > 1e-4 || s.crop.t > 1e-4 || s.crop.r < 1 - 1e-4 || s.crop.b < 1 - 1e-4;
   }
@@ -83,9 +69,6 @@ export class AdjustView {
   private titleEl: HTMLElement;
   private modeBtns = new Map<AdjustKind, HTMLButtonElement>();
   private cropTools: HTMLElement;
-  private cleanTools: HTMLElement;
-  private cleanModeBtns = new Map<CleanScanMode, HTMLButtonElement>();
-  private cleanOptBtns = new Map<"deskew" | "whiten" | "removeBorders" | "despeckle" | "runOcr", HTMLButtonElement>();
   private flipVBtn: HTMLButtonElement;
   private flipHBtn: HTMLButtonElement;
   private autoBtn: HTMLButtonElement;
@@ -113,10 +96,6 @@ export class AdjustView {
   private page: Rendered | null = null;
   private cropEls: { dim: HTMLElement; box: HTMLElement; caption: HTMLElement } | null = null;
   private warpEls: { svg: SVGSVGElement; dim: SVGPathElement; poly: SVGPathElement; link: SVGPathElement; corners: HTMLButtonElement[]; loupe: HTMLCanvasElement; label: HTMLElement } | null = null;
-  private cleanEls: { afterImg: HTMLImageElement; line: HTMLElement; knob: HTMLButtonElement; beforeBadge: HTMLElement; afterBadge: HTMLElement } | null = null;
-  private curtainPos = 0.5;
-  private previewToken = 0;
-  private previewTimer = 0;
   private live: { canvas: HTMLCanvasElement; src: Pixels; on: boolean; off: number } | null = null;
 
   constructor(
@@ -135,12 +114,11 @@ export class AdjustView {
 
     const seg = document.createElement("div");
     seg.className = "toolbar-segment adj-seg";
-    for (const [kind, icon, key, fb, titleKey, titleFb] of [
+    for (const [kind, icon, key, fb] of [
       ["crop", ICON_CROP, "toolCrop", "Crop"],
       ["straighten", ICON_STRAIGHTEN, "toolStraighten", "Straighten"],
-      ["clean", ICON_CLEAN_SCAN, "toolCleanScan", "Clean scan", "ttCleanScan", "Make scanned pages clean, straight, and sharp."],
-    ] as [AdjustKind, string, Key, string, Key?, string?][]) {
-      const b = this.button("tool-btn", icon, key, fb, titleKey, titleFb);
+    ] as [AdjustKind, string, Key, string][]) {
+      const b = this.button("tool-btn", icon, key, fb);
       b.addEventListener("click", () => this.setMode(kind));
       this.modeBtns.set(kind, b);
       seg.append(b);
@@ -157,38 +135,6 @@ export class AdjustView {
     this.autoBtn = this.button("btn adj-btn", "", "adjAuto", "Auto margins", "ttAuto", "Snap the crop to the content margins");
     this.autoBtn.addEventListener("click", () => void this.autoMargins());
     this.cropTools.append(div, this.flipVBtn, this.flipHBtn, this.autoBtn);
-
-    this.cleanTools = document.createElement("div");
-    this.cleanTools.className = "adj-tools adj-clean-tools";
-    const cleanDiv = document.createElement("span");
-    cleanDiv.className = "opt-divider";
-    const cleanSeg = document.createElement("div");
-    cleanSeg.className = "toolbar-segment adj-seg";
-    for (const [mode, key, fb, titleKey, titleFb] of [
-      ["color", "cleanModeColor", "Color (MRC)", "ttCleanModeColor", "Keep colors and sharp text in a smaller file."],
-      ["gray", "cleanModeGray", "Grayscale", "ttCleanModeGray", "Change the page to shades of gray."],
-      ["bw", "cleanModeBw", "Black & white", "ttCleanModeBw", "Change the page to black and white only."],
-    ] as [CleanScanMode, Key, string, Key, string][]) {
-      const b = this.button("tool-btn", "", key, fb, titleKey, titleFb);
-      b.dataset["cleanMode"] = mode;
-      b.addEventListener("click", () => this.setCleanMode(mode));
-      this.cleanModeBtns.set(mode, b);
-      cleanSeg.append(b);
-    }
-    this.cleanTools.append(cleanDiv, cleanSeg);
-    for (const [opt, key, fb, titleKey, titleFb] of [
-      ["deskew", "cleanDeskew", "Auto-deskew", "ttCleanDeskew", "Rotate tilted pages so text lines are straight."],
-      ["whiten", "cleanWhiten", "Whiten paper", "ttCleanWhiten", "Make dark or yellow paper white and remove shadows."],
-      ["removeBorders", "cleanBorders", "Remove borders", "ttCleanBorders", "Remove dark scanner edges around the page."],
-      ["despeckle", "cleanDespeckle", "Despeckle", "ttCleanDespeckle", "Remove small dust dots from the scan."],
-      ["runOcr", "cleanRunOcr", "Run OCR after", "ttCleanRunOcr", "Add searchable text to the cleaned pages."],
-    ] as ["deskew" | "whiten" | "removeBorders" | "despeckle" | "runOcr", Key, string, Key, string][]) {
-      const b = this.button("btn adj-btn", "", key, fb, titleKey, titleFb);
-      b.dataset["cleanOpt"] = opt;
-      b.addEventListener("click", () => this.toggleCleanOpt(opt));
-      this.cleanOptBtns.set(opt, b);
-      this.cleanTools.append(b);
-    }
 
     this.warpHint = document.createElement("span");
     this.warpHint.className = "adj-hint";
@@ -207,7 +153,7 @@ export class AdjustView {
       this.scopeSeg.append(b);
     }
 
-    this.header.append(this.titleEl, this.scopeSeg, seg, this.cropTools, this.cleanTools, this.warpHint);
+    this.header.append(this.titleEl, this.scopeSeg, seg, this.cropTools, this.warpHint);
 
     const body = document.createElement("div");
     body.className = "adj-body";
@@ -258,9 +204,7 @@ export class AdjustView {
     this.thumbs.clear();
     for (const r of this.renders.values()) void r.then((x) => { x.canvas.width = x.canvas.height = 0; }, () => {});
     this.renders.clear();
-    this.frame = this.page = this.cropEls = this.warpEls = this.cleanEls = null;
-    clearTimeout(this.previewTimer);
-    this.previewToken++;
+    this.frame = this.page = this.cropEls = this.warpEls = null;
     this.dropLive();
     window.removeEventListener("keydown", this.onKey, true);
     window.removeEventListener("resize", this.onResize);
@@ -476,9 +420,7 @@ export class AdjustView {
       const label = b.querySelector(".adj-thumb-label")!;
       label.textContent = s.mode === "straighten"
         ? this.tr("adjPageStraighten", "p. {n} · Straighten").replace("{n}", String(s.page))
-        : s.mode === "clean"
-          ? this.tr("adjPageClean", "p. {n} · Clean").replace("{n}", String(s.page))
-          : this.tr("adjPageCrop", "p. {n} · Crop").replace("{n}", String(s.page));
+        : this.tr("adjPageCrop", "p. {n} · Crop").replace("{n}", String(s.page));
     });
   }
 
@@ -507,28 +449,11 @@ export class AdjustView {
       b.setAttribute("aria-pressed", String(k === s.mode));
     }
     this.cropTools.hidden = s.mode !== "crop";
-    this.cleanTools.hidden = s.mode !== "clean";
     this.warpHint.hidden = s.mode !== "straighten";
     this.flipVBtn.classList.toggle("active", s.flipV);
     this.flipHBtn.classList.toggle("active", s.flipH);
     this.flipVBtn.setAttribute("aria-pressed", String(s.flipV));
     this.flipHBtn.setAttribute("aria-pressed", String(s.flipH));
-    const clean = s.clean ?? DEFAULT_CLEAN_OPTIONS;
-    for (const [mode, b] of this.cleanModeBtns) {
-      b.classList.toggle("active", clean.mode === mode);
-      b.setAttribute("aria-pressed", String(clean.mode === mode));
-    }
-    const flags: Record<"deskew" | "whiten" | "removeBorders" | "despeckle" | "runOcr", boolean> = {
-      deskew: clean.deskew,
-      whiten: clean.whiten,
-      removeBorders: clean.removeBorders,
-      despeckle: clean.despeckle,
-      runOcr: !!s.runOcr,
-    };
-    for (const [opt, b] of this.cleanOptBtns) {
-      b.classList.toggle("active", flags[opt]);
-      b.setAttribute("aria-pressed", String(flags[opt]));
-    }
   }
 
   private async showPage(): Promise<void> {
@@ -543,19 +468,14 @@ export class AdjustView {
     frame.style.width = `${w}px`;
     frame.style.height = `${h}px`;
     this.frame = frame;
-    this.cropEls = this.warpEls = this.cleanEls = null;
-    clearTimeout(this.previewTimer);
-    this.previewToken++;
+    this.cropEls = this.warpEls = null;
     this.dropLive();
     if (s.mode === "crop") this.buildCrop(frame, r);
-    else if (s.mode === "clean") this.buildClean(frame, r);
     else this.buildWarp(frame, r, w, h);
     this.stage.replaceChildren(frame);
     this.syncCrop();
     this.syncWarp();
-    this.syncCleanCurtain();
     if (s.mode === "straighten") this.showResult();
-    if (s.mode === "clean") this.scheduleCleanPreview();
   }
 
   private pageCanvas(r: Rendered): HTMLCanvasElement {
@@ -826,124 +746,6 @@ export class AdjustView {
     ctx.stroke();
   }
 
-  private setCleanMode(mode: CleanScanMode): void {
-    const s = this.current;
-    if (!s) return;
-    for (const item of this.settings) {
-      if (item.mode === "clean" || item === s) item.clean = { ...(item.clean ?? DEFAULT_CLEAN_OPTIONS), mode };
-    }
-    this.syncHeader();
-    this.scheduleCleanPreview();
-  }
-
-  private toggleCleanOpt(opt: "deskew" | "whiten" | "removeBorders" | "despeckle" | "runOcr"): void {
-    const s = this.current;
-    if (!s) return;
-    const base = s.clean ?? DEFAULT_CLEAN_OPTIONS;
-    const next = opt === "runOcr" ? !s.runOcr : !base[opt];
-    for (const item of this.settings) {
-      if (item.mode === "clean" || item === s) {
-        if (opt === "runOcr") item.runOcr = next;
-        else item.clean = { ...(item.clean ?? DEFAULT_CLEAN_OPTIONS), [opt]: next };
-      }
-    }
-    this.syncHeader();
-    if (opt !== "runOcr") this.scheduleCleanPreview();
-  }
-
-  private buildClean(frame: HTMLElement, r: Rendered): void {
-    const before = this.pageCanvas(r);
-    const afterImg = document.createElement("img");
-    afterImg.className = "adj-page adj-curtain-after";
-    afterImg.alt = "";
-    afterImg.draggable = false;
-    const line = document.createElement("div");
-    line.className = "adj-curtain-line";
-    const knob = document.createElement("button");
-    knob.type = "button";
-    knob.className = "adj-curtain-knob";
-    knob.setAttribute("aria-label", this.tr("cleanCompareHandle", "Drag to compare before and after"));
-    knob.textContent = "⇄";
-    knob.addEventListener("pointerdown", (e) => this.dragCurtain(e));
-    knob.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        e.preventDefault();
-        const delta = (e.shiftKey ? 0.1 : 0.02) * (e.key === "ArrowLeft" ? -1 : 1);
-        this.curtainPos = clamp01(this.curtainPos + delta);
-        this.syncCleanCurtain();
-      }
-    });
-    const beforeBadge = document.createElement("span");
-    beforeBadge.className = "adj-curtain-badge before";
-    beforeBadge.textContent = this.tr("cleanBefore", "Before");
-    const afterBadge = document.createElement("span");
-    afterBadge.className = "adj-curtain-badge after";
-    afterBadge.textContent = this.tr("cleanAfter", "After");
-    line.append(knob);
-    frame.append(before, afterImg, beforeBadge, afterBadge, line);
-    this.cleanEls = { afterImg, line, knob, beforeBadge, afterBadge };
-  }
-
-  private dragCurtain(e: PointerEvent): void {
-    if (e.button !== 0 || !this.frame) return;
-    e.preventDefault();
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    const fr = this.frame.getBoundingClientRect();
-    const update = (clientX: number) => {
-      this.curtainPos = clamp01((clientX - fr.left) / Math.max(1, fr.width));
-      this.syncCleanCurtain();
-    };
-    const move = (ev: PointerEvent) => update(ev.clientX);
-    const up = () => {
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", up);
-      target.removeEventListener("pointercancel", up);
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", up);
-    target.addEventListener("pointercancel", up);
-  }
-
-  private syncCleanCurtain(): void {
-    const els = this.cleanEls;
-    if (!els) return;
-    const pct = (this.curtainPos * 100).toFixed(2);
-    els.afterImg.style.clipPath = `inset(0 0 0 ${pct}%)`;
-    els.line.style.left = `${pct}%`;
-  }
-
-  private scheduleCleanPreview(): void {
-    clearTimeout(this.previewTimer);
-    const s = this.current;
-    const r = this.page;
-    if (!s || s.mode !== "clean" || !r || !this.cleanEls) return;
-    const token = ++this.previewToken;
-    this.previewTimer = window.setTimeout(() => {
-      void (async () => {
-        const k = Math.min(1, 1800 / Math.max(r.canvas.width, r.canvas.height));
-        const c = document.createElement("canvas");
-        c.width = Math.max(1, Math.round(r.canvas.width * k));
-        c.height = Math.max(1, Math.round(r.canvas.height * k));
-        const ctx = c.getContext("2d")!;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(r.canvas, 0, 0, c.width, c.height);
-        const dataUrl = c.toDataURL("image/png");
-        c.width = c.height = 0;
-        const b64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-        try {
-          const outB64 = await previewCleanScan(b64, s.clean ?? DEFAULT_CLEAN_OPTIONS);
-          if (token !== this.previewToken || !this.cleanEls) return;
-          this.cleanEls.afterImg.src = `data:image/png;base64,${outB64}`;
-        } catch {
-          if (token !== this.previewToken || !this.cleanEls) return;
-          this.cleanEls.afterImg.src = dataUrl;
-        }
-      })();
-    }, 90);
-  }
-
   private tr(key: Key, fb: string): string {
     const v = this.t[key];
     return typeof v === "string" ? v : fb;
@@ -983,8 +785,6 @@ function fresh(page: number, mode: AdjustKind): PageSetting {
     flipH: false,
     flipV: false,
     quad: CORNERS.map((p) => [...p]) as Quad,
-    clean: { ...DEFAULT_CLEAN_OPTIONS },
-    runOcr: false,
   };
 }
 

@@ -15,18 +15,17 @@ import { WelcomePrefs } from "./welcome-prefs";
 import { UpdateBadge } from "./update-badge";
 import { UpdateToast } from "./update-toast";
 import { PdfViewer, PdfPageView } from "./pdf-viewer";
-import { documentFingerprint, readWatermarkDots, renderPagePreview, renderPagesForCleanScan, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
+import { documentFingerprint, readWatermarkDots, renderPagePreview, renderRedactedPages, renderStraightenedPages, renderWatermarkedImages, renderWatermarkedPages } from "./pdf-file-render";
 import { WatermarkModal } from "./watermark-modal";
 import { IdentifyModal } from "./identify-modal";
 import { setUpCopyTracking } from "./copy-tracking";
-import { AdjustView, DEFAULT_CLEAN_OPTIONS, type PageSetting } from "./adjust-view";
+import { AdjustView, type PageSetting } from "./adjust-view";
 import { Toolbar, type AppMode } from "./toolbar";
 import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
 import { ExportModal } from "./export-modal";
 import { recognizeInItsLanguage } from "./ocr-language";
 import { OcrModal, savedLanguage as ocrLanguage } from "./ocr-modal";
-import { readPages } from "./ocr-pages";
 import { PasswordModal } from "./password-modal";
 import { PrintModal } from "./print-modal";
 import { PdfPrintSource, renderForPrint } from "./print-source";
@@ -98,7 +97,6 @@ import {
   watermarkPages,
   straightenPages,
   embedOcrText,
-  cleanScanPages,
   renameFile,
   fileIdentity,
   openImageDialog,
@@ -1427,7 +1425,7 @@ function printSource(): PdfPrintSource {
   return new PdfPrintSource(viewer.document!, activeDoc.hasPendingEdits() ? () => activeDoc.materialize() : null);
 }
 
-function openAdjust(kind: "crop" | "straighten" | "clean"): void {
+function openAdjust(kind: "crop" | "straighten"): void {
   const doc = viewer.document;
   if (!doc || adjustView.isOpen) return;
   pdfReadAloud.player.stop();
@@ -1448,10 +1446,8 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
   const doc = viewer.document;
   if (!source || !doc) return false;
   if (settings.length === 0) return true;
-  let ocrFailure: unknown = null;
   const done = await activeDoc.applyPageTransform(async (input) => {
     const { crops, warps } = await buildPageAdjustments(doc, settings);
-    const cleans = settings.filter((s) => s.mode === "clean");
     const name = await basename(source);
     let out = input;
     if (crops.length > 0) {
@@ -1467,34 +1463,13 @@ async function applyAdjust(settings: PageSetting[]): Promise<boolean> {
       await straightenPages(out, tmp, pictures);
       out = tmp;
     }
-    if (cleans.length > 0) {
-      const bare = await newTempPath(`clean-src-${name}`);
-      await stripAnnotationStreams(out, bare);
-      const inputs = await renderPagesForCleanScan(bare, cleans.map((c) => c.page));
-      const tmp = await newTempPath(`clean-${name}`);
-      await cleanScanPages(out, tmp, inputs, cleans[0].clean ?? DEFAULT_CLEAN_OPTIONS);
-      out = tmp;
-      if (cleans.some((c) => c.runOcr)) {
-        const cleaned = out;
-        const read = await readPages(cleans.map((c) => c.page), {
-          picture: (page) => ocrPicture(cleaned, page),
-          recognize: (picture) => ocrImage(picture, ocrLanguage()),
-        });
-        ocrFailure = read.failure;
-        if (read.layers.length > 0) {
-          out = await newTempPath(`clean-ocr-${name}`);
-          await embedOcrText(cleaned, out, read.layers);
-        }
-      }
-    }
     return out;
   }, { kind: "adjust", guarded: false });
   if (!done) return false;
   const pages = settings.map((s) => s.page);
   viewer.goToPage(pages[0], "instant");
   pageSidebar.setSelection(pages);
-  if (ocrFailure) showToast(errText(ocrFailure), true);
-  else showToast(pages.length === 1 ? msg("msgPageAdjusted") : msg("msgPagesAdjusted", { n: pages.length }));
+  showToast(pages.length === 1 ? msg("msgPageAdjusted") : msg("msgPagesAdjusted", { n: pages.length }));
   return true;
 }
 

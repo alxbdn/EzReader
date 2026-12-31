@@ -1,9 +1,19 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { changesPage, mirrorRect, type PageSetting } from "../adjust-view";
+import { AdjustView, changesPage, mirrorRect, type PageSetting } from "../adjust-view";
 
 const base = (): PageSetting => ({
   page: 1, mode: "crop", crop: { l: 0, t: 0, r: 1, b: 1 }, flipH: false, flipV: false,
   quad: [[0, 0], [1, 0], [1, 1], [0, 1]],
+});
+
+describe("adjust view modes", () => {
+  it("offers Crop and Straighten only", () => {
+    const host = document.createElement("div");
+    new AdjustView(host, async () => true, () => {});
+    const modes = [...host.querySelectorAll<HTMLElement>(".adj-seg .tool-btn")].map((b) => b.title);
+    expect(modes).toEqual(["Crop", "Straighten"]);
+  });
 });
 
 describe("adjust view settings", () => {
