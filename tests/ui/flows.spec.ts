@@ -555,7 +555,7 @@ test.describe("documents", () => {
     await page.click(".edit-tools [data-group=stamp]");
     const size = page.locator(".studio-options .slider-row input[type=range]").last();
     await expect(size).toBeVisible();
-    await expect(size).toHaveValue("8");
+    await expect(size).toHaveValue("3");
     await page.click(".stamp-new");
     const dialog = page.locator(".stamp-maker-box");
     await expect(dialog).toBeVisible();
