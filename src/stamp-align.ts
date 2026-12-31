@@ -7,6 +7,7 @@ const MIN_FRAME_AREA = 0.05;
 const MAX_FRAME_FILL = 0.6;
 const MIN_INLIERS = 0.6;
 const MAX_SLOPE = 0.4;
+const CLEAR_ANGLE = 2;
 
 export function isConvex(q: Quad): boolean {
   return q.every((a, i) => {
@@ -34,22 +35,29 @@ function inkMask(px: Pixels): Uint8Array {
 export function textAngle(mask: Uint8Array, w: number, h: number): number {
   const pts: number[] = [];
   for (let i = 0; i < mask.length; i++) if (mask[i]) pts.push((i % w) - w / 2, Math.floor(i / w) - h / 2);
-  const reach = Math.ceil(Math.hypot(w, h) / 2) + 1;
+  const reach = Math.ceil(Math.hypot(w, h) / 2) + 2;
   const score = (deg: number): number => {
     const s = Math.sin(deg * RAD), c = Math.cos(deg * RAD);
-    const rows = new Float32Array(2 * reach + 1);
-    for (let i = 0; i < pts.length; i += 2) rows[Math.round(pts[i + 1]! * c - pts[i]! * s) + reach]!++;
+    const rows = new Float64Array(2 * reach + 2);
+    for (let i = 0; i < pts.length; i += 2) {
+      const v = pts[i + 1]! * c - pts[i]! * s + reach, row = Math.floor(v);
+      rows[row]! += 1 - v + row;
+      rows[row + 1]! += v - row;
+    }
     let sum = 0;
     for (let i = 1; i < rows.length; i++) sum += (rows[i]! - rows[i - 1]!) ** 2;
     return sum;
   };
-  const flat = score(0);
-  let best = 0, top = flat;
-  const test = (deg: number) => { const s = score(deg); if (s > top) { top = s; best = deg; } };
-  for (let i = -MAX_ANGLE * 2; i <= MAX_ANGLE * 2; i++) test(i / 2);
+  let best = 0, top = score(0);
+  const test = (deg: number): number => {
+    const found = score(deg);
+    if (found > top) { top = found; best = deg; }
+    return found;
+  };
+  const all = Array.from({ length: MAX_ANGLE * 4 + 1 }, (_, i) => test(i / 2 - MAX_ANGLE)).sort((a, b) => a - b);
   const near = best;
   for (let i = -4; i <= 4; i++) test(near + i / 10);
-  return top > flat * 1.08 ? best : 0;
+  return top > all[all.length >> 1]! * CLEAR_ANGLE ? best : 0;
 }
 
 function shapes(mask: Uint8Array, w: number, h: number): number[][] {

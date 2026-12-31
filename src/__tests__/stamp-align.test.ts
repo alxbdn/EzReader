@@ -51,8 +51,8 @@ describe("alignedQuad", () => {
     expect(away(q, [[0, 0], [W, 0], [W, H], [0, H]])).toBeLessThan(0.01);
   });
 
-  it("leaves a round stamp as it is", () => {
-    const q = alignedQuad(draw((x, y) => Math.abs(Math.hypot(x - 150, y - 100) - 80) < 4));
+  it.each([["round", 1], ["oval", 1.5]])("leaves a stamp that is %s as it is", (_, wide) => {
+    const q = alignedQuad(draw((x, y) => Math.abs(Math.hypot((x - 150) / wide, y - 100) - 80) < 4));
     expect(isUpright(q)).toBe(true);
     expect(regionSize(q)).toEqual({ w: W, h: H });
   });
