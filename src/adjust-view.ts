@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { Translations } from "./i18n";
-import { contentBounds, warpToRect, type Pixels, type Point } from "./page-adjustment";
+import { contentBounds, warpToRect, type Pixels, type Point, type Quad } from "./page-adjustment";
+import { CROP_HANDLES, dragRect, type CropHandle, type CropRect } from "./crop-rect";
 import { ICON_CLEAN_SCAN, ICON_CROP, ICON_FLIP_H, ICON_FLIP_V, ICON_STRAIGHTEN } from "./icons";
 import { previewCleanScan, type CleanScanMode, type CleanScanOptions } from "./tauri-bridge";
 
@@ -15,8 +16,6 @@ export const DEFAULT_CLEAN_OPTIONS: CleanScanOptions = {
   quality: 85,
 };
 
-export interface CropRect { l: number; t: number; r: number; b: number }
-export type Quad = [Point, Point, Point, Point];
 
 export interface PageSetting {
   page: number;
@@ -30,7 +29,6 @@ export interface PageSetting {
 }
 
 type Key = keyof Translations;
-type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "move";
 
 const FULL: CropRect = { l: 0, t: 0, r: 1, b: 1 };
 const CORNERS: Quad = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -585,14 +583,14 @@ export class AdjustView {
       l.className = `adj-third ${cls}`;
       box.append(l);
     }
-    for (const hd of ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as Handle[]) {
+    for (const hd of CROP_HANDLES) {
       const el = document.createElement("span");
       el.className = `adj-handle ${hd}`;
       el.dataset["h"] = hd;
       box.append(el);
     }
     box.addEventListener("pointerdown", (e) => {
-      const hd = ((e.target as HTMLElement).dataset["h"] ?? "move") as Handle;
+      const hd = ((e.target as HTMLElement).dataset["h"] ?? "move") as CropHandle;
       this.dragCrop(e, hd);
     });
     const caption = document.createElement("span");
@@ -601,7 +599,7 @@ export class AdjustView {
     this.cropEls = { dim, box, caption };
   }
 
-  private dragCrop(e: PointerEvent, hd: Handle): void {
+  private dragCrop(e: PointerEvent, hd: CropHandle): void {
     if (e.button !== 0 || !this.frame) return;
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
@@ -611,18 +609,7 @@ export class AdjustView {
     const x0 = e.clientX, y0 = e.clientY;
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - x0) / fr.width, dy = (ev.clientY - y0) / fr.height;
-      const c = { ...start };
-      if (hd === "move") {
-        const w = start.r - start.l, h = start.b - start.t;
-        c.l = Math.min(1 - w, Math.max(0, start.l + dx)); c.r = c.l + w;
-        c.t = Math.min(1 - h, Math.max(0, start.t + dy)); c.b = c.t + h;
-      } else {
-        if (hd.includes("w")) c.l = Math.min(start.r - MIN_SIZE, Math.max(0, start.l + dx));
-        if (hd.includes("e")) c.r = Math.max(start.l + MIN_SIZE, Math.min(1, start.r + dx));
-        if (hd.includes("n")) c.t = Math.min(start.b - MIN_SIZE, Math.max(0, start.t + dy));
-        if (hd.includes("s")) c.b = Math.max(start.t + MIN_SIZE, Math.min(1, start.b + dy));
-      }
-      this.current.crop = c;
+      this.current.crop = dragRect(start, hd, dx, dy, MIN_SIZE);
       this.syncCrop();
     };
     const up = () => {

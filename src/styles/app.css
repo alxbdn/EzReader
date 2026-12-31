@@ -4745,8 +4745,8 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .stm-file-icon svg { width: 15px; height: 15px; }
 .stm-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .stm-file-meta { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.stm-pics { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
-.stm-figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.stm-pics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.stm-figure { margin: 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .stm-pic {
   width: 100%;
   aspect-ratio: 1;
@@ -4759,7 +4759,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   background: var(--muted);
   overflow: hidden;
 }
-.stm-pic img, .stm-pic canvas { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.stm-pic canvas { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .stm-checker {
   background-color: #fff;
   background-image:
@@ -4768,7 +4768,16 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   background-size: 14px 14px;
   background-position: 0 0, 0 7px, 7px -7px, -7px 0;
 }
-.stm-arrow { color: var(--muted-foreground); font-size: 20px; }
+.stm-stage { position: relative; cursor: crosshair; touch-action: none; }
+.stm-stage canvas { position: absolute; max-width: none; max-height: none; }
+.stm-stage .adj-cropbox.whole { cursor: crosshair; }
+.stm-tools { display: flex; align-items: center; gap: 4px; max-width: 100%; }
+.stm-modes { min-width: 0; }
+.stm-modes .opt-btn { min-width: 0; height: 28px; }
+.stm-modes svg { flex-shrink: 0; }
+.stm-mode-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stm-crop-hint { text-align: center; }
+.stm-preview { display: flex; align-items: center; min-height: 34px; }
 .stm-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .stm-row { display: flex; align-items: baseline; justify-content: space-between; }
 .stm-value { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }

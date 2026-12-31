@@ -116,6 +116,16 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(dialog.locator("canvas[data-ready=true]")).toBeVisible();
       await page.mouse.move(0, 0);
       await expect(dialog).toHaveScreenshot(`stamp-maker-${scheme}.png`);
+      const stage = (await dialog.locator(".stm-stage").boundingBox())!;
+      await page.mouse.move(stage.x + stage.width * 0.32, stage.y + stage.height * 0.31);
+      await page.mouse.down();
+      await page.mouse.move(stage.x + stage.width * 0.69, stage.y + stage.height * 0.53, { steps: 5 });
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
+      await expect(dialog).toHaveScreenshot(`stamp-crop-${scheme}.png`);
+      await dialog.locator("[data-crop=straighten]").click();
+      await page.mouse.move(0, 0);
+      await expect(dialog).toHaveScreenshot(`stamp-straighten-${scheme}.png`);
     });
 
     test("settings", async ({ page }) => {
