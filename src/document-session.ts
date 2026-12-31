@@ -882,16 +882,6 @@ export class ActiveDocument {
     this.setDirty(false);
   }
 
-  companionSource(
-    parked: ParkedDocument | null | undefined,
-    preview: string | null,
-  ): { path: string; password: string | null; page: number } | null {
-    if (!parked) return null;
-    return preview
-      ? { path: preview, password: null, page: parked.view.page }
-      : { path: parked.shownPath, password: parked.session.lock, page: parked.view.page };
-  }
-
   asWorkspaceSource(): ShownDocument<ParkedDocument> {
     return {
       isOpen: () => this.session.isOpen,
@@ -910,12 +900,6 @@ export class ActiveDocument {
       close: () => this.close(),
       drop: () => this.recovery.forget(this.recoveryKey),
       settleUnsaved: () => this.settleUnsaved("msgSaveBeforeClose"),
-      previewActive: async () => {
-        if (!this.session.isOpen) return null;
-        this.annotations.apply();
-        if (this.session.isProtected || !this.session.hasPendingEdits()) return null;
-        return this.session.materialize();
-      },
     };
   }
 

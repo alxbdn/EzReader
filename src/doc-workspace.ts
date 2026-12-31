@@ -18,16 +18,10 @@ export interface ShownDocument<P> {
   close(): Promise<void>;
   drop(): void;
   settleUnsaved(): Promise<boolean>;
-  previewActive?(): Promise<string | null>;
 }
 
 export interface WorkspaceView<P> {
-  render(
-    tabs: readonly DocTab<P>[],
-    activeId: number | null,
-    pair: readonly [number, number] | null,
-    companionId: number | null,
-  ): void;
+  render(tabs: readonly DocTab<P>[], activeId: number | null): void;
   dirtyChanged(): void;
 }
 
@@ -36,10 +30,6 @@ export class DocWorkspace<P> {
   private activeId: number | null = null;
   private nextId = 1;
   private switching: Promise<void> | null = null;
-  private pairIds: readonly [number, number] | null = null;
-  private shownTabId: number | null = null;
-  private previousTabId: number | null = null;
-  private readonly previews = new Map<number, string>();
   private readonly identities = new Map<number, string>();
 
   constructor(
@@ -52,27 +42,6 @@ export class DocWorkspace<P> {
   get count(): number { return this.items.length; }
   get anyDirty(): boolean { return this.items.some((t) => t.dirty); }
   get list(): readonly DocTab<P>[] { return this.items; }
-  get pair(): readonly [number, number] | null { return this.pairIds; }
-
-  get companionId(): number | null {
-    if (this.activeId === null || !this.pairIds) return null;
-    const [first, second] = this.pairIds;
-    if (this.activeId === first) return second;
-    if (this.activeId === second) return first;
-    return null;
-  }
-
-  isPaired(id: number): boolean {
-    return !!this.pairIds && this.pairIds.includes(id);
-  }
-
-  companionPreview(id: number): string | null {
-    return this.previews.get(id) ?? null;
-  }
-
-  titleOf(id: number): string {
-    return this.findTab(id)?.title ?? "";
-  }
 
   async settled(): Promise<void> {
     while (this.switching) await this.switching;
@@ -89,22 +58,10 @@ export class DocWorkspace<P> {
   }
 
   render(): void {
-    const activeId = this.active?.id ?? null;
-    if (activeId !== this.shownTabId) {
-      if (this.shownTabId !== null) this.previousTabId = this.shownTabId;
-      this.shownTabId = activeId;
-      if (activeId !== null) this.previews.delete(activeId);
-    }
-    for (const id of this.previews.keys()) {
-      if (!this.items.some((t) => t.id === id)) this.previews.delete(id);
-    }
     for (const id of this.identities.keys()) {
       if (!this.items.some((t) => t.id === id)) this.identities.delete(id);
     }
-    if (this.pairIds && !this.pairIds.every((id) => this.items.some((t) => t.id === id))) {
-      this.pairIds = null;
-    }
-    this.view.render(this.items, activeId, this.pairIds, this.companionId);
+    this.view.render(this.items, this.active?.id ?? null);
   }
 
   move(id: number, index: number): void {
@@ -139,56 +96,6 @@ export class DocWorkspace<P> {
       if (this.identities.get(tab.id) === identity) return tab;
     }
     return null;
-  }
-
-  splitPartnerFor(id: number): number | null {
-    const active = this.active?.id ?? null;
-    const candidate = active !== null && active !== id ? active : this.previousTabId;
-    return candidate !== null && candidate !== id && this.items.some((t) => t.id === candidate) ? candidate : null;
-  }
-
-  async openSideBySide(id: number, beside: number): Promise<void> {
-    if (id === beside) return;
-    await this.settled();
-    if (this.active?.id === id || this.findTab(id)?.dirty) {
-      if (this.active?.id !== id) await this.switchTo(id);
-      if (this.active?.id === id) await this.captureActivePreview();
-    }
-    if (this.active?.id !== beside) await this.switchTo(beside);
-    if (this.active?.id !== beside) return;
-    this.pairIds = [beside, id];
-    const order = this.items.map((t) => t.id).filter((t) => t !== id);
-    this.move(id, order.indexOf(beside) + 1);
-  }
-
-  async dropBesideOther(id: number): Promise<void> {
-    const other = this.splitPartnerFor(id);
-    if (other !== null) await this.openSideBySide(id, other);
-  }
-
-  async swapPanes(id: number): Promise<void> {
-    await this.settled();
-    if (!this.doc.canLeave()) return;
-    await this.captureActivePreview();
-    await this.switchTo(id);
-  }
-
-  closeSplit(): void {
-    if (!this.pairIds) return;
-    this.pairIds = null;
-    this.render();
-  }
-
-  async toggleSideBySide(): Promise<void> {
-    if (this.companionId !== null) {
-      this.closeSplit();
-      return;
-    }
-    const active = this.active?.id;
-    const other = this.previousTabId ?? this.neighbour(1)?.id ?? null;
-    if (active !== undefined && other !== null && other !== active && this.items.some((t) => t.id === other)) {
-      await this.openSideBySide(other, active);
-    }
   }
 
   async switchTo(id: number): Promise<void> {
@@ -282,18 +189,6 @@ export class DocWorkspace<P> {
     const next = this.items[Math.min(at, this.items.length - 1)] ?? null;
     this.activeId = next?.id ?? null;
     return next;
-  }
-
-  private async captureActivePreview(): Promise<void> {
-    const id = this.active?.id;
-    if (id === undefined || !this.doc.isOpen() || !this.doc.previewActive) return;
-    try {
-      const preview = await this.doc.previewActive();
-      if (preview) this.previews.set(id, preview);
-      else this.previews.delete(id);
-    } catch {
-      this.previews.delete(id);
-    }
   }
 
   private park(): void {
