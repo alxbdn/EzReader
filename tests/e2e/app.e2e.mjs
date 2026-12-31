@@ -1049,8 +1049,9 @@ describe("tools", () => {
     await waitForDocument(4);
     await click("[data-mode=edit]");
     await click(".edit-tools [data-adjust=crop]");
-    const corner = await driver.wait(async () => (await driver.findElements(By.css(".adj-handle.se")))[0], 10000);
+    await waitFor("the handles", (css) => !!document.querySelector(css), 10000, ".adj-handle.se");
     await waitForStill(".adj-cropbox");
+    const corner = await driver.findElement(By.css(".adj-handle.se"));
     await driver.actions({ async: true })
       .move({ origin: corner }).press()
       .move({ origin: corner, x: -80, y: -80, duration: 250 })
@@ -1693,8 +1694,9 @@ describe("tour: editing tools", () => {
     const file = await openSmallScan();
     const area = await visibleArea(file);
     await click(".edit-tools [data-adjust=straighten]");
-    const corner = await driver.wait(async () => (await driver.findElements(By.css(".adj-corner")))[0], 10000);
+    await waitFor("the handles", (css) => !!document.querySelector(css), 10000, ".adj-corner");
     await waitForStill(".adj-corner");
+    const corner = await driver.findElement(By.css(".adj-corner"));
     await driver.actions({ async: true })
       .move({ origin: corner }).press()
       .move({ origin: corner, x: 60, y: 60, duration: 250 })
