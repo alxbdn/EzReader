@@ -45,7 +45,7 @@ describe("findFlatFields", () => {
       ["text", 0, "Coach"],
       ["check", 0, "I accept the club rules"],
     ]);
-    expect(pages[0]![0]!.rect).toEqual([72, 728, 312.5, 744]);
+    expect(pages[0]![0]!.rect).toEqual([72, 728, 312, 744]);
   });
 
   it("gives the places of a turned page in the page's own coordinates", () => {
@@ -102,8 +102,8 @@ describe("fieldsIn", () => {
 
   it("takes joined boxes with a heading each for check boxes, even when the text is garbled", () => {
     const table = {
-      across: [across(50, 113, 100), across(50, 113, 108), across(50, 113, 129)],
-      down: [down(50, 100, 129), down(71, 108, 129), down(92, 108, 129), down(113, 100, 129)],
+      across: [across(50, 113, 100), across(50, 113, 108), across(50, 113, 122)],
+      down: [down(50, 100, 122), down(71, 108, 122), down(92, 108, 122), down(113, 100, 122)],
     };
     expect(kinds([word("M.", 54, 106), word("Mme", 74, 106), word("Mlle", 94, 106, 15)], table)).toEqual([["check", "M"], ["check", "Mme"], ["check", "Mlle"]]);
     const garbled = [word("!04%\u0e00", 300, 40), word("4%-\u0e000/2", 300, 60)];
