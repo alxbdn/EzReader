@@ -4285,7 +4285,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   color: var(--muted-foreground);
 }
 .sb-mark .epub-mark-label, .sb-mark .side-tab-field { grid-column: 2; margin-left: 4px; }
-.sb-mark .epub-mark-page { grid-column: 3; justify-self: end; display: block; align-content: center; padding: 0 4px; font-weight: 500; line-height: 20px; text-align: center; text-box: trim-both cap alphabetic; }
+.sb-mark .epub-mark-page { grid-column: 3; justify-self: end; display: block; align-content: center; min-width: 14px; height: 14px; padding: 0 3px 1px; border-radius: var(--radius-sm); font-size: 10px; font-weight: 500; line-height: 12px; text-align: center; text-box: trim-both cap alphabetic; }
 .sb-mark .epub-mark-remove { grid-column: 4; border-color: transparent; background: transparent; cursor: pointer; }
 .sb-mark:hover .epub-mark-remove, .sb-mark:focus-visible .epub-mark-remove { visibility: visible; }
 @media (hover: none) { .sb-mark.current .epub-mark-remove { visibility: visible; } }
