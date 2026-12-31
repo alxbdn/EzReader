@@ -267,6 +267,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     container.addEventListener("mousemove", this.onContainerMouseMove);
     container.addEventListener("mousedown", this.onContainerMouseDown);
     container.addEventListener("mouseup",   this.onContainerMouseUp);
+    container.addEventListener("contextmenu", this.onContainerContextMenu);
     container.addEventListener("wheel", this.onWheel, { passive: false });
 
     this.applyPointerEvents(this.activeTool);
@@ -1805,9 +1806,20 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
-    if (this.activeTool !== "select") { e.stopPropagation(); return; }
-    const hit = annotationAt(this.committed, e.offsetX, e.offsetY, this) ?? highlightAt(this.committed, e.offsetX, e.offsetY, this);
+    if (this.activeTool !== "select") e.stopPropagation();
+  };
+
+  private onContainerContextMenu = (e: MouseEvent): void => {
+    if ((e.target as HTMLElement | null)?.closest(".sel-pill, input, textarea, select, [contenteditable='true']")) return;
+    if (this.activeTool !== "select" && this.activeTool !== "highlight") return;
+    const rect = this.canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    const textSelected = !!window.getSelection()?.toString().trim();
+    const hit = (this.activeTool === "select" ? annotationAt(this.committed, cx, cy, this) : null)
+      ?? (textSelected ? null : highlightAt(this.committed, cx, cy, this));
     if (!hit) return;
+    e.preventDefault();
     e.stopPropagation();
     if (hit !== this.selected) this.select(hit);
   };

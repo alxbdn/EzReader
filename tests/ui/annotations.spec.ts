@@ -125,6 +125,14 @@ test.describe("annotation editing", () => {
 
     const span = (await page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span").first().boundingBox())!;
     await page.mouse.click(span.x + 5, span.y + span.height / 2, { button: "right" });
+    const menu = page.locator(".ctx-menu");
+    await expect(page.locator(".sel-pill")).toBeVisible();
+    await expect(menu).toHaveClass(/hidden/);
+    const sheet = await pageBox(page);
+    await page.mouse.click(sheet.x + 20, sheet.y + sheet.height / 2, { button: "right" });
+    await expect(menu).not.toHaveClass(/hidden/);
+    await page.mouse.click(span.x + 5, span.y + span.height / 2, { button: "right" });
+    await expect(menu).toHaveClass(/hidden/);
     const custom = page.locator(".sel-pill-swatch.custom");
     const field = page.locator(".sel-pill .cp-sv");
     await page.click(".sel-pill-color");
