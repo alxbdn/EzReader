@@ -1,6 +1,7 @@
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
 import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "./bookmarks";
 import { slideIn } from "./motion";
+import { buildRenameField } from "./rename-field";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
 import { fmt } from "./i18n";
@@ -88,7 +89,10 @@ export class PageSidebar {
   private selectionHandlers: ((pages: number[]) => void)[] = [];
   private bookmarkRemoveHandlers: ((page: number) => void)[] = [];
   private bookmarkToggleHandlers: ((page: number) => void)[] = [];
+  private bookmarkRenameHandlers: ((page: number, name: string) => void)[] = [];
   private bookmarkedPages: number[] = [];
+  private bookmarkNames: ReadonlyMap<number, string> = new Map();
+  private markRename: { page: number; input: HTMLInputElement } | null = null;
   private marksTitle!: HTMLElement;
   private marksList!: HTMLElement;
   private marksEmpty!: HTMLElement;
@@ -183,6 +187,17 @@ export class PageSidebar {
     this.marksList = document.createElement("nav");
     this.marksList.className = "sb-marks";
     this.marksList.hidden = true;
+    const markPage = (e: Event): number => {
+      const target = e.target as HTMLElement;
+      return target.closest(".epub-mark-remove") ? 0 : Number(target.closest<HTMLElement>("[data-mark]")?.dataset["mark"] ?? 0);
+    };
+    this.marksList.addEventListener("dblclick", (e) => this.startMarkRename(markPage(e)));
+    this.marksList.addEventListener("keydown", (e) => {
+      if (e.key !== "F2") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.startMarkRename(markPage(e));
+    });
     this.marksEmpty = document.createElement("div");
     this.marksEmpty.className = "sb-marks-empty";
     this.text(this.marksEmpty, "sbBookmarksEmpty", "Click the top right corner of a page to bookmark it.");
@@ -235,8 +250,11 @@ export class PageSidebar {
   onBookmarkRemove(cb: (page: number) => void): void { this.bookmarkRemoveHandlers.push(cb); }
   onBookmarkToggle(cb: (page: number) => void): void { this.bookmarkToggleHandlers.push(cb); }
 
-  setBookmarks(pages: number[]): void {
+  onBookmarkRename(cb: (page: number, name: string) => void): void { this.bookmarkRenameHandlers.push(cb); }
+
+  setBookmarks(pages: number[], names: ReadonlyMap<number, string> = new Map()): void {
     this.bookmarkedPages = [...pages].sort((a, b) => a - b);
+    this.bookmarkNames = names;
     this.syncBookmarksUI();
   }
 
@@ -356,6 +374,7 @@ export class PageSidebar {
     this.thumbs = [];
     this.list.replaceChildren();
     this.outlineBody.replaceChildren();
+    this.markRename = null;
     this.bookmarkedPages = [];
     this.syncBookmarksUI();
     this.outlineLoadedFor = null;
@@ -382,7 +401,9 @@ export class PageSidebar {
     if (!this.holdInterval && !this.holdTimer) this.navTarget = page;
     this.updatePageInput();
     const t = this.thumbs[page - 1];
-    this.syncBookmarksUI();
+    for (const row of this.marksList.querySelectorAll<HTMLElement>("[data-mark]")) {
+      row.classList.toggle("current", row.dataset["mark"] === String(page));
+    }
     if (!t) return;
     t.card.classList.add("current");
     if (reveal && this._visible && !this.drag) {
@@ -554,16 +575,68 @@ export class PageSidebar {
       if (frame) syncBookmarkCorner(frame, marked.has(thumb.page), labels);
     }
     this.marksTitle.textContent = this.t("epubBookmarks", "Bookmarks");
-    const entries = this.bookmarkedPages.map((page) => ({
-      id: page,
-      label: fmt(this.t("epubPageN", "Page {n}"), { n: page }),
-      active: page === this.current,
-    }));
+    if (this.markRename) return;
+    const hint = this.t("tabsRenameHint", "Double-click to rename (F2)");
+    const entries = this.bookmarkedPages.map((page) => {
+      const name = this.bookmarkNames.get(page);
+      return {
+        id: page,
+        label: name ?? this.pageLabel(page),
+        pageText: name ? this.pageSuffix(page) : undefined,
+        hint,
+        active: page === this.current,
+      };
+    });
     const scrollTop = this.marksList.scrollTop;
     renderBookmarkRows(this.marksList, this.marksTitle, entries, labels.remove, "sb-mark");
     this.marksList.scrollTop = scrollTop;
     this.marksTitle.hidden = false;
     this.marksEmpty.hidden = entries.length > 0;
+  }
+
+  private pageLabel(page: number): string {
+    return fmt(this.t("epubPageN", "Page {n}"), { n: page });
+  }
+
+  private pageSuffix(page: number): string {
+    return fmt(this.t("sbBookmarkPage", "p.{n}"), { n: page });
+  }
+
+  private startMarkRename(page: number): void {
+    const row = this.marksList.querySelector<HTMLElement>(`[data-mark="${page}"]`);
+    if (!row || this.markRename) return;
+    const { field, input } = buildRenameField(
+      this.bookmarkNames.get(page) ?? this.pageLabel(page),
+      this.t("tabsRenameHint", "Double-click to rename (F2)"),
+      (commit, byKey) => this.endMarkRename(commit, byKey),
+    );
+    input.maxLength = 120;
+    const suffix = document.createElement("span");
+    suffix.className = "side-tab-ext";
+    suffix.textContent = this.pageSuffix(page);
+    field.append(suffix);
+    const editing = document.createElement("div");
+    editing.className = row.className;
+    editing.dataset["mark"] = String(page);
+    editing.append(row.querySelector(".epub-mark-icon")!, field);
+    row.replaceWith(editing);
+    this.markRename = { page, input };
+    input.focus();
+    input.select();
+  }
+
+  private endMarkRename(commit: boolean, byKey: boolean): void {
+    const rename = this.markRename;
+    if (!rename) return;
+    this.markRename = null;
+    const { page } = rename;
+    const typed = rename.input.value.trim();
+    const name = typed === this.pageLabel(page) ? "" : typed;
+    this.syncBookmarksUI();
+    if (commit && name !== (this.bookmarkNames.get(page) ?? "")) {
+      for (const cb of this.bookmarkRenameHandlers) cb(page, name);
+    }
+    if (byKey) this.marksList.querySelector<HTMLElement>(`[data-mark="${page}"]`)?.focus();
   }
 
   private async ensureOutline(): Promise<void> {

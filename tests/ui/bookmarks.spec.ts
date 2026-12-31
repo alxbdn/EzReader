@@ -53,6 +53,30 @@ test("the bookmark of the page on screen looks like the open document", async ({
   expect(await look(".sb-mark.current")).toEqual(await look(".side-tab.active"));
 });
 
+test("double-click a bookmark to rename it, also when it is not the page on screen", async ({ page }) => {
+  await start(page, { doc: true });
+  for (const n of [1, 2]) await thumb(page, n).locator(".page-mark").click();
+  await row(page, 2).dblclick();
+  const field = page.locator(".sb-marks input");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Page 2");
+  await page.keyboard.type("My results");
+  await page.keyboard.press("Enter");
+  await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("My results");
+  await expect(row(page, 2).locator(".epub-mark-page")).toHaveText("p.2");
+  await expect(row(page, 2)).toBeFocused();
+
+  await page.reload();
+  await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("My results");
+  await expect(row(page, 1).locator(".epub-mark-label")).toHaveText("Page 1");
+
+  await row(page, 2).focus();
+  await page.keyboard.press("F2");
+  await field.fill("");
+  await page.keyboard.press("Enter");
+  await expect(row(page, 2).locator(".epub-mark-label")).toHaveText("Page 2");
+});
+
 test("the ribbon keeps its share of the page at every zoom", async ({ page }) => {
   await start(page, { doc: true });
   await corner(page, 1).click();

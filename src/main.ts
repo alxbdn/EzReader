@@ -283,9 +283,9 @@ const activeDoc = new ActiveDocument(
       void registerCloseGuard();
     },
     onSourceChange: (path) => void signatureBanner.follow(path, inspectPdfSignatures),
-    showBookmarks: (pages) => {
+    showBookmarks: (pages, names) => {
       viewer.setBookmarks(pages);
-      pageSidebar.setBookmarks(pages);
+      pageSidebar.setBookmarks(pages, names);
     },
     confirmBreakingSignatures: async () => {
       if (!signatureBanner.hasSignatures) return true;
@@ -1480,6 +1480,7 @@ pageSidebar.onGoTo((page, instant) => viewer.goToPage(page, instant ? "instant" 
 pageSidebar.onDestination((dest) => void viewer.goToDestination(dest));
 pageSidebar.onBookmarkRemove((page) => activeDoc.removeBookmark(page));
 pageSidebar.onBookmarkToggle(togglePdfBookmark);
+pageSidebar.onBookmarkRename((page, name) => activeDoc.renameBookmark(page, name));
 viewer.onBookmarkToggle(togglePdfBookmark);
 
 pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));

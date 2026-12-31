@@ -37,6 +37,59 @@ describe("Shared Bookmarks module (EPUB + PDF)", () => {
     expect(store.pages()).toEqual([]);
   });
 
+  it("keeps the name of a bookmark with its page, and reads the bookmarks saved without names", () => {
+    localStorage.setItem("test.marks:/docs/a.pdf", "[1,3]");
+    const store = new PageBookmarkStore("test.marks:");
+    expect(store.load("/docs/a.pdf", 3)).toEqual([1, 3]);
+    store.rename(3, "Results");
+    store.rename(2, "Not bookmarked");
+    expect([...store.pageNames()]).toEqual([[3, "Results"]]);
+
+    const reloaded = new PageBookmarkStore("test.marks:");
+    expect(reloaded.load("/docs/a.pdf", 3)).toEqual([1, 3]);
+    expect([...reloaded.pageNames()]).toEqual([[3, "Results"]]);
+    reloaded.follow([{ kind: "original", page: 3 }, { kind: "original", page: 1 }] as never);
+    expect([...reloaded.pageNames()]).toEqual([[1, "Results"]]);
+
+    const copy = new PageBookmarkStore("test.marks:");
+    copy.restore(JSON.parse(JSON.stringify(reloaded.snapshot())));
+    expect([...copy.pageNames()]).toEqual([[1, "Results"]]);
+    copy.rename(1, "");
+    expect(copy.pageNames().size).toBe(0);
+    copy.restore({ docKey: "", order: [1], savedOrder: [1], marks: [1] });
+    expect(copy.pages()).toEqual([1]);
+  });
+
+  it("renames a bookmark row with a double-click, and drops a name that is empty or the page number", () => {
+    const root = document.createElement("aside");
+    document.body.append(root);
+    const sidebar = new PageSidebar(root);
+    sidebar.load({ numPages: 2 } as never, [{ width: 600, height: 800 }, { width: 600, height: 800 }]);
+    const renamed = vi.fn((page: number, name: string) => sidebar.setBookmarks([1, 2], new Map(name ? [[page, name]] : [])));
+    sidebar.onBookmarkRename(renamed);
+    sidebar.setBookmarks([1, 2]);
+    const row = () => root.querySelector<HTMLElement>('[data-mark="2"]')!;
+    const type = (value: string, key: string) => {
+      row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      const input = root.querySelector<HTMLInputElement>(".sb-marks input")!;
+      sidebar.setCurrentPage(sidebar.selection.length + 1, false);
+      expect(input.isConnected).toBe(true);
+      input.value = value;
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      expect(root.querySelector(".sb-marks input")).toBeNull();
+    };
+
+    type("  Results ", "Enter");
+    expect(renamed.mock.lastCall).toEqual([2, "Results"]);
+    expect(row().querySelector(".epub-mark-label")!.textContent).toBe("Results");
+    expect(row().querySelector(".epub-mark-page")!.textContent).toBe("p.2");
+    type("Other", "Escape");
+    expect(renamed).toHaveBeenCalledTimes(1);
+    type("Page 2", "Enter");
+    expect(renamed.mock.lastCall).toEqual([2, ""]);
+    expect(row().querySelector(".epub-mark-page")).toBeNull();
+  });
+
   it("renders EPUB-style bookmark rows and fills the page corner", () => {
     const title = document.createElement("div");
     const list = document.createElement("nav");

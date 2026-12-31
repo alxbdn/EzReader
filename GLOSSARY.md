@@ -51,7 +51,7 @@ A cryptographic signature made with a digital certificate. Any later change to t
 _Avoid_: Signature on its own, digital stamp
 
 **Bookmark**:
-A page the person marked to come back to. It is kept by EzReader and is not part of the file.
+A page the person marked to come back to, with a name if they give it one. It is kept by EzReader and is not part of the file.
 _Avoid_: Outline entry
 
 **Outline**:

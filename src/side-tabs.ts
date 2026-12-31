@@ -1,6 +1,7 @@
 import { ICON_CLOSE, ICON_DOC, ICON_PLUS } from "./icons";
 import type { DocTab } from "./doc-workspace";
 import { splitFileName } from "./file-paths";
+import { buildRenameField, type RenameField } from "./rename-field";
 
 const DRAG_THRESHOLD_PX = 5;
 
@@ -30,7 +31,7 @@ export class SideTabs {
   private activeId: number | null = null;
   private drag: { id: number; el: HTMLElement; pointerId: number; startX: number; startY: number; dragging: boolean; outside: boolean } | null = null;
   private suppressClick = false;
-  private renaming: { id: number; field: HTMLElement; input: HTMLInputElement } | null = null;
+  private renaming: (RenameField & { id: number }) | null = null;
   private renamable = true;
 
   constructor(private readonly on: SideTabsHandlers) {
@@ -140,28 +141,14 @@ export class SideTabs {
     const name = item?.querySelector<HTMLElement>(".side-tab-name");
     if (!item || !name) return;
     const [stem, ext] = splitFileName(tab.title);
-    const field = document.createElement("label");
-    field.className = "side-tab-field";
-    const input = document.createElement("input");
-    input.className = "side-tab-input";
-    input.value = stem;
-    input.spellcheck = false;
-    input.autocomplete = "off";
-    input.setAttribute("aria-label", this.labels.rename);
+    const { field, input } = buildRenameField(stem, this.labels.rename, (commit) => this.endRename(commit));
     const extEl = document.createElement("span");
     extEl.className = "side-tab-ext";
     extEl.textContent = ext;
-    field.append(input, extEl);
+    field.append(extEl);
     name.replaceWith(field);
     item.classList.add("renaming");
     this.renaming = { id, field, input };
-    input.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Enter") { e.preventDefault(); this.endRename(true); }
-      else if (e.key === "Escape") { e.preventDefault(); this.endRename(false); }
-    });
-    input.addEventListener("blur", () => this.endRename(true));
-    for (const type of ["pointerdown", "dblclick", "click"] as const) field.addEventListener(type, (e) => e.stopPropagation());
     input.focus();
     input.select();
   }
