@@ -1,4 +1,4 @@
-import { ICON_DOC, ICON_TRASH } from "./icons";
+import { ICON_BOOKMARK, ICON_TRASH } from "./icons";
 import type { Translations } from "./i18n";
 import type { PageSlot } from "./tauri-bridge";
 
@@ -27,7 +27,7 @@ export function renderBookmarkRows(
     row.dataset["mark"] = String(entry.id);
     const icon = document.createElement("span");
     icon.className = "epub-mark-icon";
-    icon.innerHTML = ICON_DOC;
+    icon.innerHTML = ICON_BOOKMARK;
     const label = document.createElement("span");
     label.className = "epub-mark-label";
     label.textContent = entry.label;

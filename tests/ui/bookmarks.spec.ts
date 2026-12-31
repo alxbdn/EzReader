@@ -48,9 +48,11 @@ test("the bookmark of the page on screen looks like the open document", async ({
     const bar = getComputedStyle(el, "::before");
     const box = el.getBoundingClientRect();
     return [style.backgroundColor, style.border, style.borderRadius, style.fontSize, style.fontWeight, style.color,
-      bar.left, bar.width, bar.backgroundColor, box.left, box.right, box.height, el.querySelector("svg")!.innerHTML];
+      bar.left, bar.width, bar.backgroundColor, box.left, box.right, box.height];
   });
   expect(await look(".sb-mark.current")).toEqual(await look(".side-tab.active"));
+  const shape = (selector: string) => page.locator(`${selector} svg`).first().innerHTML();
+  expect(await shape(".sb-mark.current")).not.toBe(await shape(".side-tab.active"));
 });
 
 test("double-click a bookmark to rename it, also when it is not the page on screen", async ({ page }) => {
