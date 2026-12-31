@@ -61,21 +61,12 @@ export function buildBookmarkCorner(cls = "page-mark"): HTMLElement {
   return corner;
 }
 
-export function syncPageRibbon(host: HTMLElement, marked: boolean, labels: BookmarkLabels, cls = "epub-ribbon pdf-ribbon"): void {
+export function syncBookmarkCorner(host: HTMLElement, marked: boolean, labels: BookmarkLabels): void {
   const corner = host.querySelector<HTMLElement>(":scope > .page-mark");
+  if (!corner) return;
+  corner.classList.toggle("on", marked);
   const title = marked ? labels.remove : labels.add;
-  if (corner && corner.title !== title) corner.title = title;
-  const existing = host.querySelector<HTMLElement>(":scope > .pdf-ribbon, :scope > .pdf-thumb-ribbon");
-  if (marked) {
-    if (!existing) {
-      const ribbon = document.createElement("span");
-      ribbon.className = cls;
-      ribbon.setAttribute("aria-hidden", "true");
-      host.append(ribbon);
-    }
-  } else {
-    existing?.remove();
-  }
+  if (corner.title !== title) corner.title = title;
 }
 
 export interface BookmarkSnapshot {

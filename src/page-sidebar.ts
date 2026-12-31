@@ -1,5 +1,5 @@
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
-import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncPageRibbon } from "./bookmarks";
+import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "./bookmarks";
 import { slideIn } from "./motion";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
@@ -551,7 +551,7 @@ export class PageSidebar {
     const labels = bookmarkLabels(this.translations);
     for (const thumb of this.thumbs) {
       const frame = thumb.card.querySelector<HTMLElement>(".page-sidebar-frame");
-      if (frame) syncPageRibbon(frame, marked.has(thumb.page), labels, "epub-ribbon pdf-thumb-ribbon");
+      if (frame) syncBookmarkCorner(frame, marked.has(thumb.page), labels);
     }
     this.marksTitle.textContent = this.t("epubBookmarks", "Bookmarks");
     const entries = this.bookmarkedPages.map((page) => ({

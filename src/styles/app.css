@@ -4391,52 +4391,29 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .epub-bar [hidden], #web-page-reader .epub-actions:has(> [hidden]) { display: none; }
 .epub-ribbons { position: absolute; inset: 0; pointer-events: none; }
 .epub-ribbon,
-.page-mark::before {
-  position: absolute;
-  top: 0;
-  background: var(--selection);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
-}
-.epub-ribbon {
-  animation: epub-ribbon-in 0.16s ease-out;
-}
-.pdf-ribbon {
-  right: 18px;
-  width: 16px;
-  height: 24px;
-  pointer-events: none;
-  z-index: 6;
-}
-.pdf-thumb-ribbon {
-  right: 8px;
-  width: 10px;
-  height: 15px;
-  pointer-events: none;
-  z-index: 3;
-}
 .page-mark {
   position: absolute;
   top: 0;
-  right: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 20'%3E%3Cpath fill='%23E53935' d='M0 0H15V18.2Q15 20.4 13.12 19.27L8.7 16.62Q7.5 15.9 6.3 16.62L1.88 19.27Q0 20.4 0 18.2Z'/%3E%3C/svg%3E") top / 100% auto no-repeat;
+}
+.epub-ribbon,
+.page-mark.on { animation: epub-ribbon-in 0.16s ease-out; }
+.page-mark {
+  right: 3%;
   z-index: 2;
-  width: 52px;
-  height: 44px;
+  width: 3%;
+  aspect-ratio: 15 / 20;
+  opacity: 0;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-}
-.page-mark::before {
-  content: "";
-  right: 18px;
-  width: 16px;
-  height: 24px;
-  opacity: 0;
   transition: opacity 0.12s;
 }
-.page-sidebar-mark { width: 28px; height: 28px; }
-.page-sidebar-mark::before { right: 8px; width: 10px; height: 15px; }
-.page-mark:hover::before { opacity: 0.4; }
-#viewer-scroll.tool-active .page-mark { display: none; }
+.page-mark::after { content: ""; position: absolute; inset: 0 -100% min(-60%, -14px) min(-100%, -14px); }
+.page-sidebar-mark { right: 5%; width: 10%; }
+.page-mark:hover { opacity: 0.4; }
+.page-mark.on { opacity: 1; }
+#viewer-scroll.tool-active .page-mark { pointer-events: none; }
 .sb-bookmarks { flex-shrink: 0; padding: 0 6px 8px; border-bottom: 1px solid var(--border); }
 .sb-marks-title { padding: 4px 6px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
 .sb-marks { display: flex; flex-direction: column; gap: 1px; max-height: 148px; overflow-y: auto; }
@@ -4535,7 +4512,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .epub-toc, .epub-ribbon { animation: none; }
+  .epub-toc, .epub-ribbon, .page-mark.on { animation: none; }
   .contents-toggle svg { transition: none; }
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { PageBookmarkStore, bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncPageRibbon } from "../bookmarks";
+import { PageBookmarkStore, bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "../bookmarks";
 import { PageSidebar } from "../page-sidebar";
 
 describe("Shared Bookmarks module (EPUB + PDF)", () => {
@@ -37,7 +37,7 @@ describe("Shared Bookmarks module (EPUB + PDF)", () => {
     expect(store.pages()).toEqual([]);
   });
 
-  it("renders EPUB-style bookmark rows and page ribbons", () => {
+  it("renders EPUB-style bookmark rows and fills the page corner", () => {
     const title = document.createElement("div");
     const list = document.createElement("nav");
     renderBookmarkRows(list, title, [], "Remove");
@@ -55,14 +55,11 @@ describe("Shared Bookmarks module (EPUB + PDF)", () => {
     const labels = bookmarkLabels(null);
     const wrapper = document.createElement("div");
     wrapper.append(buildBookmarkCorner());
-    syncPageRibbon(wrapper, true, labels);
-    expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(1);
-    syncPageRibbon(wrapper, true, labels);
-    expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(1);
-    expect(wrapper.querySelector<HTMLElement>(".page-mark")!.title).toBe(labels.remove);
-    syncPageRibbon(wrapper, false, labels);
-    expect(wrapper.querySelector<HTMLElement>(".page-mark")!.title).toBe(labels.add);
-    expect(wrapper.querySelectorAll(".pdf-ribbon")).toHaveLength(0);
+    const corner = wrapper.querySelector<HTMLElement>(".page-mark")!;
+    syncBookmarkCorner(wrapper, true, labels);
+    expect([corner.classList.contains("on"), corner.title]).toEqual([true, labels.remove]);
+    syncBookmarkCorner(wrapper, false, labels);
+    expect([corner.classList.contains("on"), corner.title]).toEqual([false, labels.add]);
   });
 
   it("keeps the bookmarks section open in both sidebar views, with a tip when it is empty", () => {
