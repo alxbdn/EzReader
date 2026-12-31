@@ -4701,4 +4701,3 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 
 .studio-options .opt-turns .opt-btn svg { width: 20px; height: 20px; }
 .studio-options .opt-scope .opt-btn[hidden] { display: none; }
-
