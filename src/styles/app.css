@@ -4262,11 +4262,11 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .page-mark:hover { opacity: 0.4; }
 .page-mark.on { opacity: 1; }
 #viewer-scroll.tool-active .page-mark { pointer-events: none; }
-.sb-bookmarks { flex-shrink: 0; padding: 0 6px 8px; border-bottom: 1px solid var(--border); }
-.sb-marks-title { padding: 4px 6px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
-.sb-marks { display: flex; flex-direction: column; gap: 1px; max-height: 148px; overflow-y: auto; }
+.sb-bookmarks { flex-shrink: 0; padding: 0 8px 8px; border-bottom: 1px solid var(--border); }
+.sb-marks-title { padding: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
+.sb-marks { display: flex; flex-direction: column; gap: 2px; max-height: 150px; margin: 0 -8px; padding: 0 8px; overflow-y: auto; scrollbar-width: thin; }
 .sb-marks[hidden], .sb-marks-empty[hidden] { display: none; }
-.sb-marks-empty { padding: 0 6px 4px; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
+.sb-marks-empty { padding: 0 4px 4px; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
 @keyframes epub-ribbon-in {
   from { transform: translateY(-30%); opacity: 0; }
   to   { transform: none; opacity: 1; }
@@ -4275,8 +4275,8 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .epub-toc-list.epub-marks { flex: none; padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 .epub-marks[hidden], .epub-toc-title[hidden] { display: none; }
 .epub-toc-entry.epub-mark-row { display: flex; align-items: center; gap: 8px; }
-.epub-mark-icon { display: inline-flex; color: var(--selection); flex-shrink: 0; }
-.epub-mark-icon svg { width: 13px; height: 13px; fill: currentColor; }
+.epub-mark-icon { display: inline-flex; flex-shrink: 0; }
+.epub-mark-icon svg { width: 16px; height: 16px; }
 .epub-mark-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .epub-mark-page { color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
 .epub-mark-remove { display: inline-flex; color: var(--muted-foreground); visibility: hidden; border-radius: var(--radius-sm); }
@@ -4376,7 +4376,8 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 }
 .side-tabs[hidden] { display: none; }
 .side-tabs-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0 -8px; padding: 0 8px; }
-.side-tab {
+.side-tab,
+.sb-mark {
   position: relative;
   display: flex;
   align-items: center;
@@ -4395,10 +4396,11 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   cursor: default;
   outline: none;
 }
-.side-tab:hover { background: color-mix(in srgb, var(--muted) 60%, var(--background)); color: var(--foreground); }
-.side-tab:focus-visible { border-color: var(--ring); }
-.side-tab.active { background: var(--muted); border-color: var(--border); color: var(--foreground); font-weight: 500; }
-.side-tab.active::before {
+.side-tab:hover, .sb-mark:hover { background: color-mix(in srgb, var(--muted) 60%, var(--background)); color: var(--foreground); }
+.side-tab:focus-visible, .sb-mark:focus-visible { border-color: var(--ring); }
+.side-tab.active, .sb-mark.current { background: var(--muted); border-color: var(--border); color: var(--foreground); font-weight: 500; }
+.side-tab.active::before,
+.sb-mark.current::before {
   content: "";
   position: absolute;
   left: -9px;
@@ -4408,7 +4410,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   border-radius: 2px;
   background: #E53935;
 }
-.side-tab-icon { position: relative; display: inline-flex; width: 20px; justify-content: center; flex-shrink: 0; }
+.side-tab-icon, .sb-mark .epub-mark-icon { position: relative; display: inline-flex; width: 20px; justify-content: center; flex-shrink: 0; }
 .side-tab-icon svg { width: 16px; height: 16px; }
 .side-tab.dirty .side-tab-icon::after {
   content: "";
@@ -4451,7 +4453,8 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 }
 .side-tab-ext { flex-shrink: 0; }
 .side-tab.renaming .side-tab-close { display: none; }
-.side-tab-close {
+.side-tab-close,
+.sb-mark .epub-mark-remove {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4466,8 +4469,9 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   visibility: hidden;
 }
 .side-tab-close svg { width: 13px; height: 13px; }
-.side-tab-close:hover { background: var(--accent); color: var(--foreground); }
-.side-tab.active .side-tab-close, .side-tab:hover .side-tab-close { visibility: visible; }
+.side-tab-close:hover, .sb-mark .epub-mark-remove:hover { background: var(--accent); color: var(--foreground); }
+.side-tab.active .side-tab-close, .side-tab:hover .side-tab-close,
+.sb-mark.current .epub-mark-remove, .sb-mark:hover .epub-mark-remove { visibility: visible; }
 .side-tab.dragging { z-index: 1; background: var(--popover); box-shadow: var(--shadow-md); }
 .side-tab.torn { opacity: 0.5; }
 .side-tab-open { cursor: pointer; }

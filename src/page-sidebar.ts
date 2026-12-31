@@ -557,11 +557,10 @@ export class PageSidebar {
     const entries = this.bookmarkedPages.map((page) => ({
       id: page,
       label: fmt(this.t("epubPageN", "Page {n}"), { n: page }),
-      pageText: String(page),
       active: page === this.current,
     }));
     const scrollTop = this.marksList.scrollTop;
-    renderBookmarkRows(this.marksList, this.marksTitle, entries, labels.remove);
+    renderBookmarkRows(this.marksList, this.marksTitle, entries, labels.remove, "sb-mark");
     this.marksList.scrollTop = scrollTop;
     this.marksTitle.hidden = false;
     this.marksEmpty.hidden = entries.length > 0;

@@ -1,11 +1,11 @@
-import { ICON_BOOKMARK, ICON_CLOSE } from "./icons";
+import { ICON_CLOSE, ICON_DOC } from "./icons";
 import type { Translations } from "./i18n";
 import type { PageSlot } from "./tauri-bridge";
 
 export interface BookmarkEntry {
   id: number;
   label: string;
-  pageText: string;
+  pageText?: string;
   active: boolean;
 }
 
@@ -14,30 +14,35 @@ export function renderBookmarkRows(
   titleEl: HTMLElement,
   entries: readonly BookmarkEntry[],
   removeLabel: string,
+  rowClass = "epub-toc-entry epub-mark-row",
 ): void {
   listEl.replaceChildren();
   titleEl.hidden = listEl.hidden = entries.length === 0;
   for (const entry of entries) {
     const row = document.createElement("button");
     row.type = "button";
-    row.className = "epub-toc-entry epub-mark-row";
+    row.className = rowClass;
     if (entry.active) row.classList.add("current");
     row.dataset["mark"] = String(entry.id);
     const icon = document.createElement("span");
     icon.className = "epub-mark-icon";
-    icon.innerHTML = ICON_BOOKMARK;
+    icon.innerHTML = ICON_DOC;
     const label = document.createElement("span");
     label.className = "epub-mark-label";
     label.textContent = entry.label;
-    const num = document.createElement("span");
-    num.className = "epub-mark-page";
-    num.textContent = entry.pageText;
     const remove = document.createElement("span");
     remove.className = "epub-mark-remove";
     remove.innerHTML = ICON_CLOSE;
     remove.title = removeLabel;
     row.title = entry.label;
-    row.append(icon, label, num, remove);
+    row.append(icon, label);
+    if (entry.pageText) {
+      const num = document.createElement("span");
+      num.className = "epub-mark-page";
+      num.textContent = entry.pageText;
+      row.append(num);
+    }
+    row.append(remove);
     listEl.append(row);
   }
 }

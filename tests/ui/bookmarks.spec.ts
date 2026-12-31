@@ -38,6 +38,21 @@ test("click the corner of a thumbnail to bookmark that page", async ({ page }) =
   await expect(thumb(page, 2)).not.toHaveClass(/selected/);
 });
 
+test("the bookmark of the page on screen looks like the open document", async ({ page }) => {
+  await start(page, { doc: true });
+  await corner(page, 1).click();
+  await page.mouse.move(600, 600);
+  await expect(row(page, 1)).toHaveClass(/current/);
+  const look = (selector: string) => page.locator(selector).evaluate((el) => {
+    const style = getComputedStyle(el);
+    const bar = getComputedStyle(el, "::before");
+    const box = el.getBoundingClientRect();
+    return [style.backgroundColor, style.border, style.borderRadius, style.fontSize, style.fontWeight, style.color,
+      bar.left, bar.width, bar.backgroundColor, box.left, box.right, box.height, el.querySelector("svg")!.innerHTML];
+  });
+  expect(await look(".sb-mark.current")).toEqual(await look(".side-tab.active"));
+});
+
 test("the ribbon keeps its share of the page at every zoom", async ({ page }) => {
   await start(page, { doc: true });
   await corner(page, 1).click();
