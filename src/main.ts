@@ -47,8 +47,6 @@ import { formatPageRange } from "./page-range";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt } from "./i18n";
-import { SplitView } from "./split-view";
-import { DiffModal } from "./diff-modal";
 import { DocWorkspace } from "./doc-workspace";
 import { ActiveDocument, uniqueTempName, isMicrosoftPrintToPdf, type ParkedDocument } from "./document-session";
 import { AnnotationWorkbench } from "./annotation-editor";
@@ -297,10 +295,7 @@ const activeDoc = new ActiveDocument(
 );
 
 const docs = new DocWorkspace<ParkedDocument>(activeDoc.asWorkspaceSource(), {
-  render: (tabs, activeId, pair, companionId) => {
-    sideTabs.render(tabs, activeId, pair);
-    split.render(activeId, companionId);
-  },
+  render: (tabs, activeId) => sideTabs.render(tabs, activeId),
   dirtyChanged: () => activeDoc.setDirty(activeDoc.isDirty),
 }, samePath);
 
@@ -314,46 +309,7 @@ const sideTabs = new SideTabs({
   detach: (id, x, y) => void detachTab(id, x, y),
   open: () => void openFiles(),
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
-  viewerDrop: {
-    over: (id, x, y) => {
-      const other = docs.splitPartnerFor(id);
-      if (other === null || !split.isOverViewer(x, y)) { split.hideDrop(); return false; }
-      split.showDrop(docs.titleOf(id), docs.titleOf(other));
-      return true;
-    },
-    leave: () => split.hideDrop(),
-    drop: (id) => void docs.dropBesideOther(id),
-  },
 });
-
-const diffModal = new DiffModal();
-
-const split = new SplitView(viewerScroll, {
-  source: (id) => activeDoc.companionSource(docs.list.find((t) => t.id === id)?.parked, docs.companionPreview(id)),
-  title: (id) => docs.titleOf(id),
-  activate: (id) => void docs.swapPanes(id),
-  rename: (stem) => toolbar.dispatch({ type: "rename", stem }),
-  canRename: () => activeDoc.isOpen && sideTabs.canRename,
-  compare: (activeId, companionId) => {
-    void (async () => {
-      const comp = activeDoc.companionSource(
-        docs.list.find((t) => t.id === companionId)?.parked,
-        docs.companionPreview(companionId),
-      );
-      if (!comp || !activeDoc.isOpen) return;
-      let leftPath = activeDoc.sourcePath;
-      try { leftPath = await activeDoc.materialize(); } catch {}
-      if (!leftPath) return;
-      await diffModal.open({
-        leftPath,
-        leftTitle: docs.titleOf(activeId),
-        rightPath: comp.path,
-        rightTitle: docs.titleOf(companionId),
-        rightPassword: comp.password,
-      });
-    })();
-  },
-}, (el) => new PdfViewer(el));
 
 const workbench = new AnnotationWorkbench(activeDoc.annotations, {
   redraw: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.builtOverlay?.redrawCommitted(),
@@ -1017,18 +973,8 @@ function applyLanguage(language: string): void {
   pageSidebar.applyTranslations(t);
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
-  diffModal.applyTranslations(t);
   adjustView.applyTranslations(t);
-  sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint, pair: t.sideBySideGroup });
-  split.applyTranslations({
-    editing: t.sideBySideEditing,
-    clickToEdit: t.sideBySideClickToEdit,
-    dropTitle: t.sideBySideOpen,
-    dropHint: t.sideBySideDropHint,
-    rename: t.tabsRenameHint,
-    syncScroll: t.splitSyncScroll,
-    compare: t.splitCompare,
-  });
+  sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
   setSelectionPillLabels({
     color: t.selColor ?? "Color",
     copyText: t.selCopyText ?? "Copy text",
@@ -2102,15 +2048,7 @@ function tabMenu(id: number): ContextItem[] {
   const t = getTranslations(settingsModal.getSettings().language);
   const active = docs.active?.id === id;
   const others = docs.list.filter((tab) => tab.id !== id).map((tab) => tab.id);
-  const current = docs.active?.id ?? null;
-  const paired = docs.isPaired(id);
-  const splitShortcut = isMac ? macShortcuts("Ctrl+Shift+\\") : "Ctrl+Shift+\\";
   return [
-    paired
-      ? { label: t.sideBySideClose ?? "Close side by side", shortcut: split.isShown ? splitShortcut : undefined,
-        run: () => docs.closeSplit() }
-      : { label: t.sideBySideOpen ?? "Open side by side", disabled: active || current === null || !toolbar.allowed(),
-        run: () => { if (current !== null) void docs.openSideBySide(id, current); } },
     { label: t.ctxNewWindow ?? "Open in a new window", disabled: docs.count < 2 || !toolbar.allowed(),
       run: () => void moveTabToNewWindow(id) },
     "sep",
@@ -2230,11 +2168,6 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ".") {
     if (workbench.togglePanel()) e.preventDefault();
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.code === "Backslash" || e.key === "\\" || e.key === "|")) {
-    e.preventDefault();
-    void docs.toggleSideBySide();
     return;
   }
   if (e.key === "Enter" && workbench.isPending) {

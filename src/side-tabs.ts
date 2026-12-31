@@ -1,4 +1,4 @@
-import { ICON_CLOSE, ICON_DOC, ICON_EYE, ICON_PEN, ICON_PLUS } from "./icons";
+import { ICON_CLOSE, ICON_DOC, ICON_PLUS } from "./icons";
 import type { DocTab } from "./doc-workspace";
 import { splitFileName } from "./file-paths";
 
@@ -9,13 +9,6 @@ export interface SideTabsLabels {
   open: string;
   openHint: string;
   rename: string;
-  pair: string;
-}
-
-export interface ViewerDropHandlers {
-  over(id: number, x: number, y: number): boolean;
-  leave(): void;
-  drop(id: number): void;
 }
 
 export interface SideTabsHandlers {
@@ -25,7 +18,6 @@ export interface SideTabsHandlers {
   detach(id: number, screenX: number, screenY: number): void;
   open(): void;
   rename(id: number, stem: string): void;
-  viewerDrop?: ViewerDropHandlers;
 }
 
 export class SideTabs {
@@ -33,11 +25,10 @@ export class SideTabs {
   private list: HTMLElement;
   private openBtn: HTMLButtonElement;
   private openLabel: HTMLElement;
-  private labels: SideTabsLabels = { close: "Close tab (Ctrl+W)", open: "Open a PDF", openHint: "Open PDFs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)", pair: "Side by side" };
+  private labels: SideTabsLabels = { close: "Close tab (Ctrl+W)", open: "Open a PDF", openHint: "Open PDFs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
   private tabs: readonly DocTab<unknown>[] = [];
   private activeId: number | null = null;
-  private drag: { id: number; el: HTMLElement; pointerId: number; startX: number; startY: number; dragging: boolean; outside: boolean; overViewer: boolean } | null = null;
-  private pair: readonly [number, number] | null = null;
+  private drag: { id: number; el: HTMLElement; pointerId: number; startX: number; startY: number; dragging: boolean; outside: boolean } | null = null;
   private suppressClick = false;
   private renaming: { id: number; field: HTMLElement; input: HTMLInputElement } | null = null;
   private renamable = true;
@@ -83,35 +74,14 @@ export class SideTabs {
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   }
 
-  private pairPlace(index: number): "first" | "last" | null {
-    const pair = this.pair;
-    if (!pair) return null;
-    const id = this.tabs[index]?.id;
-    if (id === undefined || !pair.includes(id)) return null;
-    const prev = this.tabs[index - 1]?.id;
-    const next = this.tabs[index + 1]?.id;
-    if (next !== undefined && next !== id && pair.includes(next)) return "first";
-    if (prev !== undefined && prev !== id && pair.includes(prev)) return "last";
-    return null;
-  }
-
-  render(
-    tabs: readonly DocTab<unknown>[],
-    activeId: number | null,
-    pair: readonly [number, number] | null = this.pair,
-  ): void {
+  render(tabs: readonly DocTab<unknown>[], activeId: number | null): void {
     this.tabs = tabs;
     this.activeId = activeId;
-    this.pair = pair;
     if (this.drag?.dragging || this.renaming) return;
-    const pairShown = !!this.pair && activeId !== null && this.pair.includes(activeId);
-    const items = tabs.map((tab, index) => {
+    const items = tabs.map((tab) => {
       const active = tab.id === activeId;
-      const paired = !!this.pair?.includes(tab.id);
-      const place = this.pairPlace(index);
       const item = document.createElement("div");
-      item.className = `side-tab${active ? " active" : ""}${tab.dirty ? " dirty" : ""}${paired ? " paired" : ""}${place ? ` paired-${place}` : ""}${pairShown && paired ? " pair-shown" : ""}`;
-      if (place === "first") item.dataset["pairLabel"] = this.labels.pair;
+      item.className = `side-tab${active ? " active" : ""}${tab.dirty ? " dirty" : ""}`;
       item.dataset["tab"] = String(tab.id);
       item.setAttribute("role", "tab");
       item.setAttribute("aria-selected", String(active));
@@ -119,7 +89,7 @@ export class SideTabs {
       item.title = active && this.renamable && tab.title ? `${tab.title}\n${this.labels.rename}` : tab.title;
       const icon = document.createElement("span");
       icon.className = "side-tab-icon";
-      icon.innerHTML = paired && pairShown ? (active ? ICON_PEN : ICON_EYE) : ICON_DOC;
+      icon.innerHTML = ICON_DOC;
       const name = document.createElement("span");
       name.className = "side-tab-name";
       name.textContent = tab.title;
@@ -215,7 +185,7 @@ export class SideTabs {
   private press(e: PointerEvent, id: number, el: HTMLElement): void {
     if (e.button !== 0 || this.drag || this.renaming) return;
     if (id !== this.activeId) this.on.activate(id);
-    this.drag = { id, el, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, dragging: false, outside: false, overViewer: false };
+    this.drag = { id, el, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, dragging: false, outside: false };
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
     window.addEventListener("pointercancel", this.onUp);
@@ -235,13 +205,8 @@ export class SideTabs {
     }
     e.preventDefault();
     d.outside = e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
-    const overViewer = !d.outside && !this.contains(e.clientX, e.clientY)
-      && !!this.on.viewerDrop?.over(d.id, e.clientX, e.clientY);
-    if (d.overViewer && !overViewer) this.on.viewerDrop?.leave();
-    d.overViewer = overViewer;
-    d.el.classList.toggle("torn", d.outside || overViewer);
-    if (overViewer) d.el.style.transform = "";
-    else if (!d.outside) this.slide(e.clientY);
+    d.el.classList.toggle("torn", d.outside);
+    if (!d.outside) this.slide(e.clientY);
   };
 
   private readonly onUp = (e: PointerEvent): void => {
@@ -252,11 +217,6 @@ export class SideTabs {
     this.suppressClick = true;
     setTimeout(() => { this.suppressClick = false; }, 0);
     if (e.type === "pointercancel") { this.render(this.tabs, this.activeId); return; }
-    if (d.overViewer) {
-      this.render(this.tabs, this.activeId);
-      this.on.viewerDrop?.drop(d.id);
-      return;
-    }
     if (d.outside) {
       if (this.tabs.length > 1) this.on.detach(d.id, e.screenX, e.screenY);
       this.render(this.tabs, this.activeId);
@@ -285,7 +245,6 @@ export class SideTabs {
     window.removeEventListener("pointerup", this.onUp);
     window.removeEventListener("pointercancel", this.onUp);
     window.removeEventListener("keydown", this.onKey, true);
-    if (d.overViewer) this.on.viewerDrop?.leave();
     d.el.classList.remove("dragging", "torn");
     d.el.style.transform = "";
     document.body.classList.remove("tab-dragging");

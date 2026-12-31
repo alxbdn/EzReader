@@ -681,7 +681,7 @@ describe("ActiveDocument lifecycle", () => {
     expect(h.viewState.pageCount).toBe(2);
   });
 
-  it("parks, switches, previews, transfers, and settles tabs inside DocWorkspace", async () => {
+  it("parks, switches, transfers, and settles tabs inside DocWorkspace", async () => {
     const h = makeActiveDocumentHarness();
     h.putFile("/docs/one.pdf", { pages: 4 });
     h.putFile("/docs/two.pdf", { pages: 2 });
@@ -705,7 +705,7 @@ describe("ActiveDocument lifecycle", () => {
     expect(h.doc.formValues.size).toBe(0);
 
     const parkedOne = docs.list.find((t) => t.id === firstId)!.parked;
-    expect(h.doc.companionSource(parkedOne, null)?.page).toBe(3);
+    expect(parkedOne?.view.page).toBe(3);
 
     await docs.switchTo(firstId);
     expect(h.doc.sourcePath).toBe("/docs/one.pdf");

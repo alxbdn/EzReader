@@ -12,9 +12,6 @@ function setup() {
     renders: 0,
     closed: 0,
     dropped: [] as string[],
-    lastPair: null as readonly [number, number] | null,
-    lastCompanion: null as number | null,
-    previewCount: 0,
   };
   const doc: ShownDocument<Doc> = {
     isOpen: () => state.shown !== null,
@@ -34,20 +31,11 @@ function setup() {
       if (saved) state.shown!.dirty = false;
       return saved;
     },
-    previewActive: async () => {
-      if (!state.shown?.dirty) return null;
-      state.previewCount++;
-      return `/tmp/preview-${state.shown.file}-${state.previewCount}.pdf`;
-    },
   };
   const ws = new DocWorkspace<Doc>(
     doc,
     {
-      render: (_tabs, _activeId, pair, companionId) => {
-        state.renders++;
-        state.lastPair = pair;
-        state.lastCompanion = companionId;
-      },
+      render: () => { state.renders++; },
       dirtyChanged: () => {},
     },
     (a, b) => a === b,
@@ -198,53 +186,15 @@ describe("DocWorkspace", () => {
     expect(ws.showing("a.pdf")).toBeNull();
   });
 
-  it("opens two tabs side by side, materializes dirty previews, swaps panes, and clears on close", async () => {
-    const { state, ws, open } = setup();
-    await open("a.pdf", true);
-    await open("b.pdf");
-    await open("c.pdf", true);
-    const [a, b, c] = ws.list;
-
-    await ws.openSideBySide(a!.id, b!.id);
-    expect(ws.active?.id).toBe(b!.id);
-    expect(ws.pair).toEqual([b!.id, a!.id]);
-    expect(ws.companionId).toBe(a!.id);
-    expect(ws.isPaired(a!.id)).toBe(true);
-    expect(ws.isPaired(c!.id)).toBe(false);
-    expect(ws.list.map((t) => t.id)).toEqual([b!.id, a!.id, c!.id]);
-    expect(ws.companionPreview(a!.id)).toBe("/tmp/preview-a.pdf-1.pdf");
-
-    await ws.swapPanes(a!.id);
-    expect(ws.active?.id).toBe(a!.id);
-    expect(ws.companionId).toBe(b!.id);
-    expect(ws.companionPreview(a!.id)).toBeNull();
-
-    await ws.switchTo(c!.id);
-    expect(ws.companionId).toBeNull();
-    expect(ws.pair).toEqual([b!.id, a!.id]);
-
-    await ws.close(b!.id);
-    expect(ws.pair).toBeNull();
-    expect(state.lastPair).toBeNull();
-  });
-
-  it("toggles side-by-side with the previously shown tab and resolves drop partners", async () => {
+  it("finds a tab by the identity of its file, until the tab closes", async () => {
     const { ws, open } = setup();
     await open("a.pdf");
     await open("b.pdf");
-    await open("c.pdf");
-    const [a, b, c] = ws.list;
-
-    await ws.switchTo(a!.id);
-    expect(ws.splitPartnerFor(a!.id)).toBe(c!.id);
-    expect(ws.splitPartnerFor(b!.id)).toBe(a!.id);
-
-    await ws.toggleSideBySide();
-    expect(ws.pair).toEqual([a!.id, c!.id]);
-    expect(ws.companionId).toBe(c!.id);
-
-    await ws.toggleSideBySide();
-    expect(ws.pair).toBeNull();
-    expect(ws.companionId).toBeNull();
+    const [a] = ws.list;
+    ws.setIdentity(a!.id, "DEV:12345");
+    expect(ws.showingIdentity("DEV:12345")).toBe(a);
+    expect(ws.showingIdentity("DEV:99999")).toBeNull();
+    await ws.close(a!.id);
+    expect(ws.showingIdentity("DEV:12345")).toBeNull();
   });
 });
