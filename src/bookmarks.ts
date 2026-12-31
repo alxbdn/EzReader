@@ -1,4 +1,4 @@
-import { ICON_CLOSE, ICON_DOC } from "./icons";
+import { ICON_DOC, ICON_TRASH } from "./icons";
 import type { Translations } from "./i18n";
 import type { PageSlot } from "./tauri-bridge";
 
@@ -33,7 +33,7 @@ export function renderBookmarkRows(
     label.textContent = entry.label;
     const remove = document.createElement("span");
     remove.className = "epub-mark-remove";
-    remove.innerHTML = ICON_CLOSE;
+    remove.innerHTML = ICON_TRASH;
     remove.title = removeLabel;
     row.title = entry.hint ? `${entry.label}\n${entry.hint}` : entry.label;
     row.append(icon, label);
