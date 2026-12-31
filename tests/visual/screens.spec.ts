@@ -1,16 +1,18 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { STAMP_PHOTO_SCRIPT } from "../ui/stamp-photo";
 
 const root = join(import.meta.dirname, "..", "..");
 const stub = readFileSync(join(import.meta.dirname, "tauri-stub.js"), "utf8");
 const DOC = "pdf14-mixed-sizes-rotated.pdf";
 
-async function start(page: Page, { doc = false, readAloud = false } = {}) {
+async function start(page: Page, { doc = false, readAloud = false, extra = "" } = {}) {
   await page.route("**/__fixtures__/*", (route) =>
     route.fulfill({ body: readFileSync(join(root, "src-tauri", "tests", "corpus", DOC)), contentType: "application/pdf" }));
   await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4, readAloud } : { readAloud })};`);
   await page.addInitScript(stub);
+  if (extra) await page.addInitScript(extra);
   await page.goto("/");
   await expect(page.locator(".menubar-item").first()).toBeVisible();
   if (doc) {
@@ -104,6 +106,17 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(page).toHaveScreenshot(`menu-${menu}-${scheme}.png`);
       });
     }
+
+    test("stamp from a photo", async ({ page }) => {
+      await start(page, { doc: true, extra: STAMP_PHOTO_SCRIPT });
+      await page.click("[data-mode=edit]");
+      await page.click(".edit-tools [data-group=stamp]");
+      await page.click(".stamp-new");
+      const dialog = page.locator(".stamp-maker-box");
+      await expect(dialog.locator("canvas[data-ready=true]")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(dialog).toHaveScreenshot(`stamp-maker-${scheme}.png`);
+    });
 
     test("settings", async ({ page }) => {
       await page.clock.setFixedTime(new Date("2026-01-05T12:00:00Z"));
