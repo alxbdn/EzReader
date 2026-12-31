@@ -292,17 +292,28 @@ async function waitForStillPage() {
 }
 
 async function waitForStill(css) {
-  const rect = () => driver.executeScript((css) => {
-    const r = document.querySelector(css).getBoundingClientRect();
-    return [r.x, r.y, r.width, r.height].map(Math.round).join(",");
+  const still = await driver.executeAsyncScript((css, done) => {
+    const start = performance.now();
+    let last = "", since = start, frames = 0;
+    const look = () => {
+      const now = performance.now();
+      const el = document.querySelector(css);
+      const r = el?.getBoundingClientRect();
+      const state = r ? [
+        ...[r.x, r.y, r.width, r.height].map(Math.round),
+        ...[...el.querySelectorAll("canvas")].map((c) => c.width),
+        el.querySelectorAll("*").length,
+      ].join(",") : "";
+      frames = state && state === last ? frames + 1 : 0;
+      if (frames === 0) since = now;
+      last = state;
+      if (frames >= 30 && now - since >= 500) done(true);
+      else if (now - start > 25000) done(false);
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
   }, css);
-  let last = await rect();
-  for (let i = 0; i < 50; i++) {
-    await sleep(500);
-    const now = await rect();
-    if (now === last) return;
-    last = now;
-  }
+  assert.ok(still, `${css} keeps moving`);
 }
 
 function makeCertificate(path, password) {
