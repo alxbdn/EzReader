@@ -327,7 +327,7 @@ fn a_flat_form_gets_real_fields_once() {
     assert!(!text(2).contains("(A"), "an empty line stays empty");
     let turned = drawn(&doc, &saved[3].1);
     let numbers = |key: &[u8]| -> Vec<f32> {
-        turned.dict.get(key).unwrap().as_array().unwrap().iter().map(|n| n.as_float().unwrap() as f32).collect()
+        turned.dict.get(key).unwrap().as_array().unwrap().iter().map(|n| n.as_float().unwrap()).collect()
     };
     assert_eq!(numbers(b"Matrix"), [0.0, 1.0, -1.0, 0.0, 0.0, 0.0], "upright on a turned page");
     assert_eq!(numbers(b"BBox"), [0.0, 0.0, 48.5, 16.0]);
