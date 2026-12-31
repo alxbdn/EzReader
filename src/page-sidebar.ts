@@ -1,5 +1,5 @@
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
-import { renderBookmarkRows, syncPageRibbon } from "./bookmarks";
+import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "./bookmarks";
 import { slideIn } from "./motion";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
@@ -87,9 +87,11 @@ export class PageSidebar {
   private visibilityHandlers: ((visible: boolean) => void)[] = [];
   private selectionHandlers: ((pages: number[]) => void)[] = [];
   private bookmarkRemoveHandlers: ((page: number) => void)[] = [];
+  private bookmarkToggleHandlers: ((page: number) => void)[] = [];
   private bookmarkedPages: number[] = [];
   private marksTitle!: HTMLElement;
   private marksList!: HTMLElement;
+  private marksEmpty!: HTMLElement;
   private outlineBody!: HTMLElement;
   private addCard!: HTMLElement;
   private pageInput!: HTMLInputElement;
@@ -177,11 +179,13 @@ export class PageSidebar {
     this.outlineList.className = "page-sidebar-outline";
     this.outlineList.hidden = true;
     this.marksTitle = document.createElement("div");
-    this.marksTitle.className = "epub-toc-title sb-marks-title";
-    this.marksTitle.hidden = true;
+    this.marksTitle.className = "sb-marks-title";
     this.marksList = document.createElement("nav");
-    this.marksList.className = "epub-toc-list epub-marks sb-marks";
+    this.marksList.className = "sb-marks";
     this.marksList.hidden = true;
+    this.marksEmpty = document.createElement("div");
+    this.marksEmpty.className = "sb-marks-empty";
+    this.text(this.marksEmpty, "sbBookmarksEmpty", "Click the top right corner of a page to bookmark it.");
     this.marksList.addEventListener("click", (e) => {
       const target = e.target as HTMLElement;
       const row = target.closest<HTMLElement>("[data-mark]");
@@ -195,9 +199,12 @@ export class PageSidebar {
     });
     this.outlineBody = document.createElement("div");
     this.outlineBody.className = "sb-outline-body";
-    this.outlineList.append(this.marksTitle, this.marksList, this.outlineBody);
+    this.outlineList.append(this.outlineBody);
+    const marks = document.createElement("section");
+    marks.className = "sb-bookmarks";
+    marks.append(this.marksTitle, this.marksList, this.marksEmpty);
 
-    this.root.append(header, this.list, hint, this.outlineList);
+    this.root.append(header, marks, this.list, hint, this.outlineList);
 
     this.observer = new IntersectionObserver((entries) => this.onIntersect(entries), {
       root: this.list,
@@ -226,6 +233,7 @@ export class PageSidebar {
   onVisibilityChange(cb: (visible: boolean) => void): void { this.visibilityHandlers.push(cb); }
   onSelectionChange(cb: (pages: number[]) => void): void { this.selectionHandlers.push(cb); }
   onBookmarkRemove(cb: (page: number) => void): void { this.bookmarkRemoveHandlers.push(cb); }
+  onBookmarkToggle(cb: (page: number) => void): void { this.bookmarkToggleHandlers.push(cb); }
 
   setBookmarks(pages: number[]): void {
     this.bookmarkedPages = [...pages].sort((a, b) => a - b);
@@ -540,9 +548,10 @@ export class PageSidebar {
 
   private syncBookmarksUI(): void {
     const marked = new Set(this.bookmarkedPages);
+    const labels = bookmarkLabels(this.translations);
     for (const thumb of this.thumbs) {
       const frame = thumb.card.querySelector<HTMLElement>(".page-sidebar-frame");
-      if (frame) syncPageRibbon(frame, marked.has(thumb.page), "epub-ribbon pdf-thumb-ribbon");
+      if (frame) syncBookmarkCorner(frame, marked.has(thumb.page), labels);
     }
     this.marksTitle.textContent = this.t("epubBookmarks", "Bookmarks");
     const entries = this.bookmarkedPages.map((page) => ({
@@ -551,12 +560,11 @@ export class PageSidebar {
       pageText: String(page),
       active: page === this.current,
     }));
-    renderBookmarkRows(
-      this.marksList,
-      this.marksTitle,
-      entries,
-      this.t("ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)"),
-    );
+    const scrollTop = this.marksList.scrollTop;
+    renderBookmarkRows(this.marksList, this.marksTitle, entries, labels.remove);
+    this.marksList.scrollTop = scrollTop;
+    this.marksTitle.hidden = false;
+    this.marksEmpty.hidden = entries.length > 0;
   }
 
   private async ensureOutline(): Promise<void> {
@@ -725,7 +733,7 @@ export class PageSidebar {
     check.setAttribute("aria-hidden", "true");
     const hits = document.createElement("span");
     hits.className = "page-sidebar-hits";
-    frame.append(check, hits);
+    frame.append(check, hits, buildBookmarkCorner("page-mark page-sidebar-mark"));
 
     const meta = document.createElement("div");
     meta.className = "page-sidebar-meta";
@@ -755,12 +763,12 @@ export class PageSidebar {
   }
 
   private listenToCards(): void {
-    const target = (e: Event): { page: number; part: Element; kind: "frame" | "label" | "rotate" } | null => {
+    const target = (e: Event): { page: number; part: Element; kind: "mark" | "frame" | "label" | "rotate" } | null => {
       const el = e.target as Element | null;
       const card = el?.closest<HTMLElement>(".page-sidebar-thumb");
       if (!el || !card || card.parentElement !== this.list) return null;
       const page = Number(card.dataset.page);
-      for (const kind of ["frame", "label", "rotate"] as const) {
+      for (const kind of ["mark", "frame", "label", "rotate"] as const) {
         const part = el.closest(`.page-sidebar-${kind}`);
         if (part && card.contains(part)) return { page, part, kind };
       }
@@ -769,7 +777,9 @@ export class PageSidebar {
     this.list.addEventListener("click", (e) => {
       const hit = target(e);
       if (!hit) return;
-      if (hit.kind === "frame") this.handleClick(hit.page, e, hit.part);
+      if (hit.kind === "mark") {
+        if (this.canAct()) for (const cb of this.bookmarkToggleHandlers) cb(hit.page);
+      } else if (hit.kind === "frame") this.handleClick(hit.page, e, hit.part);
       else if (hit.kind === "label") for (const cb of this.goToHandlers) cb(hit.page, false);
       else {
         if (!this.canAct()) return;

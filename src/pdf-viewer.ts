@@ -14,7 +14,8 @@ import { openUrl } from "./tauri-bridge";
 import { isGarbled } from "./garbled-text";
 import { LiveText, hasRealText, layoutOcr, renderOcrLayer } from "./live-text";
 import { findScanFields } from "./scan-fields";
-import { syncPageRibbon } from "./bookmarks";
+import { bookmarkLabels, buildBookmarkCorner, syncBookmarkCorner } from "./bookmarks";
+import type { Translations } from "./i18n";
 
 const ENABLE_FORMS = 2;
 
@@ -882,11 +883,28 @@ export class PdfViewer {
   }
 
   private bookmarks = new Set<number>();
+  private bookmarkLabels = bookmarkLabels(null);
 
   setBookmarks(pages: Iterable<number>): void {
     this.bookmarks = new Set(pages);
+    this._syncBookmarkCorners();
+  }
+
+  onBookmarkToggle(cb: (page: number) => void): void {
+    this.scrollEl.addEventListener("click", (e) => {
+      const wrapper = (e.target as Element).closest(".page-mark")?.closest<HTMLElement>(".page-wrapper");
+      if (wrapper) cb(Number(wrapper.dataset.page));
+    });
+  }
+
+  applyTranslations(t: Translations): void {
+    this.bookmarkLabels = bookmarkLabels(t);
+    this._syncBookmarkCorners();
+  }
+
+  private _syncBookmarkCorners(): void {
     for (const view of this.pageViews) {
-      syncPageRibbon(view.wrapper, this.bookmarks.has(view.pageNum));
+      syncBookmarkCorner(view.wrapper, this.bookmarks.has(view.pageNum), this.bookmarkLabels);
     }
   }
 
@@ -1114,7 +1132,8 @@ export class PdfViewer {
         const view = new PdfPageView(pageNum, this._tools, this._annotations, this.liveText, this.overlayEvents);
         const dim  = this.pageDimensions[pageNum - 1];
         if (dim) view.setPlaceholderSize(dim.width * this._scale, dim.height * this._scale);
-        syncPageRibbon(view.wrapper, this.bookmarks.has(pageNum));
+        view.wrapper.append(buildBookmarkCorner());
+        syncBookmarkCorner(view.wrapper, this.bookmarks.has(pageNum), this.bookmarkLabels);
         rowEl.appendChild(view.wrapper);
         this.pageViews.push(view);
       }
