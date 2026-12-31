@@ -200,8 +200,8 @@ function ruledLines(words: readonly Word[], { across, down }: Rules, named: RegE
       if (!SIGNATURE.test(label.text)) lines.push(textLine(rule.x, rule.right, label.base, label.size, tidy(label.text)));
       continue;
     }
-    const above = lines.findLast((l) => rule.y - l.box.bottom > 6 && rule.y - l.box.bottom < 60
-      && (Math.abs(l.box.x - rule.x) < 3 || Math.abs(l.box.right - rule.right) < 3));
+    const above = lines.filter((l) => rule.y - l.box.bottom > 6 && rule.y - l.box.bottom < 60
+      && (Math.abs(l.box.x - rule.x) < 3 || Math.abs(l.box.right - rule.right) < 3)).at(-1);
     if (above && rule.right - rule.x > 60) lines.push(textLine(rule.x, rule.right, rule.y - 1, above.size, above.label));
   }
   return lines;
