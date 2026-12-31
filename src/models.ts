@@ -332,7 +332,7 @@ export function defaultToolState(): ActiveToolState {
     stampColor: { r: 0, g: 0, b: 0 },
     stampImage: null,
     stampSize: 35,
-    markSize: 8,
+    markSize: 3,
     signatureColor: { r: 24, g: 24, b: 27 },
   };
 }

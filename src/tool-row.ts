@@ -18,6 +18,7 @@ import {
 } from "./models";
 import type { Translations } from "./i18n";
 import type { AppMode, ToolbarEvent } from "./toolbar";
+import { MIN_MARK_MM } from "./annotation-geometry";
 import { ColorRow, SliderRow } from "./color-row";
 import {
   ICON_TOOL_TEXT,
@@ -67,6 +68,7 @@ import type { RedactPatternKind } from "./redact-patterns";
 
 export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "sign"
   | "etext" | "image" | "redact" | "stamp" | "rotate";
+const MIN_STAMP_MM = 4;
 type RedactKind = "text" | "area";
 type StampColorMode = "original" | "recolor";
 type PencilStyle = "ink" | "line" | "eraser";
@@ -977,7 +979,7 @@ export class ToolRow {
     this.stampColorWrap.className = "opt-field";
     this.stampColorWrap.append(this.stampModeSeg, this.stampColor.el);
 
-    this.stampSize = this.slider(4, 80, " mm", "optSize", "Size", (v) => {
+    this.stampSize = this.slider(MIN_MARK_MM, 80, " mm", "optSize", "Size", (v) => {
       if (this.customStamp) this.state.stampSize = v;
       else this.state.markSize = v;
       this.changed();
@@ -1149,6 +1151,7 @@ export class ToolRow {
     this.stampModeSeg.hidden = !custom;
     for (const [m, b] of this.stampModeBtns) b.classList.toggle("active", m === this.stampColorMode);
     this.stampColor.el.hidden = custom && this.stampColorMode === "original";
+    this.stampSize.setMin(custom ? MIN_STAMP_MM : MIN_MARK_MM);
     this.stampSize.set(custom ? st.stampSize : st.markSize);
     this.sigInk.set(st.signatureColor);
     const brush = brushOf(st.strokeWidth, st.opacity);
