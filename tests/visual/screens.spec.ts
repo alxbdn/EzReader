@@ -54,6 +54,14 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page).toHaveScreenshot(`viewer-${scheme}.png`);
     });
 
+    test("bookmark from the corner of a page", async ({ page }) => {
+      await start(page, { doc: true });
+      await page.locator("#viewer-scroll .page-mark").first().click();
+      await expect(page.locator(".sb-marks [data-mark]")).toHaveCount(1);
+      await page.locator(".page-sidebar-mark").nth(1).hover();
+      await expect(page).toHaveScreenshot(`bookmarks-${scheme}.png`);
+    });
+
     test("read aloud button and player", async ({ page }) => {
       await start(page, { doc: true, readAloud: true });
       const toolbar = page.locator("#context-toolbar");
