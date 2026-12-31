@@ -1093,7 +1093,7 @@ pub fn write_annotations_for_page(
     Ok(Some(new_id))
 }
 
-pub use super::forms::{write_form_fields, FormFieldValue};
+pub use super::forms::{create_fields, write_form_fields, FormFieldValue};
 
 pub(crate) fn set_raw_content(s: &mut lopdf::Stream, content: Vec<u8>) {
     s.dict.remove(b"Filter");
@@ -1692,8 +1692,8 @@ mod tests {
         }
 
         let fields = vec![
-            FormFieldValue { name: "Name1".into(), value: "Alice".into() },
-            FormFieldValue { name: "Check1".into(), value: "true".into() },
+            FormFieldValue { name: "Name1".into(), value: "Alice".into(), place: None },
+            FormFieldValue { name: "Check1".into(), value: "true".into(), place: None },
         ];
         write_form_fields(&mut doc, &fields).unwrap();
 
@@ -1734,7 +1734,7 @@ mod tests {
             );
         }
 
-        let fields = vec![FormFieldValue { name: "Field1".into(), value: "Bob".into() }];
+        let fields = vec![FormFieldValue { name: "Field1".into(), value: "Bob".into(), place: None }];
         write_form_fields(&mut doc, &fields).unwrap();
 
         let tf = doc.get_object(text_field_id).unwrap().as_dict().unwrap();
@@ -1763,7 +1763,7 @@ mod tests {
             cat.set(b"AcroForm", Object::Reference(acroform_id));
         }
 
-        let fields = vec![FormFieldValue { name: "Name1".into(), value: "Hello World".into() }];
+        let fields = vec![FormFieldValue { name: "Name1".into(), value: "Hello World".into(), place: None }];
         write_form_fields(&mut doc, &fields).unwrap();
 
         let mut buf = Vec::new();
@@ -1803,7 +1803,7 @@ mod tests {
             cat.set(b"AcroForm", Object::Reference(acroform_id));
         }
 
-        let fields = vec![FormFieldValue { name: "\u{00C9}tat".into(), value: "test".into() }];
+        let fields = vec![FormFieldValue { name: "\u{00C9}tat".into(), value: "test".into(), place: None }];
         write_form_fields(&mut doc, &fields).unwrap();
 
         let tf = doc.get_object(text_field_id).unwrap().as_dict().unwrap();
@@ -1833,7 +1833,7 @@ mod tests {
             cat.set(b"AcroForm", Object::Reference(acroform_id));
         }
 
-        let fields = vec![FormFieldValue { name: "\u{00C9}tat".into(), value: "test16".into() }];
+        let fields = vec![FormFieldValue { name: "\u{00C9}tat".into(), value: "test16".into(), place: None }];
         write_form_fields(&mut doc, &fields).unwrap();
 
         let tf = doc.get_object(text_field_id).unwrap().as_dict().unwrap();

@@ -61,6 +61,7 @@ function answers(png: string) {
       (all[event] ??= []).push(handler);
     }
     if (cmd === "save_annotated_pdf") (window as unknown as { __EZ_SAVED__: unknown }).__EZ_SAVED__ = (args as { annotations: unknown }).annotations;
+    if (cmd === "save_annotated_pdf") (window as unknown as { __EZ_SAVED_FIELDS__: unknown }).__EZ_SAVED_FIELDS__ = (args as { formFields: unknown }).formFields;
     const handler = (extra as Record<string, (a?: unknown) => unknown>)[cmd];
     return handler ? handler(args) : base(cmd, args);
   };

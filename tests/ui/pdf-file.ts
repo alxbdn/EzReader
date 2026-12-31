@@ -2,7 +2,7 @@ export interface TextAt { x: number; y: number; size: number; text: string }
 
 export const PAGE = { width: 612, height: 792 };
 
-export function pdfFile(pages: readonly (readonly TextAt[])[], info = ""): Buffer {
+export function pdfFile(pages: readonly (readonly TextAt[])[], info = "", drawing = ""): Buffer {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ")}] >>`,
@@ -12,6 +12,7 @@ export function pdfFile(pages: readonly (readonly TextAt[])[], info = ""): Buffe
   pages.forEach((lines, i) => {
     const content = lines
       .map(({ x, y, size, text }) => `BT /F1 ${size} Tf ${x} ${PAGE.height - y} Td (${text.replace(/[\\()]/g, "\\$&")}) Tj ET`)
+      .concat(drawing)
       .join("\n");
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE.width} ${PAGE.height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${6 + i * 2} 0 R >>`,
@@ -34,8 +35,19 @@ function column(x: number, y: number, lines: readonly string[]): TextAt[] {
   return lines.map((text, i) => ({ x, y: y + i * 16, size: 11, text }));
 }
 
+const moved = (text: string) => [...text].filter((c) => c !== " ").map((c) => String.fromCharCode(c.charCodeAt(0) - 29)).join("");
+
+export function garbledForm(): Buffer {
+  const post = (x: number, height: number) => `${x} 640 m ${x} ${640 + height} l S`;
+  const ticks = Array.from({ length: 11 }, (_, i) => post(74 + i * 20, 5));
+  return pdfFile(
+    [column(54, 114, ["Surname of the member", "Please write in capital letters"].map(moved))],
+    "",
+    ["0.5 w", "54 640 m 294 640 l S", post(54, 14), post(294, 14), ...ticks].join("\n"),
+  );
+}
+
 export function garbledPaper(): Buffer {
-  const moved = (text: string) => [...text].filter((c) => c !== " ").map((c) => String.fromCharCode(c.charCodeAt(0) - 29)).join("");
   return pdfFile([column(54, 140, [
     "The old lighthouse stood at the end of the pier, white and silent.",
     "Every ship knew its lamp and every sailor trusted its light.",

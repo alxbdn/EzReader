@@ -98,6 +98,7 @@ pub fn save_annotated(
     let prev_iso_pages = iso_annots::pages_with_editable_iso_annots(inc.get_prev_documents());
     let mut touched_pages: HashSet<u32> = by_page.keys().copied().collect();
     touched_pages.extend(prev_iso_pages);
+    touched_pages.extend(form_fields.iter().filter_map(|f| f.place.as_ref()).map(|place| place.page));
 
     let mut layers: HashMap<u32, ObjectId> = HashMap::new();
 
@@ -147,6 +148,7 @@ pub fn save_annotated(
 
     if !form_fields.is_empty() {
         clone_acroform_tree(&mut inc, cat_id).map_err(|e| e.to_string())?;
+        let form_fields = writer::create_fields(&mut inc, form_fields)?;
         writer::write_form_fields(&mut inc.new_document, &form_fields)?;
     }
 

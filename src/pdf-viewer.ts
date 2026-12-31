@@ -5,10 +5,11 @@ import { renderFilePages } from "./pdf-file-render";
 import type { PDFDocumentProxy, PDFPageProxy, PDFWorker, PageViewport, RenderTask } from "pdfjs-dist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { CanvasOverlay, OverlayHost } from "./canvas-overlay";
+import { filledPlaces, findFlatFields, flatKey, isFlatField, widgetOf } from "./flat-form";
 import { createFieldControl, type WidgetData } from "./form-fields";
 import { ToolSelection } from "./annotation-editor";
 import { AnnotationSession } from "./annotation-session";
-import { CSS_UNITS, MIN_SCALE, MAX_SCALE } from "./models";
+import { CSS_UNITS, MIN_SCALE, MAX_SCALE, type FlatPlace } from "./models";
 import { openUrl } from "./tauri-bridge";
 import { isGarbled } from "./garbled-text";
 import { LiveText, hasRealText, layoutOcr, renderOcrLayer } from "./live-text";
@@ -191,6 +192,8 @@ export class PdfPageView {
   private _page: PDFPageProxy | null = null;
   private _renderedScale = 0;
   private _renderedDpr = 0;
+  private textItems: readonly unknown[] = [];
+  private flatFields: Promise<FlatPlace[]> | null = null;
 
   constructor(
     pageNum: number,
@@ -376,7 +379,9 @@ export class PdfPageView {
       const annotations = await page.getAnnotations({ intent: "display" });
       if (stale()) return;
       this.buildLinkLayer(annotations, viewport, linkHandler);
-      this.buildFormLayer(annotations as WidgetData[], viewport, formValues, onFormChange);
+      const widgets = annotations as WidgetData[];
+      this.buildFormLayer(widgets, viewport, formValues, onFormChange);
+      if (this.textItems.length > 0 && !widgets.some((a) => a.subtype === "Widget")) void this.addFlatFields(page, viewport, formValues, onFormChange, stale);
 
       this._renderedScale = scale;
       this._renderedDpr = dpr;
@@ -425,6 +430,7 @@ export class PdfPageView {
 
     const textContent = await page.getTextContent();
     if (stale()) return true;
+    this.textItems = textContent.items;
     const fragment = document.createDocumentFragment();
     const measureCtx = document.createElement("canvas").getContext("2d")!;
     let lastFont = "";
@@ -740,6 +746,23 @@ export class PdfPageView {
     }
   }
 
+  private async addFlatFields(
+    page: PDFPageProxy,
+    viewport: PageViewport,
+    storedValues: Map<string, string>,
+    onChange: (name: string, val: string) => void,
+    stale: () => boolean,
+  ): Promise<void> {
+    const filled = filledPlaces(storedValues, this.pageNum);
+    this.flatFields ??= findFlatFields(page, this.textItems).catch(() => []);
+    const places = filled.length > 0 ? filled : await this.flatFields;
+    if (stale() || this._viewport !== viewport || places.length === 0) return;
+    this.buildFormLayer(places.map(widgetOf), viewport, storedValues, (name, val) => {
+      for (const key of places.map(flatKey)) if (!storedValues.has(key)) onChange(key, "");
+      onChange(name, val);
+    });
+  }
+
   private buildFormLayer(
     annotations: WidgetData[],
     viewport: PageViewport,
@@ -761,6 +784,7 @@ export class PdfPageView {
       };
       const el = createFieldControl(a, box, viewport.scale, storedValues.get(a.fieldName), onChange);
       if (!el) continue;
+      if (isFlatField(a.fieldName)) el.classList.add("flat");
       this.formLayer.appendChild(el);
       fieldEls.push({ el, top: box.top });
     }

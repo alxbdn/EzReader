@@ -224,9 +224,19 @@ export function isRedaction(a: Annotation): a is RedactAnnotation {
   return a.kind === "redact";
 }
 
+export interface FlatPlace {
+  page: number;
+  kind: "check" | "comb" | "text";
+  rect: [number, number, number, number];
+  cells: number;
+  size: number;
+  label: string;
+}
+
 export interface FormFieldValue {
   name: string;
   value: string;
+  place?: FlatPlace;
 }
 
 export type ToolKind =

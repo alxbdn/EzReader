@@ -1,14 +1,40 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
+use lopdf::{dictionary, Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, StringFormat};
 
 use super::page;
 
-#[derive(serde::Deserialize, Clone)]
+#[derive(serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaceKind {
+    Check,
+    Comb,
+    Text,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct FlatPlace {
+    pub page: u32,
+    pub kind: PlaceKind,
+    pub rect: [f64; 4],
+    #[serde(default)]
+    pub cells: u32,
+    #[serde(default)]
+    pub size: f64,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(serde::Deserialize, Clone, Default)]
 pub struct FormFieldValue {
     pub name: String,
     pub value: String,
+    #[serde(default)]
+    pub place: Option<FlatPlace>,
 }
+
+const CREATED_NAME: &str = "EzReader-";
+const MAX_CELLS: u32 = 200;
 
 const FF_MULTILINE: i64 = 1 << 12;
 const FF_PASSWORD: i64 = 1 << 13;
@@ -38,6 +64,155 @@ struct Inherited {
     max_len: i64,
 }
 
+pub fn create_fields(
+    inc: &mut IncrementalDocument,
+    fields: Vec<FormFieldValue>,
+) -> Result<Vec<FormFieldValue>, String> {
+    if fields.iter().all(|f| f.place.is_none()) {
+        return Ok(fields);
+    }
+    let pages = inc.get_prev_documents().get_pages();
+    let known = form_fields(inc.get_prev_documents());
+    let mut taken: HashSet<String> = known.iter().filter_map(|id| name_of(inc.get_prev_documents(), *id)).collect();
+    let mut created: Vec<(ObjectId, ObjectId)> = Vec::new();
+    let mut fonts: Option<(ObjectId, ObjectId)> = None;
+    let mut out = Vec::with_capacity(fields.len());
+
+    for field in fields {
+        let Some(place) = field.place.clone() else {
+            out.push(field);
+            continue;
+        };
+        let page_id = *pages.get(&place.page).ok_or_else(|| format!("page {} not found in document", place.page))?;
+        if let Some(name) = already_created(inc.get_prev_documents(), page_id, &place) {
+            out.push(FormFieldValue { name, value: field.value, place: None });
+            continue;
+        }
+        let name = (1..)
+            .map(|n| format!("{CREATED_NAME}{}-{n}", place.page))
+            .find(|name| !taken.contains(name))
+            .unwrap_or_default();
+        taken.insert(name.clone());
+        let turn = page::rotation(inc.get_prev_documents(), page_id);
+        let doc = &mut inc.new_document;
+        fonts.get_or_insert_with(|| add_fonts(doc));
+        let widget = new_widget(doc, page_id, turn, &name, &place);
+        created.push((page_id, doc.add_object(widget)));
+        out.push(FormFieldValue { name, value: field.value, place: None });
+    }
+
+    let Some(fonts) = fonts else { return Ok(out) };
+    for (page_id, widget) in &created {
+        let page = inc.new_document.get_dictionary_mut(*page_id).map_err(|e| e.to_string())?;
+        match page.get_mut(b"Annots") {
+            Ok(Object::Array(annots)) => annots.push(Object::Reference(*widget)),
+            _ => page.set("Annots", vec![Object::Reference(*widget)]),
+        }
+    }
+    let widgets = known.into_iter().chain(created.into_iter().map(|(_, id)| id)).map(Object::Reference).collect();
+    join_form(&mut inc.new_document, widgets, fonts)?;
+    Ok(out)
+}
+
+fn form_fields(doc: &Document) -> Vec<ObjectId> {
+    doc.catalog()
+        .ok()
+        .and_then(|catalog| page::dictionary(doc, catalog, b"AcroForm"))
+        .and_then(|form| page::resolve(doc, form.get(b"Fields").ok()?)?.as_array().ok())
+        .map(|fields| fields.iter().filter_map(|f| f.as_reference().ok()).collect())
+        .unwrap_or_default()
+}
+
+fn name_of(doc: &Document, id: ObjectId) -> Option<String> {
+    text_of(doc.get_dictionary(id).ok()?.get(b"T").ok()?)
+}
+
+fn already_created(doc: &Document, page_id: ObjectId, place: &FlatPlace) -> Option<String> {
+    let annots = page::resolve(doc, doc.get_dictionary(page_id).ok()?.get(b"Annots").ok()?)?.as_array().ok()?;
+    annots.iter().filter_map(|a| a.as_reference().ok()).find_map(|id| {
+        let name = name_of(doc, id).filter(|name| name.starts_with(CREATED_NAME))?;
+        let rect = page::rect(doc, doc.get_dictionary(id).ok()?.get(b"Rect").ok()?)?;
+        rect.iter().zip(&place.rect).all(|(a, b)| (a - b).abs() < 0.5).then_some(name)
+    })
+}
+
+fn add_fonts(doc: &mut Document) -> (ObjectId, ObjectId) {
+    let text = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+    });
+    let signs = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "ZapfDingbats" });
+    (text, signs)
+}
+
+fn new_widget(doc: &mut Document, page_id: ObjectId, turn: i64, name: &str, place: &FlatPlace) -> Dictionary {
+    let [x0, y0, x1, y1] = place.rect;
+    let mut marks = Dictionary::new();
+    if turn != 0 {
+        marks.set("R", turn);
+    }
+    let mut widget = dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "F" => 4, "P" => page_id,
+        "T" => text_string(name), "TU" => text_string(&place.label),
+        "Rect" => [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)].map(Object::Real).to_vec(),
+    };
+    if place.kind == PlaceKind::Check {
+        let (w, h) = ((x1 - x0).abs(), (y1 - y0).abs());
+        let (dx, dy) = (w * 0.2, h * 0.2);
+        let (right, top) = (w - dx, h - dy);
+        let cross = format!(
+            "q\n0 G\n{:.2} w\n1 J\n{dx:.2} {dy:.2} m\n{right:.2} {top:.2} l\n{right:.2} {dy:.2} m\n{dx:.2} {top:.2} l\nS\nQ\n",
+            (w.min(h) * 0.13).max(0.6)
+        );
+        let mut picture = |content: String| {
+            doc.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Form",
+                    "BBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
+                },
+                content.into_bytes(),
+            ))
+        };
+        let states = dictionary! { "Yes" => picture(cross), "Off" => picture(String::new()) };
+        marks.set("CA", Object::String(b"8".to_vec(), StringFormat::Literal));
+        widget.set("FT", "Btn");
+        widget.set("V", "Off");
+        widget.set("AS", "Off");
+        widget.set("AP", dictionary! { "N" => states });
+        widget.set("DA", Object::String(b"/ZaDb 0 Tf 0 g".to_vec(), StringFormat::Literal));
+    } else {
+        let size = if place.size.is_finite() { place.size.clamp(4.0, 72.0) } else { 9.0 };
+        widget.set("FT", "Tx");
+        widget.set("DA", Object::String(format!("/Helv {size:.2} Tf 0 g").into_bytes(), StringFormat::Literal));
+        if place.kind == PlaceKind::Comb {
+            widget.set("Ff", FF_COMB);
+            widget.set("MaxLen", i64::from(place.cells.clamp(1, MAX_CELLS)));
+        }
+    }
+    widget.set("MK", marks);
+    widget
+}
+
+fn join_form(doc: &mut Document, fields: Vec<Object>, (text, signs): (ObjectId, ObjectId)) -> Result<(), String> {
+    let form_id = match acroform_id(doc)? {
+        Some(id) => id,
+        None => {
+            let id = doc.add_object(Dictionary::new());
+            let root = doc.trailer.get(b"Root").and_then(Object::as_reference).map_err(|_| "No catalog".to_string())?;
+            doc.get_dictionary_mut(root).map_err(|e| e.to_string())?.set("AcroForm", id);
+            id
+        }
+    };
+    let form = doc.get_dictionary_mut(form_id).map_err(|e| e.to_string())?;
+    form.set("Fields", fields);
+    if !form.has(b"DA") {
+        form.set("DA", Object::String(b"/Helv 0 Tf 0 g".to_vec(), StringFormat::Literal));
+    }
+    if !form.has(b"DR") {
+        form.set("DR", dictionary! { "Font" => dictionary! { "Helv" => text, "ZaDb" => signs } });
+    }
+    Ok(())
+}
+
 pub fn write_form_fields(doc: &mut Document, fields: &[FormFieldValue]) -> Result<(), String> {
     if fields.is_empty() {
         return Ok(());
@@ -64,7 +239,7 @@ pub fn write_form_fields(doc: &mut Document, fields: &[FormFieldValue]) -> Resul
     };
 
     let mut terminals = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     collect_fields(doc, &field_refs, &root, &mut terminals, &mut seen, 0);
 
     let mut font: Option<ObjectId> = None;
@@ -109,7 +284,7 @@ fn collect_fields(
     refs: &[Object],
     parent: &Inherited,
     out: &mut Vec<Field>,
-    seen: &mut std::collections::HashSet<ObjectId>,
+    seen: &mut HashSet<ObjectId>,
     depth: usize,
 ) {
     if depth > 32 {
@@ -254,16 +429,17 @@ fn set_text(doc: &mut Document, field: &Field, value: &str, font: &mut Option<Ob
                 "Encoding" => "WinAnsiEncoding",
             })
         });
-        let (w, h, content) = ap;
-        let stream = Stream::new(
-            dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)],
-                "Resources" => dictionary! { "Font" => dictionary! { "Helv" => font_id } },
-            },
-            content,
-        );
+        let Appearance { width, height, turn, content } = ap;
+        let mut dict = dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), Object::Real(width), Object::Real(height)],
+            "Resources" => dictionary! { "Font" => dictionary! { "Helv" => font_id } },
+        };
+        if let Some(matrix) = turned(turn) {
+            dict.set("Matrix", matrix.map(Object::Integer).to_vec());
+        }
+        let stream = Stream::new(dict, content);
         let ap_id = doc.add_object(stream);
         if let Ok(Object::Dictionary(d)) = doc.get_object_mut(*widget) {
             d.set(b"AP", dictionary! { "N" => ap_id });
@@ -339,19 +515,38 @@ fn parse_da(da: &str) -> (f64, String) {
     (size, color)
 }
 
-fn text_appearance(doc: &Document, widget: ObjectId, field: &Field, text: &[u8]) -> Option<(f64, f64, Vec<u8>)> {
+struct Appearance {
+    width: f64,
+    height: f64,
+    turn: i64,
+    content: Vec<u8>,
+}
+
+fn turned(turn: i64) -> Option<[i64; 6]> {
+    match turn {
+        90 => Some([0, 1, -1, 0, 0, 0]),
+        180 => Some([-1, 0, 0, -1, 0, 0]),
+        270 => Some([0, -1, 1, 0, 0, 0]),
+        _ => None,
+    }
+}
+
+fn text_appearance(doc: &Document, widget: ObjectId, field: &Field, text: &[u8]) -> Option<Appearance> {
     let dict = doc.get_object(widget).and_then(Object::as_dict).ok()?;
     let rect: Vec<f64> = dict.get(b"Rect").ok()?.as_array().ok()?.iter().filter_map(page::number).collect();
     if rect.len() != 4 {
         return None;
     }
-    let (w, h) = ((rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs());
+    let (mut w, mut h) = ((rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs());
     if w < 1.0 || h < 1.0 {
         return None;
     }
     let mk = dict.get(b"MK").ok().and_then(|o| o.as_dict().ok());
-    if mk.and_then(|m| m.get(b"R").ok()).and_then(page::number).is_some_and(|r| r.rem_euclid(360.0) != 0.0) {
-        return None;
+    let turn = mk.and_then(|m| m.get(b"R").ok()).and_then(page::number).unwrap_or(0.0).rem_euclid(360.0) as i64;
+    match turn {
+        0 | 180 => {}
+        90 | 270 => std::mem::swap(&mut w, &mut h),
+        _ => return None,
     }
     let da = dict.get(b"DA").ok().and_then(text_of).or_else(|| field.da.clone()).unwrap_or_default();
     let (da_size, color) = parse_da(&da);
@@ -430,7 +625,7 @@ fn text_appearance(doc: &Document, widget: ObjectId, field: &Field, text: &[u8])
     }
     body.push_str("ET\nQ\nEMC\n");
     ops.push_str(&body);
-    Some((w, h, ops.into_bytes()))
+    Some(Appearance { width: w, height: h, turn, content: ops.into_bytes() })
 }
 
 fn baseline(h: f64, size: f64) -> f64 {
@@ -644,8 +839,10 @@ mod tests {
     }
 
     fn fill(doc: &mut Document, pairs: &[(&str, &str)]) {
-        let fields: Vec<FormFieldValue> =
-            pairs.iter().map(|(n, v)| FormFieldValue { name: n.to_string(), value: v.to_string() }).collect();
+        let fields: Vec<FormFieldValue> = pairs
+            .iter()
+            .map(|(n, v)| FormFieldValue { name: n.to_string(), value: v.to_string(), place: None })
+            .collect();
         write_form_fields(doc, &fields).unwrap();
     }
 
