@@ -1,23 +1,23 @@
 import { READING_LANGUAGES, readingLanguage, type ReadingLanguage } from "./reading-language";
 
 export const VOICE_NAMES = {
-  orlane: "Orlane", loic: "Loïc", violet: "Violet", brad: "Brad", carmen: "Carmen", pablo: "Pablo", heidi: "Heidi", hans: "Hans",
+  victoire: "Victoire", arthur: "Arthur", violet: "Violet", oliver: "Oliver", maria: "Maria", pablo: "Pablo", heidi: "Heidi", hans: "Hans",
   bianca: "Bianca", mario: "Mario", cristina: "Cristina", joao: "João", anneke: "Anneke", kees: "Kees",
 } as const;
 
 export type Voice = keyof typeof VOICE_NAMES;
 
 export const VOICES: Record<ReadingLanguage, readonly [Voice, Voice]> = {
-  fr: ["orlane", "loic"],
-  en: ["violet", "brad"],
-  es: ["carmen", "pablo"],
+  fr: ["victoire", "arthur"],
+  en: ["violet", "oliver"],
+  es: ["maria", "pablo"],
   de: ["heidi", "hans"],
   it: ["bianca", "mario"],
   pt: ["cristina", "joao"],
   nl: ["anneke", "kees"],
 };
 
-const RENAMED: Record<string, Voice> = { alex: "loic" };
+const RENAMED: Record<string, Voice> = { alex: "arthur", loic: "arthur", brad: "oliver" };
 
 export interface VoiceChoice {
   language: ReadingLanguage;

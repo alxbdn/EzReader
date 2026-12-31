@@ -88,7 +88,7 @@ describe("ReadAloudPlayer", () => {
     document.documentElement.lang = "fr";
     player.demonstrate(true, true);
     expect(player.reading.language).toBe("fr");
-    expect(voices()).toEqual(["Orlane*", "Loïc"]);
+    expect(voices()).toEqual(["Victoire*", "Arthur"]);
     expect(localStorage.length).toBe(0);
     document.documentElement.lang = "";
   });
@@ -161,7 +161,7 @@ describe("ReadAloudPlayer", () => {
   it("shows the title of the document, the flag, the voice, the speed and the page", async () => {
     await player.toggle();
     expect(player.el.querySelector(".read-aloud-title")!.textContent).toBe("The harbour");
-    expect(player.el.querySelector(".read-aloud-now")!.textContent).toBe("Orlane · 1×");
+    expect(player.el.querySelector(".read-aloud-now")!.textContent).toBe("Victoire · 1×");
     expect(player.el.querySelector(".read-aloud-now svg")).not.toBeNull();
     const progress = () => player.el.querySelector(".read-aloud-progress")!.textContent;
     expect(progress()).toBe("1 / 250 %");
@@ -187,11 +187,11 @@ describe("ReadAloudPlayer", () => {
     expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "de", voice: "heidi" }));
     pick("fr");
     player.el.querySelectorAll<HTMLButtonElement>('[role="radio"]')[1]!.click();
-    expect(voices()).toEqual(["Orlane", "Loïc*"]);
-    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "fr", voice: "loic" }));
+    expect(voices()).toEqual(["Victoire", "Arthur*"]);
+    expect(host.say).toHaveBeenLastCalledWith(expect.objectContaining({ language: "fr", voice: "arthur" }));
     pick("de");
     pick("fr");
-    expect(voices()).toEqual(["Orlane", "Loïc*"]);
+    expect(voices()).toEqual(["Victoire", "Arthur*"]);
   });
 
   it("does not start the sentence again for the voice that already reads", async () => {

@@ -12,12 +12,12 @@ and the weights were stored with fewer bits. The other voices were made for
 EzReader from recordings.
 
 Voices
-  French      Orlane    Recording given by the speaker for EzVoice and EzReader
-              Loïc      Recording given by the speaker for EzVoice and EzReader
+  French      Victoire  Recording given by the speaker for EzVoice and EzReader
+              Arthur    Recording given by the speaker for EzVoice and EzReader
   English     Violet    Recording given by the speaker for EzVoice and EzReader
-              Brad      Unmute Voice Donation Project (CC0)
-  Spanish     Carmen    Unmute Voice Donation Project (CC0)
-              Pablo     Unmute Voice Donation Project, donation "Manahen" (CC0)
+              Oliver    Recording given by the speaker for EzVoice and EzReader
+  Spanish     Maria     Recording given by the speaker for EzVoice and EzReader
+              Pablo     Recording given by the speaker for EzVoice and EzReader
   German      Heidi     CML-TTS Dataset, reader 278 (CC BY 4.0)
               Hans      Pocket TTS ready voice "juergen"
   Italian     Bianca    CML-TTS Dataset, reader 4009 (CC BY 4.0)
