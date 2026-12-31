@@ -461,7 +461,7 @@ export class PdfPageView {
       span.textContent = item.str;
       span.style.position        = "absolute";
       span.style.left            = `${vx}px`;
-      span.style.top             = `${vy - fontSizePx}px`;
+      span.style.top             = `${vy - fontSizePx * (1 - DESCENT)}px`;
       span.style.fontSize        = `${fontSizePx}px`;
       span.style.fontFamily      = "sans-serif";
       span.style.lineHeight      = "1";
@@ -469,7 +469,7 @@ export class PdfPageView {
       span.style.whiteSpace      = "pre";
       span.style.cursor          = "text";
       span.style.pointerEvents   = "auto";
-      span.style.transformOrigin = "0% 100%";
+      span.style.transformOrigin = `0% ${(1 - DESCENT) * 100}%`;
       span.dataset.pdf = [tx, ty, Math.hypot(a, b), item.width].map((n) => n.toFixed(2)).join(",");
       const family = item.fontName ? textContent.styles[item.fontName]?.fontFamily : undefined;
       if (family) span.dataset.family = family;
@@ -836,6 +836,7 @@ export class PdfPageView {
 }
 
 const AUTO_SCAN_PAGES = 5;
+const DESCENT = 0.2;
 
 export class PdfViewer {
   private pdfDoc: PDFDocumentProxy | null = null;
