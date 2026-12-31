@@ -40,7 +40,7 @@ Read aloud and MP3 files are available on Windows, macOS and Linux. Quick look i
 ><img src=".github/readme/card-small.svg" width="276" alt="Make files small. Set a maximum size and keep the best quality.">
 </p>
 
-EzReader also annotates, signs, compares, converts and protects your PDFs. It opens EPUB books, CBZ comics, Markdown files and web pages.
+EzReader also annotates, signs, converts and protects your PDFs. It opens EPUB books, CBZ comics, Markdown files and web pages.
 
 ## Install
 

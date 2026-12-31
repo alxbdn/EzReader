@@ -4,4 +4,4 @@ The window only displays documents. Everything that reads pictures from the disk
 
 ## Consequences
 
-Rust has no PDF renderer. Features that need the picture of a page (redaction with a picture, straighten, clean scan, print) render it with PDF.js and pass it to Rust. Both sides must agree on the rotation and the origin of the page.
+Rust has no PDF renderer. Features that need the picture of a page (redaction with a picture, straighten, print) render it with PDF.js and pass it to Rust. Both sides must agree on the rotation and the origin of the page.

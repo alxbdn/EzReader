@@ -30,6 +30,14 @@ describe("defaultRotateScope", () => {
   });
 });
 
+describe("Page tools of the Edit row", () => {
+  it("offers Crop, Straighten and Rotate only", () => {
+    const { q } = mount();
+    const seg = q("[data-adjust=crop]").parentElement!;
+    expect([...seg.querySelectorAll("button")].map((b) => b.dataset["adjust"] ?? b.dataset["group"])).toEqual(["crop", "straighten", "rotate"]);
+  });
+});
+
 describe("Rotate tool", () => {
   it("is a tool of the Edit row that opens its options in the studio panel and folds when cleared", () => {
     const { q, workbench } = mount();

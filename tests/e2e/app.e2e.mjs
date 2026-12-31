@@ -1716,17 +1716,6 @@ describe("tour: editing tools", () => {
     assert.deepEqual((await visibleArea(file)).map(Math.round), area);
     assert.equal(await picturesOn(file, 1), 1);
   });
-
-  test("Clean scan whitens the paper", async () => {
-    const file = await openSmallScan();
-    await click(".edit-tools [data-adjust=clean]");
-    await driver.wait(async () => (await driver.findElements(By.css(".adj-curtain-knob"))).length === 1, 20000);
-    await applyAdjustment(file);
-    await waitFor("white paper", () => {
-      const canvas = document.querySelector("#viewer-scroll .page-canvas");
-      return canvas.width > 0 && canvas.getContext("2d").getImageData(Math.round(canvas.width / 2), Math.round(canvas.height * 0.06), 1, 1).data[0] > 245;
-    });
-  });
 });
 
 describe("menus", () => {

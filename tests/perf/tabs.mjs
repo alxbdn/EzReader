@@ -11,7 +11,6 @@ const workDir = resolve(opt("--dir", join(tmpdir(), "ezreader-perf-tabs")));
 const profile = readJson("tabs-profiles.json")[profileName];
 if (!profile) throw new Error(`Unknown profile ${profileName}`);
 const rounds = Number(opt("--rounds", profile.rounds));
-const splitRounds = Number(opt("--split-rounds", profile.splitRounds ?? 1));
 const thresholds = readJson("tabs-thresholds.json");
 const dist = builtApp();
 
@@ -268,63 +267,12 @@ for (let r = 1; r <= ranRounds; r++) {
   if (r === 1) afterFirst = m;
 }
 
-const splitOpenMs = [];
-const splitSwapMs = [];
-const companionReady = (name, timeout = 30000) => page.waitForFunction((want) => {
-  const pane = document.querySelector(".companion-scroll");
-  if (!pane || pane.hidden) return false;
-  if (document.querySelector(".pane-pill-companion .pane-pill-name")?.textContent !== want) return false;
-  return [...pane.querySelectorAll(".page-canvas")].some((c) => c.width > 0);
-}, name, { timeout, polling: 16 });
-const splitState = () => page.evaluate(() => ({
-  active: document.querySelector(".side-tab.active .side-tab-name")?.textContent ?? "",
-  companionHidden: document.querySelector(".companion-scroll")?.hidden ?? null,
-  companion: document.querySelector(".pane-pill-companion .pane-pill-name")?.textContent ?? "",
-  companionPages: document.querySelectorAll(".companion-scroll .page-wrapper").length,
-  companionDrawn: [...document.querySelectorAll(".companion-scroll .page-canvas")].filter((c) => c.width > 0).length,
-}));
-const splitClosed = () => page.waitForFunction(() => document.querySelector(".companion-scroll")?.hidden !== false, null, { timeout: 10000 })
-  .then(() => true, () => false);
-
-async function sideBySide(doc, partner, r) {
-  let t0 = performance.now();
-  await page.keyboard.press("Control+Shift+Backslash");
-  const opened = await companionReady(partner.name).then(() => true, () => false);
-  splitOpenMs.push(performance.now() - t0);
-  console.log(`  ${doc.name} | ${partner.name}: side by side in ${splitOpenMs[splitOpenMs.length - 1].toFixed(0)} ms`);
-  if (!opened) { mismatches.push(`side by side round ${r}: ${partner.name} did not show next to ${doc.name} (${JSON.stringify(await splitState())})`); return; }
-  if (await drawRect()) added.set(doc.path, added.get(doc.path) + 1);
-  await settle();
-  const pane = await page.locator(".companion-scroll").boundingBox();
-  t0 = performance.now();
-  await page.mouse.click(pane.x + pane.width / 2, pane.y + pane.height / 2);
-  const swapped = await waitForDoc(partner, 30000).then(() => companionReady(doc.name)).then(() => true, () => false);
-  splitSwapMs.push(performance.now() - t0);
-  if (!swapped) mismatches.push(`side by side round ${r}: a click on ${partner.name} did not swap it with ${doc.name} (${JSON.stringify(await splitState())})`);
-  else if (await drawRect()) added.set(partner.path, added.get(partner.path) + 1);
-  await settle();
-  await page.keyboard.press("Control+Shift+Backslash");
-  if (!(await splitClosed())) mismatches.push(`side by side round ${r}: the shortcut did not close the view`);
-  await settle();
-}
-
 const showTab = async (doc) => {
   await page.locator(".side-tab[data-tab]", { hasText: doc.name }).first().click();
   await waitForDoc(doc, 30000).catch(() => {});
   await settle();
 };
 
-const ranSplitRounds = openFailed || docs.length < 2 ? 0 : splitRounds;
-for (let r = 1; r <= ranSplitRounds; r++) {
-  for (const [at, doc] of docs.entries()) {
-    const partner = docs[(at + docs.length - 1) % docs.length];
-    await showTab(partner);
-    await showTab(doc);
-    await sideBySide(doc, partner, r);
-  }
-  await gc();
-  await sample(`after side by side round ${r}`);
-}
 const busyEnd = treeUsage();
 
 const before = await shown();
@@ -368,9 +316,6 @@ const results = {
   switch_p95_ms: percentile(switchMs, 95),
   switch_median_ms: percentile(switchMs, 50),
   jump_p95_ms: percentile(jumpMs, 95),
-  split_rounds: ranSplitRounds,
-  split_open_p95_ms: splitOpenMs.length ? percentile(splitOpenMs, 95) : 0,
-  split_swap_p95_ms: splitSwapMs.length ? percentile(splitSwapMs, 95) : 0,
   memory_empty_mb: empty.mb,
   memory_opened_mb: opened.mb,
   memory_peak_mb: Math.max(...samples.map((s) => s.mb)),
@@ -403,7 +348,7 @@ if (lostDirty.length) console.log(`\nTabs no longer marked as changed: ${lostDir
 if (errors.length) console.log("\nPage errors:\n  " + errors.join("\n  "));
 if (unknown.length) console.log(`\nCommands answered with null: ${unknown.join(", ")}`);
 
-writeFileSync(outPath, JSON.stringify({ profile: profileName, results, thresholds, documents: perDoc, samples, switchMs, jumpMs, splitOpenMs, splitSwapMs, mismatches, errors, date: new Date().toISOString() }, null, 2));
+writeFileSync(outPath, JSON.stringify({ profile: profileName, results, thresholds, documents: perDoc, samples, switchMs, jumpMs, mismatches, errors, date: new Date().toISOString() }, null, 2));
 let documentsMd = `\n| Document | Pages | Annotations saved |\n|---|---:|---:|\n`;
 for (const d of perDoc) documentsMd += `| ${d.name} | ${d.pages} | ${d.annotations_saved} / ${d.annotations_expected} |\n`;
 summarize(`Tabs test (${profileName}): ${docs.length} tabs, ${totalPages} pages, ${totalAnnotations} annotations`, rows, documentsMd);

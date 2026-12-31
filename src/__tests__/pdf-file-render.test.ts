@@ -8,7 +8,7 @@ const getDocument = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => `asset://${p}` }));
 vi.mock("../pdfjs", () => ({ pdfjsLib: async () => ({ getDocument }) }));
 
-const { bakePages, renderFilePages, renderPagesForCleanScan, renderRedactedPages, renderWatermarkedImages, withPdfFile } = await import("../pdf-file-render");
+const { bakePages, renderFilePages, renderRedactedPages, renderWatermarkedImages, withPdfFile } = await import("../pdf-file-render");
 
 const viewport = (scale: number, rotation = 0) => ({
   width: (rotation % 180 ? 200 : 100) * scale,
@@ -104,7 +104,7 @@ describe("bakePages", () => {
     expect(drawn).not.toContain("draw");
   });
 
-  it("gives text recognition the page as it is shown, and Clean Scan the page with its own box", async () => {
+  it("gives text recognition the page as it is shown", async () => {
     pageRotate = 90;
     fakeDoc(1);
     const sizes: [number, number][] = [];
@@ -113,9 +113,7 @@ describe("bakePages", () => {
       return "data:image/png;base64,AAAA";
     };
     await renderFilePages("/tmp/a.pdf", [1], 72, "image/png", async () => {});
-    const [scan] = await renderPagesForCleanScan("/tmp/a.pdf", [1], 72);
-    expect(sizes).toEqual([[200, 100], [100, 200]]);
-    expect(scan).toEqual({ page: 1, imageBase64: "AAAA", view: [0, 0, 100, 200] });
+    expect(sizes).toEqual([[200, 100]]);
   });
 
   it("takes every page when none are named", async () => {

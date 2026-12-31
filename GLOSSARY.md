@@ -29,9 +29,6 @@ _Avoid_: Allowed file, permission
 **Tab**:
 One **Document** in a window. A tab that is not shown is parked and keeps its unsaved changes.
 
-**Companion**:
-The second **Document** shown beside the active one in split view.
-
 ### Marks on a page
 
 **Annotation**:
@@ -82,10 +79,6 @@ _Avoid_: Rasterization
 **Straighten**:
 Correcting the perspective of a photographed or skewed page.
 _Avoid_: Deskew, rotate
-
-**Clean scan**:
-Making a scanned page easier to read: whiter paper, darker text, less noise.
-_Avoid_: Enhance, filter
 
 **Text layer**:
 Invisible text placed over a scanned page so that it can be searched and copied.
