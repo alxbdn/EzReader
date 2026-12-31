@@ -13,6 +13,7 @@
   --primary-hover: #27272a;
   --border: #e4e4e7;
   --input: #e4e4e7;
+  --chip: #ffffff;
   --ring: #a1a1aa;
   --destructive: #dc2626;
   --success: #16a34a;
@@ -45,6 +46,7 @@
   --primary-hover: #e4e4e7;
   --border: #27272a;
   --input: #3f3f46;
+  --chip: #323238;
   --ring: #71717a;
   --destructive: #f87171;
   --success: #4ade80;
@@ -74,6 +76,7 @@
     --primary-hover: #e4e4e7;
     --border: #27272a;
     --input: #3f3f46;
+    --chip: #323238;
     --ring: #71717a;
     --destructive: #f87171;
     --success: #4ade80;
@@ -4062,6 +4065,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   --accent: #27272a;
   --border: #27272a;
   --input: #3f3f46;
+  --chip: #323238;
   --ring: #a1a1aa;
   position: absolute;
   z-index: 35;
@@ -4274,15 +4278,15 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   min-width: 22px;
   height: 22px;
   box-sizing: border-box;
-  border: 1px solid var(--border);
+  border: 1px solid var(--input);
   border-radius: var(--radius-md);
   corner-shape: squircle;
-  background: var(--background);
+  background: var(--chip);
   color: var(--muted-foreground);
 }
-.sb-mark .epub-mark-page { padding: 0 4px; font-weight: 500; }
-.sb-mark .epub-mark-page + .epub-mark-remove { margin-left: -4px; }
-.sb-mark .epub-mark-remove { visibility: hidden; }
+.sb-mark .epub-mark-label, .sb-mark .side-tab-field { grid-column: 2; margin-left: 4px; }
+.sb-mark .epub-mark-page { grid-column: 3; justify-self: end; padding: 0 4px; font-weight: 500; }
+.sb-mark .epub-mark-remove { grid-column: 4; visibility: hidden; }
 .sb-mark .epub-mark-remove:hover { border-color: transparent; background: var(--destructive-muted); color: var(--destructive); }
 .sb-marks[hidden], .sb-marks-empty[hidden] { display: none; }
 .sb-marks-empty { padding: 0 4px 4px; color: var(--muted-foreground); font-size: 11px; line-height: 1.45; }
@@ -4415,6 +4419,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   cursor: default;
   outline: none;
 }
+.sb-mark { display: grid; grid-template-columns: 20px minmax(0, 1fr) 44px 22px; gap: 4px; }
 .side-tab:hover, .sb-mark:hover { background: color-mix(in srgb, var(--muted) 60%, var(--background)); color: var(--foreground); }
 .side-tab:focus-visible, .sb-mark:focus-visible { border-color: var(--ring); }
 .side-tab.active, .sb-mark.current { background: var(--muted); border-color: var(--border); color: var(--foreground); font-weight: 500; }
