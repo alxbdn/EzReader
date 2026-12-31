@@ -381,7 +381,7 @@ export class PdfPageView {
       this.buildLinkLayer(annotations, viewport, linkHandler);
       const widgets = annotations as WidgetData[];
       this.buildFormLayer(widgets, viewport, formValues, onFormChange);
-      if (hasText && !widgets.some((a) => a.subtype === "Widget")) void this.addFlatFields(page, viewport, formValues, onFormChange, stale);
+      if (this.textItems.length > 0 && !widgets.some((a) => a.subtype === "Widget")) void this.addFlatFields(page, viewport, formValues, onFormChange, stale);
 
       this._renderedScale = scale;
       this._renderedDpr = dpr;

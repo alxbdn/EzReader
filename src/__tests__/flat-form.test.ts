@@ -94,6 +94,47 @@ describe("fieldsIn", () => {
     expect(fieldsIn([word("Code", 70, 109)], row)).toMatchObject([{ kind: "comb", cells: 5, label: "Code" }]);
   });
 
+  it("reads a line with short ticks as letter boxes", () => {
+    const ticks = Array.from({ length: 11 }, (_, i) => down(62 + i * 12, 117.6, 120));
+    const row = { across: [across(50, 194, 120)], down: [down(50, 108, 120), ...ticks, down(194, 108, 120)] };
+    expect(fieldsIn([word("SURNAME", 50, 106)], row)).toMatchObject([{ kind: "comb", cells: 12, label: "SURNAME" }]);
+  });
+
+  it("takes joined boxes with a heading each for check boxes, even when the text is garbled", () => {
+    const table = {
+      across: [across(50, 113, 100), across(50, 113, 108), across(50, 113, 129)],
+      down: [down(50, 100, 129), down(71, 108, 129), down(92, 108, 129), down(113, 100, 129)],
+    };
+    expect(kinds([word("M.", 54, 106), word("Mme", 74, 106), word("Mlle", 94, 106, 15)], table)).toEqual([["check", "M"], ["check", "Mme"], ["check", "Mlle"]]);
+    const garbled = [word("!04%\u0e00", 300, 40), word("4%-\u0e000/2", 300, 60)];
+    expect(kinds([...garbled, word("-\u000e", 54, 106), word("-ME", 74, 106), word("-LLE", 94, 106, 15)], table).map(([kind]) => kind)).toEqual(["check", "check", "check"]);
+  });
+
+  it("ticks the empty half of a box that holds its own label", () => {
+    const pair = { across: [across(100, 146, 100), across(100, 146, 116)], down: [down(100, 100, 116), down(126, 100, 116), down(146, 100, 116)] };
+    expect(kinds([word("OUI", 105, 112)], pair)).toEqual([["check", "OUI"]]);
+  });
+
+  it("fills the empty rows of a table under its headings", () => {
+    const table = { across: [100, 120, 140].map((y) => across(50, 250, y)), down: [50, 150, 250].map((x) => down(x, 100, 140)) };
+    const headings = [word("Name", 55, 96), word("Born", 155, 96)];
+    expect(kinds(headings, table)).toEqual([["text", "Name"], ["text", "Born"], ["text", "Name"], ["text", "Born"]]);
+    expect(kinds([...headings, word("Ada", 55, 115), word("1815", 155, 115), word("Alan", 55, 135), word("1912", 155, 135)], table)).toEqual([]);
+  });
+
+  it("goes on to a second line without a label under a line that has one", () => {
+    const lines = { across: [across(90, 250, 101), across(90, 250, 121)], down: [] };
+    expect(kinds([word("Address:", 45, 100)], lines)).toEqual([["text", "Address"], ["text", "Address"]]);
+  });
+
+  it("leaves the grid of a chart and the square after a proof alone", () => {
+    const grid = { across: [100, 130].map((y) => across(100, 160, y)), down: [100, 130, 160].map((x) => down(x, 100, 130)) };
+    const title = word("Accuracy", 110, 96);
+    expect(fieldsIn([title], grid)).not.toEqual([]);
+    expect(fieldsIn([title, word("0.9", 80, 103.6), word("0.8", 80, 133.6)], grid)).toEqual([]);
+    expect(fieldsIn([word("\u03bb", 51, 96)], square(50, 100, 7))).toEqual([]);
+  });
+
   it("does not cover boxes that already hold text", () => {
     const cells = { across: [across(100, 160, 112)], down: [0, 1, 2, 3, 4, 5].map((i) => down(100 + i * 12, 100, 112)) };
     expect(fieldsIn([], cells)).toHaveLength(1);

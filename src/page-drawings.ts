@@ -73,8 +73,9 @@ export interface Rules {
 }
 
 const MAX_RULES = 6000;
-const HAIRLINE = 1.6;
-const SHORTEST_RULE = 4;
+const HAIRLINE = 2.2;
+const SHORTEST_ACROSS = 4;
+const SHORTEST_DOWN = 2.3;
 const MOVE = 0, LINE = 1, CURVE = 2, QUADRATIC = 3, CLOSE = 4;
 
 function subpathsOf(data: ArrayLike<number>, matrix: Matrix): { points: [number, number][]; straight: boolean }[] {
@@ -105,8 +106,8 @@ export async function rulesOn(page: PDFPageProxy, transform: readonly number[]):
   const add = (x0: number, y0: number, x1: number, y1: number) => {
     const box = { x: Math.min(x0, x1), y: Math.min(y0, y1), right: Math.max(x0, x1), bottom: Math.max(y0, y1) };
     const width = box.right - box.x, height = box.bottom - box.y;
-    if (height <= HAIRLINE && width >= SHORTEST_RULE) across.push(box);
-    else if (width <= HAIRLINE && height >= SHORTEST_RULE) down.push(box);
+    if (height <= HAIRLINE && width >= SHORTEST_ACROSS) across.push(box);
+    else if (width <= HAIRLINE && height >= SHORTEST_DOWN && height > width) down.push(box);
   };
   await visitDrawings(page, transform, {
     path: (matrix, { painted, data }) => {
