@@ -681,9 +681,10 @@ const derivedFiles = new DerivedFiles({
 function pageRoom(): { width: number; height: number } {
   const scroll = document.getElementById("viewer-scroll")!;
   const horizontal = viewer.scrollMode === "horizontal";
+  const bar = scrollbarSize();
   return {
-    width: scroll.clientWidth,
-    height: scroll.offsetHeight - (horizontal ? scrollbarSize() : 0),
+    width: scroll.offsetWidth - bar,
+    height: scroll.offsetHeight - (horizontal ? bar : 0),
   };
 }
 
