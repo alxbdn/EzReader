@@ -126,7 +126,14 @@ export class LiveText {
     if (!this.recognize || this.unavailable) return Promise.resolve(null);
     const key = `${this.doc}:${page.pageNumber}:${rotation}`;
     const hit = this.cache.get(key);
-    if (hit) return hit;
+    if (hit) {
+      const waiting = this.queue.find((job) => job.key === key);
+      if (waiting) {
+        const before = waiting.wanted;
+        waiting.wanted = () => before() || wanted();
+      }
+      return hit;
+    }
     const p = new Promise<OcrResult | null>((resolve) => {
       this.queue.unshift({ key, run: () => this.run(page, rotation), resolve, wanted });
     });

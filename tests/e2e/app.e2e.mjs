@@ -865,6 +865,25 @@ describe("saving", () => {
     assert.equal(value("Single scull"), "Off");
     assert.equal(fields.length, 10);
   });
+
+  test("the scan of a form can be filled and gets real fields", async () => {
+    const file = copyOf("scanned-form.pdf");
+    await launch(file);
+    await waitForDocument(1);
+    await waitFor("the window to appear", () => !document.getElementById("app").classList.contains("booting"));
+    await waitFor("the fields that were found", () => !!document.querySelector(".page-form-layer .flat.comb"), 60000);
+    await waitForStillPage();
+    await click(".page-form-layer .flat.comb[maxlength='20']");
+    await (await driver.switchTo().activeElement()).sendKeys("LOVELACE");
+    await ctrl("s");
+    assert.match(await toast(), /Saved/);
+    const task = getDocument({ data: new Uint8Array(readFileSync(file)), isEvalSupported: false, verbosity: 0 });
+    const doc = await task.promise;
+    const fields = (await (await doc.getPage(1)).getAnnotations()).filter((a) => a.subtype === "Widget");
+    await task.destroy();
+    assert.ok(fields.some((f) => f.fieldValue === "LOVELACE" && f.maxLen === 20), JSON.stringify(fields.map((f) => [f.alternativeText, f.fieldValue])));
+    assert.ok(fields.filter((f) => f.checkBox).length >= 3);
+  });
 });
 
 describe("pages", () => {

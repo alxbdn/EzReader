@@ -31,6 +31,7 @@ const CORPUS: &[(&str, u32)] = &[
     ("pdf15-object-streams.pdf", 4),
     ("pdf20.pdf", 4),
     ("scanned-ccitt-g4.pdf", 1),
+    ("scanned-form.pdf", 1),
     ("scanned-jpeg.pdf", 2),
     ("unicode-links-outlines.pdf", 3),
 ];

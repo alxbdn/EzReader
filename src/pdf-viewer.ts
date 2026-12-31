@@ -13,6 +13,7 @@ import { CSS_UNITS, MIN_SCALE, MAX_SCALE, type FlatPlace } from "./models";
 import { openUrl } from "./tauri-bridge";
 import { isGarbled } from "./garbled-text";
 import { LiveText, hasRealText, layoutOcr, renderOcrLayer } from "./live-text";
+import { findScanFields } from "./scan-fields";
 import { syncPageRibbon } from "./bookmarks";
 
 const ENABLE_FORMS = 2;
@@ -193,7 +194,7 @@ export class PdfPageView {
   private _renderedScale = 0;
   private _renderedDpr = 0;
   private textItems: readonly unknown[] = [];
-  private flatFields: Promise<FlatPlace[]> | null = null;
+  private flatFields: Promise<FlatPlace[] | null> | null = null;
 
   constructor(
     pageNum: number,
@@ -381,7 +382,7 @@ export class PdfPageView {
       this.buildLinkLayer(annotations, viewport, linkHandler);
       const widgets = annotations as WidgetData[];
       this.buildFormLayer(widgets, viewport, formValues, onFormChange);
-      if (this.textItems.length > 0 && !widgets.some((a) => a.subtype === "Widget")) void this.addFlatFields(page, viewport, formValues, onFormChange, stale);
+      if (!widgets.some((a) => a.subtype === "Widget")) void this.addFlatFields(page, viewport, formValues, onFormChange, stale);
 
       this._renderedScale = scale;
       this._renderedDpr = dpr;
@@ -746,6 +747,17 @@ export class PdfPageView {
     }
   }
 
+  private async findPlaces(page: PDFPageProxy, stale: () => boolean): Promise<FlatPlace[]> {
+    const search = async () => {
+      const drawn = this.textItems.length > 0 ? await findFlatFields(page, this.textItems) : [];
+      if (drawn.length > 0 || !this.liveText) return drawn;
+      return findScanFields(page, this.textItems, () => this.liveText!.read(page, page.rotate, () => !stale() && this.wrapper.isConnected));
+    };
+    const places = await (this.flatFields ??= search().catch(() => null));
+    if (!places) this.flatFields = null;
+    return places ?? [];
+  }
+
   private async addFlatFields(
     page: PDFPageProxy,
     viewport: PageViewport,
@@ -754,8 +766,7 @@ export class PdfPageView {
     stale: () => boolean,
   ): Promise<void> {
     const filled = filledPlaces(storedValues, this.pageNum);
-    this.flatFields ??= findFlatFields(page, this.textItems).catch(() => []);
-    const places = filled.length > 0 ? filled : await this.flatFields;
+    const places = filled.length > 0 ? filled : await this.findPlaces(page, stale);
     if (stale() || this._viewport !== viewport || places.length === 0) return;
     this.buildFormLayer(places.map(widgetOf), viewport, storedValues, (name, val) => {
       for (const key of places.map(flatKey)) if (!storedValues.has(key)) onChange(key, "");

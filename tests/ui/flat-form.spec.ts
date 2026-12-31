@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { FormFieldValue } from "../../src/models";
 import { expect, start, test } from "./fixture";
@@ -43,6 +45,23 @@ test("a line with ticks takes one letter per box, also when the text of the page
   await boxes.fill("LOVELACE");
   const [field] = await saved(page);
   expect(field).toMatchObject({ value: "LOVELACE", place: { kind: "comb", cells: 12 } });
+});
+
+test("fill in the scan of a form", async ({ page }) => {
+  const recognized = JSON.parse(readFileSync(join(import.meta.dirname, "scanned-form-words.json"), "utf8")) as unknown;
+  await start(page, { stub: { startupFile: "/docs/scanned-form.pdf", pages: 1, recognized } });
+  await expect(flat(page, "Surname")).toHaveAttribute("maxlength", "20");
+  await expect(page.locator(".page-form-layer .flat")).toHaveCount(9);
+
+  await flat(page, "Surname").fill("LOVELACE");
+  await flat(page, "Eight").click();
+  await expect(flat(page, "Eight")).toBeChecked();
+  await flat(page, "Coach").fill("Grace Hopper");
+
+  const fields = await saved(page);
+  expect(fields).toHaveLength(9);
+  const value = (label: string) => fields.find((f) => f.name === label)?.value;
+  expect([value("Surname"), value("Eight"), value("Coach"), value("Town")]).toEqual(["LOVELACE", "Yes", "Grace Hopper", ""]);
 });
 
 test("a form with its own fields keeps them, and nothing is added", async ({ page }) => {

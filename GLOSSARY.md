@@ -62,7 +62,7 @@ The table of contents stored in the PDF by its author.
 _Avoid_: Bookmarks (as other PDF readers call it)
 
 **Flat form**:
-A page with places to fill in but no form fields in the file, for example a form exported from Word. EzReader finds the check boxes, the letter boxes and the lines, and makes them real form fields when the **Document** is saved.
+A page with places to fill in but no form fields in the file, for example a form exported from Word or the scan of a paper form. EzReader finds the check boxes, the letter boxes and the lines, and makes them real form fields when the **Document** is saved.
 _Avoid_: Non-interactive form, static form
 
 ### Changes to pages

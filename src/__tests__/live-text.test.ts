@@ -107,6 +107,20 @@ describe("LiveText", () => {
     expect(rec).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a waiting page when only the second caller still wants it", async () => {
+    const rec = vi.fn(async () => result([]));
+    const lt = new LiveText(rec);
+    const first = lt.read(fakePage(1), 0, () => true);
+    let wanted = true;
+    const left = lt.read(fakePage(2), 0, () => wanted);
+    const stays = lt.read(fakePage(2), 0, () => true);
+    wanted = false;
+    await first;
+    expect(await left).not.toBeNull();
+    expect(await stays).not.toBeNull();
+    expect(rec).toHaveBeenCalledTimes(2);
+  });
+
   it("stops for the session when the system has no OCR", async () => {
     const rec = vi.fn(async () => { throw { code: "no-ocr-language" }; });
     const lt = new LiveText(rec);
