@@ -95,6 +95,10 @@ describe("focusedPageAt", () => {
     expect(focusedPageAt(0, 500, 120, small)).toBe(1);
     expect(focusedPageAt(120, 500, 120, small)).toBe(3);
   });
+  it("is the first page when its top is at the top of the view, even beside a smaller page", () => {
+    const pair = [{ start: 20, size: 400 }, { start: 20, size: 300 }, { start: 440, size: 400 }];
+    expect(focusedPageAt(20, 330, 500, pair)).toBe(1);
+  });
 });
 
 describe("resolveDestination", () => {
