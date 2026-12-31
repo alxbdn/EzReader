@@ -47,6 +47,24 @@ export function garbledForm(): Buffer {
   );
 }
 
+export function repeatPage(file: Buffer, page: number, tree: number, times: number): Buffer {
+  const source = file.toString("latin1");
+  const size = Number(/\/Size (\d+)/.exec(source)![1]), root = /\/Root (\d+ 0 R)/.exec(source)![1]!;
+  const previous = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(source)![1]!;
+  const body = new RegExp(`(?:^|\\n)${page} 0 obj\\s([\\s\\S]*?)endobj`).exec(source)![1]!;
+  const copies = Array.from({ length: times - 1 }, (_, i) => size + i);
+  const kids = [page, ...copies].map((id) => `${id} 0 R`).join(" ");
+  let out = source.endsWith("\n") ? source : `${source}\n`;
+  const entries = [[tree, `<< /Type /Pages /Count ${times} /Kids [${kids}] >>\n`] as const, ...copies.map((id) => [id, body] as const)].map(([id, object]) => {
+    const at = out.length;
+    out += `${id} 0 obj\n${object}endobj\n`;
+    return `${id} 1\n${String(at).padStart(10, "0")} 00000 n \n`;
+  });
+  const xref = out.length;
+  out += `xref\n${entries.join("")}trailer\n<< /Size ${size + copies.length} /Root ${root} /Prev ${previous} >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
 export function garbledPaper(): Buffer {
   return pdfFile([column(54, 140, [
     "The old lighthouse stood at the end of the pier, white and silent.",

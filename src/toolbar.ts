@@ -47,6 +47,8 @@ export type ToolbarEvent =
   | { type: "compress" }
   | { type: "watermark" }
   | { type: "identify-copy" }
+  | { type: "bookmark" }
+  | { type: "find-fields" }
   | { type: "password" }
   | { type: "ocr" }
   | { type: "tour" }

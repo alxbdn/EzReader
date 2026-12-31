@@ -195,6 +195,8 @@ export class PdfPageView {
   private _renderedDpr = 0;
   private textItems: readonly unknown[] = [];
   private flatFields: Promise<FlatPlace[] | null> | null = null;
+  private scanLeftOut = false;
+  private addPlaces: (() => Promise<void>) | null = null;
 
   constructor(
     pageNum: number,
@@ -202,6 +204,7 @@ export class PdfPageView {
     private readonly annotations: AnnotationSession,
     private liveText: LiveText | null = null,
     private readonly events: OverlayHost = new OverlayHost(),
+    private readonly searchesScans: () => boolean = () => true,
   ) {
     this.pageNum = pageNum;
 
@@ -382,7 +385,9 @@ export class PdfPageView {
       this.buildLinkLayer(annotations, viewport, linkHandler);
       const widgets = annotations as WidgetData[];
       this.buildFormLayer(widgets, viewport, formValues, onFormChange);
-      if (!widgets.some((a) => a.subtype === "Widget")) void this.addFlatFields(page, viewport, formValues, onFormChange, stale);
+      this.addPlaces = widgets.some((a) => a.subtype === "Widget") ? null
+        : () => this.addFlatFields(page, viewport, formValues, onFormChange, stale);
+      void this.addPlaces?.();
 
       this._renderedScale = scale;
       this._renderedDpr = dpr;
@@ -398,6 +403,7 @@ export class PdfPageView {
     this._renderTask = null;
     this._page?.cleanup();
     this._page = null;
+    this.addPlaces = null;
     if (this._built) {
       for (const c of [this.canvas, this.highlightCanvas, this.annotationCanvas]) { c.width = 0; c.height = 0; }
       this.textLayer.innerHTML  = "";
@@ -751,11 +757,24 @@ export class PdfPageView {
     const search = async () => {
       const drawn = this.textItems.length > 0 ? await findFlatFields(page, this.textItems) : [];
       if (drawn.length > 0 || !this.liveText) return drawn;
+      this.scanLeftOut = !this.searchesScans();
+      if (this.scanLeftOut) return [];
       return findScanFields(page, this.textItems, () => this.liveText!.read(page, page.rotate, () => !stale() && this.wrapper.isConnected));
     };
     const places = await (this.flatFields ??= search().catch(() => null));
     if (!places) this.flatFields = null;
     return places ?? [];
+  }
+
+  async findFields(): Promise<HTMLElement[]> {
+    if (!this._built) return [];
+    if (this.formLayer.childElementCount === 0) {
+      await this.flatFields;
+      if (this.scanLeftOut) this.flatFields = null;
+      await this.addPlaces?.();
+    }
+    return [...this.formLayer.querySelectorAll<HTMLElement>(".form-field")]
+      .sort((a, b) => a.offsetTop - b.offsetTop || a.offsetLeft - b.offsetLeft);
   }
 
   private async addFlatFields(
@@ -815,6 +834,8 @@ export class PdfPageView {
   }
 }
 
+const AUTO_SCAN_PAGES = 5;
+
 export class PdfViewer {
   private pdfDoc: PDFDocumentProxy | null = null;
   private worker: PDFWorker | null = null;
@@ -827,6 +848,7 @@ export class PdfViewer {
   private _tools: ToolSelection = new ToolSelection();
   private _annotations: AnnotationSession = new AnnotationSession();
   private _formValues: Map<string, string> = new Map();
+  private _askedForFields = false;
   private _onFormChange: (name: string, val: string) => void = () => {};
   private readonly _linkHandler: LinkNavigationHandler = {
     goToDestination: (dest) => this.goToDestination(dest),
@@ -888,6 +910,19 @@ export class PdfViewer {
     for (const view of this.pageViews) {
       syncPageRibbon(view.wrapper, this.bookmarks.has(view.pageNum));
     }
+  }
+
+  async findFields(): Promise<HTMLElement | null> {
+    this._askedForFields = true;
+    const ahead = (view: PdfPageView) => (view.pageNum < this._currentPage ? this._pageCount : 0) + view.pageNum;
+    const views = this.pageViews.filter((view) => view.rendered).sort((a, b) => ahead(a) - ahead(b));
+    for (const [i, view] of views.entries()) {
+      const [field] = await view.findFields();
+      if (!field) continue;
+      void Promise.all(views.slice(i + 1).map((other) => other.findFields()));
+      return field;
+    }
+    return null;
   }
 
   get currentPage(): number   { return this._currentPage; }
@@ -991,10 +1026,12 @@ export class PdfViewer {
   }
 
   async load(filePath: string): Promise<void> {
+    this._askedForFields = false;
     await this._openDoc(convertFileSrc(filePath) + `?t=${Date.now()}`);
   }
 
   async loadWithPassword(filePath: string, password: string): Promise<void> {
+    this._askedForFields = false;
     await this._openDoc(convertFileSrc(filePath) + `?t=${Date.now()}`, password);
   }
 
@@ -1111,7 +1148,7 @@ export class PdfViewer {
       const rowEl = document.createElement("div");
       rowEl.className = "page-row";
       for (const pageNum of row) {
-        const view = new PdfPageView(pageNum, this._tools, this._annotations, this.liveText, this.overlayEvents);
+        const view = new PdfPageView(pageNum, this._tools, this._annotations, this.liveText, this.overlayEvents, () => this._askedForFields || this._pageCount <= AUTO_SCAN_PAGES);
         const dim  = this.pageDimensions[pageNum - 1];
         if (dim) view.setPlaceholderSize(dim.width * this._scale, dim.height * this._scale);
         syncPageRibbon(view.wrapper, this.bookmarks.has(pageNum));
