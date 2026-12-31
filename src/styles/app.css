@@ -1,3 +1,5 @@
+@import "./fonts.css";
+
 :root {
   color-scheme: light;
   --background: #ffffff;
@@ -27,7 +29,7 @@
   --radius: 8px;
   --radius-md: 6px;
   --radius-sm: 4px;
-  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
 :root[data-theme="dark"] {
