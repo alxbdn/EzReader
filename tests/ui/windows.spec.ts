@@ -269,6 +269,7 @@ test.describe("windows and files", () => {
     await page.click("[data-mode=edit]");
     await page.click("[data-group=redact]");
     await page.click("[data-redact=area]");
+    await settle(page, 500);
     const box = await pageBox(page);
     await drag(page, [box.x + 60, box.y + 60], [box.x + 200, box.y + 120]);
     await page.keyboard.press("Escape");

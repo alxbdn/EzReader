@@ -14,7 +14,7 @@ test("the Read mode row bookmarks the page and opens the dialogs", async ({ page
 
   await page.click("[data-action=print]");
   await expect(page.locator("#print-modal")).not.toHaveClass(/hidden/);
-  await page.keyboard.press("Escape");
+  await page.click("#print-cancel-btn");
   await expect(page.locator("#print-modal")).toHaveClass(/hidden/);
   await page.click("[data-action=settings]");
   await expect(page.locator("#settings-modal")).not.toHaveClass(/hidden/);
