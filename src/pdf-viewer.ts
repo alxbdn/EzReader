@@ -1361,8 +1361,9 @@ export class PdfViewer {
       );
       if (epoch !== this._renderEpoch) return;
       if (pageView.viewport) {
-        const baseW = pageView.viewport.width / expectedScale;
-        const baseH = pageView.viewport.height / expectedScale;
+        const { width, height, scale: drawnScale } = pageView.viewport;
+        const baseW = width / drawnScale;
+        const baseH = height / drawnScale;
         const prev = this.pageDimensions[pageView.pageNum - 1];
         if (!prev || Math.abs(prev.width - baseW) > 0.5 || Math.abs(prev.height - baseH) > 0.5) {
           this.pageDimensions[pageView.pageNum - 1] = { width: baseW, height: baseH };

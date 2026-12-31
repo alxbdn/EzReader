@@ -8,6 +8,7 @@ import {
   resolveDestination,
   toViewportRect,
   PdfPageView,
+  PdfViewer,
   type DestinationDoc,
   type LinkNavigationHandler,
 } from "../pdf-viewer";
@@ -150,6 +151,23 @@ describe("resolveDestination", () => {
     expect(await resolveDestination(doc, [5, { name: "Fit" }])).toBeNull();
     expect(await resolveDestination(doc, [-1, { name: "Fit" }])).toBeNull();
     expect(await resolveDestination(doc, null)).toBeNull();
+  });
+});
+
+describe("page size after a zoom", () => {
+  it("stays the same when an old render ends after a render at another zoom has begun", async () => {
+    const viewer = new PdfViewer(document.createElement("div"));
+    const a4 = { width: 595, height: 842 };
+    const view = { pageNum: 1, rendering: false, rendered: false, viewport: { ...a4, scale: 1 }, render: async () => {
+      view.viewport = { width: a4.width * 0.5, height: a4.height * 0.5, scale: 0.5 };
+    } };
+    const inner = viewer as unknown as { pdfDoc: object; _scale: number; _renderPage(v: unknown): Promise<void> };
+    inner.pdfDoc = {};
+    inner._scale = 1;
+    viewer.pageDimensions = [a4];
+    await inner._renderPage(view);
+    expect(viewer.pageWidthPt).toBe(595);
+    expect(viewer.pageHeightPt).toBe(842);
   });
 });
 
