@@ -27,7 +27,6 @@ export const ICON_ACTUAL_SIZE = lucide(`<path ${SOLID} d="M4.5 4h15A2.5 2.5 0 0 
 export const ICON_MODE_READ = lucide(`<path ${SOLID} d="M6.5 1.5H19A1.5 1.5 0 0 1 20.5 3v18a1.5 1.5 0 0 1-1.5 1.5H6.5a3 3 0 0 1-3-3v-15a3 3 0 0 1 3-3zM10 1.5V10l3-2.5 3 2.5V1.5zM6.7 17.5a1.1 1.1 0 0 0 0 2.5H18v-2.5z"/>`);
 export const ICON_MODE_ANNOTATE = lucide(`<path ${SOLID} d="M5 2.5h14A2.5 2.5 0 0 1 21.5 5v10.5A2.5 2.5 0 0 1 19 18H8l-4 4a.9.9 0 0 1-1.5-.7V5A2.5 2.5 0 0 1 5 2.5zM7 7v2h10V7zM7 11.5v2h6v-2z"/>`);
 export const ICON_MODE_EDIT = lucide(`<path ${SOLID} d="M14.2 4.7 16 2.9A3.6 3.6 0 0 1 21.1 8l-1.8 1.8zM12.8 6.1l5.1 5.1-9.6 9.6a2 2 0 0 1-.9.5l-4.7 1.3a1 1 0 0 1-1.3-1.3l1.3-4.7a2 2 0 0 1 .5-.9z"/>`);
-export const ICON_PEN = ICON_MODE_EDIT;
 export const ICON_INFO = lucide(`<path ${SOLID} d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM11 10.5h2v7h-2zM11 6.5h2v2.2h-2z"/>`);
 export const ICON_PAGES_1 = lucide(`<rect ${SOLID} x="5" y="2" width="14" height="9" rx="2"/><rect ${SOLID} x="5" y="13" width="14" height="9" rx="2"/>`);
 export const ICON_PAGES_2 = lucide(`<path ${SOLID} d="M11 4H4.5A2.5 2.5 0 0 0 2 6.5v11A2.5 2.5 0 0 0 4.5 20H11zM13 4h6.5A2.5 2.5 0 0 1 22 6.5v11a2.5 2.5 0 0 1-2.5 2.5H13z"/>`);

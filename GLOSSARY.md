@@ -29,9 +29,6 @@ _Avoid_: Allowed file, permission
 **Tab**:
 One **Document** in a window. A tab that is not shown is parked and keeps its unsaved changes.
 
-**Companion**:
-The second **Document** shown beside the active one in split view.
-
 ### Marks on a page
 
 **Annotation**:

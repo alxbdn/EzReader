@@ -71,6 +71,25 @@ test.describe("windows and files", () => {
     await expect(tabs(page).filter({ has: page.locator(":scope[title*=linearized]") })).toHaveCount(1);
   });
 
+  test("one document fills the window: no side by side view in the tab menu or on the keyboard", async ({ page }) => {
+    await start(page, { doc: true });
+    const box = await pageBox(page);
+    await drop(page, ["/docs/form-acroform.pdf"], { x: box.x + 200, y: box.y + 200 });
+    await expect(tabs(page)).toHaveCount(2);
+    await settle(page, 500);
+    await tabs(page).first().click({ button: "right" });
+    await expect(page.locator(".ctx-menu .menu-entry")).toContainText(["Open in a new window", "Rename", "Close", "Close the others"]);
+    await expect(page.locator(".ctx-menu .menu-entry", { hasText: "side by side" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+Shift+Backslash");
+    await settle(page, 300);
+    const widths = await page.evaluate(() => {
+      const width = (id: string) => document.getElementById(id)!.getBoundingClientRect().width;
+      return { area: width("viewer-area"), sidebar: width("page-sidebar"), viewer: width("viewer-scroll") };
+    });
+    expect(Math.abs(widths.area - widths.sidebar - widths.viewer)).toBeLessThan(2);
+  });
+
   test("drop a document between two thumbnails to insert its pages", async ({ page }) => {
     await start(page, { doc: true });
     const thumbs = page.locator(".page-sidebar-thumb");
