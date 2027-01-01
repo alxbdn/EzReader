@@ -66,6 +66,12 @@ describe("rules of the pipeline", () => {
     expect(names.filter((name) => /^ {4}branches: \[main\]/m.test(events(name))).sort()).toEqual(["main.yml", "pull-request.yml"]);
   });
 
+  test("the fuzzing uses the libraries of the app", () => {
+    const fuzz = read("checks.yml").split("\n  fuzz:\n")[1].split("\n  perf:\n")[0];
+    expect(fuzz.indexOf("cp src-tauri/Cargo.lock src-tauri/fuzz/Cargo.lock")).toBeGreaterThan(0);
+    expect(fuzz.indexOf("cp src-tauri/Cargo.lock")).toBeLessThan(fuzz.indexOf("rust-cache"));
+  });
+
   test("the browser image has the version of Playwright", () => {
     const { devDependencies } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     expect(read("checks.yml")).toContain(`mcr.microsoft.com/playwright:v${devDependencies["@playwright/test"]}-`);

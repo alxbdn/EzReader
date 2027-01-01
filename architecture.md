@@ -97,4 +97,4 @@ A separate program (`ezreader-voice`) that turns text into speech with [Pocket T
 | End-to-end on the real app | `tests/e2e/` | `npm run test:e2e` |
 | Load test | `tests/perf/` | `npm run test:perf` |
 | Voice stress test | `tests/perf/voice.mjs` | `npm run test:perf:voice` (Windows, after `npm run build:voice`) |
-| Fuzzing | `src-tauri/fuzz/` | `cargo fuzz run <target>` |
+| Fuzzing | `src-tauri/fuzz/` | `cargo fuzz run <target>`, after you copy `src-tauri/Cargo.lock` into `src-tauri/fuzz/` |
