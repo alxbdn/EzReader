@@ -1072,9 +1072,8 @@ export class PageSidebar {
   private scrollIntoViewIfNeeded(el: HTMLElement): void {
     const list = this.list.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    if (r.top < list.top || r.bottom > list.bottom) {
-      el.scrollIntoView({ block: "nearest" });
-    }
+    if (r.top < list.top) this.list.scrollTop += r.top - list.top;
+    else if (r.bottom > list.bottom) this.list.scrollTop += Math.min(r.bottom - list.bottom, r.top - list.top);
   }
 
   private t(key: keyof Translations, fallback: string): string {

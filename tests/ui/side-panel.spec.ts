@@ -81,6 +81,7 @@ test("the annotations are in reading order, and a highlight shows its words befo
 test("the panel scrolls in the smallest window, and the rest of the window stays in place", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 480 });
   await start(page, { doc: true });
+  expect(await page.locator("#page-sidebar").evaluate((el) => el.scrollTop)).toBe(0);
   await page.locator("#page-sidebar").evaluate((el) => { el.scrollTop = el.scrollHeight; });
   const moved = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")!].map((el) => el.scrollTop));
   expect(moved).toEqual([0, 0, 0]);
