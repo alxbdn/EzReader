@@ -179,10 +179,15 @@ function invoke(cmd, args) {
   );
 }
 
+function isMoving(el) {
+  return driver.executeScript((el) => document.getAnimations().some((a) =>
+    a.playState === "running" && a.effect.target?.contains(el) && a.effect.getComputedTiming().endTime !== Infinity), el);
+}
+
 async function click(css) {
   const el = await driver.findElement(By.css(css));
   try {
-    await driver.wait(async () => (await el.isDisplayed()) && (await el.isEnabled()), 15000);
+    await driver.wait(async () => (await el.isDisplayed()) && (await el.isEnabled()) && !(await isMoving(el)), 15000);
   } catch (e) {
     throw new Error(`${css} cannot be clicked: ${await whyNotClickable(el)}`, { cause: e });
   }
