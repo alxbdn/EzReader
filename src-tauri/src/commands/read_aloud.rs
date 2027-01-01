@@ -184,10 +184,13 @@ fn installed_program() -> Option<(PathBuf, PathBuf)> {
     }
     let app = std::env::current_exe().ok()?;
     let folder = app.parent()?;
-    program_in(folder, &folder.join(voices_from_program(std::env::consts::OS))).or_else(|| {
+    let installed = program_in(folder, &folder.join(voices_from_program(std::env::consts::OS)));
+    #[cfg(debug_assertions)]
+    let installed = installed.or_else(|| {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("voice");
-        cfg!(debug_assertions).then(|| program_in(&source.join("target/release"), &source.join("pack")))?
-    })
+        program_in(&source.join("target/release"), &source.join("pack"))
+    });
+    installed
 }
 
 #[cfg(target_arch = "x86_64")]
