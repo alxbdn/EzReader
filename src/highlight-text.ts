@@ -1,3 +1,6 @@
+import type { PDFPageProxy } from "pdfjs-dist";
+import type { HighlightAnnotation } from "./models";
+
 export interface Box {
   left: number;
   top: number;
@@ -56,6 +59,51 @@ export function textUnder(layer: HTMLElement, boxes: Box[]): string {
     const r = span.getBoundingClientRect();
     if (!boxes.some((b) => overlaps({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }, b))) continue;
     glyphs.push(...glyphsOf(span));
+  }
+  return joinGlyphs(glyphs, boxes);
+}
+
+const DESCENT = 0.2;
+
+type Measure = (text: string) => number;
+
+function textMeasure(): Measure {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return (text) => text.length;
+  ctx.font = "100px sans-serif";
+  return (text) => ctx.measureText(text).width;
+}
+
+const around = (points: number[][]): Box => ({
+  left: Math.min(...points.map((p) => p[0]!)),
+  right: Math.max(...points.map((p) => p[0]!)),
+  top: Math.min(...points.map((p) => p[1]!)),
+  bottom: Math.max(...points.map((p) => p[1]!)),
+});
+
+export async function highlightedText(page: PDFPageProxy, rects: HighlightAnnotation["rects"]): Promise<string> {
+  const viewport = page.getViewport({ scale: 1 });
+  const at = (x: number, y: number) => viewport.convertToViewportPoint(x, y) as number[];
+  const boxes = rects.map((r) => around([at(r.x, r.y), at(r.x + r.width, r.y + r.height)]));
+  const measure = textMeasure();
+  const glyphs: Glyph[] = [];
+  for (const item of (await page.getTextContent()).items) {
+    if (!("str" in item) || !item.str) continue;
+    const [a, b, , , x, y] = item.transform as [number, number, number, number, number, number];
+    const size = Math.hypot(a, b);
+    if (!size) continue;
+    const [ux, uy] = [a / size, b / size];
+    const part = (from: number, to: number): Box => around([from, to].flatMap((along) =>
+      [-DESCENT * size, (1 - DESCENT) * size].map((up) => at(x + ux * along - uy * up, y + uy * along + ux * up))));
+    const whole = part(0, item.width);
+    if (!boxes.some((box) => overlaps(whole, box))) continue;
+    const scale = item.width / (measure(item.str) || 1);
+    let from = 0;
+    for (let i = 0; i < item.str.length; i++) {
+      const to = measure(item.str.slice(0, i + 1)) * scale;
+      glyphs.push({ text: item.str[i]!, box: part(from, to) });
+      from = to;
+    }
   }
   return joinGlyphs(glyphs, boxes);
 }

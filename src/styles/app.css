@@ -1243,7 +1243,11 @@ button.sb-title:focus-visible { outline-offset: -2px; }
 .sb-section.folded .sb-chevron svg { transform: rotate(-90deg); }
 .sb-section.folded > .sb-title { margin-bottom: 0; }
 .sb-section.folded > :not(.sb-title) { display: none; }
-.sb-section.sb-pages { flex: 1; min-height: 0; padding: 10px 0 0; }
+.sb-section:not(.folded, .sb-pages):has(.sb-mark, .side-tab) { flex-shrink: 1; min-height: 78px; }
+.sb-section.side-tabs:has(.side-tab) { min-height: 112px; }
+.sb-section.sb-pages { flex: 1 0 0; min-height: min(300px, 45%); padding: 10px 0 0; }
+.sb-section.sb-pages.folded { min-height: 32px; }
+.sb-section.locked .epub-mark-remove { display: none; }
 .sb-pages > .sb-title { margin-left: 8px; margin-right: 8px; }
 
 :is(.side-tabs-list, .sb-marks, .page-sidebar-list, .page-sidebar-outline)::-webkit-scrollbar { width: 8px; }
@@ -4634,7 +4638,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 
 .side-tabs { transition: background-color 0.12s ease-out; }
 .side-tabs[hidden] { display: none; }
-.side-tabs-list, .sb-marks { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-height: min(150px, 20vh); margin: 0 -8px; padding-left: 8px; overflow-x: hidden; overflow-y: auto; }
+.side-tabs-list, .sb-marks { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 32px; max-height: 150px; margin: 0 -8px; padding-left: 8px; overflow-x: hidden; overflow-y: auto; }
 .side-tab-open { margin-top: 2px; }
 .side-tab,
 .sb-mark {

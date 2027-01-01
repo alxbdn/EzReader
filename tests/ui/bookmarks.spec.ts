@@ -8,7 +8,7 @@ const opacity = (page: Page) => corner(page, 1).evaluate((el) => Number(getCompu
 
 test("click the corner of a page to add and remove a bookmark", async ({ page }) => {
   await start(page, { doc: true });
-  const tip = page.locator(".sb-marks-empty");
+  const tip = page.locator(".sb-bookmarks .sb-marks-empty");
   await expect(tip).toHaveText("Click the top right corner of a page to bookmark it.");
   expect(await opacity(page)).toBe(0);
 
