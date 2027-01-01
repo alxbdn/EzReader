@@ -24,8 +24,8 @@ async function savedKinds(page: Page): Promise<string[]> {
 
 async function addNote(page: Page) {
   await page.click("[data-mode=annotate]");
-  const box = await pageBox(page);
   await page.click("[data-group=note]");
+  const box = await pageBox(page);
   await page.mouse.click(box.x + 120, box.y + 140);
   await settle(page, 300);
   await page.keyboard.type("Unsaved");
