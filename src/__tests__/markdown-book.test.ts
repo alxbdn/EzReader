@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import { isBookPath, isScrollingPage, openBook } from "../books";
 import { ResourceUrls } from "../epub-book";
-import { printableHtml } from "../epub-pdf";
 
 async function read(text: string) {
   const book = await openBook("notes.md", new TextEncoder().encode(text));
@@ -74,12 +73,5 @@ describe("Markdown files", () => {
   it("refuse an empty or binary file", async () => {
     await expect(read(" \n")).rejects.toThrow("empty file");
     await expect(read("a\u0000b")).rejects.toThrow("not a text file");
-  });
-
-  it("print with light colors", async () => {
-    const { chapter } = await read("# Title\n");
-    const html = printableHtml(chapter, "Title");
-    expect(html).toContain("--page: #ffffff");
-    expect(html).not.toContain("<html data-theme");
   });
 });

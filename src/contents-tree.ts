@@ -39,6 +39,8 @@ export class ContentsTree {
       this.rows.push(this.row(entry, i, [...open], hasChildren));
       open.push(i);
     });
+    const roots = this.rows.filter((r) => r.parents.length === 0);
+    this.rows.forEach((r, i) => { if (r.toggle && !(roots.length === 1 && r === roots[0])) this.closed.add(i); });
     this.list.replaceChildren(...this.rows.map((r) => r.el));
     this.refresh();
   }

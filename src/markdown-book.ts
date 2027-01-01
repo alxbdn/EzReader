@@ -8,13 +8,13 @@ const PAGE = "page";
 const MARKDOWN_CSS = `
 :root {
   color-scheme: light;
-  --page: #ffffff; --text: #09090b; --quiet: #71717a; --fill: #f4f4f5; --line: #e4e4e7; --mark: #18181b; --mark-text: #fafafa;
-  --code-comment: #63636b; --code-keyword: #7c3aed; --code-string: #166534; --code-number: #a34a07; --code-title: #1d4ed8;
+  --page: #ffffff; --text: #09090b; --quiet: #71717a; --fill: #f4f4f5; --line: #e4e4e7; --mark: #18181b; --mark-text: #fafafa; --button-line: #e4e4e7;
+  --code-comment: #63636b; --code-keyword: #7c3aed; --code-string: #166534; --code-number: #a34a07; --code-title: #1d4ed8; --done: #16a34a;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #09090b; --text: #fafafa; --quiet: #a1a1aa; --fill: #27272a; --line: #27272a; --mark: #fafafa; --mark-text: #18181b;
-  --code-comment: #a1a1aa; --code-keyword: #c4b5fd; --code-string: #86efac; --code-number: #fcd34d; --code-title: #93c5fd;
+  --page: #09090b; --text: #fafafa; --quiet: #a1a1aa; --fill: #27272a; --line: #27272a; --mark: #fafafa; --mark-text: #18181b; --button-line: #3f3f46;
+  --code-comment: #a1a1aa; --code-keyword: #c4b5fd; --code-string: #86efac; --code-number: #fcd34d; --code-title: #93c5fd; --done: #4ade80;
 }
 html { background: var(--page); }
 body { box-sizing: border-box; max-width: 50rem; margin: 0 auto; padding: 2.25rem 2rem 4rem; background: var(--page); color: var(--text); font: 1rem/1.65 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
@@ -37,6 +37,13 @@ li.ez-task { list-style: none; }
 code, kbd, samp { font-family: Consolas, "Cascadia Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace; font-size: 0.875em; }
 :not(pre) > code, kbd { padding: 0.125rem 0.375rem; border-radius: 4px; background: var(--fill); }
 pre { padding: 0.875rem 1rem; border-radius: 8px; background: var(--fill); line-height: 1.55; overflow-x: auto; }
+.ez-code { position: relative; margin: 0 0 1rem; }
+.ez-code pre { margin: 0; }
+.ez-copy { position: absolute; top: 0.375rem; right: 0.375rem; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 1px solid var(--button-line); border-radius: 6px; background: var(--page); color: var(--text); cursor: pointer; }
+.ez-copy:hover { background: var(--fill); }
+.ez-copy:focus-visible { outline: 2px solid var(--quiet); outline-offset: 2px; }
+.ez-copy.done { color: var(--done); }
+.ez-copy svg { width: 0.875rem; height: 0.875rem; }
 blockquote { margin-left: 0; margin-right: 0; padding-left: 1rem; border-left: 1px solid var(--quiet); color: var(--quiet); }
 blockquote > :last-child { margin-bottom: 0; }
 table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.9375rem; }
@@ -47,7 +54,6 @@ th[align="right"], td[align="right"] { text-align: right; }
 hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--line); }
 img { max-width: 100%; height: auto; }
 .ez-picture { color: var(--quiet); }
-@media print { pre { white-space: pre-wrap; } table { display: table; } }
 ${CODE_CSS}`;
 
 const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -101,6 +107,7 @@ function replaceMissingPictures(doc: Document): void {
 
 export class MarkdownBook implements Book, ContentSource {
   readonly followsTheme = true;
+  readonly isMarkdown = true;
 
   private constructor(readonly info: BookInfo, private readonly doc: Document) {}
 

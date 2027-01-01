@@ -152,6 +152,7 @@ export class EpubBook implements Book, ContentSource {
 export interface Book {
   readonly info: BookInfo;
   readonly followsTheme?: boolean;
+  readonly isMarkdown?: boolean;
   chapter(index: number, urls: ResourceUrls): Promise<Chapter>;
 }
 
