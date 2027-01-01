@@ -103,7 +103,7 @@ export function setUpExport(d: ExportDeps): ExportFlow {
       const audio = d.audio?.();
       if (book && audio && book.hasText) d.modal.openBook(book, audio);
       else if (book) void book.toPdf();
-      else if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, docStem(), audio);
+      else if (d.viewer.isLoaded()) d.modal.open(d.viewer.pageCount, audio);
     },
     docStem,
   };

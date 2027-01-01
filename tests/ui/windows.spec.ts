@@ -383,9 +383,9 @@ test.describe("windows and files", () => {
     const tooLong = await page.evaluate(async () => {
       const load = (path: string) => import(path) as Promise<Record<string, unknown>>;
       const { TRANSLATIONS } = await load("/src/i18n.ts") as { TRANSLATIONS: Record<string, unknown> };
-      const { ExportModal } = await load("/src/export-modal.ts") as { ExportModal: new () => { box: HTMLElement; applyTranslations(t: unknown): void; open(pages: number, name: string): void; close(): void } };
+      const { ExportModal } = await load("/src/export-modal.ts") as { ExportModal: new () => { box: HTMLElement; applyTranslations(t: unknown): void; open(pages: number): void; close(): void } };
       const modal = new ExportModal();
-      modal.open(4, "report");
+      modal.open(4);
       const found = Object.entries(TRANSLATIONS).flatMap(([lang, t]) => {
         modal.applyTranslations(t);
         return [...modal.box.querySelectorAll<HTMLElement>(".ez-card-center .ez-card-sub")].filter((e) => e.offsetHeight > 24).map((e) => `${lang}: ${e.textContent}`);
@@ -396,10 +396,14 @@ test.describe("windows and files", () => {
     expect(tooLong).toEqual([]);
   });
 
-  test("the chosen format has an outline and no fill", async ({ page }) => {
+  test("the chosen format has the colours of the main button", async ({ page }) => {
     await start(page, { doc: true });
     await menuEntry(page, 0, /Export/);
-    await expect(page.locator(".export-box .ez-card.active")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const dialog = page.locator(".export-box");
+    await dialog.getByRole("button", { name: /^JPEG/ }).click();
+    const fill = await dialog.locator(".btn-primary").evaluate((b) => getComputedStyle(b).backgroundColor);
+    await expect(dialog.locator(".ez-card.active")).toHaveCSS("background-color", fill);
+    await expect(dialog.locator(".ez-card.active")).toHaveText(/^JPEG/);
   });
 
   test("export the text to Word", async ({ page }) => {
