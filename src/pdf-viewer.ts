@@ -12,6 +12,7 @@ import { AnnotationSession } from "./annotation-session";
 import { CSS_UNITS, MIN_SCALE, MAX_SCALE, type FlatPlace } from "./models";
 import { openUrl } from "./tauri-bridge";
 import { isGarbled } from "./garbled-text";
+import { lineEnds, type TextPiece } from "./line-ends";
 import { LiveText, hasRealText, layoutOcr, renderOcrLayer } from "./live-text";
 import { findScanFields } from "./scan-fields";
 import { bookmarkLabels, buildBookmarkCorner, syncBookmarkCorner } from "./bookmarks";
@@ -443,12 +444,12 @@ export class PdfPageView {
     const measureCtx = document.createElement("canvas").getContext("2d")!;
     let lastFont = "";
 
-    for (const rawItem of textContent.items) {
-      if (!("str" in rawItem)) continue;
-      const item = rawItem as { str: string; transform: number[]; width: number; height: number; fontName?: string };
+    const items = textContent.items.filter((item) => "str" in item) as (TextPiece & { fontName?: string })[];
+    const ends = lineEnds(items);
+    for (const [index, item] of items.entries()) {
       if (!item.str) continue;
 
-      const [a, b, , , tx, ty] = item.transform;
+      const [a, b, , , tx, ty] = item.transform as number[];
       const [vx, vy]  = viewport.convertToViewportPoint(tx, ty);
       const [vpx, vpy] = viewport.convertToViewportPoint(tx + a, ty + b);
       const fontSizePx = Math.hypot(vpx - vx, vpy - vy);
@@ -491,6 +492,16 @@ export class PdfPageView {
       if (transforms.length) span.style.transform = transforms.join(" ");
 
       fragment.appendChild(span);
+      const end = ends.get(index);
+      if (end) {
+        const gap = document.createElement("i");
+        const turn = (angleDeg * Math.PI) / 180;
+        gap.append(end === "\n" ? document.createElement("br") : end);
+        gap.style.left = `${vx + widthPx * Math.cos(turn)}px`;
+        gap.style.top = `${vy + widthPx * Math.sin(turn) - fontSizePx * (1 - DESCENT)}px`;
+        gap.style.height = gap.style.fontSize = `${fontSizePx}px`;
+        fragment.appendChild(gap);
+      }
     }
     this.textLayer.appendChild(fragment);
     return hasRealText(textContent.items);

@@ -1859,6 +1859,16 @@ button.sb-title:focus-visible { outline-offset: -2px; }
   z-index: 1;
 }
 
+.page-text-layer > i {
+  position: absolute;
+  overflow: hidden;
+  line-height: 1;
+  white-space: pre;
+  color: transparent;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+
 .page-text-layer .ocr-line {
   position: absolute;
   font-family: sans-serif;
