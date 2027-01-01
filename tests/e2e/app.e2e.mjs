@@ -465,10 +465,18 @@ async function savedAs(what, path, expected, read) {
 }
 
 async function drag(from, to, start = {}, end = {}) {
+  const [a, b] = await driver.executeScript((...places) => {
+    document.querySelector(places[0]).scrollIntoView({ block: "nearest" });
+    return places.map((css) => {
+      const r = document.querySelector(css).getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+  }, from, to);
+  const x = a.x + (start.x ?? 0), y = a.y + (start.y ?? 0);
   await driver.actions({ async: true })
-    .move({ origin: from, ...start }).press()
-    .move({ origin: from, x: (start.x ?? 0) + 8, y: (start.y ?? 0) + 8, duration: 100 })
-    .move({ origin: to, ...end, duration: 300 })
+    .move({ x, y }).press()
+    .move({ x: x + 8, y: y + 8, duration: 100 })
+    .move({ x: b.x + (end.x ?? 0), y: b.y + (end.y ?? 0), duration: 300 })
     .release().perform();
 }
 
@@ -1263,7 +1271,7 @@ describe("tour: tabs and windows", () => {
 
   test("dragging a tab changes the order", async () => {
     await openTabs();
-    await drag(await driver.findElement(By.css(".side-tab[data-tab]:first-child")), await driver.findElement(By.css(".side-tab[data-tab]:last-child")), {}, { y: 10 });
+    await drag(".side-tab[data-tab]:first-child", ".side-tab[data-tab]:last-child", {}, { y: 10 });
     await until("the new order", async () => (await tabNames()).join() === "delta.pdf,alpha.pdf");
     assert.equal(await activeTab(), "alpha.pdf");
     await waitForDocument(3);
@@ -1311,7 +1319,7 @@ describe("tour: tabs and windows", () => {
     await launch(file);
     await waitForDocument(3);
     await waitForStillPage();
-    await drag(await driver.findElement(By.css(".page-sidebar-thumb[data-page='2'] .page-sidebar-frame")), await driver.findElement(By.id("viewer-scroll")));
+    await drag(".page-sidebar-thumb[data-page='2'] .page-sidebar-frame", "#viewer-scroll");
     await until("a second tab", async () => (await tabNames()).length === 2);
     await waitForDocument(1);
     assert.match(await activeTab(), /alpha \(page 2\)/);
@@ -1420,9 +1428,9 @@ describe("tour: pages", () => {
 
   test("dragging a page changes the order, undo and redo follow, and Save writes it", async () => {
     const file = await openLetters("Alpha", "Beta", "Gamma");
-    const thumb = (n) => driver.findElement(By.css(`.page-sidebar-thumb[data-page='${n}'] .page-sidebar-frame`));
+    const thumb = (n) => `.page-sidebar-thumb[data-page='${n}'] .page-sidebar-frame`;
     const words = () => driver.executeScript(() => document.querySelector("#viewer-scroll .page-wrapper[data-page='1'] .page-text-layer")?.textContent ?? "");
-    await drag(await thumb(2), await thumb(1));
+    await drag(thumb(2), thumb(1));
     await until("Beta first", async () => /Beta/.test(await words()));
     await ctrl("z");
     await until("Alpha first again", async () => /Alpha/.test(await words()));
