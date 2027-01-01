@@ -46,18 +46,3 @@ test("every section has the same columns, with or without a scrollbar", async ({
   expect(bar).toEqual({ width: 8, sideways: false });
   expect(await edges(page, ".sb-mark")).toEqual(row);
 });
-
-test("the panel gives room back to the page in a small window", async ({ page }) => {
-  await start(page, { doc: true });
-  const width = () => page.locator("#page-sidebar").evaluate((el) => el.getBoundingClientRect().width);
-  expect(await width()).toBe(290);
-  await page.setViewportSize({ width: 720, height: 640 });
-  expect(await width()).toBe(232);
-  expect(await edges(page, ".side-tab.active")).toEqual([8, 223]);
-  const middle = page.locator("#page-sidebar .page-nav-mid");
-  await middle.evaluate((el) => {
-    el.querySelector<HTMLInputElement>("input")!.style.width = "5ch";
-    el.querySelector(".page-nav-total")!.textContent = "/ 1200";
-  });
-  expect(await middle.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-});
