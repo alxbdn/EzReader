@@ -25,9 +25,16 @@ describe("contents tree", () => {
     expect(rows().map((r) => r.querySelector(".contents-toggle") !== null)).toEqual([true, true, false, false]);
   });
 
+  it("starts with closed branches, and opens the only main heading", () => {
+    expect(shown()).toEqual(["Book", "One", "Two"]);
+    tree.show([entry("One", 0), entry("Deep", 1), entry("Two", 0), entry("Deeper", 1)]);
+    expect(shown()).toEqual(["One", "Two"]);
+  });
+
   it("folds and unfolds a branch and keeps inner branches as they were", () => {
     toggle(1).click();
-    expect(shown()).toEqual(["Book", "One", "Two"]);
+    expect(shown()).toEqual(["Book", "One", "Deep", "Two"]);
+    toggle(1).click();
     toggle(0).click();
     expect(shown()).toEqual(["Book"]);
     expect(toggle(0).getAttribute("aria-expanded")).toBe("false");
@@ -37,9 +44,10 @@ describe("contents tree", () => {
 
   it("marks the closest visible heading as the current one", () => {
     tree.setCurrent(2);
+    expect(current()).toBe("One");
+    toggle(1).click();
     expect(current()).toBe("Deep");
     toggle(1).click();
-    expect(current()).toBe("One");
     toggle(0).click();
     expect(current()).toBe("Book");
   });

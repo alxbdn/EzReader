@@ -4,7 +4,7 @@ import { ContentsTree } from "./contents-tree";
 import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
 import type { Translations } from "./i18n";
-import { ICON_CLOSE, ICON_EXPORT, ICON_TOC } from "./icons";
+import { ICON_CHECK, ICON_COPY, ICON_EXPORT, ICON_TOC } from "./icons";
 import { SearchPill } from "./search-pill";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 import { isDarkTheme, ThemeSwitch, ZoomControl } from "./view-controls";
@@ -50,6 +50,8 @@ export class WebPageReader implements BookReader {
   private scale = storedZoom();
   private urls = new ResourceUrls();
   private noResults = "No results";
+  private copyLabel = "Copy text";
+  private canConvert = false;
   private headings: (Element | null)[] = [];
   private picked: number | null = null;
   private picture: HTMLImageElement | null = null;
@@ -61,7 +63,6 @@ export class WebPageReader implements BookReader {
   private readonly tocBtn = button(ICON_TOC);
   private readonly contents = new ContentsTree((entry) => this.goToEntry(entry));
   private readonly pdfBtn = button(ICON_EXPORT);
-  private readonly closeBtn = button(ICON_CLOSE);
   private readonly theme: ThemeSwitch;
   private readonly search = new SearchPill();
   private readonly matches = new TextMatches((match) => match.startContainer.parentElement?.scrollIntoView({ block: "center" }));
@@ -81,11 +82,9 @@ export class WebPageReader implements BookReader {
     const left = document.createElement("div");
     left.className = "epub-bar-side";
     left.append(this.tocBtn, this.zoom.el, actions);
-    const divider = document.createElement("span");
-    divider.className = "epub-divider";
     const right = document.createElement("div");
     right.className = "epub-bar-side epub-bar-right";
-    right.append(this.search.el, this.theme.el, divider, this.closeBtn);
+    right.append(this.search.el, this.theme.el);
     const bar = document.createElement("div");
     bar.className = "epub-bar";
     bar.append(left, right);
@@ -105,7 +104,6 @@ export class WebPageReader implements BookReader {
       localStorage.setItem(TOC_KEY, open ? "1" : "0");
     });
     this.pdfBtn.addEventListener("click", () => deps.convertRequested());
-    this.closeBtn.addEventListener("click", () => deps.closeRequested());
     this.search.onSearch((query) => this.showCount(query, this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0)));
     this.search.onStep((dir) => this.showCount(this.search.query, this.matches.step(dir)));
     this.zoom.show(this.scale * 100);
@@ -115,7 +113,12 @@ export class WebPageReader implements BookReader {
   get current(): Book | null { return this.book; }
   get title(): string { return this.book?.info.title || this.path.split(/[\\/]/).pop() || ""; }
 
-  setCanConvert(can: boolean): void { this.pdfBtn.hidden = !can; }
+  setCanConvert(can: boolean): void {
+    this.canConvert = can;
+    this.showExport();
+  }
+
+  private showExport(): void { this.pdfBtn.hidden = !this.canConvert || this.book?.isMarkdown === true; }
 
   setConverting(busy: boolean): void { this.pdfBtn.disabled = busy; }
 
@@ -123,9 +126,10 @@ export class WebPageReader implements BookReader {
     this.tocBtn.title = t.ttEpubToc ?? "Contents";
     this.contents.setTitle(t.epubToc ?? "Contents");
     this.pdfBtn.title = t.ttEpubToPdf ?? "Save as PDF…";
-    this.closeBtn.title = `${t.wcClose ?? "Close"} (Ctrl+W)`;
-    for (const b of [this.tocBtn, this.pdfBtn, this.closeBtn]) b.setAttribute("aria-label", b.title);
+    for (const b of [this.tocBtn, this.pdfBtn]) b.setAttribute("aria-label", b.title);
     this.noResults = t.sbSearchNone ?? "No results";
+    this.copyLabel = t.selCopyText ?? "Copy text";
+    for (const b of Array.from(this.frame.contentDocument?.querySelectorAll<HTMLElement>(".ez-copy") ?? [])) this.nameCopyButton(b);
     this.zoom.applyTranslations(t);
     this.theme.applyTranslations(t);
     this.search.applyTranslations(t);
@@ -139,6 +143,7 @@ export class WebPageReader implements BookReader {
     this.book = book;
     this.path = path;
     this.root.hidden = false;
+    this.showExport();
     this.showContents(book);
     this.frame.classList.toggle("follows-theme", book.followsTheme === true);
     this.frame.classList.toggle("shows-picture", page.picture === true);
@@ -165,6 +170,7 @@ export class WebPageReader implements BookReader {
     for (const { name, value } of Array.from(root.attributes)) doc.documentElement.setAttribute(name, value);
     doc.documentElement.replaceChildren(...Array.from(root.childNodes));
     this.applyTheme();
+    if (book.isMarkdown) this.addCopyButtons(doc);
     this.headings = book.info.toc.map((entry) => this.target(doc, entry.fragment));
     this.matches.attach(doc);
     this.listen(doc);
@@ -225,6 +231,40 @@ export class WebPageReader implements BookReader {
         return true;
       default: return false;
     }
+  }
+
+  private addCopyButtons(doc: Document): void {
+    for (const pre of Array.from(doc.querySelectorAll("pre"))) {
+      const box = doc.createElement("div");
+      box.className = "ez-code";
+      const copy = doc.createElement("button");
+      copy.type = "button";
+      copy.className = "ez-copy";
+      copy.innerHTML = ICON_COPY;
+      this.nameCopyButton(copy);
+      copy.addEventListener("click", () => void this.copyCode(pre, copy));
+      pre.replaceWith(box);
+      box.append(pre, copy);
+    }
+  }
+
+  private nameCopyButton(copy: HTMLElement): void {
+    copy.title = this.copyLabel;
+    copy.setAttribute("aria-label", this.copyLabel);
+  }
+
+  private async copyCode(pre: HTMLElement, copy: HTMLElement): Promise<void> {
+    try {
+      await navigator.clipboard.writeText((pre.textContent ?? "").replace(/\n$/, ""));
+    } catch {
+      return;
+    }
+    copy.innerHTML = ICON_CHECK;
+    copy.classList.add("done");
+    setTimeout(() => {
+      copy.innerHTML = ICON_COPY;
+      copy.classList.remove("done");
+    }, 1200);
   }
 
   private listen(doc: Document): void {

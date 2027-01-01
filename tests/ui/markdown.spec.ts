@@ -27,7 +27,7 @@ A needle at the end.
 `;
 
 async function openNotes(page: Page) {
-  await start(page, { stub: { startupFile: "/books/notes.md" }, files: { "notes.md": Buffer.from(NOTES) } });
+  await start(page, { stub: { startupFile: "/books/notes.md", canPrintHtml: true }, files: { "notes.md": Buffer.from(NOTES) } });
   await expect(frame(page).locator("h1")).toBeVisible();
 }
 
@@ -58,16 +58,41 @@ test.describe("Markdown files", () => {
     await expect(frame(page).locator("#part-3")).toBeInViewport();
     await expect(current(page)).toHaveText("Part 3");
 
-    await reader(page).locator(".contents-toggle").nth(3).click();
+    await expect(entry("Detail 2")).toBeHidden();
     await expect(entry("Detail 3")).toBeHidden();
-    await expect(entry("Detail 2")).toBeVisible();
+    await reader(page).locator(".contents-toggle").nth(3).click();
+    await expect(entry("Detail 3")).toBeVisible();
 
     await page.keyboard.press("Home");
     await expect(current(page)).toHaveText("Release notes");
     await frame(page).getByText("the last part").click();
     await expect(current(page)).toHaveText("Part 4");
     await page.keyboard.press("End");
+    await expect(current(page)).toHaveText("Part 4");
+    await reader(page).locator(".contents-toggle").nth(4).click();
     await expect(current(page)).toHaveText("Detail 4");
+  });
+
+  test("copy a block of code with its button", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openNotes(page);
+    const copy = frame(page).getByRole("button", { name: "Copy text" });
+    await expect(copy).toHaveCount(1);
+    await copy.click();
+    await expect(copy).toHaveClass(/done/);
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied.replaceAll("\r\n", "\n")).toBe("# Average of the marks\ndef average(marks):\n    return sum(marks) / 20");
+    await expect(copy).not.toHaveClass(/done/);
+  });
+
+  test("have no Save as PDF and no second close button, and close with Ctrl+W", async ({ page }) => {
+    await openNotes(page);
+    await expect(reader(page).getByRole("button", { name: "Contents", exact: true })).toBeVisible();
+    await expect(reader(page).getByTitle("Save as PDF")).toBeHidden();
+    await expect(reader(page).getByTitle(/Close/)).toHaveCount(0);
+    await page.keyboard.press("Control+w");
+    await expect(reader(page)).toBeHidden();
+    await expect(page.locator("#welcome-screen")).toBeVisible();
   });
 
   test("keep the contents closed for the next file and stay searchable", async ({ page }) => {

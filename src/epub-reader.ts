@@ -1,7 +1,7 @@
 import { ResourceUrls, type Book, type Chapter } from "./epub-book";
 import { openBook, type BookReader, type BookReaderDeps } from "./books";
 import type { Translations } from "./i18n";
-import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
+import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
 import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
 import { EpubSpeech } from "./epub-speech";
@@ -91,7 +91,6 @@ export class EpubReader implements BookReader {
   private readonly theme: ThemeSwitch;
   readonly search = new SearchPill();
   readonly readAloud: ReadAloudPlayer;
-  private readonly closeBtn: HTMLButtonElement;
   private readonly toc_: HTMLElement;
   private readonly marksTitle: HTMLElement;
   private readonly marksList: HTMLElement;
@@ -146,10 +145,7 @@ export class EpubReader implements BookReader {
     const right = document.createElement("div");
     right.className = "epub-bar-side epub-bar-right";
     this.theme = new ThemeSwitch((dark) => this.deps.themeToggled(dark));
-    this.closeBtn = button("icon-btn", ICON_CLOSE);
-    const divider = document.createElement("span");
-    divider.className = "epub-divider";
-    right.append(this.search.el, this.theme.el, divider, this.closeBtn);
+    right.append(this.search.el, this.theme.el);
     this.bar.append(left, pill, right);
 
     const body = document.createElement("div");
@@ -184,7 +180,6 @@ export class EpubReader implements BookReader {
     this.tocBtn.addEventListener("click", () => this.setTocOpen(this.toc_.hidden === true));
     this.prevBtn.addEventListener("click", () => this.turn(-1));
     this.nextBtn.addEventListener("click", () => this.turn(1));
-    this.closeBtn.addEventListener("click", () => this.deps.closeRequested());
     this.pdfBtn.addEventListener("click", () => this.deps.convertRequested());
     this.cleanBtn.addEventListener("click", () => void this.setClean(!this.clean));
     this.markBtn.addEventListener("click", () => this.toggleMark());
@@ -259,14 +254,13 @@ export class EpubReader implements BookReader {
     this.tocBtn.title = text(t, "ttEpubToc", "Contents");
     this.prevBtn.title = text(t, "ttEpubPrev", "Previous page (←)");
     this.nextBtn.title = text(t, "ttEpubNext", "Next page (→)");
-    this.closeBtn.title = text(t, "ttEpubClose", "Close book (Ctrl+W)");
     this.showExport();
     this.cleanBtn.title = text(t, "ttEpubClean", "Clean formatting");
     this.infoBtn.title = text(t, "ttInfo", "Document info");
     this.brightness.setTitle(text(t, "settingsBrightness", "Page brightness"));
     this.tocTitle.textContent = text(t, "epubToc", "Contents");
     this.marksTitle.textContent = text(t, "epubBookmarks", "Bookmarks");
-    for (const b of [this.tocBtn, this.prevBtn, this.nextBtn, this.cleanBtn, this.infoBtn, this.closeBtn]) {
+    for (const b of [this.tocBtn, this.prevBtn, this.nextBtn, this.cleanBtn, this.infoBtn]) {
       b.setAttribute("aria-label", b.title);
     }
     if (t) {
@@ -600,7 +594,10 @@ export class EpubReader implements BookReader {
       b.className = "epub-toc-entry";
       b.dataset["index"] = String(i);
       b.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
-      b.textContent = entry.label;
+      const label = document.createElement("span");
+      label.className = "epub-toc-label";
+      label.textContent = entry.label;
+      b.append(label);
       b.title = entry.label;
       this.tocList.append(b);
     });
