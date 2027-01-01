@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioSource, Survey } from "../audio-export";
 import { ExportModal, type ExportRequest } from "../export-modal";
 
+const made: ExportModal[] = [];
+
+function newModal(): ExportModal {
+  const modal = new ExportModal();
+  made.push(modal);
+  return modal;
+}
+
+afterEach(() => made.splice(0).forEach((modal) => modal.close()));
+
 function open(): { modal: ExportModal; requests: ExportRequest[] } {
   document.body.innerHTML = "";
-  const modal = new ExportModal();
+  const modal = newModal();
   const requests: ExportRequest[] = [];
   modal.onExport((r) => requests.push(r));
   modal.open(4);
@@ -69,7 +79,7 @@ describe("export dialog: MP3", () => {
   function openAudio(found: Survey, busy = false) {
     document.body.innerHTML = "";
     const source = { busy, survey: vi.fn(async () => found), listen: vi.fn(async () => {}), silence: vi.fn() } satisfies AudioSource;
-    const modal = new ExportModal();
+    const modal = newModal();
     const requests: ExportRequest[] = [];
     modal.onExport((r) => requests.push(r));
     modal.open(40, source);
@@ -142,7 +152,7 @@ describe("export dialog: a book", () => {
     document.body.innerHTML = "";
     localStorage.clear();
     const source = { busy: false, survey: vi.fn(async () => ({ language: "fr", letters: 60_480 }) as Survey), listen: vi.fn(async () => {}), silence: vi.fn() } satisfies AudioSource;
-    const modal = new ExportModal();
+    const modal = newModal();
     const requests: ExportRequest[] = [];
     modal.onExport((r) => requests.push(r));
     modal.openBook({ pageCount: 3, canConvert }, source);
