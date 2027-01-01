@@ -26,6 +26,32 @@ import {
   ICON_POINTER,
   ICON_EXPORT,
   ICON_COMPRESS_LAYERS,
+  ICON_CIRCLE_CHECK,
+  ICON_COPY,
+  ICON_DOC,
+  ICON_FIT_HEIGHT,
+  ICON_FIT_WIDTH,
+  ICON_FULLSCREEN,
+  ICON_IDENTIFY,
+  ICON_IMAGE,
+  ICON_LOCK,
+  ICON_MINUS,
+  ICON_MOON,
+  ICON_OCR,
+  ICON_PAGES_1,
+  ICON_PAGES_2,
+  ICON_PAGES_2_EVEN,
+  ICON_PLUS,
+  ICON_PRESENT,
+  ICON_PRINT,
+  ICON_READ_ALOUD,
+  ICON_SCROLL_HORIZONTAL,
+  ICON_SCROLL_VERTICAL,
+  ICON_SEARCH_MIRRORED,
+  ICON_TOUR,
+  ICON_TURN_LEFT,
+  ICON_TURN_RIGHT,
+  ICON_WATERMARK,
 } from "./icons";
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
@@ -104,6 +130,7 @@ type EventHandler = (e: ToolbarEvent) => void;
 
 interface MenuItemDef {
   label: keyof Translations;
+  icon: string;
   appMenu?: boolean;
   voices?: boolean;
   shortcut?: string;
@@ -256,13 +283,13 @@ export class Toolbar {
 
   updateFitMode(_mode: "none" | "fit-width" | "fit-height" | "fit-page"): void {}
 
-  updateLayout(columns: number | null, mode: "vertical" | "horizontal", shown: number = columns ?? 1, even = false): void {
-    const two = mode === "vertical" && shown >= 2;
+  updateLayout(columns: number, mode: "vertical" | "horizontal", even = false): void {
+    const two = mode === "vertical" && columns >= 2;
     this.pages.show(!two ? "1" : even ? "2-even" : "2-odd");
     this.syncPagesTile();
-    this.setMark("cols-1", mode === "vertical" && columns === 1);
-    this.setMark("cols-2", mode === "vertical" && columns === 2 && !even);
-    this.setMark("cols-2-even", mode === "vertical" && columns === 2 && even);
+    this.setMark("cols-1", mode === "vertical" && !two);
+    this.setMark("cols-2", two && !even);
+    this.setMark("cols-2-even", two && even);
     this.setMark("scroll-vertical", mode === "vertical");
     this.setMark("scroll-horizontal", mode === "horizontal");
   }
@@ -369,78 +396,79 @@ export class Toolbar {
         id: "file",
         label: "menuFile",
         items: [
-          { label: "menuOpen", shortcut: "Ctrl+O", command: { type: "open" } },
+          { label: "menuOpen", icon: ICON_DOC, shortcut: "Ctrl+O", command: { type: "open" } },
           null,
-          { label: "btnSave", shortcut: "Ctrl+S", command: { type: "save" }, requiresDoc: true },
-          { label: "menuSaveAs", shortcut: "Ctrl+Shift+S", command: { type: "save-as" }, requiresDoc: true },
+          { label: "btnSave", icon: ICON_SAVE, shortcut: "Ctrl+S", command: { type: "save" }, requiresDoc: true },
+          { label: "menuSaveAs", icon: ICON_COPY, shortcut: "Ctrl+Shift+S", command: { type: "save-as" }, requiresDoc: true },
           null,
-          { label: "menuExport", command: { type: "export" }, requiresDoc: true, readers: isMac ? [] : ["book"] },
-          { label: "menuPrintDialog", shortcut: "Ctrl+P", command: { type: "print" }, requiresDoc: true },
+          { label: "menuExport", icon: ICON_EXPORT, command: { type: "export" }, requiresDoc: true, readers: isMac ? [] : ["book"] },
+          { label: "menuPrintDialog", icon: ICON_PRINT, shortcut: "Ctrl+P", command: { type: "print" }, requiresDoc: true },
           null,
-          { label: "menuSettingsDialog", shortcut: "Ctrl+,", command: { type: "settings" }, appMenu: true },
+          { label: "menuSettingsDialog", icon: ICON_SETTINGS, shortcut: "Ctrl+,", command: { type: "settings" }, appMenu: true },
         ],
       },
       {
         id: "edit",
         label: "menuEdit",
         items: [
-          { label: "menuUndo", shortcut: "Ctrl+Z", command: { type: "undo" }, requiresDoc: true },
-          { label: "menuRedo", shortcut: "Ctrl+Y", command: { type: "redo" }, requiresDoc: true },
-          { label: "menuDuplicate", shortcut: "Ctrl+D", command: { type: "duplicate" }, requiresDoc: true },
+          { label: "menuUndo", icon: ICON_UNDO, shortcut: "Ctrl+Z", command: { type: "undo" }, requiresDoc: true },
+          { label: "menuRedo", icon: ICON_REDO, shortcut: "Ctrl+Y", command: { type: "redo" }, requiresDoc: true },
+          { label: "menuDuplicate", icon: ICON_COPY, shortcut: "Ctrl+D", command: { type: "duplicate" }, requiresDoc: true },
           null,
-          { label: "menuFind", shortcut: "Ctrl+F", command: { type: "find" }, requiresDoc: true },
-          { label: "menuSelectAllPages", command: { type: "select-all-pages" }, requiresDoc: true },
+          { label: "menuFind", icon: ICON_SEARCH_MIRRORED, shortcut: "Ctrl+F", command: { type: "find" }, requiresDoc: true },
+          { label: "menuSelectAllPages", icon: ICON_CIRCLE_CHECK, command: { type: "select-all-pages" }, requiresDoc: true },
           null,
-          { label: "menuInsertBlank", command: { type: "insert-blank" }, requiresDoc: true },
-          { label: "menuInsertPdf", command: { type: "insert-pdf" }, requiresDoc: true },
-          { label: "menuInsertImage", command: { type: "insert-image" }, requiresDoc: true },
-          { label: "menuInsertImagePage", command: { type: "insert-image-page" }, requiresDoc: true },
-          { label: "ctxRotateRight", shortcut: "Ctrl+R", command: { type: "rotate", quarterTurns: 1 }, requiresDoc: true },
-          { label: "sbRotateLeft", shortcut: "Ctrl+Shift+R", command: { type: "rotate", quarterTurns: -1 }, requiresDoc: true },
+          { label: "menuInsertBlank", icon: ICON_PLUS, command: { type: "insert-blank" }, requiresDoc: true },
+          { label: "menuInsertPdf", icon: ICON_DOC, command: { type: "insert-pdf" }, requiresDoc: true },
+          { label: "menuInsertImage", icon: ICON_IMAGE, command: { type: "insert-image" }, requiresDoc: true },
+          { label: "menuInsertImagePage", icon: ICON_IMAGE, command: { type: "insert-image-page" }, requiresDoc: true },
           null,
-          { label: "menuExtractPages", command: { type: "extract-pages" }, requiresDoc: true },
-          { label: "menuSplit", command: { type: "split" }, requiresDoc: true },
+          { label: "ctxRotateRight", icon: ICON_TURN_RIGHT, shortcut: "Ctrl+R", command: { type: "rotate", quarterTurns: 1 }, requiresDoc: true },
+          { label: "sbRotateLeft", icon: ICON_TURN_LEFT, shortcut: "Ctrl+Shift+R", command: { type: "rotate", quarterTurns: -1 }, requiresDoc: true },
+          null,
+          { label: "menuExtractPages", icon: ICON_EXPORT, command: { type: "extract-pages" }, requiresDoc: true },
+          { label: "menuSplit", icon: ICON_PAGES_2, command: { type: "split" }, requiresDoc: true },
         ],
       },
       {
         id: "view",
         label: "menuView",
         items: [
-          { label: "menuZoomIn", shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, readers: ["book", "web page"] },
-          { label: "menuZoomOut", shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, readers: ["book", "web page"] },
-          { label: "menuActualSize", shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, readers: ["book", "web page"] },
+          { label: "menuZoomIn", icon: ICON_PLUS, shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, readers: ["book", "web page"] },
+          { label: "menuZoomOut", icon: ICON_MINUS, shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, readers: ["book", "web page"] },
+          { label: "menuActualSize", icon: ICON_ACTUAL_SIZE, shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, readers: ["book", "web page"] },
           null,
-          { label: "menuFitWidth", command: { type: "fit-width" }, requiresDoc: true },
-          { label: "menuFitHeight", command: { type: "fit-height" }, requiresDoc: true },
+          { label: "menuFitWidth", icon: ICON_FIT_WIDTH, command: { type: "fit-width" }, requiresDoc: true },
+          { label: "menuFitHeight", icon: ICON_FIT_HEIGHT, command: { type: "fit-height" }, requiresDoc: true },
           null,
-          { label: "ttPages1", command: { type: "columns", n: 1, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-1", kind: "radio" } },
-          { label: "ttPages2", command: { type: "columns", n: 2, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2", kind: "radio" } },
-          { label: "ttPages2Even", command: { type: "columns", n: 2, even: true }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2-even", kind: "radio" } },
+          { label: "ttPages1", icon: ICON_PAGES_1, command: { type: "columns", n: 1, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-1", kind: "radio" } },
+          { label: "ttPages2", icon: ICON_PAGES_2, command: { type: "columns", n: 2, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2", kind: "radio" } },
+          { label: "ttPages2Even", icon: ICON_PAGES_2_EVEN, command: { type: "columns", n: 2, even: true }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2-even", kind: "radio" } },
           null,
-          { label: "ttScrollVertical", command: { type: "scroll-mode", mode: "vertical" }, requiresDoc: true, mark: { id: "scroll-vertical", kind: "radio" } },
-          { label: "menuScrollHorizontal", command: { type: "scroll-mode", mode: "horizontal" }, requiresDoc: true, mark: { id: "scroll-horizontal", kind: "radio" } },
+          { label: "ttScrollVertical", icon: ICON_SCROLL_VERTICAL, command: { type: "scroll-mode", mode: "vertical" }, requiresDoc: true, mark: { id: "scroll-vertical", kind: "radio" } },
+          { label: "menuScrollHorizontal", icon: ICON_SCROLL_HORIZONTAL, command: { type: "scroll-mode", mode: "horizontal" }, requiresDoc: true, mark: { id: "scroll-horizontal", kind: "radio" } },
           null,
-          { label: "menuPageSidebar", command: { type: "toggle-sidebar" }, requiresDoc: true, mark: { id: "sidebar", kind: "check" } },
+          { label: "menuPageSidebar", icon: ICON_SIDEBAR, command: { type: "toggle-sidebar" }, requiresDoc: true, mark: { id: "sidebar", kind: "check" } },
           null,
-          { label: "menuPresent", shortcut: "F5", command: { type: "present" }, requiresDoc: true },
-          { label: "menuFullscreen", shortcut: "F11", command: { type: "fullscreen" } },
+          { label: "menuPresent", icon: ICON_PRESENT, shortcut: "F5", command: { type: "present" }, requiresDoc: true },
+          { label: "menuFullscreen", icon: ICON_FULLSCREEN, shortcut: "F11", command: { type: "fullscreen" } },
           null,
-          { label: "ttDarkTheme", command: { type: "toggle-theme" }, mark: { id: "dark-theme", kind: "check" } },
+          { label: "ttDarkTheme", icon: ICON_MOON, command: { type: "toggle-theme" }, mark: { id: "dark-theme", kind: "check" } },
         ],
       },
       {
         id: "tools",
         label: "menuTools",
         items: [
-          { label: "btnCompress", shortcut: "Ctrl+Shift+E", command: { type: "compress" }, requiresDoc: true },
-          { label: "menuProtect", command: { type: "password" }, requiresDoc: true },
-          { label: "menuWatermark", command: { type: "watermark" }, requiresDoc: true },
-          { label: "menuIdentify", command: { type: "identify-copy" }, requiresDoc: true },
+          { label: "btnCompress", icon: ICON_COMPRESS_LAYERS, shortcut: "Ctrl+Shift+E", command: { type: "compress" }, requiresDoc: true },
+          { label: "menuProtect", icon: ICON_LOCK, command: { type: "password" }, requiresDoc: true },
+          { label: "menuWatermark", icon: ICON_WATERMARK, command: { type: "watermark" }, requiresDoc: true },
+          { label: "menuIdentify", icon: ICON_IDENTIFY, command: { type: "identify-copy" }, requiresDoc: true },
           null,
-          { label: "menuOcr", command: { type: "ocr" } },
-          { label: "ttReadAloud", shortcut: "Ctrl+Shift+U", command: { type: "read-aloud" }, requiresDoc: true, readers: ["book"], voices: true },
+          { label: "menuOcr", icon: ICON_OCR, command: { type: "ocr" } },
+          { label: "ttReadAloud", icon: ICON_READ_ALOUD, shortcut: "Ctrl+Shift+U", command: { type: "read-aloud" }, requiresDoc: true, readers: ["book"], voices: true },
           null,
-          { label: "tourMenu", command: { type: "tour" }, requiresDoc: true },
+          { label: "tourMenu", icon: ICON_TOUR, command: { type: "tour" }, requiresDoc: true },
         ],
       },
     ];
@@ -475,7 +503,6 @@ export class Toolbar {
 
       const dropdown = document.createElement("div");
       dropdown.className = "menu-dropdown";
-      if (menu.items.some((i) => i?.mark)) dropdown.classList.add("has-marks");
 
       for (const item of menu.items) {
         if (item === null) {
@@ -489,10 +516,14 @@ export class Toolbar {
         entry.className = "menu-entry";
         entry.tabIndex = -1;
 
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "menu-icon";
+        iconSpan.innerHTML = item.icon;
+
         const labelSpan = document.createElement("span");
         labelSpan.className = "menu-label";
         this.reg(labelSpan, item.label);
-        entry.append(labelSpan);
+        entry.append(iconSpan, labelSpan);
 
         if (item.mark) {
           entry.classList.add(`menu-${item.mark.kind}`);
@@ -726,7 +757,7 @@ export class Toolbar {
       ...Array.from(left.children).filter((el) => el !== this.sidebarBtn) as HTMLElement[],
       this.toolbox.el, this.search.el,
     ];
-    this.updateLayout(null, "vertical");
+    this.updateLayout(1, "vertical");
     this.syncModeBtns();
 
     if (typeof ResizeObserver !== "undefined") {
