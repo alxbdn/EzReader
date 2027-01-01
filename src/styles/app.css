@@ -1299,7 +1299,7 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
 
 #viewer-area > #viewer-scroll { min-width: 0; }
 
-#app:has(#welcome-screen:not(.hidden)) #page-sidebar > :not(.side-tabs),
+#app:has(#welcome-screen:not(.hidden)) #page-sidebar > .sb-section:not(.side-tabs),
 #app:has(#welcome-screen:not(.hidden)) #page-sidebar:not(:has(.side-tab[data-tab])) { display: none; }
 
 .page-sidebar {
