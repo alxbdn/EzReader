@@ -66,5 +66,6 @@ describe("BrightnessButton", () => {
     expect(bar.querySelector(".brightness-val")!.textContent).toBe("90 %");
     b.setTitle("Luminosité");
     expect(second.getAttribute("aria-label")).toBe("Luminosité");
+    expect(bar.title).toBe("Luminosité");
   });
 });

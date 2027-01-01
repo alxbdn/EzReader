@@ -80,11 +80,10 @@ describe("Toolbox", () => {
   it("shows the state of a tool", () => {
     const { box, tile } = mount();
     box.show("b", { icon: `<svg data-icon="new"></svg>`, title: "Remove", current: true });
-    box.label("b").textContent = "Unlock";
     expect(tile("b").querySelector("[data-icon=new]")).not.toBeNull();
     expect(tile("b").title).toBe("Remove");
-    expect(tile("b").className).toBe("toolbox-tile current");
+    expect(tile("b").className).toBe("icon-btn toolbox-tile active");
     expect(tile("b").getAttribute("aria-pressed")).toBe("true");
-    expect(tile("b").textContent).toBe("Unlock");
+    expect(box.tile("b")).toBe(tile("b"));
   });
 });

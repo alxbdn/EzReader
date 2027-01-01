@@ -738,20 +738,18 @@ export class Toolbar {
 
   private buildToolbox(): Toolbox {
     const send = (e: ToolbarEvent) => () => this.emit(e);
-    const tools: (ToolboxTool & { label: keyof Translations; name: string; title?: keyof Translations })[] = [
-      { id: "compress", icon: ICON_COMPRESS_LAYERS, label: "compressTitle", name: "Compress", title: "ttCompress", run: send({ type: "compress" }) },
-      { id: "pages", icon: this.pages.icon, label: "sbTitle", name: "Pages", run: () => this.pages.el.click(), staysOpen: true },
-      { id: "real-size", icon: ICON_ACTUAL_SIZE, label: "menuActualSize", name: "Actual size", title: "ttRealSize", run: send({ type: "zoom-real" }) },
-      { id: "info", icon: ICON_INFO, label: "ttInfo", name: "Document info", title: "ttInfo", run: send({ type: "info" }) },
-      { id: "settings", icon: ICON_SETTINGS, label: "menuSettings", name: "Settings", title: "menuSettings", run: send({ type: "settings" }) },
+    const tools: (ToolboxTool & { name: string; title?: keyof Translations })[] = [
+      { id: "compress", icon: ICON_COMPRESS_LAYERS, name: "Compress", title: "ttCompress", run: send({ type: "compress" }) },
+      { id: "pages", icon: this.pages.icon, name: "Pages", run: () => this.pages.el.click(), staysOpen: true },
+      { id: "real-size", icon: ICON_ACTUAL_SIZE, name: "Actual size", title: "ttRealSize", run: send({ type: "zoom-real" }) },
+      { id: "info", icon: ICON_INFO, name: "Document info", title: "ttInfo", run: send({ type: "info" }) },
+      { id: "settings", icon: ICON_SETTINGS, name: "Settings", title: "menuSettings", run: send({ type: "settings" }) },
     ];
     const toolbox = new Toolbox(ICON_TOOLBOX, tools, this.brightness.createBar(), () => this.closeAllMenus());
     toolbox.setTitle("More tools");
-    for (const { id, label, name, title } of tools) {
-      const text = toolbox.label(id);
-      text.textContent = name;
-      this.reg(text, label);
-      if (title) this.reg(text.parentElement!, undefined, title);
+    for (const { id, name, title } of tools) {
+      toolbox.show(id, { title: name });
+      if (title) this.reg(toolbox.tile(id), undefined, title);
     }
     return toolbox;
   }
