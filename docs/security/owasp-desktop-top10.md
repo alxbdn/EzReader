@@ -78,7 +78,7 @@ EzReader has no account, no login, no server and no session. Opening a password-
 
 - `npm audit` and `cargo deny` (RustSec advisories, licences, sources) on `main` after each merge, before a merge when a dependency changes, and every week; a release is not published if they fail.
 - Dependabot security and version updates every week.
-- CycloneDX SBOMs attached to every release.
+- A CycloneDX SBOM of the app, its helper programs and its models (`ezreader.cdx.json`), attached to every release after 2.0.0.
 
 ## DA10. Insufficient logging and monitoring ➖
 

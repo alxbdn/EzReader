@@ -108,7 +108,10 @@
         "scripts/ui-fonts.test.mjs",
         "scripts/voices.test.mjs",
         "scripts/get-store-msix.ps1",
-        "scripts/release-report.mjs"
+        "scripts/release-report.mjs",
+        "scripts/require-green-main.sh",
+        "scripts/sbom.mjs",
+        "scripts/sbom.test.mjs"
       ],
       "jobs": ["frontend"]
     },

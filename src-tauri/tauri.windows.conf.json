@@ -6,6 +6,7 @@
   "bundle": {
     "windows": {
       "nsis": {
+        "compression": "zlib",
         "installerHooks": "windows/installer-hooks.nsh"
       }
     }

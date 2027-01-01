@@ -46,7 +46,7 @@ GitHub Actions runs these checks on `main` after each merge, and before a merge 
 
 Dependabot proposes dependency updates every week, and third-party actions are pinned to a commit.
 
-A release is only published if all these scans pass. Each release carries a **security report** (PDF), a **performance report** and the **software bills of materials** (CycloneDX) of its dependencies, together in `ezreader-reports.zip` ([latest](https://github.com/alxbdn/EzReader/releases/latest/download/ezreader-reports.zip)), and signed **build provenance** (SLSA, check it with `gh attestation verify <file> --repo alxbdn/EzReader`), in its assets on the [releases page](https://github.com/alxbdn/EzReader/releases).
+A release starts only if `main` is green, and is only published if its own tests pass too: fuzzing for ten minutes per target, the real app with the optimizations of a release, and the install test. Each release carries a **security report** (PDF) and a **performance report** together in `ezreader-reports.zip` ([latest](https://github.com/alxbdn/EzReader/releases/latest/download/ezreader-reports.zip)), the **software bill of materials** (`ezreader.cdx.json`, CycloneDX) of the app, its helper programs and its models, and signed **build provenance** (SLSA, check it with `gh attestation verify <file> --repo alxbdn/EzReader`), in its assets on the [releases page](https://github.com/alxbdn/EzReader/releases).
 
 ## Design
 
