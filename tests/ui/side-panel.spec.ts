@@ -77,3 +77,13 @@ test("the annotations are in reading order, and a highlight shows its words befo
   await page.keyboard.press("Control+z");
   await expect(labels).toHaveCount(3);
 });
+
+test("the panel scrolls in the smallest window, and the rest of the window stays in place", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 480 });
+  await start(page, { doc: true });
+  await page.locator("#page-sidebar .sb-pages .page-sidebar-list").evaluate((el) => el.scrollIntoView({ block: "end" }));
+  const moved = await page.evaluate(() => [document.documentElement, document.body, document.getElementById("app")!].map((el) => el.scrollTop));
+  expect(moved).toEqual([0, 0, 0]);
+  const bottom = (selector: string) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(await bottom("#page-sidebar .sb-pages")).toBeLessThanOrEqual(await bottom("#page-sidebar") + 1);
+});

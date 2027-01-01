@@ -1169,8 +1169,10 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   background: var(--background);
   border-right: 1px solid var(--border);
   min-height: 0;
+  overflow: hidden auto;
 }
 
+.page-sidebar::-webkit-scrollbar { width: 0; }
 .page-sidebar.collapsed { display: none; }
 
 @keyframes panel-in-left  { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
