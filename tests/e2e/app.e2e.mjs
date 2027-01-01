@@ -1672,7 +1672,7 @@ describe("tour: editing tools", () => {
     await click("[data-mode=edit]");
     await click("[data-tool=watermark]");
     await waitFor("the preview", () => document.querySelector(".watermark-box .wm-page")?.dataset.ready === "true");
-    await driver.findElement(By.css(".watermark-box textarea")).sendKeys("a test");
+    await driver.findElement(By.css(".watermark-box .wm-text")).sendKeys("a test");
     await click(".watermark-box .btn-primary");
     await until("the copy", async () => existsSync(out) && (await pageLabels(out).catch(() => [])).length === 2);
     assert.deepEqual([await picturesOn(out, 1), await picturesOn(out, 2)], [1, 1]);

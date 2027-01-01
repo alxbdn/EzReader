@@ -213,7 +213,7 @@ test.describe("document", () => {
     await expect(label).toHaveText("150 %");
   });
 
-  test("the toolbox shows the tools in a grid when the window is narrow", async ({ page }) => {
+  test("the toolbox shows the tools of the top bar, with the same buttons, when the window is narrow", async ({ page }) => {
     await start(page, { doc: true });
     const button = page.locator(".toolbox-btn");
     const panel = page.locator(".toolbox-panel");
@@ -221,6 +221,7 @@ test.describe("document", () => {
     await expect(inline).toHaveCount(6);
     await expect(inline.first()).toBeVisible();
     await expect(button).toBeHidden();
+    const size = await inline.first().boundingBox();
     for (let i = 0; i < 6; i++) {
       await inline.nth(i).click();
       await settle(page, 300);
@@ -236,6 +237,10 @@ test.describe("document", () => {
     await expect(tiles).toHaveCount(5);
     const lefts = new Set(await tiles.evaluateAll((all) => all.map((t) => Math.round(t.getBoundingClientRect().left))));
     expect(lefts.size).toBe(5);
+    for (const tile of await tiles.all()) {
+      expect(await tile.boundingBox()).toMatchObject({ width: size!.width, height: size!.height });
+      await expect(tile).toHaveAttribute("title", /\S/);
+    }
     await page.keyboard.press("ArrowDown");
     await expect(tiles.nth(1)).toBeFocused();
     await page.keyboard.press("Escape");
@@ -530,9 +535,20 @@ test.describe("documents", () => {
     await page.locator(".edit-tools .tool-btn", { hasText: "Watermark" }).click();
     const dialog = page.locator(".watermark-box");
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator("textarea")).toHaveValue("For the sole purpose of ");
-    await dialog.locator("textarea").pressSequentially("renting a flat");
-    await expect(dialog.locator(".wm-count")).toHaveText("38/100");
+    await expect(dialog.locator(".wm-text")).toBeFocused();
+    await expect(dialog.locator(".btn-primary")).toBeDisabled();
+    await dialog.locator(".wm-text").pressSequentially("Flat rental, spring 2026 and more");
+    await expect(dialog.locator(".wm-text")).toHaveValue("Flat rental, spring 2026");
+    await expect(dialog.locator(".wm-count")).toHaveText("24/24");
+    const code = dialog.locator(".wm-code");
+    const own = (await code.textContent())!;
+    await dialog.locator(".wm-recipient").fill("agency@flats.example");
+    await expect(code).not.toHaveText(own);
+    const given = (await code.textContent())!;
+    await dialog.locator(".wm-recipient").fill("");
+    await expect(code).toHaveText(own);
+    await dialog.locator(".wm-recipient").fill("Agency@Flats.example");
+    await expect(code).toHaveText(given);
     const preview = dialog.locator(".wm-page");
     await expect(preview).toHaveAttribute("data-ready", "true", { timeout: 10_000 });
     const b = (await preview.boundingBox())!;
@@ -548,6 +564,11 @@ test.describe("documents", () => {
     await dialog.locator(".btn-primary").click();
     await expect(dialog).toBeHidden({ timeout: 20_000 });
     expect(await page.evaluate(() => (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__)).toContain("watermark_pages");
+
+    await page.locator(".edit-tools .tool-btn", { hasText: "Watermark" }).click();
+    await dialog.locator(".wm-identify").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".identify-box")).toBeVisible();
   });
 
   test("create a stamp from a picture and place it", async ({ page }) => {

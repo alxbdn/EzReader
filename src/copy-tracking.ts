@@ -5,7 +5,7 @@ import { fileNameOf } from "./file-paths";
 import type { IdentifyModal } from "./identify-modal";
 import type { Messages } from "./messages";
 import type { PagePicture } from "./tauri-bridge";
-import { copyScore, drawWatermark, watermarkSeed, type DotReading, type WatermarkSeed } from "./watermark";
+import { copyScore, drawWatermark, recipientCode, watermarkSeed, type DotReading, type WatermarkSeed } from "./watermark";
 import type { PagePreview, SeedSource, WatermarkModal, WatermarkRequest } from "./watermark-modal";
 
 const KEY_STORAGE = "ezreader.watermarkKey";
@@ -20,6 +20,7 @@ export type LedgerStorage = Pick<globalThis.Storage, "getItem" | "setItem">;
 export interface CopyRecord {
   fingerprint: string;
   code: string | null;
+  recipient?: string | null;
   text: string;
   date: string | null;
   pages: number[];
@@ -93,6 +94,29 @@ export function distinctCopies(records: CopyRecord[]): CopyRecord[] {
   return [...byCopy.values()].reverse();
 }
 
+export function pagesLeftToRead(records: CopyRecord[], read: number[], total: number): number[] {
+  const seen = new Set(read);
+  for (const { pages } of distinctCopies(records)) {
+    const inside = pages.filter((page) => page <= total);
+    if (inside.length > 0 && !inside.some((page) => seen.has(page))) seen.add(inside[0]!);
+  }
+  return [...seen].slice(read.length);
+}
+
+async function scoreCopy(record: CopyRecord, page: number, reading: DotReading, key: Uint8Array): Promise<CopyMatch> {
+  const seed = await watermarkSeed(key, record.fingerprint, page, record.code);
+  return { record, page, score: copyScore(reading, seed.copy) };
+}
+
+export async function identifySamePage(reading: DotReading, page: number, records: CopyRecord[], key: Uint8Array): Promise<CopyMatch | null> {
+  for (const record of distinctCopies(records)) {
+    if (!record.pages.includes(page)) continue;
+    const match = await scoreCopy(record, page, reading, key);
+    if (match.score >= MATCH_THRESHOLD) return match;
+  }
+  return null;
+}
+
 export async function identifyCopy(
   readings: DotReading[],
   records: CopyRecord[],
@@ -102,10 +126,9 @@ export async function identifyCopy(
   const copies = distinctCopies(records);
   let best: CopyMatch | null = null;
   const consider = async (record: CopyRecord, page: number, reading: DotReading) => {
-    const seed = await watermarkSeed(key, record.fingerprint, page, record.code);
-    const score = copyScore(reading, seed.copy);
-    if (!best || score > best.score) best = { record, page, score };
-    return score >= MATCH_THRESHOLD;
+    const match = await scoreCopy(record, page, reading, key);
+    if (!best || match.score > best.score) best = match;
+    return match.score >= MATCH_THRESHOLD;
   };
 
   for (const record of copies) {
@@ -168,7 +191,7 @@ export interface CopyTrackingPdfPort {
 
 export interface CopyTrackingDeps {
   session: Pick<DocumentSession, "isOpen" | "sourcePath" | "materialize">;
-  watermarkModal: Pick<WatermarkModal, "open" | "onConfirm" | "isOpen" | "close" | "startRunning" | "setProgress" | "finishRunning" | "copyLabel">;
+  watermarkModal: Pick<WatermarkModal, "open" | "onConfirm" | "onIdentify" | "isOpen" | "close" | "startRunning" | "setProgress" | "finishRunning">;
   identifyModal: Pick<IdentifyModal, "open" | "set" | "isOpen">;
   refuse(): boolean;
   messages: Messages;
@@ -200,6 +223,7 @@ export function setUpCopyTracking(d: CopyTrackingDeps): {
       ledger.add({
         fingerprint: await fingerprint!,
         code: o.code,
+        recipient: o.recipient,
         text: o.text.trim(),
         date: o.date,
         pages: o.pages,
@@ -221,7 +245,6 @@ export function setUpCopyTracking(d: CopyTrackingDeps): {
     const pageSeeds = seeds;
     if (!source || !file || !pageSeeds || !fingerprint || o.pages.length === 0) return;
     const onProgress = (done: number, total: number) => d.watermarkModal.setProgress(done, total);
-    const copyLabel = d.watermarkModal.copyLabel;
     if (o.format === "jpeg") {
       const dir = await d.backend.pickDirectory();
       if (!dir) return;
@@ -233,7 +256,7 @@ export function setUpCopyTracking(d: CopyTrackingDeps): {
         const seedByPage = await seedsFor(o.pages, o.code, pageSeeds);
         await d.pdf.renderWatermarkedImages(
           await file,
-          (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!),
+          (ctx, page) => drawWatermark(ctx, o, seedByPage.get(page)!),
           (page, data) => d.backend.writeImageFile(pathOf.get(page)!, data),
           300,
           onProgress,
@@ -249,7 +272,7 @@ export function setUpCopyTracking(d: CopyTrackingDeps): {
       const seedByPage = await seedsFor(o.pages, o.code, pageSeeds);
       const rendered = await d.pdf.renderWatermarkedPages(
         await file,
-        (ctx, page) => drawWatermark(ctx, o, copyLabel, seedByPage.get(page)!),
+        (ctx, page) => drawWatermark(ctx, o, seedByPage.get(page)!),
         300,
         onProgress,
         o.pages,
@@ -269,7 +292,7 @@ export function setUpCopyTracking(d: CopyTrackingDeps): {
     fingerprint = print;
     seeds = async (page, code) => watermarkSeed(key, await print, page, code);
     const preview: PagePreview = async (w, page) => d.pdf.renderPreview(await file, w, page);
-    d.watermarkModal.open(preview, d.today(), d.pages(), seeds);
+    d.watermarkModal.open(preview, d.today(), d.pages(), seeds, (recipient) => recipientCode(key, recipient));
   };
 
   const openIdentify = async (): Promise<void> => {
@@ -281,14 +304,24 @@ export function setUpCopyTracking(d: CopyTrackingDeps): {
       return;
     }
     try {
-      const pages = Array.from({ length: Math.min(PAGES_TO_READ, d.pages().total) }, (_, i) => i + 1);
-      const readings = await d.pdf.readDots(await d.session.materialize(), pages);
-      const match = await identifyCopy(readings, records, ledger.key(), (done, total) => d.identifyModal.set({ kind: "searching", done, total }));
+      const { total } = d.pages();
+      const file = await d.session.materialize();
+      const key = ledger.key();
+      const pages = Array.from({ length: Math.min(PAGES_TO_READ, total) }, (_, i) => i + 1);
+      const readings = await d.pdf.readDots(file, pages);
+      let match = await identifyCopy(readings, records, key, (done, all) => d.identifyModal.set({ kind: "searching", done, total: all }));
+      for (const page of pagesLeftToRead(records, pages, total)) {
+        if (match) break;
+        const [reading] = await d.pdf.readDots(file, [page]);
+        if (reading) match = await identifySamePage(reading, page, records, key);
+      }
       d.identifyModal.set(match ? { kind: "found", match, madeAt: d.formatDate(match.record.madeAt) } : { kind: "none" });
     } catch (err) {
       d.identifyModal.set({ kind: "failed", error: errText(err) });
     }
   };
+
+  d.watermarkModal.onIdentify(() => { void openIdentify(); });
 
   return { openWatermark, openIdentify };
 }

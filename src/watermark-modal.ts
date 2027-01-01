@@ -4,10 +4,11 @@ import { parsePageRange } from "./page-range";
 import { newCopyCode, prepareWatermark, watermarkPhrase, WATERMARK_MAX_CHARS, type PreparedWatermark, type WatermarkOptions, type WatermarkSeed } from "./watermark";
 
 export type WatermarkFormat = "pdf" | "jpeg";
-export type WatermarkRequest = WatermarkOptions & { pages: number[]; format: WatermarkFormat };
+export type WatermarkRequest = WatermarkOptions & { pages: number[]; format: WatermarkFormat; recipient: string | null };
 type ConfirmHandler = (o: WatermarkRequest) => void;
 export type PagePreview = (widthPx: number, page: number) => Promise<HTMLCanvasElement>;
 export type SeedSource = (page: number, code: string | null) => Promise<WatermarkSeed>;
+export type CodeSource = (recipient: string) => Promise<string>;
 type PageChoice = "all" | "this" | "pick";
 
 export function watermarkPages(choice: PageChoice, typed: string, current: number, total: number): number[] | null {
@@ -16,7 +17,7 @@ export function watermarkPages(choice: PageChoice, typed: string, current: numbe
   return typed.trim() ? parsePageRange(typed, total) : null;
 }
 
-const PREVIEW_CSS_WIDTH = 250;
+const PREVIEW_CSS_WIDTH = 226;
 const LOUPE_ZOOM = 4;
 const LOUPE_RADIUS = 95;
 const LOUPE_SHARPNESS = 2;
@@ -28,16 +29,18 @@ interface Prepared { key: string; prep: PreparedWatermark | null }
 
 export class WatermarkModal extends Modal {
   private handlers: ConfirmHandler[] = [];
-  private textArea: HTMLTextAreaElement;
+  private identifyHandlers: (() => void)[] = [];
+  private textInput: HTMLInputElement;
   private counter: HTMLElement;
   private opacity: HTMLInputElement;
   private opacityVal: HTMLElement;
   private dateBox: HTMLInputElement;
-  private dateLabel: HTMLElement;
+  private dateHint: HTMLElement;
   private codeBox: HTMLInputElement;
   private codeChip: HTMLElement;
-  private copyBtn: HTMLButtonElement;
-  private pane: HTMLElement;
+  private codeLine: HTMLElement;
+  private recipient: HTMLInputElement;
+  private identifyBtn: HTMLButtonElement;
   private view: HTMLCanvasElement;
   private loupe: HTMLElement;
   private loupeCanvas: HTMLCanvasElement;
@@ -55,11 +58,14 @@ export class WatermarkModal extends Modal {
 
   private date = "";
   private code = "";
+  private ownCode = "";
+  private coding = false;
   private base: HTMLCanvasElement | null = null;
   private big: HTMLCanvasElement | null = null;
   private bigPending: Promise<void> | null = null;
   private preview: PagePreview | null = null;
   private seeds: SeedSource | null = null;
+  private codes: CodeSource | null = null;
   private seedCache = new Map<string, WatermarkSeed | null>();
   private prepared: Prepared | null = null;
   private bigPrepared: Prepared | null = null;
@@ -73,33 +79,17 @@ export class WatermarkModal extends Modal {
     super("watermark-box", "wmTitle", "Add a watermark", "wmOk", "Add and export", ICON_WATERMARK);
 
     const layout = this.el("div", "wm-layout");
-    const form = this.el("div", "wm-form");
+    const form = this.el("div", "settings-grid wm-form");
 
-    const textField = this.el("label", "ez-field");
-    this.textArea = this.el("textarea", "ez-input wm-text");
-    this.textArea.maxLength = WATERMARK_MAX_CHARS;
-    this.textArea.rows = 3;
-    this.textArea.spellcheck = false;
-    this.textArea.addEventListener("input", () => this.changed());
-    const under = this.el("div", "wm-under");
+    this.textInput = this.el("input", "ez-input wm-text");
+    this.textInput.maxLength = WATERMARK_MAX_CHARS;
+    this.textInput.spellcheck = false;
+    this.textInput.addEventListener("input", () => this.changed());
     this.counter = this.el("span", "wm-count");
-    under.append(this.el("span", "", "wmTextHint", "Complete or change the suggested text."), this.counter);
-    textField.append(this.el("span", "ez-label", "wmText", "Watermark text"), this.textArea, under);
+    const textCard = this.settingCard("label", "settings-card-wide");
+    textCard.append(this.row(this.el("span", "settings-label", "wmText", "Watermark text"), this.counter), this.textInput);
 
-    const opField = this.el("label", "ez-field");
-    const opHead = this.el("div", "wm-under");
-    this.opacityVal = this.el("b", "wm-value");
-    opHead.append(this.el("span", "ez-label", "wmOpacity", "Opacity"), this.opacityVal);
-    this.opacity = this.el("input", "wm-range");
-    this.opacity.type = "range";
-    this.opacity.min = "10";
-    this.opacity.max = "100";
-    this.opacity.step = "5";
-    this.opacity.value = "20";
-    this.opacity.addEventListener("input", () => this.changed());
-    opField.append(opHead, this.opacity);
-
-    this.pageField = this.el("div", "ez-field");
+    this.pageField = this.settingCard("div", "settings-card-wide");
     const pageSeg = this.el("div", "toolbar-segment opt-seg wm-pages");
     for (const c of ["all", "this", "pick"] as PageChoice[]) {
       const b = this.el("button", "opt-btn");
@@ -116,9 +106,20 @@ export class WatermarkModal extends Modal {
     this.pageInput = this.el("input", "ez-input wm-page-input");
     this.pageInput.placeholder = "1-3, 5";
     this.pageInput.addEventListener("input", () => this.changed());
-    this.pageField.append(this.el("span", "ez-label", "wmPages", "Pages"), pageSeg, this.pageInput);
+    this.pageField.append(this.el("span", "settings-label", "wmPages", "Pages"), pageSeg, this.pageInput);
 
-    const formatField = this.el("div", "ez-field");
+    const opacityCard = this.settingCard("label");
+    this.opacityVal = this.el("span", "settings-val");
+    this.opacity = this.el("input", "settings-range wm-range");
+    this.opacity.type = "range";
+    this.opacity.min = "10";
+    this.opacity.max = "100";
+    this.opacity.step = "5";
+    this.opacity.value = "20";
+    this.opacity.addEventListener("input", () => this.changed());
+    opacityCard.append(this.row(this.el("span", "settings-label", "wmOpacity", "Opacity"), this.opacityVal), this.opacity);
+
+    const formatCard = this.settingCard("div");
     const formatSeg = this.el("div", "toolbar-segment opt-seg wm-format");
     for (const [f, label] of [["pdf", "PDF"], ["jpeg", "JPEG"]] as [WatermarkFormat, string][]) {
       const b = this.el("button", "opt-btn");
@@ -132,44 +133,50 @@ export class WatermarkModal extends Modal {
       this.formatBtns.set(f, b);
       formatSeg.append(b);
     }
-    formatField.append(this.el("span", "ez-label", "expFormat", "Format"), formatSeg);
+    formatCard.append(this.row(this.el("span", "settings-label", "expFormat", "Format")), formatSeg);
 
-    const dateRow = this.el("label", "ez-check");
-    this.dateBox = this.el("input");
-    this.dateBox.type = "checkbox";
-    this.dateBox.checked = true;
-    this.dateBox.addEventListener("change", () => this.changed());
-    this.dateLabel = this.el("span");
-    dateRow.append(this.dateBox, this.dateLabel);
+    const dateCard = this.settingCard("label", "settings-card-wide settings-card-row");
+    this.dateBox = this.toggle();
+    this.dateHint = this.el("span", "settings-hint");
+    const dateText = this.el("span", "settings-card-text");
+    dateText.append(this.el("span", "settings-label", "wmDate", "Today's date"), this.dateHint);
+    dateCard.append(dateText, this.dateBox);
 
-    const codeWrap = this.el("div", "wm-code-wrap");
-    const codeRow = this.el("label", "ez-check");
-    this.codeBox = this.el("input");
-    this.codeBox.type = "checkbox";
-    this.codeBox.checked = true;
-    this.codeBox.addEventListener("change", () => this.changed());
-    codeRow.append(this.codeBox, this.el("span", "", "wmCode", "Add a unique code to this copy"));
-    const codeLine = this.el("div", "wm-code-line");
+    const codeCard = this.settingCard("div", "settings-card-wide");
+    this.codeBox = this.toggle();
+    const codeText = this.el("span", "settings-card-text");
+    codeText.append(
+      this.el("span", "settings-label", "wmCode", "Unique code"),
+      this.el("span", "settings-hint", "wmCodeHint", "Type the recipient: they always get the same code. Their name or address does not appear on the document."),
+    );
+    const codeRow = this.el("label", "wm-row");
+    codeRow.append(codeText, this.codeBox);
+    this.codeLine = this.el("div", "wm-code-line");
+    this.recipient = this.el("input", "ez-input wm-recipient");
+    this.recipient.spellcheck = false;
+    this.recipient.autocomplete = "off";
+    this.title(this.recipient, "wmRecipient", "Name or email address");
+    this.recipient.addEventListener("input", () => { void this.followRecipient(); });
     this.codeChip = this.el("span", "wm-code");
-    this.copyBtn = this.el("button", "icon-btn");
-    this.copyBtn.type = "button";
-    this.copyBtn.innerHTML = ICON_COPY;
-    this.title(this.copyBtn, "wmCopyCode", "Copy the code");
-    this.copyBtn.addEventListener("click", () => { void navigator.clipboard?.writeText(this.code); });
-    codeLine.append(this.codeChip, this.copyBtn);
-    codeWrap.append(codeRow, codeLine, this.el("span", "wm-hint", "wmCodeHint", "A different code for each copy you send: you will know who passed the document on."));
+    const copyBtn = this.el("button", "icon-btn");
+    copyBtn.type = "button";
+    copyBtn.innerHTML = ICON_COPY;
+    this.title(copyBtn, "wmCopyCode", "Copy the code");
+    copyBtn.addEventListener("click", () => { void navigator.clipboard?.writeText(this.code); });
+    this.codeLine.append(this.recipient, this.codeChip, copyBtn);
+    codeCard.append(codeRow, this.codeLine);
+
+    form.append(textCard, this.pageField, opacityCard, formatCard, dateCard, codeCard);
 
     const note = this.el("div", "wm-note");
     const lock = this.el("span");
     lock.innerHTML = ICON_LOCK;
     note.append(lock, this.el("span", "", "wmNote", "The watermark is burned into the pages, like a redaction: it can't be removed. The pages become pictures, so their text can no longer be selected."));
 
-    this.progress = this.el("div", "wm-hint wm-progress");
+    this.progress = this.el("span", "wm-hint wm-progress");
     this.progress.hidden = true;
 
-    form.append(textField, opField, this.pageField, formatField, dateRow, codeWrap, this.el("div", "wm-spacer"), note, this.progress);
-
-    this.pane = this.el("div", "wm-preview");
+    const pane = this.el("div", "wm-preview");
     const stage = this.el("div", "wm-stage");
     this.view = this.el("canvas", "wm-page");
     this.loupe = this.el("div", "wm-loupe");
@@ -177,28 +184,79 @@ export class WatermarkModal extends Modal {
     this.loupe.append(this.loupeCanvas);
     stage.append(this.view, this.loupe);
     this.caption = this.el("span", "wm-hint", "wmHover", "Hover over the preview to zoom in");
-    this.pane.append(stage, this.caption);
+    pane.append(stage, this.caption);
     stage.addEventListener("mousemove", (e) => this.moveLoupe(e));
     stage.addEventListener("mouseleave", () => {
       this.hovering = false;
       this.loupe.classList.remove("on");
     });
+    const side = this.el("div", "wm-side");
+    side.append(pane, note);
 
-    layout.append(form, this.pane);
+    this.identifyBtn = this.el("button", "btn wm-identify", "wmIdentify", "Identify this copy");
+    this.identifyBtn.type = "button";
+    this.identifyBtn.addEventListener("click", () => {
+      if (this.running) return;
+      this.close();
+      this.identifyHandlers.forEach((h) => h());
+    });
+    this.footer.prepend(this.identifyBtn, this.progress);
+
+    layout.append(form, side);
     this.body.append(layout);
 
     this.okBtn.addEventListener("click", () => {
-      if (this.running || !this.textArea.value.trim() || !this.pages()) return;
+      if (this.okBtn.disabled) return;
       const o = this.options();
       this.handlers.forEach((h) => h(o));
     });
   }
 
   onConfirm(h: ConfirmHandler): void { this.handlers.push(h); }
+  onIdentify(h: () => void): void { this.identifyHandlers.push(h); }
 
-  open(preview: PagePreview, today: string, pages: { current: number; total: number } = { current: 1, total: 1 }, seeds: SeedSource | null = null): void {
+  private settingCard(tag: "div" | "label", cls = ""): HTMLElement {
+    return this.el(tag, `settings-card ${cls}`.trim());
+  }
+
+  private row(...parts: HTMLElement[]): HTMLElement {
+    const row = this.el("span", "wm-row");
+    row.append(...parts);
+    return row;
+  }
+
+  private toggle(): HTMLInputElement {
+    const box = this.el("input", "settings-switch");
+    box.type = "checkbox";
+    box.checked = true;
+    box.addEventListener("change", () => this.changed());
+    return box;
+  }
+
+  private async followRecipient(): Promise<void> {
+    const typed = this.recipient.value;
+    const codes = this.codes;
+    if (!typed.trim() || !codes) {
+      this.code = this.ownCode;
+      this.coding = false;
+      this.changed();
+      return;
+    }
+    this.coding = true;
+    this.changed();
+    const code = await codes(typed);
+    if (this.recipient.value !== typed || this.codes !== codes) return;
+    this.code = code;
+    this.coding = false;
+    this.changed();
+  }
+
+  open(preview: PagePreview, today: string, pages: { current: number; total: number } = { current: 1, total: 1 }, seeds: SeedSource | null = null, codes: CodeSource | null = null): void {
     this.preview = preview;
     this.seeds = seeds;
+    this.codes = codes;
+    this.coding = false;
+    this.recipient.value = "";
     this.seedCache.clear();
     this.prepared = this.bigPrepared = null;
     this.hovering = false;
@@ -208,17 +266,16 @@ export class WatermarkModal extends Modal {
     this.pageInput.value = "";
     this.shownPage = 0;
     this.date = today;
-    this.code = newCopyCode();
+    this.code = this.ownCode = newCopyCode();
     this.base = this.big = null;
     delete this.view.dataset["ready"];
     this.bigPending = null;
     this.running = false;
     this.progress.hidden = true;
-    if (!this.textArea.value) this.textArea.value = this.tr("wmDefaultText", "For the sole purpose of ");
     this.show();
     this.changed();
-    this.textArea.focus();
-    this.textArea.setSelectionRange(this.textArea.value.length, this.textArea.value.length);
+    this.textInput.focus();
+    this.textInput.select();
     this.loadPreview();
   }
 
@@ -230,19 +287,18 @@ export class WatermarkModal extends Modal {
     return {
       pages: this.pages() ?? [],
       format: this.format,
-      text: this.textArea.value,
+      text: this.textInput.value,
       date: this.dateBox.checked ? this.date : null,
       code: this.codeBox.checked ? this.code : null,
+      recipient: this.codeBox.checked ? this.recipient.value.trim() || null : null,
       opacity: Number(this.opacity.value) / 100,
     };
   }
 
-  get copyLabel(): string { return this.tr("wmCopyLabel", "Unique copy"); }
-
   startRunning(): void {
     this.running = true;
     this.box.classList.add("running");
-    this.okBtn.disabled = true;
+    this.okBtn.disabled = this.identifyBtn.disabled = true;
     this.progress.hidden = false;
     this.setProgress(0, 0);
   }
@@ -256,7 +312,8 @@ export class WatermarkModal extends Modal {
   finishRunning(): void {
     this.running = false;
     this.box.classList.remove("running");
-    this.okBtn.disabled = false;
+    this.identifyBtn.disabled = false;
+    this.changed();
     this.progress.hidden = true;
   }
 
@@ -264,6 +321,7 @@ export class WatermarkModal extends Modal {
     if (this.running) return;
     this.preview = null;
     this.seeds = null;
+    this.codes = null;
     this.prepared = this.bigPrepared = null;
     clearTimeout(this.prepareTimer);
     clearTimeout(this.bigTimer);
@@ -291,22 +349,24 @@ export class WatermarkModal extends Modal {
     this.pageBtns.get("all")!.textContent = this.tr("wmPagesAll", "All ({n})").replace("{n}", String(this.total));
     this.pageBtns.get("this")!.textContent = this.tr("wmPagesThis", "This one ({n})").replace("{n}", String(this.current));
     this.pageBtns.get("pick")!.textContent = pick;
-    this.dateLabel.textContent = this.tr("wmDate", "Add today's date · {date}").replace("{date}", this.date);
+    this.dateHint.textContent = this.tr("wmDateHint", "Adds {date} to the text.").replace("{date}", this.date);
+    this.textInput.placeholder = this.tr("wmExample", "Bank {year}").replace("{year}", String(new Date().getFullYear()));
+    this.recipient.placeholder = this.recipient.title;
     this.redraw();
   }
 
   private changed(): void {
-    this.counter.textContent = `${this.textArea.value.length}/${WATERMARK_MAX_CHARS}`;
+    this.counter.textContent = `${this.textInput.value.length}/${WATERMARK_MAX_CHARS}`;
     this.opacityVal.textContent = `${this.opacity.value} %`;
     this.codeChip.textContent = this.code;
-    this.codeChip.parentElement!.classList.toggle("off", !this.codeBox.checked);
+    this.codeLine.hidden = !this.codeBox.checked;
     const pages = this.pages();
     for (const [c, b] of this.pageBtns) b.classList.toggle("active", c === this.choice);
     for (const [f, b] of this.formatBtns) b.classList.toggle("active", f === this.format);
     this.pageInput.hidden = this.choice !== "pick";
     this.pageInput.classList.toggle("invalid", this.choice === "pick" && this.pageInput.value.trim() !== "" && !pages);
     this.pageField.hidden = this.total < 2;
-    this.okBtn.disabled = this.running || !this.textArea.value.trim() || !pages;
+    this.okBtn.disabled = this.running || this.coding || !this.textInput.value.trim() || !pages;
     if (pages && pages[0] !== this.shownPage && this.preview) this.loadPreview();
     this.refresh();
   }
@@ -316,7 +376,7 @@ export class WatermarkModal extends Modal {
   }
 
   private layoutKey(): string {
-    return `${this.seedKey()}\u0000${watermarkPhrase(this.options(), this.copyLabel)}`;
+    return `${this.seedKey()}\u0000${watermarkPhrase(this.options())}`;
   }
 
   private currentSeed(): WatermarkSeed | null {
@@ -335,7 +395,7 @@ export class WatermarkModal extends Modal {
 
   private prepare(base: HTMLCanvasElement, key: string, seed: WatermarkSeed): Prepared {
     const o = this.options();
-    return { key, prep: prepareWatermark(base.getContext("2d", { willReadFrequently: true })!, o, this.copyLabel, seed) };
+    return { key, prep: prepareWatermark(base.getContext("2d", { willReadFrequently: true })!, o, seed) };
   }
 
   private redraw(): void {
