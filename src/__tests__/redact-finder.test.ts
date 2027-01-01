@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { AnnotationSession } from "../annotation-session";
 import { RedactFinder } from "../redact-finder";
-
-const page = (str: string) => ({ getTextContent: async () => ({ items: [{ str, transform: [12, 0, 0, 12, 50, 700], width: 300, height: 12 }] }) });
+import { textPage } from "./text-page";
 
 function setup(pages = ["The lamp and the lamp", "Write to ada@example.org", "A lamp"]) {
   const session = new AnnotationSession();
-  const getPage = vi.fn(async (n: number) => page(pages[n - 1]!));
+  const getPage = vi.fn(async (n: number) => textPage([{ str: pages[n - 1]!, x: 50, y: 700 }]));
   const doc = { numPages: pages.length, getPage };
   return { session, getPage, finder: new RedactFinder(session, () => doc) };
 }
