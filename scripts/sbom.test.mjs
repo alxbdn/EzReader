@@ -6,7 +6,7 @@ import { CRATES, EXPECTED, merge, shippedFiles } from "./sbom.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const files = shippedFiles();
-const library = (name) => ({ type: "library", "bom-ref": `${name}@1.0.0`, name, version: "1.0.0", author: "Ann Example <ann@example.org>" });
+const library = (name) => ({ type: "library", "bom-ref": `${name}@1.0.0`, name, version: "1.0.0", author: "Ann Example <ann@example.org>, ann@example.org, Bob Example <bob@example.org" });
 const part = (name, ref, libraries) => ({
   metadata: { component: { type: "application", "bom-ref": ref, name, version: "1.0.0", licenses: [{ expression: "MIT" }] } },
   components: libraries.map(library),
@@ -38,7 +38,8 @@ test("each part is there one time and every link has its two ends", () => {
 
 test("no folder of the build computer and no mail address goes out", () => {
   const text = JSON.stringify(merge("2.1.0", parts, files));
-  expect(text).not.toMatch(/file:\/\/|ann@example/);
+  expect(text).not.toMatch(/file:\/\/|@example/);
+  expect(text).toContain("Ann Example, Bob Example");
   expect(text).toContain("Ann Example");
 });
 

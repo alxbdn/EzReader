@@ -10,7 +10,8 @@ export const CRATES = ["src-tauri", "src-tauri/shell-ext", "src-tauri/voice"];
 export const EXPECTED = ["pdfjs-dist", "tauri", "lopdf", "ptts", "webview2-com", "webkit2gtk", "objc2", "ezreader-shell", "ezreader-voice", "en.safetensors", "rec.onnx"];
 
 const withoutFolder = (part) => JSON.parse(JSON.stringify(part).replaceAll(/path\+file:\/\/[^"#]*#/g, "local#"));
-const withoutAddress = ({ author, ...component }) => (author ? { ...component, author: author.replaceAll(/\s*<[^>]*>/g, "") } : component);
+const names = (author = "") => author.split(",").map((one) => one.split("<")[0].trim()).filter((one) => one && !one.includes("@")).join(", ");
+const withoutAddress = ({ author, ...component }) => (names(author) ? { ...component, author: names(author) } : component);
 const license = (id) => [{ license: { id } }];
 const sha256 = (path) => [{ alg: "SHA-256", content: createHash("sha256").update(readFileSync(path)).digest("hex") }];
 
