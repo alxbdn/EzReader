@@ -1724,7 +1724,6 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   left: 0;
   pointer-events: none;
   background: transparent;
-  mix-blend-mode: multiply;
 }
 
 .page-annotation-canvas {
