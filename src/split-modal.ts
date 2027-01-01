@@ -1,6 +1,7 @@
-import type { Translations } from "./i18n";
-import type { SplitRange } from "./tauri-bridge";
+import { ICON_PAGES_2 } from "./icons";
+import { Modal, type Key } from "./modal";
 import { parsePageSpans } from "./page-range";
+import type { SplitRange } from "./tauri-bridge";
 
 export type SplitMode = "each" | "every" | "custom";
 
@@ -11,154 +12,120 @@ export interface SplitRequest {
 
 type ConfirmHandler = (req: SplitRequest) => void;
 
-export class SplitModal {
-  private backdrop: HTMLElement;
-  private modeRadios: HTMLInputElement[];
+interface Choice {
+  radio: HTMLInputElement;
+  sub: HTMLElement;
+}
+
+export class SplitModal extends Modal {
+  private choices: Record<SplitMode, Choice>;
   private everyInput: HTMLInputElement;
   private customInput: HTMLInputElement;
-  private summaryEl: HTMLElement;
-  private applyBtn: HTMLButtonElement;
-  private cancelBtn: HTMLButtonElement;
-  private closeBtn: HTMLButtonElement;
-  private titleEl: HTMLElement;
-  private confirmHandlers: ConfirmHandler[] = [];
+  private handlers: ConfirmHandler[] = [];
   private pageCount = 0;
-  private _t: Translations | null = null;
-  private _i18nText = new Map<HTMLElement, keyof Translations>();
-  private _i18nTitle = new Map<HTMLElement, keyof Translations>();
 
   constructor() {
-    this.backdrop = document.getElementById("split-modal")!;
-    this.modeRadios = Array.from(
-      this.backdrop.querySelectorAll<HTMLInputElement>("input[name='split-mode']"),
-    );
-    this.everyInput = document.getElementById("split-every-n") as HTMLInputElement;
-    this.customInput = document.getElementById("split-custom-input") as HTMLInputElement;
-    this.summaryEl = document.getElementById("split-summary")!;
-    this.applyBtn = document.getElementById("split-apply-btn") as HTMLButtonElement;
-    this.cancelBtn = document.getElementById("split-cancel-btn") as HTMLButtonElement;
-    this.closeBtn = document.getElementById("split-close-btn") as HTMLButtonElement;
-    this.titleEl = document.getElementById("split-title-span")!;
-    this.bind();
+    super("split-box", "splitTitle", "Split PDF", "splitApplyBtn", "Choose a folder…", ICON_PAGES_2);
+    this.backdrop.id = "split-modal";
+    this.okBtn.id = "split-apply-btn";
+
+    this.everyInput = this.el("input", "ez-input ez-target");
+    this.everyInput.id = "split-every-n";
+    this.everyInput.type = "number";
+    this.everyInput.min = "1";
+    this.everyInput.value = "2";
+    this.title(this.everyInput, "splitGroups", "Groups of pages");
+
+    this.customInput = this.el("input", "ez-input split-ranges");
+    this.customInput.id = "split-custom-input";
+    this.customInput.type = "text";
+    this.customInput.placeholder = "1-3, 5, 7-9";
+    this.title(this.customInput, "splitCustomRanges", "Ranges of pages");
+
+    const list = this.el("div", "ez-list");
+    this.choices = {
+      each: this.choice(list, "each", "splitEachPage", "One file per page"),
+      every: this.choice(list, "every", "splitGroups", "Groups of pages", this.everyInput),
+      custom: this.choice(list, "custom", "splitCustomRanges", "Ranges of pages", this.customInput),
+    };
+    this.choices.every.radio.checked = true;
+    this.body.append(list);
+    this.okBtn.addEventListener("click", () => this.confirm());
   }
 
-  onConfirm(cb: ConfirmHandler): void {
-    this.confirmHandlers.push(cb);
-  }
-
-  applyTranslations(t: Translations): void {
-    this._t = t;
-    this._i18nText.forEach((key, el) => {
-      const v = t[key];
-      if (v !== undefined) el.textContent = v;
-    });
-    this._i18nTitle.forEach((key, el) => {
-      const v = t[key];
-      if (v !== undefined) el.title = v;
-    });
-    this.refreshSummary();
-  }
+  onConfirm(cb: ConfirmHandler): void { this.handlers.push(cb); }
 
   open(pageCount: number): void {
     this.pageCount = pageCount;
     this.everyInput.max = String(Math.max(1, pageCount));
-    if (Number(this.everyInput.value) < 1) this.everyInput.value = "1";
-    this.refreshEnabledInputs();
-    this.refreshSummary();
-    this.backdrop.classList.remove("hidden");
+    this.refresh();
+    this.show();
   }
 
-  close(): void {
-    this.backdrop.classList.add("hidden");
-  }
-
-  private bind(): void {
-    this._i18nText.set(this.titleEl, "splitTitle");
-    this._i18nTitle.set(this.closeBtn, "splitClose");
-
-    this.closeBtn.addEventListener("click", () => this.close());
-    this.cancelBtn.addEventListener("click", () => this.close());
-    this.backdrop.addEventListener("click", (e) => {
-      if (e.target === this.backdrop) this.close();
-    });
-
-    for (const r of this.modeRadios) {
-      r.addEventListener("change", () => {
-        this.refreshEnabledInputs();
-        this.refreshSummary();
-      });
+  private choice(list: HTMLElement, mode: SplitMode, labelKey: Key, labelFb: string, field?: HTMLInputElement): Choice {
+    const card = this.el("label", "ez-card ez-radio-card");
+    const radio = this.el("input", "ez-radio-input");
+    radio.type = "radio";
+    radio.name = "split-mode";
+    radio.value = mode;
+    radio.addEventListener("change", () => this.refresh());
+    const main = this.el("span", "ez-card-main");
+    const sub = this.el("span", "ez-card-sub");
+    main.append(this.el("b", "ez-card-label", labelKey, labelFb), sub);
+    card.append(radio, main);
+    if (field) {
+      field.addEventListener("focus", () => { radio.checked = true; this.refresh(); });
+      field.addEventListener("input", () => this.refresh());
+      card.append(field);
     }
-    this.everyInput.addEventListener("input", () => this.refreshSummary());
-    this.customInput.addEventListener("input", () => this.refreshSummary());
-
-    this.applyBtn.addEventListener("click", () => this.handleApply());
+    list.append(card);
+    return { radio, sub };
   }
 
-  private refreshEnabledInputs(): void {
-    const mode = this.selectedMode();
-    this.everyInput.disabled = mode !== "every";
-    this.customInput.disabled = mode !== "custom";
+  private get mode(): SplitMode {
+    if (this.choices.each.radio.checked) return "each";
+    return this.choices.custom.radio.checked ? "custom" : "every";
   }
 
-  private selectedMode(): SplitMode {
-    const checked = this.modeRadios.find((r) => r.checked);
-    return (checked?.value as SplitMode) ?? "every";
-  }
-
-  private computeRanges(): { ranges: SplitRange[]; error: string | null } {
-    if (this.pageCount === 0) {
-      return { ranges: [], error: "no-pages" };
+  private groupsOf(size: number): SplitRange[] {
+    const ranges: SplitRange[] = [];
+    for (let start = 1; start <= this.pageCount; start += size) {
+      ranges.push({ start, end: Math.min(start + size - 1, this.pageCount) });
     }
-    const mode = this.selectedMode();
-    if (mode === "each") {
-      const ranges: SplitRange[] = [];
-      for (let p = 1; p <= this.pageCount; p++) ranges.push({ start: p, end: p });
-      return { ranges, error: null };
-    }
-    if (mode === "every") {
-      const n = parseInt(this.everyInput.value, 10);
-      if (!Number.isFinite(n) || n < 1) return { ranges: [], error: "invalid-n" };
-      const ranges: SplitRange[] = [];
-      for (let start = 1; start <= this.pageCount; start += n) {
-        const end = Math.min(start + n - 1, this.pageCount);
-        ranges.push({ start, end });
-      }
-      return { ranges, error: null };
-    }
-    const parsed = parsePageSpans(this.customInput.value, this.pageCount);
-    if (parsed === null) return { ranges: [], error: "invalid-custom" };
-    if (parsed.length === 0) return { ranges: [], error: "empty-custom" };
-    return { ranges: parsed, error: null };
+    return ranges;
   }
 
-  private refreshSummary(): void {
-    const { ranges, error } = this.computeRanges();
-    const t = this._t;
-    if (error) {
-      const msg =
-        error === "invalid-n"
-          ? t?.splitInvalidN ?? "Enter a positive number of pages."
-          : error === "invalid-custom"
-            ? t?.splitInvalidCustom ?? "Invalid ranges. Use e.g. \"1-3, 5, 7-9\"."
-            : error === "empty-custom"
-              ? t?.splitEnterRanges ?? "Enter at least one page range."
-              : t?.splitNoPages ?? "No pages to split.";
-      this.summaryEl.textContent = msg;
-      this.summaryEl.classList.add("error");
-      this.applyBtn.disabled = true;
-      return;
-    }
-    const tmpl = t?.splitSummary ?? "Will produce {n} file(s).";
-    this.summaryEl.textContent = tmpl.replace("{n}", String(ranges.length));
-    this.summaryEl.classList.remove("error");
-    this.applyBtn.disabled = ranges.length === 0;
+  private rangesOf(mode: SplitMode): SplitRange[] | null {
+    if (mode === "each") return this.groupsOf(1);
+    if (mode === "custom") return parsePageSpans(this.customInput.value, this.pageCount);
+    const size = parseInt(this.everyInput.value, 10);
+    return size >= 1 ? this.groupsOf(size) : null;
   }
 
-  private handleApply(): void {
-    const { ranges } = this.computeRanges();
-    if (ranges.length === 0) return;
-    const req: SplitRequest = { mode: this.selectedMode(), ranges };
+  private files(n: number): string {
+    return n === 1
+      ? this.tr("splitFilesOne", "1 file")
+      : this.tr("splitFilesMany", "{n} files").replace("{n}", String(n));
+  }
+
+  protected override refresh(): void {
+    for (const mode of ["each", "every", "custom"] as const) {
+      const ranges = this.rangesOf(mode);
+      const { sub } = this.choices[mode];
+      sub.classList.toggle("ez-error", ranges === null);
+      if (ranges?.length) sub.textContent = this.files(ranges.length);
+      else if (ranges) sub.textContent = this.tr("splitRangesHint", "One file for each range");
+      else if (mode === "every") sub.textContent = this.tr("splitInvalidN", "Enter a positive number of pages.");
+      else sub.textContent = this.tr("splitInvalidCustom", "Invalid ranges. Use e.g. \"1-3, 5, 7-9\".");
+    }
+    this.okBtn.disabled = !this.rangesOf(this.mode)?.length;
+  }
+
+  private confirm(): void {
+    const mode = this.mode;
+    const ranges = this.rangesOf(mode);
+    if (!ranges?.length) return;
     this.close();
-    for (const cb of this.confirmHandlers) cb(req);
+    for (const cb of this.handlers) cb({ mode, ranges });
   }
 }

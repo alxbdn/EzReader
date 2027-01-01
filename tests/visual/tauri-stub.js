@@ -22,6 +22,7 @@
       : { width: 595, height: 842, left: 12, top: 12, right: 12, bottom: 12 }),
     ocr_languages: () => [{ tag: "en-US", name: "English" }],
     existing_files: () => [],
+    estimate_compression: () => ({ originalBytes: 13000000, losslessBytes: 12300000, balancedBytes: 4300000, maximumBytes: 2300000 }),
     list_recoveries: () => opts.recoveries ?? [],
     restore_recovery: () => opts.recovered,
     open_pages_dialog: () => [],

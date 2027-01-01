@@ -63,7 +63,6 @@ export class CompressModal extends Modal {
         if (level === "target") this.targetInput.focus();
       });
       btn.classList.add("ez-radio-card");
-      btn.prepend(this.el("span", "ez-radio"));
       if (level === "balanced") {
         const tag = this.el("span", "ez-tag", "cmpRecommended", "Recommended");
         btn.querySelector(".ez-card-label")!.append(" ", tag);

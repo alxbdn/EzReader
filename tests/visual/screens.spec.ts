@@ -231,6 +231,19 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(dialog).toHaveScreenshot(`stamp-straighten-${scheme}.png`);
     });
 
+    for (const [name, entry] of [["split", /^Split/], ["compress", /^Compress/]] as const) {
+      test(`${name} dialog`, async ({ page }) => {
+        await start(page, { doc: true });
+        await page.click(`[data-menu-id=${name === "split" ? "edit" : "tools"}]`);
+        await page.locator(".menu-dropdown .menu-entry:visible", { hasText: entry }).click();
+        await page.mouse.move(0, 0);
+        const dialog = page.locator(`.${name}-box`);
+        await expect(dialog).toBeVisible();
+        if (name === "compress") await expect(dialog.locator(".ez-gain.good").first()).toBeVisible();
+        await expect(dialog).toHaveScreenshot(`${name}-${scheme}.png`);
+      });
+    }
+
     test("settings", async ({ page }) => {
       await page.clock.setFixedTime(new Date("2026-01-05T12:00:00Z"));
       await start(page);
