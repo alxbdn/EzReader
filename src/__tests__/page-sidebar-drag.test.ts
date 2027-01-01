@@ -41,7 +41,7 @@ function setUp() {
   const out = vi.fn();
   const tab = vi.fn();
   const zone = vi.fn();
-  const move = vi.fn();
+  const move = vi.fn(async () => true);
   sidebar.onDragOut(out);
   sidebar.onDragToTab(tab);
   sidebar.onTabZone(zone);
@@ -51,7 +51,7 @@ function setUp() {
     frame(page).dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }));
     window.dispatchEvent(new MouseEvent("pointermove", { clientX: 120, clientY: 120 }));
     window.dispatchEvent(new MouseEvent("pointermove", { clientX: to.x, clientY: to.y }));
-    const ghost = document.querySelector(".page-sidebar-ghost")?.textContent ?? "";
+    const ghost = document.querySelector(".page-sidebar-ghost")?.textContent;
     window.dispatchEvent(new MouseEvent("pointerup", { clientX: to.x, clientY: to.y, screenX: 900, screenY: 400 }));
     return ghost;
   };
@@ -79,7 +79,7 @@ describe("PageSidebar drag out", () => {
   it("keeps reordering while the pointer stays over the page list", () => {
     const { out, tab, zone, drag } = setUp();
     const hint = drag(1, { x: 150, y: 300 });
-    expect(hint).toBe("Page 1");
+    expect(hint).toBe("");
     expect(out).not.toHaveBeenCalled();
     expect(tab).not.toHaveBeenCalled();
     expect(zone).not.toHaveBeenCalled();

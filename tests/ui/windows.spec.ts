@@ -90,20 +90,20 @@ test.describe("windows and files", () => {
     expect(Math.abs(widths.area - widths.sidebar - widths.viewer)).toBeLessThan(2);
   });
 
-  test("drop a document between two thumbnails to insert its pages", async ({ page }) => {
+  test("drop a document on the page grid to insert its pages", async ({ page }) => {
     await start(page, { doc: true });
     const thumbs = page.locator(".page-sidebar-thumb");
     await expect(thumbs.first()).toBeVisible();
-    const a = (await thumbs.nth(0).boundingBox())!;
-    const b = (await thumbs.nth(1).boundingBox())!;
-    const gap = { x: a.x + a.width / 2, y: (a.y + a.height + b.y) / 2 };
-    await drop(page, ["/docs/form-acroform.pdf"], gap);
+    const second = async () => {
+      const box = (await thumbs.nth(1).boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    await drop(page, ["/docs/form-acroform.pdf"], await second());
     await expect.poll(() => called(page, "rearrange_pages")).toBeGreaterThan(0);
     const inserted = await called(page, "rearrange_pages");
     await settle(page, 1000);
-    const c = (await thumbs.nth(0).boundingBox())!;
-    const d = (await thumbs.nth(1).boundingBox())!;
-    await drop(page, ["/pics/a.png"], { x: c.x + c.width / 2, y: (c.y + c.height + d.y) / 2 });
+    await expect(page.locator(".page-sidebar-gap")).toHaveCount(0);
+    await drop(page, ["/pics/a.png"], await second());
     await expect.poll(() => called(page, "rearrange_pages")).toBeGreaterThan(inserted);
   });
 

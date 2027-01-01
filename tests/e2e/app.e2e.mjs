@@ -520,8 +520,7 @@ async function waitForPages(count) {
 async function selectPage(number) {
   const thumb = `.page-sidebar-thumb[data-page='${number}']`;
   await driver.executeScript((css) => document.querySelector(css).scrollIntoView({ block: "nearest" }), thumb);
-  await driver.actions().move({ origin: await driver.findElement(By.css(thumb)) }).perform();
-  await click(`${thumb} .page-sidebar-check`);
+  await click(`${thumb} .page-sidebar-number`);
   await waitFor(`page ${number} to be selected`, (css) => document.querySelector(css).classList.contains("selected"), 5000, thumb);
 }
 
@@ -900,8 +899,7 @@ describe("pages", () => {
     await launch(file);
     await waitForDocument(4);
     await waitForStillPage();
-    await driver.actions().move({ origin: await driver.findElement(By.css(".page-sidebar-thumb[data-page='1']")) }).perform();
-    await click(".page-sidebar-thumb[data-page='1'] .page-sidebar-check");
+    await selectPage(1);
     await click(".sb-delete");
     await waitFor("the page to go", () => document.querySelectorAll("#viewer-scroll .page-wrapper").length === 3);
     await ctrl("s");
@@ -1417,8 +1415,7 @@ describe("tour: pages", () => {
     const file = await openLetters("Alpha", "Beta", "Gamma");
     const thumb = (n) => driver.findElement(By.css(`.page-sidebar-thumb[data-page='${n}'] .page-sidebar-frame`));
     const words = () => driver.executeScript(() => document.querySelector("#viewer-scroll .page-wrapper[data-page='1'] .page-text-layer")?.textContent ?? "");
-    const { height } = await (await thumb(1)).getRect();
-    await drag(await thumb(2), await thumb(1), {}, { y: -Math.round(height * 0.3) });
+    await drag(await thumb(2), await thumb(1));
     await until("Beta first", async () => /Beta/.test(await words()));
     await ctrl("z");
     await until("Alpha first again", async () => /Alpha/.test(await words()));
@@ -1467,7 +1464,7 @@ describe("tour: pages", () => {
     await waitFor("no selected page", () => document.querySelectorAll(".page-sidebar-thumb.selected").length === 0);
     await selectPage(2);
     await selectPage(3);
-    await click(".page-sidebar-thumb[data-page='2'] .page-sidebar-rotate");
+    await click(".sb-rotate");
     await savedAs("two turned pages", file, [0, 270, 270], turns);
 
     const out = join(outputs, "extract.pdf");

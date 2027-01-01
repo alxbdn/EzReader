@@ -388,7 +388,7 @@ test.describe("more", () => {
     test(`${kind} pages`, async ({ page }) => {
       await start(page, { doc: true });
       await page.click("[data-mode=edit]");
-      for (const n of [1, 2]) await tryClick(page.locator(`[data-page="${n}"] .page-sidebar-check`));
+      for (const n of [1, 2]) await tryClick(page.locator(`[data-page="${n}"] .page-sidebar-label`));
       await tryClick(page.locator(`[data-adjust=${kind}]`));
       await settle(page, 1200);
       for (let round = 0; round < 2; round++) {
