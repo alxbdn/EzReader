@@ -28,6 +28,7 @@ describe("copyable", () => {
 describe("clipboardText", () => {
   it("is what a note or text box says, and empty for the rest", () => {
     expect(clipboardText(note("Call Bob"))).toBe("Call Bob");
+    expect(clipboardText({ ...note(""), title: "Bank" })).toBe("Bank");
     expect(clipboardText(text())).toBe("Hi");
     expect(clipboardText(rect())).toBe("");
   });

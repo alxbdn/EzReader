@@ -6,7 +6,8 @@ export function copyable(ann: Annotation): boolean {
 }
 
 export function clipboardText(ann: Annotation): string {
-  return ann.kind === "text" || ann.kind === "note" ? ann.content : "";
+  if (ann.kind === "note") return ann.content || (ann.title ?? "");
+  return ann.kind === "text" ? ann.content : "";
 }
 
 export class AnnotationClipboard {

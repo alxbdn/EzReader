@@ -1,4 +1,5 @@
 import type { Annotation, HighlightAnnotation, RedactAnnotation, TextAnnotation } from "./models";
+import { NOTE_MIN_H, NOTE_MIN_W, noteRect } from "./sticky-note";
 
 export interface PageView {
   readonly scale: number;
@@ -19,6 +20,8 @@ const HIGHLIGHT_PAD = 2;
 const HIT_PAD = 5;
 const HIGHLIGHT_HIT_PAD = 3;
 const MIN_SIZE_PT = 10;
+const EDGE_OUT = 5;
+const EDGE_IN = 3;
 export const MIN_MARK_MM = 1;
 const MIN_MARK_PT = (MIN_MARK_MM * 72) / 25.4;
 const REACHABLE = 24;
@@ -43,6 +46,7 @@ export function rectBounds(r: Rect, view: PageView): Bounds {
 }
 
 export function boundsOf(ann: Annotation, view: PageView): Bounds {
+  if (ann.kind === "note") return rectBounds(noteRect(ann), view);
   if (ann.kind !== "text") return rectBounds(ann, view);
   const [x, y] = view.toCanvas(ann.x, ann.y);
   const size = ann.fontSize * view.scale;
@@ -94,11 +98,21 @@ export function onUprightPage(handle: ResizeHandle, rotation: number): ResizeHan
 
 export function handlesFor(ann: Annotation, rotation: number): readonly ResizeHandle[] {
   if (ann.kind === "highlight" || (ann.kind === "redact" && ann.shape === "poly")) return [];
-  if (ann.kind === "text") return CLOCKWISE.filter((h) => ["e", "w"].includes(onUprightPage(h, rotation)));
+  if (ann.kind === "text" || (ann.kind === "note" && ann.folded)) return CLOCKWISE.filter((h) => ["e", "w"].includes(onUprightPage(h, rotation)));
   return KEEPS_RATIO.has(ann.kind) ? CORNERS : CLOCKWISE;
 }
 
+function edgeAt(ann: Annotation, x: number, y: number, view: PageView): ResizeHandle | null {
+  const b = boundsOf(ann, view);
+  if (!contains(grow(b, EDGE_OUT), x, y)) return null;
+  const row = y <= b.top + EDGE_IN ? "n" : y >= b.bottom - EDGE_IN ? "s" : "";
+  const column = x <= b.left + EDGE_IN ? "w" : x >= b.right - EDGE_IN ? "e" : "";
+  const handles = handlesFor(ann, view.rotation);
+  return [row + column, column, row].map((side) => handles.find((h) => h === side)).find(Boolean) ?? null;
+}
+
 export function handleAt(ann: Annotation, x: number, y: number, view: PageView): ResizeHandle | null {
+  if (ann.kind === "note") return edgeAt(ann, x, y, view);
   const box = selectionBox(ann, view);
   const inX = Math.min(HANDLE_REACH, (box.right - box.left) / 4);
   const inY = Math.min(HANDLE_REACH, (box.bottom - box.top) / 4);
@@ -137,13 +151,15 @@ export function resizer(ann: Annotation, handle: ResizeHandle, rotation: number)
   const right = left + width, top = bottom + height;
   const keepsRatio = KEEPS_RATIO.has(ann.kind) && width > 0 && height > 0;
   const min = ann.kind === "stamp" ? MIN_MARK_PT : MIN_SIZE_PT;
+  const minWidth = ann.kind === "note" ? NOTE_MIN_W : min;
+  const minHeight = ann.kind === "note" ? NOTE_MIN_H : min;
 
   return (pdfX, pdfY) => {
-    if (side.includes("e")) ann.width = Math.max(min, pdfX - left);
-    if (side.includes("w")) ann.width = Math.max(min, right - pdfX);
+    if (side.includes("e")) ann.width = Math.max(minWidth, pdfX - left);
+    if (side.includes("w")) ann.width = Math.max(minWidth, right - pdfX);
     if (ann.kind !== "text") {
-      if (side.includes("n")) ann.height = Math.max(min, pdfY - bottom);
-      if (side.includes("s")) ann.height = Math.max(min, top - pdfY);
+      if (side.includes("n")) ann.height = Math.max(minHeight, pdfY - bottom);
+      if (side.includes("s")) ann.height = Math.max(minHeight, top - pdfY);
       if (keepsRatio) {
         const factor = Math.max(ann.width / width, ann.height / height);
         ann.width = width * factor;

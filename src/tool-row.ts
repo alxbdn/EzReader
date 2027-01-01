@@ -13,6 +13,7 @@ import {
   type HighlightStyle,
   type RedactShape,
   type RgbColor,
+  type TextLook,
   type ToolKind,
 } from "./models";
 import type { Translations } from "./i18n";
@@ -135,6 +136,14 @@ export type StampSizes = Readonly<Record<string, number>>;
 const FOLDS = ["fold-notes", "fold-labels", "fold-sliders", "fold-tight"];
 const SEARCH_PAUSE_MS = 250;
 
+interface FontControls {
+  look: () => TextLook;
+  font: HTMLSelectElement;
+  installed: HTMLOptGroupElement;
+  size: HTMLSelectElement;
+  styles: (readonly ["bold" | "italic" | "underline", HTMLButtonElement])[];
+}
+
 interface StrokeControls { styles: HTMLElement; outline: ColorRow; fill: ColorRow; thickness: SliderRow; opacity: SliderRow }
 
 export class ToolRow {
@@ -176,16 +185,13 @@ export class ToolRow {
   private sliders: [SliderRow, Key, string][] = [];
   private fontGroups: [HTMLOptGroupElement, Key, string][] = [];
 
-  private fontSelect!: HTMLSelectElement;
-  private stdFonts!: HTMLOptGroupElement;
-  private sysFonts!: HTMLOptGroupElement;
-  private sizeSelect!: HTMLSelectElement;
-  private biuBtns: HTMLButtonElement[] = [];
+  private fontControls: FontControls[] = [];
   private textColor!: ColorRow;
   private textBg!: ColorRow;
   private styleBtns = new Map<string, HTMLButtonElement>();
   private lastStrokeWidth = 2;
   private noteColor!: ColorRow;
+  private noteInk!: ColorRow;
   private hlColor!: ColorRow;
   private hlOpacity!: SliderRow;
   private hlStyleBtns = new Map<HighlightStyle, HTMLButtonElement>();
@@ -444,8 +450,9 @@ export class ToolRow {
 
   hideHighlightStyles(): void { this.hideSelectionPanel("highlight"); }
 
-  showNoteStyles(color: RgbColor): void {
+  showNoteStyles(color: RgbColor, look: TextLook): void {
     this.state.noteColor = { ...color };
+    this.state.noteText = { ...look, color: { ...look.color } };
     this.selectionPanel = "note";
     this.panel = "note";
     this.syncAll();
@@ -497,14 +504,16 @@ export class ToolRow {
   }
 
   setSystemFonts(names: string[]): void {
-    this.sysFonts.replaceChildren(...SYSTEM_FONTS.filter((f) => names.includes(f.name)).map((f) => {
-      const o = document.createElement("option");
-      o.value = `sys:${f.name}`;
-      o.textContent = f.name;
-      o.style.fontFamily = `"${f.name}"`;
-      return o;
-    }));
-    this.sysFonts.hidden = this.sysFonts.children.length === 0;
+    for (const { installed } of this.fontControls) {
+      installed.replaceChildren(...SYSTEM_FONTS.filter((f) => names.includes(f.name)).map((f) => {
+        const o = document.createElement("option");
+        o.value = `sys:${f.name}`;
+        o.textContent = f.name;
+        o.style.fontFamily = `"${f.name}"`;
+        return o;
+      }));
+      installed.hidden = installed.children.length === 0;
+    }
     this.syncAll();
   }
 
@@ -664,65 +673,90 @@ export class ToolRow {
     this.emit({ type: "style-change", style: this.getStyle() });
   }
 
-  private buildTextPanel(): void {
-    const p = this.panelEl("text");
-    this.panels.set("etext", p);
-    this.fontSelect = document.createElement("select");
-    this.fontSelect.className = "opt-select";
-    this.title(this.fontSelect, "optFont", "Font");
-    this.stdFonts = document.createElement("optgroup");
-    this.fontGroups.push([this.stdFonts, "optFontsStandard", "Standard"]);
+  private buildFontControls(look: () => TextLook): HTMLElement {
+    const font = document.createElement("select");
+    font.className = "opt-select";
+    this.title(font, "optFont", "Font");
+    const standard = document.createElement("optgroup");
+    this.fontGroups.push([standard, "optFontsStandard", "Standard"]);
     for (const f of FONT_FAMILIES) {
       const o = document.createElement("option");
       o.value = f.value;
       o.textContent = f.label;
       o.style.fontFamily = f.css;
-      this.stdFonts.append(o);
+      standard.append(o);
     }
-    this.sysFonts = document.createElement("optgroup");
-    this.fontGroups.push([this.sysFonts, "optFontsInstalled", "On this computer"]);
-    this.sysFonts.hidden = true;
-    this.fontSelect.append(this.stdFonts, this.sysFonts);
-    this.fontSelect.addEventListener("change", () => {
-      const v = this.fontSelect.value;
+    const installed = document.createElement("optgroup");
+    this.fontGroups.push([installed, "optFontsInstalled", "On this computer"]);
+    installed.hidden = true;
+    font.append(standard, installed);
+    font.addEventListener("change", () => {
+      const v = font.value;
       const sys = v.startsWith("sys:") ? SYSTEM_FONTS.find((f) => f.name === v.slice(4)) : undefined;
-      this.state.fontName = sys ? sys.name : null;
-      this.state.fontFamily = sys ? sys.fallback : v as FontFamilyValue;
+      look().fontName = sys ? sys.name : null;
+      look().fontFamily = sys ? sys.fallback : v as FontFamilyValue;
       this.changed();
     });
-    this.sizeSelect = document.createElement("select");
-    this.sizeSelect.className = "opt-select opt-size";
-    this.title(this.sizeSelect, "optSize", "Size");
+    const size = document.createElement("select");
+    size.className = "opt-select opt-size";
+    this.title(size, "optSize", "Size");
     for (const n of FONT_SIZES) {
       const o = document.createElement("option");
       o.value = String(n);
       o.textContent = String(n);
-      this.sizeSelect.append(o);
+      size.append(o);
     }
-    this.sizeSelect.addEventListener("change", () => {
-      this.state.fontSize = Number(this.sizeSelect.value);
+    size.addEventListener("change", () => {
+      look().fontSize = Number(size.value);
       this.changed();
     });
 
-    const biu: ["bold" | "italic" | "underline", string, Key, string][] = [
+    const letters: ["bold" | "italic" | "underline", string, Key, string][] = [
       ["bold", "B", "ttBold", "Bold"], ["italic", "I", "ttItalic", "Italic"], ["underline", "U", "ttUnderline", "Underline"],
     ];
-    const fonts = document.createElement("div");
-    fonts.className = "opt-tiles";
+    const tiles = document.createElement("div");
+    tiles.className = "opt-tiles";
     const box = this.segment("opt-box");
-    fonts.append(this.pick(this.fontSelect), this.pick(this.sizeSelect), box);
-    this.biuBtns = biu.map(([k, label, key, fb]) => {
+    tiles.append(this.pick(font), this.pick(size), box);
+    const styles = letters.map(([k, label, key, fb]) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = `opt-btn opt-${k}`;
       b.textContent = label;
-      b.dataset["k"] = k;
       this.title(b, key, fb);
-      b.addEventListener("click", () => { this.state[k] = !this.state[k]; this.changed(); });
+      b.addEventListener("click", () => { look()[k] = !look()[k]; this.changed(); });
       box.append(b);
-      return b;
+      return [k, b] as const;
     });
+    this.fontControls.push({ look, font, installed, size, styles });
+    return tiles;
+  }
 
+  private syncFontControls({ look, font, installed, size, styles }: FontControls): void {
+    const st = look();
+    font.value = st.fontName ? `sys:${st.fontName}` : st.fontFamily;
+    if (st.fontName && font.value !== `sys:${st.fontName}`) {
+      const o = document.createElement("option");
+      o.value = `sys:${st.fontName}`;
+      o.textContent = st.fontName;
+      installed.append(o);
+      installed.hidden = false;
+      font.value = o.value;
+    }
+    size.value = String(st.fontSize);
+    if (size.value !== String(st.fontSize)) {
+      const o = document.createElement("option");
+      o.value = o.textContent = String(st.fontSize);
+      size.append(o);
+      size.value = o.value;
+    }
+    for (const [k, b] of styles) this.press(b, st[k]);
+  }
+
+  private buildTextPanel(): void {
+    const p = this.panelEl("text");
+    this.panels.set("etext", p);
+    const fonts = this.buildFontControls(() => this.state);
     this.textColor = this.colorRow("optTextColor", INK_COLORS, null, (c) => {
       if (c) this.state.color = c;
       this.changed();
@@ -832,11 +866,18 @@ export class ToolRow {
 
   private buildNotePanel(): void {
     const p = this.panelEl("note");
+    const fonts = this.buildFontControls(() => this.state.noteText);
+    this.noteInk = this.colorRow("optTextColor", INK_COLORS, null, (c) => {
+      if (c) this.state.noteText.color = c;
+      this.changed();
+    });
+    this.text(this.noteInk.caption(), "optFont", "Font");
     this.noteColor = this.colorRow("optColor", NOTE_COLORS, null, (c) => {
       if (c) this.state.noteColor = c;
       this.changed();
     });
-    p.append(this.noteColor.el);
+    this.text(this.noteColor.caption(), "toolNote", "Sticky note");
+    p.append(fonts, this.noteInk.el, this.noteColor.el);
   }
 
   private buildHighlightPanel(): void {
@@ -1201,28 +1242,13 @@ export class ToolRow {
     for (const el of this.makers) el.hidden = editing;
 
     const st = this.state;
-    this.fontSelect.value = st.fontName ? `sys:${st.fontName}` : st.fontFamily;
-    if (st.fontName && this.fontSelect.value !== `sys:${st.fontName}`) {
-      const o = document.createElement("option");
-      o.value = `sys:${st.fontName}`;
-      o.textContent = st.fontName;
-      this.sysFonts.append(o);
-      this.sysFonts.hidden = false;
-      this.fontSelect.value = o.value;
-    }
-    this.sizeSelect.value = String(st.fontSize);
-    if (this.sizeSelect.value !== String(st.fontSize)) {
-      const o = document.createElement("option");
-      o.value = o.textContent = String(st.fontSize);
-      this.sizeSelect.append(o);
-      this.sizeSelect.value = o.value;
-    }
-    for (const b of this.biuBtns) this.press(b, !!st[b.dataset["k"] as "bold"]);
+    for (const controls of this.fontControls) this.syncFontControls(controls);
     this.textColor.set(st.color);
     this.textBg.set(st.textBackground);
     this.textBg.el.hidden = this.panel === "etext";
     this.syncStrokes(editing);
     this.noteColor.set(st.noteColor);
+    this.noteInk.set(st.noteText.color);
     this.hlColor.set(st.highlightColor);
     this.hlOpacity.set(st.highlightOpacity * 100);
     for (const [style, b] of this.hlStyleBtns) {
@@ -1308,7 +1334,7 @@ export class ToolRow {
         ? ["hintEraser", "Drag across a stroke to erase it."]
         : ["hintPencil", "Draw on the page."],
       shapes: ["hintShapes", "Drag on the page to draw."],
-      note: ["hintNote", "Click to stick a note, or drag to set its size. Double-click a note to write in it."],
+      note: ["hintNote", "Click to stick a note, or drag to set its size. Double-click its top bar to give it a title."],
       highlight: ["hintHighlight", "Select text to highlight it. Select it again to remove the highlight."],
       sign: ["hintSign", "Pick a signature, then click where it goes."],
       redact: this.redactKind === "text"

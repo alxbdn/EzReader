@@ -822,6 +822,10 @@ pub fn scrub_container_metadata(doc: &mut Document, terms: &[String]) {
                         n.content = cleaned;
                         modified = true;
                     }
+                    if let Some(cleaned) = n.title.as_deref().and_then(|title| scrub_string(title, &needles)) {
+                        n.title = Some(cleaned);
+                        modified = true;
+                    }
                 }
                 _ => {}
             }

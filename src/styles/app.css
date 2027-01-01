@@ -1998,6 +1998,39 @@ button.sb-title:focus-visible { outline-offset: -2px; }
   z-index: 4;
 }
 
+.note-fold {
+  position: absolute;
+  z-index: 5;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transform-origin: 0 0;
+  cursor: pointer;
+}
+.note-fold[hidden] { display: none; }
+.note-fold:hover { background: rgba(0, 0, 0, 0.08); }
+.note-fold:focus-visible { outline: 2px solid #262626; outline-offset: -2px; }
+
+.note-editor {
+  position: absolute;
+  z-index: 20;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: #262626;
+  color-scheme: light;
+  resize: none;
+  transform-origin: 0 0;
+}
+.note-editor::placeholder { color: rgba(38, 38, 38, 0.45); opacity: 1; }
+.note-editor-title { border-radius: 2px; background: rgba(255, 255, 255, 0.5); }
+.note-editor-body { overflow-x: hidden; overflow-y: auto; overflow-wrap: break-word; }
+
 #welcome-screen {
   flex: 1;
   display: flex;

@@ -123,6 +123,7 @@ export class ColorRow {
   private swatches: HTMLButtonElement[] = [];
   private picker: HsvPicker;
   private current: string | null = null;
+  private captioned = false;
 
   constructor(private opts: ColorRowOptions) {
     this.el = document.createElement("div");
@@ -194,7 +195,7 @@ export class ColorRow {
   }
 
   setTitles(title: string, names: string[], noneTitle: string | undefined, customTitle: string, eyedropperTitle = "Pick a color from the screen"): void {
-    this.label.textContent = title;
+    if (!this.captioned) this.label.textContent = title;
     this.el.setAttribute("aria-label", title);
     this.dropBtn.title = title;
     this.dropBtn.setAttribute("aria-label", title);
@@ -202,6 +203,12 @@ export class ColorRow {
     this.swatches.forEach((b, i) => { b.title = names[i] ?? ""; b.setAttribute("aria-label", b.title); });
     if (this.noneBtn && noneTitle !== undefined) { this.noneBtn.title = noneTitle; this.noneBtn.setAttribute("aria-label", noneTitle); }
     this.picker.setLabel(customTitle, eyedropperTitle);
+  }
+
+  caption(): HTMLElement {
+    this.captioned = true;
+    this.label.hidden = false;
+    return this.label;
   }
 
   offerNone(offered: boolean): void {

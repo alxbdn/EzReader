@@ -40,6 +40,18 @@ describe("options bar", () => {
     expect([...q(".opt-box").children].map((b) => b.textContent)).toEqual(["B", "I", "U"]);
   });
 
+  it("gives a note the same letters as a text box, a color for the font and one for the note", () => {
+    const { q, panel, last } = setup("annotate", "note");
+    expect(panel().querySelectorAll(".opt-pick select")).toHaveLength(2);
+    expect([...q(".opt-box").children].map((b) => b.textContent)).toEqual(["B", "I", "U"]);
+    const labels = [...panel().querySelectorAll<HTMLElement>(".opt-label")].filter((el) => !el.hidden).map((el) => el.textContent);
+    expect(labels).toEqual(["Font", "Sticky note"]);
+    q(".opt-bold").click();
+    const style = last("style-change")!.style;
+    expect(style.noteText.bold).toBe(true);
+    expect(style.bold).toBe(false);
+  });
+
   it("has no background for an arrow or a straight line", () => {
     const shapes = setup("annotate", "shapes");
     const fills = (panel: HTMLElement) => [...panel.querySelectorAll<HTMLElement>(".color-row")].filter((el) => !el.hidden).length;

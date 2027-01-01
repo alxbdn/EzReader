@@ -23,7 +23,7 @@ export function describeAnnotation(ann: Annotation): { icon: string; key: keyof 
       return ann.cover
         ? { icon: ICON_EDIT_TEXT, key: "annEditedText", fb: "Edited text", quote: ann.content }
         : { icon: ICON_TOOL_TEXT, key: "annText", fb: "Text", quote: ann.content };
-    case "note": return { icon: ICON_TOOL_NOTE, key: "annNote", fb: "Sticky note", quote: ann.content };
+    case "note": return { icon: ICON_TOOL_NOTE, key: "annNote", fb: "Sticky note", quote: [ann.title, ann.content].filter(Boolean).join(" · ") };
     case "ink":
       if (ann.arrow) return { icon: ICON_SHAPE_ARROW, key: "annArrow", fb: "Arrow" };
       if (ann.points.length === 2) return { icon: ICON_STYLE_STRAIGHT, key: "annLine", fb: "Line" };

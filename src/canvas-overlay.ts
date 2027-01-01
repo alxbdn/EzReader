@@ -37,6 +37,10 @@ import { textUnder, type Box } from "./highlight-text";
 import { HsvPicker, pickScreenColor } from "./color-row";
 import { copyable } from "./annotation-clipboard";
 import { leavesTextEditor } from "./shortcuts";
+import {
+  bodyRect, foldRect, lookFont, NOTE_H, NOTE_LINE, NOTE_MIN_H, NOTE_MIN_W, NOTE_PAD, NOTE_W, noteHeading, noteLook, noteMaxScroll,
+  notePartAt, paintNote, setNoteLook, titleRect, wrapLines, type NotePart, type NoteRect,
+} from "./sticky-note";
 import { drawVector } from "./signature-ink";
 import {
   annotationAt,
@@ -93,11 +97,16 @@ export interface SelectionPillLabels {
   copyText: string;
   duplicate: string;
   delete: string;
+  noteTitle: string;
+  noteWrite: string;
+  noteFold: string;
+  noteUnfold: string;
   colorName: (english: string) => string;
 }
 
 let pillLabels: SelectionPillLabels = {
   color: "Color", customColor: "Custom color", eyedropper: "Pick a color from the screen", copyText: "Copy text", duplicate: "Duplicate (Ctrl+D)", delete: "Delete (Del)",
+  noteTitle: "Title", noteWrite: "Write here", noteFold: "Fold", noteUnfold: "Unfold",
   colorName: (n) => n,
 };
 let pillLabelsVersion = 0;
@@ -124,18 +133,11 @@ export function annotationColor(ann: Annotation): RgbColor | null {
 }
 
 const PICKER_H = 190;
-const NOTE_W = 150;
-const NOTE_H = 100;
 const COPY_NUDGE_PT = 12;
-const NOTE_FONT = 10;
-const NOTE_PAD = 6;
+const FOLD_MS = 160;
+const CLICK_SLOP = 3;
 const noteScroll = new WeakMap<NoteAnnotation, number>();
 const noteTextHeight = new WeakMap<NoteAnnotation, number>();
-
-function noteMaxScroll(ann: NoteAnnotation): number {
-  return Math.max(0, (noteTextHeight.get(ann) ?? 0) - (ann.height - 2 * NOTE_PAD));
-}
-
 
 const pictures = new Map<string, HTMLImageElement>();
 
@@ -173,6 +175,14 @@ function endsEditOnly(ev: MouseEvent): void {
   if ((ev.target as Element | null)?.classList?.contains("page-annotation-canvas")) ev.stopPropagation();
 }
 
+const awaitingFoldButtons = new Set<CanvasOverlay>();
+
+function placeFoldButtons(): void {
+  const changes = [...awaitingFoldButtons].flatMap((overlay) => overlay.foldButtonChanges());
+  awaitingFoldButtons.clear();
+  for (const change of changes) change();
+}
+
 export class CanvasOverlay implements SelectionOwner, PageView {
   private canvas: HTMLCanvasElement;
   private container: HTMLElement;
@@ -182,6 +192,11 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   private get style(): ActiveToolState { return this.tools.state; }
   private activeTool: ToolKind = "select";
   private editingAnn: Annotation | null = null;
+  private noteEditor: { ann: NoteAnnotation; part: "title" | "body"; field: HTMLInputElement | HTMLTextAreaElement; close: (keep: boolean) => void } | null = null;
+  private readonly foldButtons = new Map<NoteAnnotation, { button: HTMLButtonElement; shown: string }>();
+  private readonly unfolding = new WeakMap<NoteAnnotation, number>();
+  private readonly foldRuns = new WeakMap<NoteAnnotation, object>();
+  private pillAsked: { ann: Annotation; x: number; y: number } | null = null;
 
   private isDrawing = false;
   private startX = 0;
@@ -315,6 +330,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
     this.activeTool = tool;
     this.applyPointerEvents(tool);
+    this.syncFoldButtons();
     if (tool === "text" || tool === "highlight") this.canvas.style.cursor = "text";
     else if (tool === "select")  this.canvas.style.cursor = "default";
     else if (tool !== "signature") this.canvas.style.cursor = "crosshair";
@@ -342,6 +358,10 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
   destroy(): void {
     this.untrack();
+    this.noteEditor?.close(true);
+    awaitingFoldButtons.delete(this);
+    for (const { button } of this.foldButtons.values()) button.remove();
+    this.foldButtons.clear();
     this.stopKeys();
   }
 
@@ -421,9 +441,11 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       }
       this.drawAnnotation(ann);
     }
-    if (this.selected && this.committed.includes(this.selected)) {
+    if (this.selected && this.selected.kind !== "note" && this.committed.includes(this.selected)) {
       this.drawSelectionBox(this.selected);
     }
+    this.syncFoldButtons();
+    this.syncNoteEditor();
     this.syncSelectionPill();
   }
 
@@ -478,7 +500,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private syncSelectionPill(): void {
-    const ann = this.tools.floating
+    if (this.pillAsked && this.pillAsked.ann !== this.selected) this.pillAsked = null;
+    const ann = (this.selected?.kind === "note" ? this.pillAsked !== null : this.tools.floating)
       && this.selected && this.committed.includes(this.selected) && this.selected !== this.editingAnn
       && (this.activeTool === "select" || this.selected.kind === "highlight")
       ? this.selected
@@ -606,7 +629,12 @@ export class CanvasOverlay implements SelectionOwner, PageView {
         if (!this.recoloring && !picker.dragging) picker.setHex(hex);
       };
       this.paintPill(rgbToHex(color).toLowerCase());
-      pop.append(colorBtn, swatches, picker.el);
+      if (ann.kind === "note") {
+        pop.classList.add("swatches-open");
+        pop.append(swatches, this.pillSeparator(), picker.el);
+      } else {
+        pop.append(colorBtn, swatches, picker.el);
+      }
     }
 
     if (ann.kind === "highlight") {
@@ -617,21 +645,24 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       }));
     }
 
-    if (pop.childElementCount > 0) {
-      const sep = document.createElement("span");
-      sep.className = "sel-pill-sep";
-      pop.append(sep);
-    }
+    if (pop.childElementCount > 0) pop.append(this.pillSeparator());
     pop.append(button("sel-pill-del", ICON_TRASH, pillLabels.delete, () => this.removeSelected()));
+  }
+
+  private pillSeparator(): HTMLElement {
+    const sep = document.createElement("span");
+    sep.className = "sel-pill-sep";
+    return sep;
   }
 
   private placePill(ann: Annotation): void {
     const pop = this.pill;
     if (!pop) return;
-    const b = boundsOf(ann, this);
+    const asked = this.pillAsked;
+    const b = asked ? { left: asked.x, right: asked.x + (pop.offsetWidth || 128), top: asked.y, bottom: asked.y } : boundsOf(ann, this);
     const pageW = this.canvas.clientWidth || (this.canvas.width / (window.devicePixelRatio || 1));
     const pageH = this.canvas.clientHeight || (this.canvas.height / (window.devicePixelRatio || 1));
-    const pad = selectionPad(ann);
+    const pad = asked ? 0 : selectionPad(ann);
     const pillW = pop.offsetWidth || 128;
     const below = b.bottom + pad + 6;
     const top = below + 36 <= pageH ? below : Math.max(4, b.top - pad - 6 - 36);
@@ -711,29 +742,9 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     const { scale } = this;
     const saved = this.ctx.font;
     this.ctx.font = `${ann.italic ? "italic" : "normal"} ${ann.bold ? "bold" : "300"} ${ann.fontSize * scale}px ${fontCss(ann.fontFamily, ann.fontName)}`;
-    const count = this.wrapLines(this.ctx, ann.content, ann.width * scale).length;
+    const count = wrapLines(this.ctx, ann.content, ann.width * scale).length;
     this.ctx.font = saved;
     return count;
-  }
-
-  private wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-    const result: string[] = [];
-    for (const para of text.split("\n")) {
-      if (!para) { result.push(""); continue; }
-      const words = para.split(" ");
-      let line = "";
-      for (const word of words) {
-        const candidate = line ? `${line} ${word}` : word;
-        if (line && ctx.measureText(candidate).width > maxWidth) {
-          result.push(line);
-          line = word;
-        } else {
-          line = candidate;
-        }
-      }
-      result.push(line);
-    }
-    return result;
   }
 
   private drawAnnotation(ann: Annotation): void {
@@ -827,7 +838,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       ctx.font      = `${ann.italic ? "italic" : "normal"} ${ann.bold ? "bold" : "300"} ${ann.fontSize * scale}px ${fontCss(ann.fontFamily, ann.fontName)}`;
       const lineH   = ann.fontSize * scale * 1.2;
       const maxW    = ann.width * scale;
-      const lines   = this.wrapLines(ctx, ann.content, maxW);
+      const lines   = wrapLines(ctx, ann.content, maxW);
       if (ann.backgroundColor) {
         const fs = ann.fontSize * scale;
         const top = -(fs * 0.95 + 2 * scale);
@@ -1008,48 +1019,121 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private drawNote(ann: NoteAnnotation): void {
-    const ctx = this.ctx;
-    const { scale } = this;
-    const b = this.boxOf(ann);
+    const { ctx, scale } = this;
+    const [x, y] = this.toCanvas(ann.x, ann.y + ann.height);
     ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.18)";
-    ctx.shadowBlur = 6;
-    ctx.shadowOffsetY = 2;
-    ctx.fillStyle = rgbToCss(ann.color);
-    ctx.fillRect(b.l, b.t, b.w, b.h);
+    ctx.translate(x, y);
+    if (this.rotation) ctx.rotate((this.rotation * Math.PI) / 180);
+    const textHeight = paintNote(ctx, ann, {
+      scale,
+      open: this.unfolding.get(ann) ?? (ann.folded ? 0 : 1),
+      lifted: ann === this.selected,
+      scroll: noteScroll.get(ann) ?? 0,
+      hides: this.noteEditor?.ann === ann ? this.noteEditor.part : null,
+      placeholder: pillLabels.noteTitle,
+    });
+    if (textHeight) noteTextHeight.set(ann, textHeight);
     ctx.restore();
-    ctx.save();
-    ctx.strokeStyle = rgbToCss({ r: ann.color.r * 0.8, g: ann.color.g * 0.8, b: ann.color.b * 0.8 });
-    ctx.lineWidth = 0.75 * scale;
-    ctx.strokeRect(b.l, b.t, b.w, b.h);
-    if (ann !== this.editingAnn && ann.content) {
-      ctx.beginPath();
-      ctx.rect(b.l, b.t, b.w, b.h);
-      ctx.clip();
-      const [x, y] = this.toCanvas(ann.x + NOTE_PAD, ann.y + ann.height - NOTE_PAD - NOTE_FONT);
-      ctx.translate(x, y);
-      const rot = (this.rotation * Math.PI) / 180;
-      if (rot) ctx.rotate(rot);
-      ctx.font = `${NOTE_FONT * scale}px ${fontCss("helvetica")}`;
-      const lines = this.wrapLines(ctx, ann.content, (ann.width - 2 * NOTE_PAD) * scale);
-      const lineH = NOTE_FONT * 1.2;
-      const textH = lines.length * lineH;
-      noteTextHeight.set(ann, textH);
-      const innerH = ann.height - 2 * NOTE_PAD;
-      const scroll = Math.min(noteScroll.get(ann) ?? 0, noteMaxScroll(ann));
-      if (textH > innerH) {
-        const thumbH = Math.max(8, innerH * (innerH / textH));
-        const thumbY = -NOTE_FONT + (innerH - thumbH) * (scroll / (textH - innerH));
-        ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
-        ctx.fillRect((ann.width - 1.5 * NOTE_PAD - 1) * scale, thumbY * scale, 2 * scale, thumbH * scale);
-      }
-      ctx.beginPath();
-      ctx.rect(-1, -NOTE_FONT * scale, (ann.width - 2 * NOTE_PAD) * scale + 2, innerH * scale);
-      ctx.clip();
-      ctx.fillStyle = "#262626";
-      lines.forEach((line, i) => ctx.fillText(line, 0, (i * lineH - scroll) * scale));
+  }
+
+  private toggleFold(ann: NoteAnnotation): void {
+    this.selected = ann;
+    this.session.beginEdit(ann);
+    if (ann.folded) {
+      delete ann.folded;
+      this.keepInside(ann);
+    } else {
+      ann.folded = true;
     }
-    ctx.restore();
+    this.session.edited();
+    this.animateFold(ann);
+    this.tools.refreshSelection(ann);
+  }
+
+  private animateFold(ann: NoteAnnotation): void {
+    const from = this.unfolding.get(ann) ?? (ann.folded ? 1 : 0);
+    const to = ann.folded ? 0 : 1;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      this.redrawCommitted();
+      return;
+    }
+    const start = performance.now();
+    const run = {};
+    this.foldRuns.set(ann, run);
+    const step = (): void => {
+      if (this.foldRuns.get(ann) !== run) return;
+      const t = Math.min(1, (performance.now() - start) / FOLD_MS);
+      if (t < 1) {
+        this.unfolding.set(ann, from + (to - from) * (1 - (1 - t) ** 3));
+        requestAnimationFrame(step);
+      } else {
+        this.unfolding.delete(ann);
+      }
+      this.redrawCommitted();
+    };
+    step();
+  }
+
+  private placeBox(el: HTMLElement, ann: NoteAnnotation, rect: NoteRect): void {
+    const [x, y] = this.toCanvas(rect.x, rect.y + rect.height);
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.width = `${rect.width * this.scale}px`;
+    el.style.height = `${rect.height * this.scale}px`;
+    el.style.transform = this.rotation ? `rotate(${this.rotation}deg)` : "";
+  }
+
+  private syncFoldButtons(): void {
+    if (this.foldButtons.size === 0 && !this.committed.some((ann) => ann.kind === "note")) return;
+    if (awaitingFoldButtons.size === 0) requestAnimationFrame(placeFoldButtons);
+    awaitingFoldButtons.add(this);
+  }
+
+  foldButtonChanges(): (() => void)[] {
+    const changes: (() => void)[] = [];
+    const notes = new Set(this.committed.filter((ann): ann is NoteAnnotation => ann.kind === "note"));
+    for (const [ann, { button }] of this.foldButtons) {
+      if (notes.has(ann)) continue;
+      this.foldButtons.delete(ann);
+      changes.push(() => button.remove());
+    }
+    for (const ann of notes) {
+      const rect = foldRect(ann);
+      const middle = this.toCanvas(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      const covered = annotationAt(this.committed, ...middle, this) !== ann;
+      const clickable = this.activeTool === "select";
+      const title = ann.folded ? pillLabels.noteUnfold : pillLabels.noteFold;
+      const heading = noteHeading(ann);
+      const shown = JSON.stringify([middle, this.scale, this.rotation, covered, clickable, title, heading]);
+      if (shown === this.foldButtons.get(ann)?.shown) continue;
+      changes.push(() => {
+        const entry = this.foldButtons.get(ann) ?? this.addFoldButton(ann);
+        entry.shown = shown;
+        const { button } = entry;
+        this.placeBox(button, ann, rect);
+        button.hidden = covered;
+        button.style.pointerEvents = clickable ? "auto" : "none";
+        button.title = title;
+        button.setAttribute("aria-label", heading ? `${title}: ${heading}` : title);
+        button.setAttribute("aria-expanded", String(!ann.folded));
+      });
+    }
+    return changes;
+  }
+
+  private addFoldButton(ann: NoteAnnotation): { button: HTMLButtonElement; shown: string } {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "note-fold";
+    button.addEventListener("click", () => this.toggleFold(ann));
+    this.container.append(button);
+    const entry = { button, shown: "" };
+    this.foldButtons.set(ann, entry);
+    return entry;
+  }
+
+  private notePart(ann: NoteAnnotation, canvasX: number, canvasY: number): NotePart {
+    return notePartAt(ann, ...this.toPdf(canvasX, canvasY));
   }
 
   private drawLivePreview(curX: number, curY: number): void {
@@ -1132,13 +1216,18 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
     this.canvas.style.pointerEvents = over ? "auto" : "none";
     this.canvas.style.cursor = hitV !== null ? "move" : over
-      ? (hitH ? HANDLE_CURSORS[hitH] : "grab")
+      ? (hitH ? HANDLE_CURSORS[hitH] : this.restingCursor(hitAnn, cx, cy))
       : "default";
   };
+
+  private restingCursor(ann: Annotation | null, canvasX: number, canvasY: number): string {
+    return ann?.kind === "note" && this.notePart(ann, canvasX, canvasY) === "body" ? "text" : "grab";
+  }
 
   private onContainerMouseDown = (e: MouseEvent): void => {
     if ((e.target as HTMLElement | null)?.closest(".sel-pill")) return;
     this.containerDownPos = { x: e.clientX, y: e.clientY };
+    this.closePill();
     if (this.activeTool !== "select") return;
     if (this.dragging || this.resizeTo) return;
     if (!this.selected) return;
@@ -1263,8 +1352,9 @@ export class CanvasOverlay implements SelectionOwner, PageView {
         const h = handleAt(this.selected, e.offsetX, e.offsetY, this);
         if (h) { this.canvas.style.cursor = HANDLE_CURSORS[h]; return; }
       }
-      if (annotationAt(this.committed, e.offsetX, e.offsetY, this)) {
-        this.canvas.style.cursor = "grab";
+      const over = annotationAt(this.committed, e.offsetX, e.offsetY, this);
+      if (over) {
+        this.canvas.style.cursor = this.restingCursor(over, e.offsetX, e.offsetY);
       } else {
         const override = this.onHoverCursor?.(e.offsetX, e.offsetY);
         this.canvas.style.cursor = override || "default";
@@ -1396,13 +1486,15 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       const dragged = Math.abs(endX - this.startX) >= 12 && Math.abs(endY - this.startY) >= 12;
       const [ax, ay] = this.toPdf(this.startX, this.startY);
       const [bx, by] = dragged ? this.toPdf(endX, endY) : [ax + NOTE_W, ay - NOTE_H];
+      const width = Math.max(NOTE_MIN_W, Math.abs(bx - ax)), height = Math.max(NOTE_MIN_H, Math.abs(by - ay));
       const ann: NoteAnnotation = {
         kind: "note", page: this.currentPage,
-        x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay),
+        x: Math.min(ax, bx), y: Math.max(ay, by) - height, width, height,
         content: "", color: { ...this.style.noteColor },
       };
+      setNoteLook(ann, this.style.noteText);
       this.addInside(ann);
-      this.editNote(ann, true);
+      this.editNote(ann, "body");
       return;
     }
 
@@ -1548,6 +1640,10 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       return;
     }
     if (this.dragging && this.dragTarget) {
+      if (!this.changeNotified && this.dragTarget.kind === "note") {
+        const from = this.toCanvas(this.dragStartPdfX, this.dragStartPdfY), to = this.canvasPoint(e);
+        if (Math.hypot(to[0] - from[0], to[1] - from[1]) <= CLICK_SLOP) return;
+      }
       this.notifyChangeOnce(this.dragTarget);
       const other = CanvasOverlay.overlayAt(e);
       if (other && other !== this && other.shown && CanvasOverlay.canChangePage(this.dragTarget)) {
@@ -1583,10 +1679,12 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
     if (this.dragging && this.dragTarget) {
       const moved = this.dragTarget.x !== this.dragOrigX || this.dragTarget.y !== this.dragOrigY;
+      const clicked = this.dragTarget;
       if (moved) this.session.edited();
       this.dragging   = false;
       this.dragTarget = null;
-      this.canvas.style.cursor = "grab";
+      this.canvas.style.cursor = this.restingCursor(clicked, ...this.canvasPoint(e));
+      if (!moved && clicked.kind === "note" && this.notePart(clicked, ...this.canvasPoint(e)) === "body") this.editNote(clicked, "body");
     }
   };
 
@@ -1713,6 +1811,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") this.closePill();
     const tag = (document.activeElement as HTMLElement)?.tagName ?? "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
         (document.activeElement as HTMLElement)?.isContentEditable) return;
@@ -1816,8 +1915,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     if (!hit) return;
     e.preventDefault();
     if (hit.kind === "text") this.handleTextEdit(hit);
-    else if (hit.kind === "note") this.editNote(hit);
-
+    else if (hit.kind === "note") this.editNote(hit, this.notePart(hit, e.offsetX, e.offsetY) === "body" ? "body" : "title");
   };
 
   private onContextMenu = (e: MouseEvent): void => {
@@ -1837,7 +1935,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     if (!hit) return;
     e.preventDefault();
     e.stopPropagation();
+    if (hit.kind === "note") {
+      this.untrack();
+      this.dragging = false;
+      this.dragTarget = null;
+      this.pillAsked = { ann: hit, x: cx, y: cy };
+    }
     if (hit !== this.selected) this.select(hit);
+    else this.syncSelectionPill();
   };
 
   private handleTextEdit(ann: TextAnnotation): void {
@@ -1924,64 +2029,88 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     return Math.max(measured + 4, longest * st.fontSize * (PDF_CHAR_W[st.fontFamily] ?? 0.5) + 1);
   }
 
-  private editNote(ann: NoteAnnotation, fresh = false): void {
-    const { scale } = this;
-    const b = this.boxOf(ann);
-    this.editingAnn = ann;
-    this.selected = null;
-    this.redrawCommitted();
+  private editNote(ann: NoteAnnotation, part: "title" | "body"): void {
+    this.noteEditor?.close(true);
+    if (this.activeTool !== "select") this.events.picked(ann, this);
+    this.closePill();
+    this.selected = ann;
 
-    const darker = { r: ann.color.r * 0.8, g: ann.color.g * 0.8, b: ann.color.b * 0.8 };
-    const area = document.createElement("textarea");
-    area.className = "note-editor";
-    area.value = ann.content;
-    area.style.cssText = `
-      position: absolute; left: ${b.l}px; top: ${b.t}px; width: ${b.w}px; height: ${b.h}px;
-      box-sizing: border-box; padding: ${NOTE_PAD * scale}px; margin: 0; resize: none;
-      border: ${0.75 * scale}px solid ${rgbToCss(darker)}; border-radius: 0; outline: none;
-      background: ${rgbToCss(ann.color)}; box-shadow: 0 2px 6px rgba(0,0,0,0.18); color: #262626;
-      font: ${NOTE_FONT * scale}px/1.2 ${fontCss("helvetica")}; z-index: 20;
-      overflow-x: hidden; overflow-y: auto; overflow-wrap: break-word;
-    `;
-    const done = (keep: boolean): void => {
-      if (!area.isConnected) return;
+    const field: HTMLInputElement | HTMLTextAreaElement = document.createElement(part === "title" ? "input" : "textarea");
+    field.className = `note-editor note-editor-${part}`;
+    field.value = (part === "title" ? ann.title : ann.content) ?? "";
+    field.placeholder = part === "title" ? pillLabels.noteTitle : pillLabels.noteWrite;
+    field.setAttribute("aria-label", field.placeholder);
+
+    const close = (keep: boolean): void => {
+      if (this.noteEditor?.field !== field) return;
       document.removeEventListener("mousedown", outside, true);
-      noteScroll.set(ann, area.scrollTop / scale);
-      area.remove();
-      this.editingAnn = null;
-      if (keep && area.value !== ann.content) {
+      this.noteEditor = null;
+      if (part === "body") noteScroll.set(ann, field.scrollTop / this.scale);
+      const text = part === "title" ? field.value.trim() : field.value.replace(/\s+$/, "");
+      field.remove();
+      if (keep && this.session.has(ann) && text !== ((part === "title" ? ann.title : ann.content) ?? "")) {
         this.session.beginEdit(ann);
-        ann.content = area.value.replace(/\s+$/, "");
+        if (part === "body") ann.content = text;
+        else if (text) ann.title = text;
+        else delete ann.title;
         this.session.edited();
       }
       this.redrawCommitted();
-      if (fresh) this.events.picked(ann, this);
     };
     const outside = (ev: MouseEvent): void => {
-      if (ev.target === area) return;
-      endsEditOnly(ev);
-      done(true);
+      if (ev.target === field) return;
+      const [cx, cy] = this.canvasPoint(ev);
+      if (annotationAt(this.committed, cx, cy, this) !== ann) endsEditOnly(ev);
+      close(true);
     };
-    area.addEventListener("keydown", (ev) => {
-      if (leavesTextEditor(ev)) { done(true); return; }
+    (field as HTMLElement).addEventListener("keydown", (ev) => {
+      if (leavesTextEditor(ev)) { close(true); return; }
       ev.stopPropagation();
-      if (ev.key === "Escape") done(false);
-      else if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) done(true);
+      if (ev.key === "Escape") close(false);
+      else if (ev.key === "Enter" && (part === "title" || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); close(true); }
     });
-    this.container.appendChild(area);
-    area.scrollTop = (noteScroll.get(ann) ?? 0) * scale;
-    area.focus({ preventScroll: true });
-    setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+    this.noteEditor = { ann, part, field, close };
+    this.container.appendChild(field);
+    this.redrawCommitted();
+    field.scrollTop = (noteScroll.get(ann) ?? 0) * this.scale;
+    field.focus({ preventScroll: true });
+    if (part === "title") field.select();
+    setTimeout(() => { if (this.noteEditor?.field === field) document.addEventListener("mousedown", outside, true); }, 0);
+  }
+
+  private syncNoteEditor(): void {
+    const editor = this.noteEditor;
+    if (!editor) return;
+    if (!this.committed.includes(editor.ann)) { editor.close(true); return; }
+    const { ann, part, field } = editor;
+    const s = this.scale;
+    this.placeBox(field, ann, part === "title" ? titleRect(ann) : bodyRect(ann));
+    if (part === "title") {
+      field.style.font = `600 ${10 * s}px ${fontCss("helvetica")}`;
+      return;
+    }
+    const look = noteLook(ann);
+    field.style.font = lookFont(look, s);
+    field.style.lineHeight = String(NOTE_LINE);
+    field.style.padding = `${NOTE_PAD * s}px`;
+    field.style.color = rgbToCss(look.color);
+    field.style.textDecoration = look.underline ? "underline" : "none";
+  }
+
+  private closePill(): void {
+    if (!this.pillAsked) return;
+    this.pillAsked = null;
+    this.syncSelectionPill();
   }
 
   private onWheel = (e: WheelEvent): void => {
     if (e.ctrlKey || e.metaKey || e.deltaY === 0 || !this.shown) return;
     const [cx, cy] = this.canvasPoint(e);
     const hit = annotationAt(this.committed, cx, cy, this);
-    if (hit?.kind !== "note" || hit === this.editingAnn) return;
-    const max = noteMaxScroll(hit);
+    if (hit?.kind !== "note" || hit === this.noteEditor?.ann) return;
+    const max = noteMaxScroll(hit, noteTextHeight.get(hit) ?? 0);
     if (max <= 0) return;
-    const px = e.deltaMode === 1 ? e.deltaY * NOTE_FONT * 1.2 * this.scale : e.deltaMode === 2 ? e.deltaY * hit.height * this.scale : e.deltaY;
+    const px = e.deltaMode === 1 ? e.deltaY * noteLook(hit).fontSize * NOTE_LINE * this.scale : e.deltaMode === 2 ? e.deltaY * hit.height * this.scale : e.deltaY;
     const cur = Math.min(noteScroll.get(hit) ?? 0, max);
     const next = Math.min(max, Math.max(0, cur + px / this.scale));
     if (next === cur) return;

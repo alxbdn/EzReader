@@ -394,7 +394,8 @@ fn parse_annot(doc: &Document, page: u32, dict: &Dictionary) -> Option<Annotatio
             let color = color_of(doc, dict, b"C").unwrap_or(RgbColor { r: 253, g: 224, b: 71 });
             let nw = w.max(120.0);
             let nh = h.max(80.0);
-            Some(Annotation::Note(NoteAnnotation { page, x, y, width: nw, height: nh, content, color }))
+            let rect = PdfRect { x, y, width: nw, height: nh };
+            Some(Annotation::Note(NoteAnnotation::plain(page, rect, content, color)))
         }
         b"FreeText" => {
             let content =
@@ -461,7 +462,7 @@ fn build_appearance(
     bbox: [f64; 4],
     ops: Vec<u8>,
     alpha: Option<writer::Alpha>,
-    font: Option<(String, ObjectId)>,
+    fonts: Vec<(String, ObjectId)>,
 ) -> ObjectId {
     let mut resources = Dictionary::new();
     if let Some(a) = alpha {
@@ -470,8 +471,12 @@ fn build_appearance(
         gs_map.set(a.name().into_bytes(), Object::Reference(gs_id));
         resources.set("ExtGState", Object::Dictionary(gs_map));
     }
-    if let Some((fkey, font_id)) = font {
-        resources.set("Font", dictionary! { fkey => font_id });
+    if !fonts.is_empty() {
+        let mut named = Dictionary::new();
+        for (fkey, font_id) in fonts {
+            named.set(fkey, Object::Reference(font_id));
+        }
+        resources.set("Font", Object::Dictionary(named));
     }
     let dict = dictionary! {
         "Type" => Object::Name(b"XObject".to_vec()),
@@ -504,7 +509,7 @@ fn build_iso_annot(
     dict.set("F", Object::Integer(FLAG_PRINT));
     dict.set("NM", Object::String(nm.into_bytes(), StringFormat::Literal));
 
-    let (bbox, alpha, font): ([f64; 4], Option<writer::Alpha>, Option<(String, ObjectId)>) = match ann {
+    let (bbox, alpha, fonts): ([f64; 4], Option<writer::Alpha>, Vec<(String, ObjectId)>) = match ann {
         Annotation::Highlight(h) => {
             if h.rects.is_empty() {
                 return Ok(None);
@@ -536,7 +541,7 @@ fn build_iso_annot(
             dict.set("Rect", rect_array(bbox));
             dict.set("QuadPoints", Object::Array(quads));
             let a = writer::write_highlight(&mut ops, h);
-            (bbox, a, None)
+            (bbox, a, Vec::new())
         }
         Annotation::Rect(r) => {
             dict.set("Subtype", Object::Name(b"Square".to_vec()));
@@ -552,7 +557,7 @@ fn build_iso_annot(
             let bbox = [r.x - pad, r.y - pad, r.x + r.width + pad, r.y + r.height + pad];
             dict.set("Rect", rect_array([r.x, r.y, r.x + r.width, r.y + r.height]));
             let a = writer::write_rect(&mut ops, r);
-            (bbox, a, None)
+            (bbox, a, Vec::new())
         }
         Annotation::Circle(c) => {
             dict.set("Subtype", Object::Name(b"Circle".to_vec()));
@@ -568,7 +573,7 @@ fn build_iso_annot(
             let bbox = [c.x - pad, c.y - pad, c.x + c.width + pad, c.y + c.height + pad];
             dict.set("Rect", rect_array([c.x, c.y, c.x + c.width, c.y + c.height]));
             let a = writer::write_circle(&mut ops, c);
-            (bbox, a, None)
+            (bbox, a, Vec::new())
         }
         Annotation::Ink(ink) => {
             if ink.points.len() < 2 {
@@ -620,18 +625,28 @@ fn build_iso_annot(
                 dict.set("InkList", Object::Array(vec![Object::Array(coords)]));
             }
             let a = writer::write_ink(&mut ops, ink);
-            (bbox, a, None)
+            (bbox, a, Vec::new())
         }
         Annotation::Note(n) => {
             dict.set("Subtype", Object::Name(b"Text".to_vec()));
             dict.set("Name", Object::Name(b"Note".to_vec()));
             dict.set("C", color_array(&n.color));
             dict.set("Contents", encode_pdf_text(&n.content));
-            let bbox = [n.x - 1.0, n.y - 1.0, n.x + n.width + 1.0, n.y + n.height + 1.0];
-            dict.set("Rect", rect_array([n.x, n.y, n.x + n.width, n.y + n.height]));
-            let (fkey, fname) = writer::write_note(&mut ops, n);
-            let font = (fkey.to_string(), writer::standard_font(doc, fname));
-            (bbox, None, Some(font))
+            dict.set("Open", Object::Boolean(!n.folded));
+            if let Some(title) = &n.title {
+                dict.set("Subj", encode_pdf_text(title));
+            }
+            let r = n.shown();
+            let bbox = [r.x - 1.0, r.y - 1.0, r.x + r.width + 1.0, r.y + r.height + 1.0];
+            dict.set("Rect", rect_array([r.x, r.y, r.x + r.width, r.y + r.height]));
+            let fonts = writer::write_note(doc, &mut ops, n, "EzF")?
+                .into_iter()
+                .map(|font| match font {
+                    writer::NoteFont::Standard(key, name) => (key.to_string(), writer::standard_font(doc, name)),
+                    writer::NoteFont::Embedded(key, id) => (key, id),
+                })
+                .collect();
+            (bbox, None, fonts)
         }
         Annotation::Text(t) if t.cover.is_none() => {
             dict.set("Subtype", Object::Name(b"FreeText".to_vec()));
@@ -665,7 +680,7 @@ fn build_iso_annot(
             let total_h = (lines * t.font_size * 1.35).max(t.font_size * 1.4);
             let bbox = [t.x - 4.0, t.y - total_h - 4.0, t.x + t.width + 4.0, t.y + t.font_size + 4.0];
             dict.set("Rect", rect_array(bbox));
-            (bbox, None, Some(font))
+            (bbox, None, vec![font])
         }
         _ => return Ok(None),
     };
@@ -673,7 +688,7 @@ fn build_iso_annot(
     if ops.is_empty() {
         return Ok(None);
     }
-    let form_id = build_appearance(doc, bbox, ops, alpha, font);
+    let form_id = build_appearance(doc, bbox, ops, alpha, fonts);
     dict.set("AP", dictionary! { "N" => Object::Reference(form_id) });
     Ok(Some(doc.add_object(Object::Dictionary(dict))))
 }
@@ -774,15 +789,12 @@ mod tests {
                 pressures: Some(vec![0.3, 0.9, 0.4]),
                 calligraphy: true,
             }),
-            Annotation::Note(NoteAnnotation {
-                page: 1,
-                x: 200.0,
-                y: 400.0,
-                width: 150.0,
-                height: 100.0,
-                content: "Review café".into(),
-                color: RgbColor { r: 253, g: 224, b: 71 },
-            }),
+            Annotation::Note(NoteAnnotation::plain(
+                1,
+                PdfRect { x: 200.0, y: 400.0, width: 150.0, height: 100.0 },
+                "Review café".into(),
+                RgbColor { r: 253, g: 224, b: 71 },
+            )),
         ];
 
         let kept = preserved_annots_for_page(&doc, page_id);
@@ -848,6 +860,22 @@ mod tests {
             &foreign_only[1],
             Annotation::Text(t) if t.content == "Acrobat note" && t.font_family == FontFamily::Times && (t.font_size - 16.0).abs() < 0.01
         ));
+    }
+
+    #[test]
+    fn a_folded_note_shows_its_bar_and_keeps_all_its_words() {
+        let (mut doc, page_id) = blank_doc();
+        let rect = PdfRect { x: 200.0, y: 400.0, width: 150.0, height: 100.0 };
+        let mut note = NoteAnnotation::plain(1, rect, "Ask Paul".into(), RgbColor { r: 253, g: 224, b: 71 });
+        note.title = Some("To check".into());
+        note.folded = true;
+        write_iso_annotations_for_page(&mut doc, page_id, 1, Vec::new(), &[Annotation::Note(note)]).unwrap();
+        let entries = page_annots(&doc, page_id);
+        let annot = page::as_dict(&doc, &entries[0]).unwrap();
+        assert_eq!(numbers(&doc, annot.get(b"Rect").unwrap()).unwrap(), vec![200.0, 478.0, 350.0, 500.0]);
+        assert_eq!(annot.get(b"Contents").unwrap().as_str().unwrap(), b"Ask Paul");
+        assert_eq!(annot.get(b"Subj").unwrap().as_str().unwrap(), b"To check");
+        assert!(!annot.get(b"Open").unwrap().as_bool().unwrap());
     }
 
     #[test]

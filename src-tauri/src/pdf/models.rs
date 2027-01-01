@@ -174,6 +174,64 @@ pub struct NoteAnnotation {
     pub height: f64,
     pub content: String,
     pub color: RgbColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<RgbColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub underline: bool,
+    #[serde(default)]
+    pub font_family: FontFamily,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_name: Option<String>,
+}
+
+impl NoteAnnotation {
+    pub fn plain(page: u32, rect: PdfRect, content: String, color: RgbColor) -> Self {
+        NoteAnnotation {
+            page,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            content,
+            color,
+            title: None,
+            folded: false,
+            text_color: None,
+            font_size: None,
+            bold: false,
+            italic: false,
+            underline: false,
+            font_family: FontFamily::default(),
+            font_name: None,
+        }
+    }
+
+    pub fn heading(&self) -> &str {
+        match self.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => title,
+            _ if self.folded => self.content.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(""),
+            _ => "",
+        }
+    }
+
+    pub fn shown(&self) -> PdfRect {
+        let height = if self.folded { self.bar_height() } else { self.height };
+        PdfRect { x: self.x, y: self.y + self.height - height, width: self.width, height }
+    }
+
+    pub fn bar_height(&self) -> f64 {
+        self.height.min(22.0)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
