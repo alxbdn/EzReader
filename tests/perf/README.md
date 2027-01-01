@@ -67,10 +67,11 @@ annotations are handed to the app as if read from the file.
 
 Limits are in `tabs-thresholds.json`.
 
-Idle CPU is measured 12 s after the last save. With 8 heavy tabs, V8 runs one or two
-"reduce memory" collections over the whole heap about 8 s after the work stops; they
-take about 0.6 s of CPU once and are not work the app keeps doing. A window that
-starts earlier catches them and reads 9 to 20 %. Run it locally: `npm run test:perf:tabs`, with
+Idle CPU is measured 20 s after the last save. V8 runs two "reduce memory" collections
+over the whole heap once the work stops. They take 0.2 to 0.6 s of CPU once and are not
+work the app keeps doing. They came 8 to 13 s after the last save in 12 runs on GitHub,
+then nothing ran until 27 s. A window that starts earlier can catch them and read 5 to
+20 %. Run it locally: `npm run test:perf:tabs`, with
 `--profile soak` for the long one and `--rounds N` to change the number of rounds.
 
 ## Voices of Read aloud
