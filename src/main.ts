@@ -718,6 +718,7 @@ async function fitWindowToWelcome(): Promise<void> {
       { width: window.innerWidth, height: window.innerHeight },
       { width: welcome.offsetWidth, height: welcome.offsetHeight },
       { width: monitor.workArea.size.width / sf, height: monitor.workArea.size.height / sf },
+      parseFloat(getComputedStyle(document.getElementById("page-sidebar")!).getPropertyValue("--panel-width")) || 0,
     );
     if (Math.abs(target.width - window.innerWidth) <= 1 && Math.abs(target.height - window.innerHeight) <= 1) return;
     const pos = await appWindow.outerPosition();

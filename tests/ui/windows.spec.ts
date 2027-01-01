@@ -40,6 +40,34 @@ async function menuEntry(page: Page, menu: number, name: RegExp) {
 }
 
 test.describe("windows and files", () => {
+  test("the opening screen leaves room for an A4 page beside the left panel", async ({ page }) => {
+    await page.setViewportSize({ width: 1098, height: 1260 });
+    await start(page);
+    await page.addInitScript(() => {
+      const w = window as unknown as { __EZ_SIZES__: unknown[]; __TAURI_INTERNALS__: { invoke: (cmd: string, args?: { value?: unknown }) => Promise<unknown> } };
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__EZ_SIZES__ = [];
+      w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === "plugin:window|current_monitor") {
+          const size = { width: 2560, height: 1400 };
+          const position = { x: 0, y: 0 };
+          return { name: "screen", scaleFactor: 1, position, size, workArea: { position, size } };
+        }
+        if (cmd === "plugin:window|outer_position") return { x: 700, y: 70 };
+        if (cmd === "plugin:window|set_size") w.__EZ_SIZES__.push(args?.value);
+        return invoke(cmd, args);
+      };
+    });
+    await page.reload();
+    await expect(page.locator("#app")).not.toHaveClass(/booting/);
+    const { asked, bars } = await page.evaluate(() => ({
+      asked: JSON.parse(JSON.stringify((window as unknown as { __EZ_SIZES__: unknown[] }).__EZ_SIZES__)) as unknown[],
+      bars: innerHeight - document.getElementById("welcome-screen")!.offsetHeight,
+    }));
+    expect(Math.abs((1260 - bars) / Math.SQRT2 + 290 - 1098)).toBeLessThan(2);
+    expect(asked).toEqual([]);
+  });
+
   test("drop pictures, documents and other files onto the window", async ({ page }) => {
     await start(page, { doc: true });
     const box = await pageBox(page);

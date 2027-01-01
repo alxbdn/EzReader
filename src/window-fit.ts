@@ -61,9 +61,9 @@ export function keepCentred(
   };
 }
 
-export function a4WelcomeWindow(window: Size, welcome: Size, area: Size): Size {
+export function a4WelcomeWindow(window: Size, welcome: Size, area: Size, panelWidth: number): Size {
   const height = Math.max(MIN_WINDOW.height, Math.min(Math.floor(area.height * SCREEN_SHARE), Math.floor(area.height)));
   const welcomeHeight = welcome.height + height - window.height;
-  const width = window.width + Math.round(welcomeHeight / Math.SQRT2 - welcome.width);
+  const width = window.width + Math.round(welcomeHeight / Math.SQRT2 - welcome.width) + panelWidth;
   return { width: Math.max(MIN_WINDOW.width, Math.min(Math.floor(area.width * 0.95), width)), height };
 }
