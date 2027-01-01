@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
+import { getTranslations } from "../i18n";
 import { Toolbar } from "../toolbar";
 
 const entries = () => [...document.querySelectorAll<HTMLButtonElement>(".menu-dropdown .menu-entry")];
@@ -9,6 +10,7 @@ let toolbar: Toolbar;
 beforeEach(() => {
   document.body.innerHTML = `<div id="menubar-row"></div><div id="context-toolbar"></div>`;
   toolbar = new Toolbar();
+  toolbar.applyTranslations(getTranslations("en"));
 });
 
 describe("menus of the title bar", () => {
