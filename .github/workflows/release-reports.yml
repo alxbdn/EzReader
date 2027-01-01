@@ -79,14 +79,14 @@ jobs:
           gh api "repos/${{ github.repository }}/code-scanning/alerts?state=open&tool_name=CodeQL&per_page=100" \
             > codeql-alerts.json || echo null > codeql-alerts.json
 
-      - name: Dynamic - fuzzing jobs of the Security workflow
+      - name: Dynamic - fuzzing jobs of the Main workflow
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.meta.outputs.sha }}
         run: |
-          RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/security.yml/runs?head_sha=$SHA&status=completed&per_page=1" -q '.workflow_runs[0]')
+          RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/main.yml/runs?head_sha=$SHA&status=completed&per_page=1" -q '.workflow_runs[0]')
           if [ -z "$RUN" ] || [ "$RUN" = "null" ]; then
-            RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/security.yml/runs?branch=main&status=completed&per_page=1" -q '.workflow_runs[0]')
+            RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/main.yml/runs?branch=main&status=completed&per_page=1" -q '.workflow_runs[0]')
           fi
           if [ -n "$RUN" ] && [ "$RUN" != "null" ]; then
             ID=$(echo "$RUN" | jq -r .id)

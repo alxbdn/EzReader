@@ -38,7 +38,7 @@ A vulnerability that is being exploited in the wild is handled first: the fix sh
 
 ## How EzReader is checked
 
-Every push, every pull request and every week, GitHub Actions runs:
+GitHub Actions runs these checks on `main` after each merge, and before a merge when a pull request changes the code that they examine ([the pipeline](../docs/pipeline.md)). The known vulnerabilities are also checked every week.
 
 - **SCA**: `npm audit` for the JavaScript dependencies and `cargo deny` (RustSec advisories, licenses, sources) for the Rust ones;
 - **SAST**: CodeQL `security-extended` on the TypeScript, the Rust and the workflows;

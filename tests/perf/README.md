@@ -1,7 +1,7 @@
 # Load test
 
 `tests/perf/stress.mjs` checks that EzReader stays fast and does not leak on a very
-large document. CI runs it on every pull request (`.github/workflows/perf.yml`).
+large document. CI runs it on `main` after each merge ([the pipeline](../../docs/pipeline.md)).
 
 What it does:
 
@@ -40,11 +40,11 @@ Run it locally (Linux, for the memory figures): `npm run test:perf`.
 `tests/perf/tabs.mjs` opens several large PDFs at once, each in its own tab, most of them
 already annotated, and goes round the tabs: on each tab it waits for the document to come
 back, jumps to 8 pages, scrolls, and draws a rectangle. At the end every tab is saved and
-the annotations sent to the save are counted. `.github/workflows/perf-tabs.yml` runs it.
+the annotations sent to the save are counted. The `perf-tabs` job runs it.
 
 | Profile | When | Tabs | Pages | Annotations | Rounds |
 |---|---|---:|---:|---:|---:|
-| `quick` | Every pull request and push to `main` | 4 | 2,900 | 21,000 | 3 |
+| `quick` | Every push to `main` | 4 | 2,900 | 21,000 | 3 |
 | `soak` | Every release tag, and on demand | 8 | 6,000 | 50,000 | 10 |
 
 The documents of each profile are in `tabs-profiles.json`: page count, annotations per

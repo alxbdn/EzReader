@@ -70,13 +70,13 @@ EzReader has no account, no login, no server and no session. Opening a password-
 ## DA8. Poor code quality
 
 - Back end in Rust (memory-safe; `unsafe` only appears around operating-system API calls: Windows shell and printing, macOS windows, OCR), front end in strict TypeScript.
-- `cargo clippy -D warnings`, `tsc --noEmit`, unit tests, end-to-end tests on the real app, visual regression tests and a PDF compatibility corpus on every pull request.
-- Fuzzing (cargo-fuzz, libFuzzer) of the code that opens PDFs and pictures, on every push and for 15 minutes every week; hostile-input tests (`src-tauri/src/hostile_input_tests.rs`).
+- `cargo clippy -D warnings`, `tsc --noEmit`, unit tests, end-to-end tests on the real app and a PDF compatibility corpus, before a merge for the changed code and on `main` for all of it.
+- Fuzzing (cargo-fuzz, libFuzzer) of the code that opens PDFs and pictures, on `main` after each merge and before each release; hostile-input tests (`src-tauri/src/hostile_input_tests.rs`).
 - CodeQL `security-extended` on TypeScript, Rust and the workflows.
 
 ## DA9. Using components with known vulnerabilities
 
-- `npm audit` and `cargo deny` (RustSec advisories, licences, sources) on every push, every pull request and every week; a release is not published if they fail.
+- `npm audit` and `cargo deny` (RustSec advisories, licences, sources) on `main` after each merge, before a merge when a dependency changes, and every week; a release is not published if they fail.
 - Dependabot security and version updates every week.
 - CycloneDX SBOMs attached to every release.
 

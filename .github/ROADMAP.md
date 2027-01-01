@@ -12,7 +12,7 @@ What EzReader plans for the next twelve months, in rough order. Plans change; th
 
 ## Quality
 
-- Test coverage above 80 % of statements, measured on every pull request.
+- Test coverage above 80 % of statements, measured on `main` after each merge.
 - A regression test with every bug fix.
 
 ## Features

@@ -41,12 +41,24 @@
   - After the merge, make sure that `git log` on `main` shows the contributor as the author.
 - Do not run tests, linters or builds on Alex's computer when GitHub Actions runs them. Push the branch, open the PR, and read the checks there. The local checks in `.github/CONTRIBUTING.md` are for other contributors. Run locally, once, only what CI cannot do.
 
+## CI pipeline
+
+Read `docs/pipeline.md` before you change a workflow or add a type of test.
+
+- Put the test of a feature where its kind lives; do not add a workflow for it. Logic: `src/__tests__/` or a Rust test next to the code. Button or dialog: `tests/ui/`. Action that reads or writes a file: a Rust test and one scenario in `tests/e2e/`. File format: a valid sample and a fuzz target.
+- For a bug fix, add a test that fails before the fix.
+- Add a new folder to `.github/ci-paths.json`. List code that saves, redacts, signs, encrypts or updates in its `sensitive` zone.
+- Write each test job one time, in `checks.yml`, and add it to the list in `main.yml`.
+- `CI required` is the only required check. Add each new job of `pull-request.yml` to its `needs`.
+- Put a check longer than 10 minutes in `main.yml` or `release.yml`, except for sensitive code.
+- Repair a red `main` before other work.
+
 ## CI and dependencies
 
 - macOS runs in one job only: `macos-dmg.yml` builds a universal DMG on `macos-latest`, called by `release.yml` on `v*` tags or by `workflow_dispatch`. Never add macOS jobs to PR or `main` push CI (runner shortages, cost; see #130, #131, #182, #195, #218). The DMG builds in parallel; only the final `publish` job waits for `macos-attach`.
 - Bump Tauri as one manual PR that moves the `@tauri-apps/*` npm packages and the `tauri*` crates to the same minor; Dependabot ignores their minor and major updates.
 - `windows` crate majors wait until `webview2-com` supports them.
-- Keep the Playwright Docker image in `app-tests.yml` on the same version as `@playwright/test` in `package.json`.
+- Keep the Playwright Docker image in `checks.yml` on the same version as `@playwright/test` in `package.json`.
 
 ## Releases
 
@@ -57,6 +69,7 @@
 
 ## References
 
+- **When each test runs, and how to add one**: read `docs/pipeline.md`.
 - **Names for documents, annotations, pages and books**: use the words of `GLOSSARY.md`.
 - **Why things are the way they are**: read `docs/adr/` before you change a decision, and add an ADR when a choice is hard to reverse, surprising and a real trade-off.
 - **Architecture, modules, Explorer add-in, quick-look**: read `architecture.md`.

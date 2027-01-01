@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { IpcStubAnswers } from "../../src/tauri-bridge";
 
 const root = join(import.meta.dirname, "..", "..");
-const stub = readFileSync(join(root, "tests", "visual", "tauri-stub.js"), "utf8");
+const stub = readFileSync(join(root, "tests", "ui", "tauri-stub.js"), "utf8");
 export const DOC = "pdf14-mixed-sizes-rotated.pdf";
 const RAW = join(import.meta.dirname, "raw");
 const CORPUS = join(root, "src-tauri", "tests", "corpus");
