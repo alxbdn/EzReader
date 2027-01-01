@@ -99,6 +99,25 @@ describe("scale of the print dialog", () => {
   });
 });
 
+describe("pages of the print dialog", () => {
+  const label = (value: string) => document.querySelector(`label:has(input[value='${value}'])`)!.textContent;
+
+  it("names the number of pages and the page being read", async () => {
+    await open({ current: 3 });
+    expect([label("all"), label("current")]).toEqual(["All (12)", "This one (3)"]);
+  });
+
+  it("shows the field only for chosen pages", async () => {
+    const { sent } = await open();
+    expect(field("print-range-input").hidden).toBe(true);
+    pick("print-range", "custom");
+    expect(field("print-range-input").hidden).toBe(false);
+    choose("print-range-input", "2, 4-5", "input");
+    print();
+    expect(sent[0]!.pageRange).toEqual([2, 4, 5]);
+  });
+});
+
 describe("print preview", () => {
   it("opens on the page being read", async () => {
     const { drawn } = await open({ current: 3 });

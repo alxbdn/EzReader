@@ -244,6 +244,22 @@ for (const scheme of ["light", "dark"] as const) {
       });
     }
 
+    test("print dialog", async ({ page }) => {
+      await start(page, { doc: true, extra: `{
+        const internals = window.__TAURI_INTERNALS__, invoke = internals.invoke.bind(internals);
+        internals.invoke = async (cmd, args) => cmd === "list_printers" ? { printers: ["Office printer"], defaultPrinter: "Office printer" } : invoke(cmd, args);
+      }` });
+      await page.keyboard.press("Control+p");
+      const dialog = page.locator(".print-box");
+      await expect(dialog.locator(".print-preview-paper canvas")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(dialog).toHaveScreenshot(`print-${scheme}.png`);
+      await dialog.locator("label:has(input[value=custom])").click();
+      await page.mouse.move(0, 0);
+      await expect(dialog.locator("#print-range-input")).toBeFocused();
+      await expect(dialog).toHaveScreenshot(`print-choose-${scheme}.png`, { caret: "hide" });
+    });
+
     test("settings", async ({ page }) => {
       await page.clock.setFixedTime(new Date("2026-01-05T12:00:00Z"));
       await start(page);

@@ -352,7 +352,7 @@ test.describe("windows and files", () => {
     await page.keyboard.type("800");
     await expect(preview.locator(".print-preview-frame")).toBeVisible();
 
-    await page.locator("input[name='print-range'][value='current']").check();
+    await page.locator("#print-modal label:has(input[value='current'])").click();
     await page.click("#print-confirm-btn");
     await expect.poll(() => page.evaluate(() => (window as unknown as { __EZ_PRINTED__?: unknown }).__EZ_PRINTED__)).toEqual([{ x: 0, y: 0, width: 595, height: 842 }]);
   });
