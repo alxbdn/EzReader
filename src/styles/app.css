@@ -3814,17 +3814,26 @@ body.read-only .page-form-layer .form-field.flat { display: none; }
 .wm-side { display: flex; flex-direction: column; gap: 8px; }
 .wm-identify { margin-right: auto; }
 .wm-hint { font-size: 11px; color: var(--muted-foreground); line-height: 1.4; }
-.identify-box .ez-modal-body { gap: 12px; }
-.id-status { margin: 0; font-size: 13px; line-height: 1.5; }
-.identify-box.busy .id-status { color: var(--muted-foreground); }
-.id-status[hidden], .id-result[hidden], .identify-box .wm-code[hidden], .identify-box .btn[hidden] { display: none; }
-.id-result { display: flex; flex-direction: column; gap: 12px; }
-.id-head { display: flex; align-items: center; gap: 10px; }
-.id-headline { font-size: 13px; font-weight: 600; }
-.identify-box .wm-code { font-size: 15px; }
-.id-rows { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
-.id-rows dt { color: var(--muted-foreground); font-size: 12px; line-height: 1.6; }
-.id-rows dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.identify-box { gap: 12px; }
+.identify-box .ez-modal-body { gap: 8px; }
+.identify-box [hidden] { display: none; }
+.id-bar { height: 4px; }
+.id-bar .ez-bar-fill { background: var(--primary); }
+.id-main { justify-content: flex-start; padding: 12px; }
+.id-main .settings-card-text { flex: 1; }
+.id-main .wm-code { font-size: 13px; padding: 4px 9px; }
+.id-mark {
+  display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius-md);
+  background: var(--muted); color: var(--muted-foreground);
+}
+.id-mark.ok { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+.id-mark svg { width: 16px; height: 16px; display: block; }
+.id-title { font-size: 13px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
+.id-title.found { font-size: 15px; font-weight: 600; }
+.id-rows { margin: 0; }
+.id-cell { gap: 2px; }
+.id-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.id-value { margin: 0; font-size: 13px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
 .wm-note {
   display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--card-subtle); color: var(--muted-foreground); font-size: 12px; line-height: 1.45;

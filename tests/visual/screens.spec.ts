@@ -162,6 +162,17 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(box).toHaveScreenshot(`watermark-${scheme}.png`, { mask: [box.locator(".wm-stage"), box.locator(".wm-code"), box.locator(".settings-hint").first()] });
     });
 
+    test("identify a copy", async ({ page }) => {
+      await start(page, { doc: true });
+      await page.click("[data-mode=edit]");
+      await page.click("[data-tool=watermark]");
+      await page.click(".wm-identify");
+      await page.mouse.move(0, 0);
+      const box = page.locator(".identify-box");
+      await expect(box.locator(".id-title")).toBeVisible();
+      await expect(box).toHaveScreenshot(`identify-${scheme}.png`);
+    });
+
     test("toolbox in a narrow window", async ({ page }) => {
       await page.setViewportSize({ width: 740, height: 480 });
       await start(page, { doc: true, readAloud: true });

@@ -569,6 +569,32 @@ test.describe("documents", () => {
     await dialog.locator(".wm-identify").click();
     await expect(dialog).toBeHidden();
     await expect(page.locator(".identify-box")).toBeVisible();
+    await expect(page.locator(".identify-box .id-title")).toContainText("None of the copies", { timeout: 20_000 });
+  });
+
+  test("a copy with long names stays inside the identify window", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.evaluate(async () => {
+      const source = "/src/identify-modal.ts";
+      const { IdentifyModal } = await import(source);
+      const modal = new IdentifyModal();
+      modal.open();
+      modal.set({
+        kind: "found",
+        madeAt: "January 1, 2027",
+        match: { page: 1, score: 20, record: { fingerprint: "f", code: "SZE2MM", recipient: `${"long-name-".repeat(8)}@bank.example`, text: "Bank 2026", date: null, pages: [1], file: `${"lease_".repeat(20)}.pdf`, madeAt: "" } },
+      });
+    });
+    const box = page.locator(".identify-box").last();
+    await expect(box.locator(".wm-code")).toHaveText("SZE2MM");
+    const edge = (await box.boundingBox())!;
+    for (const part of await box.locator(".settings-card:visible, .wm-code, .id-title, .id-value").all()) {
+      const b = (await part.boundingBox())!;
+      expect(b.x).toBeGreaterThan(edge.x);
+      expect(b.x + b.width).toBeLessThan(edge.x + edge.width);
+    }
+    const widths = await box.locator(".id-cell").evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().width)));
+    expect(widths[2]).toBeGreaterThan(widths[0]! * 2);
   });
 
   test("create a stamp from a picture and place it", async ({ page }) => {
