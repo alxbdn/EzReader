@@ -103,6 +103,23 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page).toHaveScreenshot(`annotate-shapes-${scheme}.png`);
     });
 
+    test("selection and drag in the grid of pages", async ({ page }) => {
+      await start(page, { doc: true });
+      const part = (n: number, name: string) => page.locator(`.page-sidebar-thumb[data-page="${n}"] .page-sidebar-${name}`);
+      await part(1, "label").click();
+      await part(3, "label").click();
+      await page.mouse.move(0, 0);
+      await expect(page.locator(".sb-pages")).toHaveScreenshot(`pages-selected-${scheme}.png`);
+      const from = (await part(3, "frame").boundingBox())!;
+      const to = (await part(2, "frame").boundingBox())!;
+      await page.mouse.move(from.x + 20, from.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(to.x + 30, to.y + 30, { steps: 5 });
+      await expect(page.locator(".sb-pages")).toHaveScreenshot(`pages-drag-${scheme}.png`);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+    });
+
     for (const [mode, group] of [["annotate", "note"], ["edit", "rotate"]]) {
       test(`${mode} tool icons`, async ({ page }) => {
         await start(page, { doc: true });

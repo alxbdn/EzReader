@@ -1,25 +1,21 @@
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
 import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "./bookmarks";
 import { slideIn } from "./motion";
+import { PageGrid, type DragZone } from "./page-grid";
 import { FoldingSection } from "./panel-section";
 import { buildRenameField } from "./rename-field";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
 import { fmt } from "./i18n";
 
-const THUMB_WIDTH_CSS = 132;
 const PRERENDER_MARGIN = "600px 0px";
 const VISIBLE_STORAGE_KEY = "pdf-rider:page-sidebar-visible";
-const DRAG_THRESHOLD_PX = 5;
-const AUTOSCROLL_EDGE_PX = 48;
-const AUTOSCROLL_STEP_PX = 14;
 
 const HOLD_DELAY_MS = 500;
 const HOLD_REPEAT_MS = 45;
 
-const THUMB_WIDTH = 120;
-const THUMB_META_HEIGHT = 6 + 24;
-const CARD_BLEED = 6;
+const THUMB_WIDTH = 68;
+const THUMB_META_HEIGHT = 26;
 
 interface Thumb {
   page: number;
@@ -28,21 +24,6 @@ interface Thumb {
   rendered: boolean;
   task: RenderTask | null;
 }
-
-interface DragState {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  page: number;
-  moving: number[] | null;
-  insertAt: number;
-  lastY: number;
-  zone: DragZone;
-  ghost: HTMLElement | null;
-  scrollRaf: number;
-}
-
-type DragZone = "list" | "tab" | "window";
 
 type PagesHandler = (pages: number[]) => void;
 
@@ -55,7 +36,7 @@ const TAB_ZONE_MARGIN_PX = 24;
 export class PageSidebar {
   private root: HTMLElement;
   private list: HTMLElement;
-  private dropIndicator: HTMLElement;
+  private grid: PageGrid;
   private thumbs: Thumb[] = [];
   private selected = new Set<number>();
   private anchor: number | null = null;
@@ -69,8 +50,6 @@ export class PageSidebar {
   private renderingThumb = false;
   private renderGeneration = 0;
   private revealRaf = 0;
-  private drag: DragState | null = null;
-  private suppressClick = false;
   private translations: Translations | null = null;
   private i18nText = new Map<HTMLElement, [keyof Translations, string]>();
   private i18nTitle = new Map<HTMLElement, [keyof Translations, string]>();
@@ -79,7 +58,7 @@ export class PageSidebar {
   private deleteHandlers: PagesHandler[] = [];
   private exportHandlers: PagesHandler[] = [];
   private rotateHandlers: ((pages: number[], quarterTurns: number) => void)[] = [];
-  private moveHandlers: ((pages: number[], insertAt: number) => void)[] = [];
+  private moveHandlers: ((pages: number[], insertAt: number) => Promise<unknown>)[] = [];
   private dragOutHandlers: ((pages: number[], screenX: number, screenY: number) => void)[] = [];
   private dragToTabHandlers: PagesHandler[] = [];
   private tabZoneHandlers: ((over: boolean) => void)[] = [];
@@ -106,15 +85,12 @@ export class PageSidebar {
   private deleteBtn!: HTMLButtonElement;
   private outlineBtn!: HTMLButtonElement;
   private outlineList!: HTMLElement;
-  private hintEl!: HTMLElement;
   private outlineMode = false;
   private outlineExpanded = false;
   private outlineLoadedFor: PDFDocumentProxy | null = null;
   private navTarget = 0;
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private holdInterval: ReturnType<typeof setInterval> | null = null;
-  private onPointerMove = (e: PointerEvent) => this.handlePointerMove(e);
-  private onPointerUp = (e: PointerEvent) => this.handlePointerUp(e);
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -151,9 +127,8 @@ export class PageSidebar {
     this.list.className = "page-sidebar-list";
     this.list.tabIndex = 0;
     this.list.addEventListener("keydown", (e) => this.handleKeydown(e));
+    this.grid = this.buildGrid();
     this.listenToCards();
-    this.dropIndicator = document.createElement("div");
-    this.dropIndicator.className = "page-sidebar-drop hidden";
 
     this.addCard = document.createElement("button");
     this.addCard.className = "page-sidebar-add";
@@ -165,11 +140,6 @@ export class PageSidebar {
     this.addCard.addEventListener("click", () => {
       if (this.canAct()) for (const cb of this.insertPdfHandlers) cb(this.thumbs.length);
     });
-
-    const hint = document.createElement("div");
-    hint.className = "page-sidebar-hint";
-    this.text(hint, "sbHint", "Drag pages to reorder them.");
-    this.hintEl = hint;
 
     this.outlineList = document.createElement("div");
     this.outlineList.className = "page-sidebar-outline";
@@ -210,7 +180,7 @@ export class PageSidebar {
     this.outlineBody.className = "sb-outline-body";
     this.outlineList.append(this.outlineBody);
     this.marks.el.append(this.marksList, this.marksEmpty);
-    this.pages.el.append(pills, this.list, hint, this.outlineList);
+    this.pages.el.append(pills, this.list, this.outlineList);
     this.root.append(this.marks.el, this.pages.el);
 
     this.observer = new IntersectionObserver((entries) => this.onIntersect(entries), {
@@ -232,7 +202,7 @@ export class PageSidebar {
   onDelete(cb: PagesHandler): void { this.deleteHandlers.push(cb); }
   onExport(cb: PagesHandler): void { this.exportHandlers.push(cb); }
   onRotate(cb: (pages: number[], quarterTurns: number) => void): void { this.rotateHandlers.push(cb); }
-  onMove(cb: (pages: number[], insertAt: number) => void): void { this.moveHandlers.push(cb); }
+  onMove(cb: (pages: number[], insertAt: number) => Promise<unknown>): void { this.moveHandlers.push(cb); }
   onDragOut(cb: (pages: number[], screenX: number, screenY: number) => void): void { this.dragOutHandlers.push(cb); }
   onDragToTab(cb: PagesHandler): void { this.dragToTabHandlers.push(cb); }
   onTabZone(cb: (over: boolean) => void): void { this.tabZoneHandlers.push(cb); }
@@ -330,24 +300,30 @@ export class PageSidebar {
   setBusy(busy: boolean): void {
     this.busy = busy;
     this.root.classList.toggle("busy", busy);
-    if (busy) { this.cancelDrag(); this.stopHold(); }
+    if (busy) { this.grid.cancel(); this.stopHold(); }
     this.updateHeader();
   }
 
   load(doc: PDFDocumentProxy, dims: { width: number; height: number }[]): void {
     const scrollTop = this.doc ? this.list.scrollTop : 0;
+    const moved = this.grid.droppedOrder;
+    const drawn = moved?.length === dims.length ? moved.map((page) => this.thumbs[page - 1]!.canvas) : null;
     this.clear();
     this.doc = doc;
     const frag = document.createDocumentFragment();
     const template = this.buildCardTemplate();
     for (let i = 0; i < dims.length; i++) {
       const thumb = this.createThumb(i + 1, dims[i], template);
+      if (drawn) {
+        thumb.canvas.replaceWith(drawn[i]!);
+        thumb.canvas = drawn[i]!;
+      }
       this.thumbs.push(thumb);
       frag.appendChild(thumb.card);
     }
     frag.appendChild(this.addCard);
-    frag.appendChild(this.dropIndicator);
     this.list.appendChild(frag);
+    this.grid.setCards(this.thumbs.map((t) => t.card), this.addCard);
     for (const t of this.thumbs) this.observer.observe(t.card);
     if (scrollTop > 0) this.list.scrollTop = scrollTop;
     if (this.outlineMode) void this.ensureOutline();
@@ -355,7 +331,7 @@ export class PageSidebar {
   }
 
   clear(): void {
-    this.cancelDrag();
+    this.grid.cancel();
     this.stopHold();
     if (this.revealRaf) { cancelAnimationFrame(this.revealRaf); this.revealRaf = 0; }
     this.pendingThumbs.clear();
@@ -365,6 +341,7 @@ export class PageSidebar {
     this.renderingThumb = false;
     this.thumbs = [];
     this.list.replaceChildren();
+    this.grid.setCards([], null);
     this.outlineBody.replaceChildren();
     this.markRename = null;
     this.bookmarkedPages = [];
@@ -375,7 +352,6 @@ export class PageSidebar {
     this.current = 0;
     this.navTarget = 0;
     this.doc = null;
-    this.root.classList.remove("selecting");
     this.updateHeader();
     for (const cb of this.selectionHandlers) cb([]);
   }
@@ -398,12 +374,12 @@ export class PageSidebar {
     }
     if (!t) return;
     t.card.classList.add("current");
-    if (reveal && this._visible && !this.drag) {
+    if (reveal && this._visible && !this.grid.active) {
       if (this.revealRaf) cancelAnimationFrame(this.revealRaf);
       this.revealRaf = requestAnimationFrame(() => {
         this.revealRaf = 0;
         const cur = this.thumbs[this.current - 1];
-        if (cur && this._visible && !this.drag) this.scrollIntoViewIfNeeded(cur.card);
+        if (cur && this._visible && !this.grid.active) this.scrollIntoViewIfNeeded(cur.card);
       });
     }
   }
@@ -541,7 +517,6 @@ export class PageSidebar {
     this.outlineBtn.classList.toggle("active", on);
     this.outlineBtn.setAttribute("aria-pressed", String(on));
     this.list.hidden = on;
-    this.hintEl.hidden = on;
     this.outlineList.hidden = !on;
     if (on) void this.ensureOutline();
     else this.showCurrentThumb();
@@ -788,21 +763,22 @@ export class PageSidebar {
 
     const frame = document.createElement("div");
     frame.className = "page-sidebar-frame";
-    frame.title = this.t("sbToggleHint", "Click to show · check box or Ctrl+click to select");
+    frame.title = this.t("sbShowPage", "Show this page");
     const canvas = document.createElement("canvas");
     frame.appendChild(canvas);
-    const check = document.createElement("span");
-    check.className = "page-sidebar-check";
-    check.setAttribute("aria-hidden", "true");
     const hits = document.createElement("span");
     hits.className = "page-sidebar-hits";
-    frame.append(check, hits, buildBookmarkCorner("page-mark page-sidebar-mark"));
+    frame.append(hits, buildBookmarkCorner("page-mark page-sidebar-mark"));
 
     const meta = document.createElement("div");
     meta.className = "page-sidebar-meta";
     const num = document.createElement("button");
     num.className = "page-sidebar-label";
-    num.title = this.t("sbShowPage", "Show this page");
+    num.title = this.t("sbSelectPage", "Select page (Ctrl+click)");
+    num.setAttribute("aria-pressed", "false");
+    const number = document.createElement("span");
+    number.className = "page-sidebar-number";
+    num.append(number);
     const rotate = document.createElement("button");
     rotate.className = "page-sidebar-rotate";
     rotate.innerHTML = ICON_TURN_LEFT;
@@ -818,7 +794,7 @@ export class PageSidebar {
     card.dataset.page = String(page);
     const frame = card.firstElementChild as HTMLElement;
     const canvas = frame.firstElementChild as HTMLCanvasElement;
-    (card.lastElementChild!.firstElementChild as HTMLElement).textContent = String(page);
+    card.querySelector(".page-sidebar-number")!.textContent = String(page);
 
     const thumb: Thumb = { page, card, canvas, rendered: false, task: null };
     this.sizePlaceholder(thumb, dim);
@@ -826,47 +802,43 @@ export class PageSidebar {
   }
 
   private listenToCards(): void {
-    const target = (e: Event): { page: number; part: Element; kind: "mark" | "frame" | "label" | "rotate" } | null => {
+    const target = (e: Event): { page: number; kind: "mark" | "frame" | "label" | "rotate" } | null => {
       const el = e.target as Element | null;
       const card = el?.closest<HTMLElement>(".page-sidebar-thumb");
       if (!el || !card || card.parentElement !== this.list) return null;
       const page = Number(card.dataset.page);
       for (const kind of ["mark", "frame", "label", "rotate"] as const) {
         const part = el.closest(`.page-sidebar-${kind}`);
-        if (part && card.contains(part)) return { page, part, kind };
+        if (part && card.contains(part)) return { page, kind };
       }
       return null;
     };
     this.list.addEventListener("click", (e) => {
       const hit = target(e);
-      if (!hit) return;
+      if (!hit) {
+        const outside = !(e.target as Element).closest(".page-sidebar-add") && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+        if (outside && this.selected.size > 0) this.clearSelection();
+        return;
+      }
       if (hit.kind === "mark") {
         if (this.canAct()) for (const cb of this.bookmarkToggleHandlers) cb(hit.page);
-      } else if (hit.kind === "frame") this.handleClick(hit.page, e, hit.part);
-      else if (hit.kind === "label") for (const cb of this.goToHandlers) cb(hit.page, false);
+      } else if (hit.kind === "frame" || hit.kind === "label") this.handleClick(hit.page, e, hit.kind === "label");
       else {
         if (!this.canAct()) return;
         const pages = this.selected.has(hit.page) ? this.sortedSelection() : [hit.page];
         for (const cb of this.rotateHandlers) cb(pages, -1);
       }
     });
-    this.list.addEventListener("pointerdown", (e) => {
-      const hit = target(e);
-      if (hit?.kind === "frame") this.handlePointerDown(hit.page, e, hit.part);
-    });
   }
 
   private labelThumb(thumb: Thumb): void {
     const q = (sel: string) => thumb.card.querySelector(sel) as HTMLElement | null;
     const label = q(".page-sidebar-label");
-    if (label) {
-      label.textContent = String(thumb.page);
-      label.title = this.t("sbShowPage", "Show this page");
-    }
+    if (label) label.title = this.t("sbSelectPage", "Select page (Ctrl+click)");
     const rotate = q(".page-sidebar-rotate");
     if (rotate) rotate.title = this.t("sbRotateLeft", "Rotate left");
     const frame = q(".page-sidebar-frame");
-    if (frame) frame.title = this.t("sbToggleHint", "Click to show · check box or Ctrl+click to select");
+    if (frame) frame.title = this.t("sbShowPage", "Show this page");
   }
 
   private sizePlaceholder(thumb: Thumb, dim: { width: number; height: number } | undefined): void {
@@ -874,7 +846,7 @@ export class PageSidebar {
     const h = dim?.height ?? 842;
     thumb.canvas.style.aspectRatio = `${w} / ${h}`;
     const frameHeight = THUMB_WIDTH * (h / w);
-    thumb.card.style.containIntrinsicSize = `${THUMB_WIDTH}px ${frameHeight + THUMB_META_HEIGHT}px`;
+    thumb.card.style.containIntrinsicSize = `auto ${THUMB_WIDTH}px auto ${frameHeight + THUMB_META_HEIGHT}px`;
   }
 
   private onIntersect(entries: IntersectionObserverEntry[]): void {
@@ -933,7 +905,8 @@ export class PageSidebar {
       const rotation = page.rotate;
       const base = page.getViewport({ scale: 1, rotation });
       const dpr = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: (THUMB_WIDTH_CSS * dpr) / base.width, rotation });
+      const width = thumb.canvas.clientWidth || THUMB_WIDTH;
+      const viewport = page.getViewport({ scale: (width * dpr) / base.width, rotation });
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(viewport.width);
       canvas.height = Math.round(viewport.height);
@@ -961,23 +934,15 @@ export class PageSidebar {
     }
   }
 
-  private handleClick(page: number, e: MouseEvent, frame: Element): void {
-    if (this.suppressClick) {
-      this.suppressClick = false;
-      return;
-    }
-    const box = frame.querySelector(".page-sidebar-check")?.getBoundingClientRect();
-    const pad = 6;
-    const onCheck = !!box && e.clientX >= box.left - pad && e.clientX <= box.right + pad
-      && e.clientY >= box.top - pad && e.clientY <= box.bottom + pad;
-    if (!onCheck && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      for (const cb of this.goToHandlers) cb(page, false);
-      return;
-    }
+  private handleClick(page: number, e: MouseEvent, onNumber: boolean): void {
     if (e.shiftKey && this.anchor !== null) {
       const [a, b] = this.anchor < page ? [this.anchor, page] : [page, this.anchor];
       for (let p = a; p <= b; p++) this.selected.add(p);
       this.updateSelectionClasses();
+      return;
+    }
+    if (!onNumber && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      for (const cb of this.goToHandlers) cb(page, false);
       return;
     }
     this.toggleSelected(page);
@@ -992,10 +957,9 @@ export class PageSidebar {
       e.preventDefault();
       e.stopPropagation();
       this.selectAll();
-    } else if (e.key === "Escape" && (this.selected.size > 0 || this.drag)) {
+    } else if (e.key === "Escape" && this.selected.size > 0) {
       e.stopPropagation();
-      if (this.drag) this.cancelDrag();
-      else this.clearSelection();
+      this.clearSelection();
     } else if (e.key === "Delete" && this.selected.size > 0) {
       e.preventDefault();
       e.stopPropagation();
@@ -1007,7 +971,7 @@ export class PageSidebar {
       const pages = this.sortedSelection();
       const insertAt = e.key === "ArrowUp" ? pages[0] - 2 : pages[pages.length - 1] + 1;
       if (insertAt < 0 || insertAt > this.thumbs.length) return;
-      for (const cb of this.moveHandlers) cb(pages, insertAt);
+      for (const cb of this.moveHandlers) void cb(pages, insertAt);
     }
   }
 
@@ -1041,9 +1005,8 @@ export class PageSidebar {
     for (const t of this.thumbs) {
       const on = this.selected.has(t.page);
       t.card.classList.toggle("selected", on);
-      t.card.setAttribute("aria-selected", String(on));
+      t.card.querySelector(".page-sidebar-label")?.setAttribute("aria-pressed", String(on));
     }
-    this.root.classList.toggle("selecting", this.selected.size > 0);
     this.updateHeader();
     const pages = this.sortedSelection();
     for (const cb of this.selectionHandlers) cb(pages);
@@ -1059,86 +1022,26 @@ export class PageSidebar {
     for (const cb of handlers) cb(pages);
   }
 
-  private handlePointerDown(page: number, e: PointerEvent, frame: Element): void {
-    if (e.button !== 0 || !this.canAct() || e.shiftKey || e.ctrlKey || e.metaKey) return;
-    this.cancelDrag();
-    this.drag = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      page,
-      moving: null,
-      insertAt: -1,
-      lastY: e.clientY,
-      zone: "list",
-      ghost: null,
-      scrollRaf: 0,
-    };
-    try { frame.setPointerCapture(e.pointerId); } catch {}
-    window.addEventListener("pointermove", this.onPointerMove);
-    window.addEventListener("pointerup", this.onPointerUp);
-    window.addEventListener("pointercancel", this.onPointerUp);
-  }
-
-  private handlePointerMove(e: PointerEvent): void {
-    const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId) return;
-    d.lastY = e.clientY;
-    if (!d.moving) {
-      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < DRAG_THRESHOLD_PX) return;
-      d.moving = this.selected.has(d.page) ? this.sortedSelection() : [d.page];
-      for (const p of d.moving) this.thumbs[p - 1]?.card.classList.add("dragging");
-      d.ghost = document.createElement("div");
-      d.ghost.className = "page-sidebar-ghost";
-      document.body.appendChild(d.ghost);
-      this.root.classList.add("dragging");
-      this.startAutoscroll();
-    }
-    e.preventDefault();
-    const zone = this.zoneOf(e);
-    if (d.ghost && (zone !== d.zone || !d.ghost.textContent)) {
-      d.ghost.classList.toggle("out", zone !== "list");
-      d.ghost.textContent = zone === "window"
+  private buildGrid(): PageGrid {
+    return new PageGrid(this.root, this.list, {
+      ready: () => this.canAct(),
+      selection: () => this.selected,
+      select: (pages) => {
+        this.selected = new Set(pages);
+        this.anchor = this.sortedSelection()[0] ?? null;
+        this.updateSelectionClasses();
+      },
+      zoneOf: (e) => this.zoneOf(e),
+      zoneLabel: (zone) => zone === "window"
         ? this.t("sbDragOut", "Release to open in a new window")
-        : zone === "tab"
-          ? this.t("sbDragTab", "Release to open in a new tab")
-          : d.moving.length === 1
-            ? fmt(this.t("sbMovingOne", "Page {p}"), { p: d.moving[0] })
-            : fmt(this.t("sbMovingMany", "{n} pages"), { n: d.moving.length });
-    }
-    if ((zone === "tab") !== (d.zone === "tab")) for (const cb of this.tabZoneHandlers) cb(zone === "tab");
-    d.zone = zone;
-    if (d.ghost) {
-      const w = d.ghost.offsetWidth;
-      const h = d.ghost.offsetHeight;
-      const x = Math.min(Math.max(e.clientX + 12, 4), window.innerWidth - w - 4);
-      const y = Math.min(Math.max(e.clientY + 12, 4), window.innerHeight - h - 4);
-      d.ghost.style.left = `${x}px`;
-      d.ghost.style.top = `${y}px`;
-    }
-    this.updateDropTarget();
-  }
-
-  private handlePointerUp(e: PointerEvent): void {
-    const d = this.drag;
-    if (!d || e.pointerId !== d.pointerId) return;
-    const moving = d.moving;
-    const insertAt = d.insertAt;
-    this.cancelDrag();
-    if (!moving || e.type === "pointercancel") return;
-    this.suppressClick = true;
-    setTimeout(() => { this.suppressClick = false; }, 0);
-    const zone = this.zoneOf(e);
-    if (zone === "window") {
-      for (const cb of this.dragOutHandlers) cb(moving, e.screenX, e.screenY);
-      return;
-    }
-    if (zone === "tab") {
-      for (const cb of this.dragToTabHandlers) cb(moving);
-      return;
-    }
-    if (insertAt < 0 || this.isNoOpMove(moving, insertAt)) return;
-    for (const cb of this.moveHandlers) cb(moving, insertAt);
+        : zone === "tab" ? this.t("sbDragTab", "Release to open in a new tab") : "",
+      onTabZone: (over) => { for (const cb of this.tabZoneHandlers) cb(over); },
+      move: (pages, insertAt) => Promise.all(this.moveHandlers.map((cb) => cb(pages, insertAt))),
+      release: (pages, zone, e) => {
+        if (zone === "window") for (const cb of this.dragOutHandlers) cb(pages, e.screenX, e.screenY);
+        else for (const cb of this.dragToTabHandlers) cb(pages);
+      },
+    });
   }
 
   private zoneOf(e: PointerEvent): DragZone {
@@ -1150,90 +1053,16 @@ export class PageSidebar {
     return near ? "list" : "tab";
   }
 
-  private isNoOpMove(pages: number[], insertAt: number): boolean {
-    const first = pages[0];
-    const last = pages[pages.length - 1];
-    const contiguous = last - first + 1 === pages.length;
-    return contiguous && insertAt >= first - 1 && insertAt <= last;
-  }
-
-  private updateDropTarget(): void {
-    const d = this.drag;
-    if (!d) return;
-    if (d.zone !== "list") {
-      d.insertAt = -1;
-      this.dropIndicator.classList.add("hidden");
-      return;
-    }
-    d.insertAt = this.showGapAt(d.lastY);
-  }
-
   externalDropAt(x: number, y: number): number | null {
     const r = this.root.getBoundingClientRect();
     if (this.root.hidden || this.thumbs.length === 0 || x < r.left || x > r.right || y < r.top || y > r.bottom) {
-      this.dropIndicator.classList.add("hidden");
+      this.grid.hideGap();
       return null;
     }
-    return this.showGapAt(y);
+    return this.grid.showGap(x, y);
   }
 
-  hideExternalDrop(): void { this.dropIndicator.classList.add("hidden"); }
-
-  private showGapAt(y: number): number {
-    let at = this.thumbs.length;
-    for (const t of this.thumbs) {
-      const r = t.card.getBoundingClientRect();
-      if (y < r.top + r.height / 2) {
-        at = t.page - 1;
-        break;
-      }
-    }
-    this.placeDropLine(at);
-    return at;
-  }
-
-  private placeDropLine(at: number): void {
-    const gap = 7;
-    const ref = this.thumbs[at] ?? this.thumbs[at - 1];
-    if (!ref) return;
-    const top = at < this.thumbs.length
-      ? ref.card.offsetTop + CARD_BLEED - gap
-      : ref.card.offsetTop + ref.card.offsetHeight - CARD_BLEED + gap;
-    this.dropIndicator.style.top = `${top - 1}px`;
-    this.dropIndicator.classList.remove("hidden");
-  }
-
-  private startAutoscroll(): void {
-    const step = () => {
-      const d = this.drag;
-      if (!d?.moving) return;
-      const r = this.list.getBoundingClientRect();
-      let dy = 0;
-      if (d.lastY < r.top + AUTOSCROLL_EDGE_PX) dy = -AUTOSCROLL_STEP_PX;
-      else if (d.lastY > r.bottom - AUTOSCROLL_EDGE_PX) dy = AUTOSCROLL_STEP_PX;
-      if (dy !== 0) {
-        this.list.scrollTop += dy;
-        this.updateDropTarget();
-      }
-      d.scrollRaf = requestAnimationFrame(step);
-    };
-    if (this.drag) this.drag.scrollRaf = requestAnimationFrame(step);
-  }
-
-  private cancelDrag(): void {
-    const d = this.drag;
-    if (!d) return;
-    cancelAnimationFrame(d.scrollRaf);
-    d.ghost?.remove();
-    if (d.zone === "tab") for (const cb of this.tabZoneHandlers) cb(false);
-    for (const t of this.thumbs) t.card.classList.remove("dragging");
-    this.dropIndicator.classList.add("hidden");
-    this.root.classList.remove("dragging");
-    window.removeEventListener("pointermove", this.onPointerMove);
-    window.removeEventListener("pointerup", this.onPointerUp);
-    window.removeEventListener("pointercancel", this.onPointerUp);
-    this.drag = null;
-  }
+  hideExternalDrop(): void { this.grid.hideGap(); }
 
   private scrollToCurrent(): void {
     const t = this.thumbs[this.current - 1];
