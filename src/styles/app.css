@@ -3693,7 +3693,8 @@ body.read-only .page-form-layer .form-field.flat { display: none; }
 .wm-count { font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .wm-form .ez-input { width: 100%; min-width: 0; box-sizing: border-box; background: var(--background); user-select: text; }
 .wm-form .opt-seg { background: var(--background); }
-.wm-range { margin: 12px 0 7px; }
+.wm-range { width: 100%; margin: 0; }
+.wm-form .wm-range { margin: 12px 0 7px; }
 .wm-code-line { display: flex; align-items: center; gap: 6px; }
 .wm-code {
   font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 12px; font-weight: 600; letter-spacing: 0.08em;
