@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync("src/styles/app.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 const ROUND_ON_PURPOSE = [
-  ".menu-radio.marked::before", ".ez-radio",
+  ".menu-radio.marked::before",
   ".cp-knob", ".cp-hue", ".cp-hue::-webkit-slider-thumb", ".ez-slider::-webkit-slider-thumb", "::-webkit-scrollbar-thumb",
   ".adj-corner", ".adj-corner::before", ".adj-loupe", ".wm-loupe",
   ".toast::before", ".side-tab.dirty .side-tab-icon::after", ".pw-bang", ".tour-badge",

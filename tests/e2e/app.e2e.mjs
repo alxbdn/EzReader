@@ -1513,7 +1513,7 @@ describe("tour: pages", () => {
     mkdirSync(folder);
     await answerCommand("pick_directory_dialog", folder);
     await menuEntry("edit", /^split/);
-    await click("#split-modal input[value=custom]");
+    await click("#split-modal label:has(input[value=custom])");
     await driver.findElement(By.id("split-custom-input")).sendKeys("1-2, 3");
     await click("#split-apply-btn");
     assert.match(await toast(), /Split failed: .*opened or chose/);
