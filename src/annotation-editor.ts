@@ -164,6 +164,8 @@ export class AnnotationEditor {
       ann.bold = style.bold;
       ann.italic = style.italic;
       ann.underline = style.underline;
+      if (style.strikethrough) ann.strikethrough = true;
+      else delete ann.strikethrough;
       ann.alignment = style.alignment;
       if (ann.cover && this.view.fitTextWidth) {
         ann.width = Math.max(1, this.view.fitTextWidth(ann));
@@ -381,6 +383,7 @@ export class AnnotationWorkbench {
 
   adoptTextStyle(
     style: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & {
+      strikethrough?: boolean;
       fontFamily?: FontFamilyValue;
       fontName?: string | null;
       alignment?: ActiveToolState["alignment"];

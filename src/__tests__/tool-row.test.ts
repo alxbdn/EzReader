@@ -68,13 +68,13 @@ describe("options bar", () => {
     const { q, panel } = setup("annotate", "text");
     expect(panel().querySelectorAll(".opt-pick")).toHaveLength(2);
     expect(panel().querySelectorAll(".opt-pick select")).toHaveLength(2);
-    expect([...q(".opt-box").children].map((b) => b.textContent)).toEqual(["B", "I", "U"]);
+    expect([...q(".opt-box").children].map((b) => b.textContent)).toEqual(["B", "I", "U", "S"]);
   });
 
   it("gives a note the same letters as a text box, a color for the font and one for the note", () => {
     const { q, panel, last } = setup("annotate", "note");
     expect(panel().querySelectorAll(".opt-pick select")).toHaveLength(2);
-    expect([...q(".opt-box").children].map((b) => b.textContent)).toEqual(["B", "I", "U"]);
+    expect([...q(".opt-box").children].map((b) => b.textContent)).toEqual(["B", "I", "U", "S"]);
     const labels = [...panel().querySelectorAll<HTMLElement>(".opt-label")].filter((el) => !el.hidden).map((el) => el.textContent);
     expect(labels).toEqual(["Font", "Sticky note"]);
     q(".opt-bold").click();

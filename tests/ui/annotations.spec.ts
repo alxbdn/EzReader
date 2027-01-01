@@ -207,6 +207,29 @@ test.describe("annotation editing", () => {
     expect(text).toMatchObject({ content: "Styled", bold: true, fontFamily: "times", color: { r: 229, g: 57, b: 53 } });
   });
 
+  test("strike through the words of a text box and of a sticky note", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    const box = await pageBox(page);
+    for (const [group, kind, y] of [["text", "text", 200], ["note", "note", 420]] as const) {
+      await page.click(`[data-group=${group}]`);
+      const strike = options(page).locator(".opt-strikethrough");
+      await expect(strike).toHaveAttribute("aria-pressed", "false");
+      await strike.click();
+      await page.mouse.click(box.x + 120, box.y + y);
+      await settle(page, 300);
+      const editor = page.locator("[contenteditable]:focus, textarea:focus");
+      await expect(editor).toHaveCount(1);
+      await page.keyboard.type("Old price");
+      expect(await editor.evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("line-through");
+      await page.mouse.click(box.x + 20, box.y + box.height - 20);
+      await expect(rows(page)).toHaveCount(kind === "text" ? 1 : 2);
+      const written = (await saved(page)).find((a) => a.kind === kind) as Saved & { strikethrough?: boolean };
+      expect(written).toMatchObject({ content: "Old price", strikethrough: true });
+      await page.keyboard.press("Escape");
+    }
+  });
+
   test("an arrow follows the gesture, and its style goes into the file", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");

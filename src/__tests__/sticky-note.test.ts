@@ -46,13 +46,13 @@ describe("the words in the bar", () => {
 describe("the letters of a note", () => {
   it("are the plain ones of before when the note names none", () => {
     expect(noteLook(note())).toEqual({
-      color: { r: 38, g: 38, b: 38 }, fontSize: 10, bold: false, italic: false, underline: false, fontFamily: "helvetica", fontName: null,
+      color: { r: 38, g: 38, b: 38 }, fontSize: 10, bold: false, italic: false, underline: false, strikethrough: false, fontFamily: "helvetica", fontName: null,
     });
   });
 
   it("keep what the options bar gives them", () => {
     const ann = note({ fontName: "Georgia" });
-    const look = { color: { r: 1, g: 2, b: 3 }, fontSize: 14, bold: true, italic: true, underline: true, fontFamily: "times" as const, fontName: null };
+    const look = { color: { r: 1, g: 2, b: 3 }, fontSize: 14, bold: true, italic: true, underline: true, strikethrough: true, fontFamily: "times" as const, fontName: null };
     setNoteLook(ann, look);
     expect(noteLook(ann)).toEqual(look);
     expect(ann).not.toHaveProperty("fontName");

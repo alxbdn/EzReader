@@ -144,7 +144,7 @@ interface FontControls {
   font: HTMLSelectElement;
   installed: HTMLOptGroupElement;
   size: HTMLSelectElement;
-  styles: (readonly ["bold" | "italic" | "underline", HTMLButtonElement])[];
+  styles: (readonly ["bold" | "italic" | "underline" | "strikethrough", HTMLButtonElement])[];
 }
 
 interface StrokeControls { styles: HTMLElement; outline: ColorRow; fill: ColorRow; thickness: SliderRow; opacity: SliderRow }
@@ -392,6 +392,7 @@ export class ToolRow {
 
   showTextStyles(
     st: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & {
+      strikethrough?: boolean;
       fontFamily?: FontFamilyValue;
       fontName?: string | null;
       backgroundColor?: RgbColor | null;
@@ -405,6 +406,7 @@ export class ToolRow {
     this.state.bold = st.bold;
     this.state.italic = st.italic;
     this.state.underline = st.underline;
+    this.state.strikethrough = st.strikethrough ?? false;
     if (st.alignment !== undefined) this.state.alignment = st.alignment;
     if (st.backgroundColor !== undefined) this.state.textBackground = st.backgroundColor ? { ...st.backgroundColor } : null;
     this.selectionPanel = this.mode === "edit" ? "etext" : "text";
@@ -719,8 +721,9 @@ export class ToolRow {
       this.changed();
     });
 
-    const letters: ["bold" | "italic" | "underline", string, Key, string][] = [
+    const letters: ["bold" | "italic" | "underline" | "strikethrough", string, Key, string][] = [
       ["bold", "B", "ttBold", "Bold"], ["italic", "I", "ttItalic", "Italic"], ["underline", "U", "ttUnderline", "Underline"],
+      ["strikethrough", "S", "hlStrikeout", "Strikeout"],
     ];
     const tiles = document.createElement("div");
     tiles.className = "opt-tiles";

@@ -99,6 +99,7 @@ export interface NoteAnnotation extends BaseAnnotation {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  strikethrough?: boolean;
   fontFamily?: FontFamilyValue;
   fontName?: string;
 }
@@ -109,6 +110,7 @@ export interface TextLook {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  strikethrough: boolean;
   fontFamily: FontFamilyValue;
   fontName: string | null;
 }
@@ -180,6 +182,7 @@ export interface TextAnnotation extends BaseAnnotation {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  strikethrough?: boolean;
   alignment: TextAlignmentValue;
   fontFamily?: FontFamilyValue;
   fontName?: string;
@@ -279,6 +282,7 @@ export interface ActiveToolState {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  strikethrough: boolean;
   alignment: TextAlignmentValue;
   fontFamily: FontFamilyValue;
   fontName: string | null;
@@ -334,8 +338,12 @@ export const SIGNATURE_PRESETS: [string, string][] = [
   ["#18181b", "Black"], ["#1d4ed8", "Blue"], ["#dc2626", "Red"], ["#15803d", "Green"],
 ];
 
+export function textDecoration(look: { underline?: boolean; strikethrough?: boolean }): string {
+  return [look.underline && "underline", look.strikethrough && "line-through"].filter(Boolean).join(" ") || "none";
+}
+
 export function defaultNoteLook(): TextLook {
-  return { color: { r: 38, g: 38, b: 38 }, fontSize: 10, bold: false, italic: false, underline: false, fontFamily: "helvetica", fontName: null };
+  return { color: { r: 38, g: 38, b: 38 }, fontSize: 10, bold: false, italic: false, underline: false, strikethrough: false, fontFamily: "helvetica", fontName: null };
 }
 
 export function defaultToolState(): ActiveToolState {
@@ -346,6 +354,7 @@ export function defaultToolState(): ActiveToolState {
     bold: false,
     italic: false,
     underline: false,
+    strikethrough: false,
     alignment: "left",
     fontFamily: "helvetica",
     fontName: null,
