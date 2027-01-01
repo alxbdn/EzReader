@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { dotCenter, hueAt, inkWeight, luma, newCopyCode, pageWave, rasterDots, seededRandom, watermarkGeometry, watermarkPhrase, watermarkSeed, type DotGrid } from "../watermark";
+import { dotCenter, hueAt, inkWeight, luma, newCopyCode, pageWave, rasterDots, recipientCode, seededRandom, watermarkGeometry, watermarkPhrase, watermarkSeed, WATERMARK_MAX_CHARS, type DotGrid } from "../watermark";
 import { watermarkKey, watermarkedImagePaths, watermarkedName } from "../copy-tracking";
 import { WatermarkModal, watermarkPages } from "../watermark-modal";
 
 describe("watermark text", () => {
   it("joins text, code and date in capitals, with a separator to repeat on", () => {
-    expect(watermarkPhrase({ text: "  Pour la  location ", code: "7K2Q9F", date: "26/11/2026" }, "Copie unique"))
-      .toBe("POUR LA LOCATION • COPIE UNIQUE 7K2Q9F • 26/11/2026 •");
-    expect(watermarkPhrase({ text: "Pour la location", code: null, date: null }, "Copie unique")).toBe("POUR LA LOCATION •");
+    expect(watermarkPhrase({ text: "  Pour la  location ", code: "7K2Q9F", date: "26/11/2026" }))
+      .toBe("POUR LA LOCATION • 7K2Q9F • 26/11/2026 •");
+    expect(watermarkPhrase({ text: "Pour la location", code: null, date: null })).toBe("POUR LA LOCATION •");
   });
 
   it("makes six-character codes without look-alike letters", () => {
@@ -18,6 +18,25 @@ describe("watermark text", () => {
     let call = 0;
     const skewed = (n: number) => new Uint8Array(n).fill(call++ === 0 ? 255 : 0);
     expect(newCopyCode(skewed)).toBe("222222");
+  });
+
+  it("gives a recipient one code, however the address is typed, that needs the key", async () => {
+    const key = new Uint8Array(32).fill(7);
+    const code = await recipientCode(key, "contact@bank.example");
+    expect(code).toMatch(/^[2-9A-HJ-KM-NP-Z]{6}$/);
+    expect(await recipientCode(key, "  Contact@Bank.example ")).toBe(code);
+    expect(await recipientCode(key, "other@bank.example")).not.toBe(code);
+    expect(await recipientCode(new Uint8Array(32).fill(8), "contact@bank.example")).not.toBe(code);
+  });
+
+  it("fits the longest text with its code and date in the width of a page", () => {
+    const phrase = watermarkPhrase({ text: "W".repeat(WATERMARK_MAX_CHARS), code: "7K2Q9F", date: "26/11/2026" });
+    expect(phrase.length * watermarkGeometry(1000).fontSize * 0.65).toBeLessThan(1000);
+  });
+
+  it("keeps the dots where the copies already sent have them", () => {
+    expect(watermarkGeometry(3220).dotStep).toBe(10);
+    expect(watermarkGeometry(3220).dotRadius).toBeCloseTo(4.4);
   });
 
   it("scales with the page so the preview matches the saved file", () => {
@@ -42,10 +61,18 @@ describe("watermark dialog", () => {
     return m;
   }
 
-  it("suggests a text, today's date and a code, all switched on", () => {
+  it("waits for a text, with today's date and a code switched on", () => {
     const m = modal();
+    const text = m.box.querySelector<HTMLInputElement>(".wm-text")!;
+    expect(m.okBtn.disabled).toBe(true);
+    expect(text.placeholder).toBe(`Bank ${new Date().getFullYear()}`);
+    text.value = "Bank 2026";
+    text.dispatchEvent(new Event("input"));
+    expect(m.okBtn.disabled).toBe(false);
+    expect(m.box.querySelector(".wm-count")!.textContent).toBe("9/24");
     const o = m.options();
-    expect(o.text).toBe("For the sole purpose of ");
+    expect(o.text).toBe("Bank 2026");
+    expect(o.recipient).toBeNull();
     expect(o.date).toBe("26/11/2026");
     expect(o.code).toMatch(/^[A-Z0-9]{6}$/);
     expect(o.opacity).toBeCloseTo(0.2);
@@ -62,10 +89,41 @@ describe("watermark dialog", () => {
     boxes.forEach((b) => { b.checked = false; b.dispatchEvent(new Event("change")); });
     expect(m.options().date).toBeNull();
     expect(m.options().code).toBeNull();
-    const text = m.box.querySelector<HTMLTextAreaElement>("textarea")!;
+    const text = m.box.querySelector<HTMLInputElement>(".wm-text")!;
     text.value = "   ";
     text.dispatchEvent(new Event("input"));
     expect(m.okBtn.disabled).toBe(true);
+  });
+});
+
+describe("watermark recipient", () => {
+  it("takes the code of the recipient and goes back to its own code without one", async () => {
+    document.body.innerHTML = "";
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const m = new WatermarkModal();
+    m.open(() => new Promise(() => {}), "26/11/2026", undefined, null, async (who) => (who === "a@b.example" ? "AAAAAA" : "BBBBBB"));
+    const own = m.options().code;
+    const field = m.box.querySelector<HTMLInputElement>(".wm-recipient")!;
+    const type = (value: string) => { field.value = value; field.dispatchEvent(new Event("input")); };
+    type("a@b");
+    type("a@b.example");
+    expect(m.okBtn.disabled).toBe(true);
+    await vi.waitFor(() => expect(m.options().code).toBe("AAAAAA"));
+    expect(m.options().recipient).toBe("a@b.example");
+    expect(m.box.querySelector(".wm-code")!.textContent).toBe("AAAAAA");
+    type("");
+    expect(m.options()).toMatchObject({ code: own, recipient: null });
+  });
+
+  it("closes before it identifies the open document", () => {
+    document.body.innerHTML = "";
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const m = new WatermarkModal();
+    const identify = vi.fn(() => expect(m.isOpen).toBe(false));
+    m.onIdentify(identify);
+    m.open(() => new Promise(() => {}), "26/11/2026");
+    m.box.querySelector<HTMLButtonElement>(".wm-identify")!.click();
+    expect(identify).toHaveBeenCalledOnce();
   });
 });
 
@@ -179,6 +237,7 @@ describe("watermark dialog pages", () => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const m = new WatermarkModal();
     m.open(() => new Promise(() => {}), "26/11/2026", { current: 3, total: 5 });
+    m.box.querySelector<HTMLInputElement>(".wm-text")!.value = "Bank 2026";
     expect(m.options().pages).toEqual([1, 2, 3, 4, 5]);
     m.box.querySelector<HTMLButtonElement>("[data-pages=this]")!.click();
     expect(m.options().pages).toEqual([3]);

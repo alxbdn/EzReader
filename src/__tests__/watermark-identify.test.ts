@@ -6,6 +6,7 @@ import {
   distinctCopies,
   identifyCopy,
   MATCH_THRESHOLD,
+  pagesLeftToRead,
   setUpCopyTracking,
   type CopyRecord,
   type CopyTrackingDeps,
@@ -94,13 +95,13 @@ describe("setUpCopyTracking", () => {
     const identifyStates: IdentifyState[] = [];
     const watermarkModal: CopyTrackingDeps["watermarkModal"] = {
       isOpen: false,
-      copyLabel: "Unique copy",
       open: vi.fn(),
       close: vi.fn(),
       startRunning: vi.fn(),
       setProgress: vi.fn(),
       finishRunning: vi.fn(),
       onConfirm: (h) => { confirm = h; },
+      onIdentify: vi.fn(),
     };
     const identifyModal: CopyTrackingDeps["identifyModal"] = {
       isOpen: false,
@@ -149,7 +150,7 @@ describe("setUpCopyTracking", () => {
   it("watermarks a copy and identifies it back through the shared key and ledger", async () => {
     const { deps, storage, pdf, watermarkModal, identifyStates, flows, confirm } = setup();
     await flows.openWatermark();
-    await confirm()({ text: "For Alice", date: "26/11/2026", code: "ABCDEF", opacity: 0.6, pages: [1, 2], format: "pdf" });
+    await confirm()({ text: "For Alice", date: "26/11/2026", code: "ABCDEF", recipient: "alice@bank.example", opacity: 0.6, pages: [1, 2], format: "pdf" });
 
     expect(deps.backend.savePdfDialog).toHaveBeenCalledWith("/d/id-watermarked.pdf");
     expect(pdf.watermarkPages).toHaveBeenCalledWith("/tmp/current.pdf", "/d/id-watermarked.pdf", []);
@@ -165,15 +166,35 @@ describe("setUpCopyTracking", () => {
     if (last.kind === "found") {
       expect(last.match.record.text).toBe("For Alice");
       expect(last.match.record.code).toBe("ABCDEF");
+      expect(last.match.record.recipient).toBe("alice@bank.example");
       expect(last.match.page).toBe(2);
       expect(last.madeAt).toBe("30 Nov 2026, 19:00");
     }
   });
 
+  it("reads a later page when only that page has a watermark", async () => {
+    const { storage, pdf, identifyStates, flows } = setup({ pages: () => ({ current: 1, total: 12 }) });
+    const ledger = new CopyLedger(storage);
+    ledger.add(record("AAAAAA", [10], "doc-fp"));
+    ledger.add(record("BBBBBB", [10, 11], "doc-fp"));
+    const blank = await readingOf(ledger.key(), "blank", 1, null);
+    vi.mocked(pdf.readDots).mockResolvedValueOnce([blank, blank, blank]);
+    vi.mocked(pdf.readDots).mockResolvedValueOnce([await readingOf(ledger.key(), "doc-fp", 10, "AAAAAA")]);
+    await flows.openIdentify();
+    expect(pdf.readDots).toHaveBeenLastCalledWith("/tmp/current.pdf", [10]);
+    const last = identifyStates.at(-1)!;
+    expect(last.kind === "found" && [last.match.record.code, last.match.page]).toEqual(["AAAAAA", 10]);
+  });
+
+  it("reads one page of each copy, and only the pages of the document", () => {
+    const copies = [record("AAAAAA", [2, 9]), record("BBBBBB", [7, 8]), record("CCCCCC", [8]), record("DDDDDD", [7]), record("EEEEEE", [40])];
+    expect(pagesLeftToRead(copies, [1, 2, 3], 12)).toEqual([7, 8]);
+  });
+
   it("exports one JPEG per page and asks before replacing existing files", async () => {
     const { deps, backend, pdf, flows, confirm } = setup();
     await flows.openWatermark();
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1, 3], format: "jpeg" });
+    await confirm()({ text: "x", date: null, code: null, recipient: null, opacity: 1, pages: [1, 3], format: "jpeg" });
     expect(backend.savePdfDialog).not.toHaveBeenCalled();
     expect(backend.writeImageFile).toHaveBeenCalledWith("/out/id-watermarked-p01.jpg", "jpeg1");
     expect(backend.writeImageFile).toHaveBeenCalledWith("/out/id-watermarked-p03.jpg", "jpeg3");
@@ -182,7 +203,7 @@ describe("setUpCopyTracking", () => {
     vi.mocked(deps.ui.ask).mockResolvedValueOnce(false);
     vi.mocked(pdf.renderWatermarkedImages).mockClear();
     await flows.openWatermark();
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1], format: "jpeg" });
+    await confirm()({ text: "x", date: null, code: null, recipient: null, opacity: 1, pages: [1], format: "jpeg" });
     expect(deps.ui.ask).toHaveBeenCalled();
     expect(pdf.renderWatermarkedImages).not.toHaveBeenCalled();
   });
@@ -195,7 +216,7 @@ describe("setUpCopyTracking", () => {
 
     vi.mocked(pdf.watermarkPages).mockRejectedValueOnce(new Error("disk full"));
     await flows.openWatermark();
-    await confirm()({ text: "x", date: null, code: null, opacity: 1, pages: [1], format: "pdf" });
+    await confirm()({ text: "x", date: null, code: null, recipient: null, opacity: 1, pages: [1], format: "pdf" });
     expect(watermarkModal.close).not.toHaveBeenCalled();
     expect(deps.ui.notify).toHaveBeenCalledWith("msgWatermarkFailed:Error: disk full", true);
 

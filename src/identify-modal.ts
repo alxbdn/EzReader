@@ -63,6 +63,7 @@ export class IdentifyModal extends Modal {
     this.code.textContent = r.code ?? "";
     this.code.hidden = !r.code;
     const rows: [string, string][] = [
+      ...(r.recipient ? [[this.tr("idRecipient", "Recipient"), r.recipient] as [string, string]] : []),
       [this.tr("idText", "Watermark text"), r.text],
       ...(r.date ? [[this.tr("idDate", "Date on the watermark"), r.date] as [string, string]] : []),
       [this.tr("idFile", "Saved as"), r.file],

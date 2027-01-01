@@ -10,7 +10,7 @@ export interface WatermarkSeed {
   copy: Uint32Array;
 }
 
-export const WATERMARK_MAX_CHARS = 100;
+export const WATERMARK_MAX_CHARS = 24;
 
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const SEPARATOR = "•";
@@ -36,16 +36,29 @@ export function newCopyCode(random: (n: number) => Uint8Array = (n) => crypto.ge
   return out;
 }
 
-export function watermarkPhrase(o: Pick<WatermarkOptions, "text" | "date" | "code">, copyLabel: string): string {
+export async function recipientCode(key: Uint8Array, recipient: string): Promise<string> {
+  const who = recipient.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const words = await digest(key, `recipient\u0000${who}`);
+  const n = BigInt(CODE_ALPHABET.length);
+  let rest = words.reduce((sum, word) => (sum << 32n) | BigInt(word), 0n);
+  let out = "";
+  while (out.length < 6) {
+    out += CODE_ALPHABET.charAt(Number(rest % n));
+    rest /= n;
+  }
+  return out;
+}
+
+export function watermarkPhrase(o: Pick<WatermarkOptions, "text" | "date" | "code">): string {
   const parts = [o.text.trim().replace(/\s+/g, " ")];
-  if (o.code) parts.push(`${copyLabel} ${o.code}`);
+  if (o.code) parts.push(o.code);
   if (o.date) parts.push(o.date);
   return parts.filter((p) => p.length > 0).join(` ${SEPARATOR} `).toLocaleUpperCase() + ` ${SEPARATOR}`;
 }
 
 export function watermarkGeometry(width: number) {
-  const fontSize = width / 46;
-  const dotStep = fontSize / 7;
+  const fontSize = width / 36;
+  const dotStep = width / 322;
   return {
     fontSize,
     lineGap: fontSize * 1.5,
@@ -439,9 +452,9 @@ export interface PreparedWatermark {
   apply(ctx: CanvasRenderingContext2D, opacity: number): void;
 }
 
-export function prepareWatermark(source: CanvasRenderingContext2D, o: Omit<WatermarkOptions, "opacity">, copyLabel: string, seed: WatermarkSeed): PreparedWatermark | null {
+export function prepareWatermark(source: CanvasRenderingContext2D, o: Omit<WatermarkOptions, "opacity">, seed: WatermarkSeed): PreparedWatermark | null {
   const w = source.canvas.width, h = source.canvas.height;
-  const phrase = watermarkPhrase(o, copyLabel);
+  const phrase = watermarkPhrase(o);
   if (!phrase.replace(/[\s•]/g, "")) return null;
   const g = watermarkGeometry(w);
   const rand = seededRandom(seed.layout);
@@ -537,6 +550,6 @@ export function prepareWatermark(source: CanvasRenderingContext2D, o: Omit<Water
   };
 }
 
-export function drawWatermark(ctx: CanvasRenderingContext2D, o: WatermarkOptions, copyLabel: string, seed: WatermarkSeed): void {
-  prepareWatermark(ctx, o, copyLabel, seed)?.apply(ctx, o.opacity);
+export function drawWatermark(ctx: CanvasRenderingContext2D, o: WatermarkOptions, seed: WatermarkSeed): void {
+  prepareWatermark(ctx, o, seed)?.apply(ctx, o.opacity);
 }
