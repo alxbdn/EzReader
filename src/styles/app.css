@@ -986,6 +986,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .opt-bold { font-weight: 700; }
 .opt-italic { font-style: italic; font-family: Georgia, serif; }
 .opt-underline { text-decoration: underline; }
+.opt-strikethrough { text-decoration: line-through; }
 
 .color-swatch {
   position: relative;

@@ -24,6 +24,7 @@ export function noteLook(ann: NoteAnnotation): TextLook {
     bold: ann.bold ?? false,
     italic: ann.italic ?? false,
     underline: ann.underline ?? false,
+    strikethrough: ann.strikethrough ?? false,
     fontFamily: ann.fontFamily ?? base.fontFamily,
     fontName: ann.fontName ?? null,
   };
@@ -35,6 +36,7 @@ export function setNoteLook(ann: NoteAnnotation, look: TextLook): void {
   ann.bold = look.bold;
   ann.italic = look.italic;
   ann.underline = look.underline;
+  ann.strikethrough = look.strikethrough;
   ann.fontFamily = look.fontFamily;
   if (look.fontName) ann.fontName = look.fontName;
   else delete ann.fontName;
@@ -201,7 +203,9 @@ function paintBody(ctx: CanvasRenderingContext2D, ann: NoteAnnotation, paint: No
   lines.forEach((text, i) => {
     const y = top + (i * line - scroll + look.fontSize) * s;
     ctx.fillText(text, NOTE_PAD * s, y);
-    if (look.underline && text) ctx.fillRect(NOTE_PAD * s, y + look.fontSize * 0.12 * s, ctx.measureText(text).width, Math.max(1, look.fontSize * 0.06 * s));
+    const rule = (above: number): void => ctx.fillRect(NOTE_PAD * s, y - look.fontSize * above * s, ctx.measureText(text).width, Math.max(1, look.fontSize * 0.06 * s));
+    if (look.underline && text) rule(-0.12);
+    if (look.strikethrough && text) rule(0.3);
   });
   return textHeight;
 }

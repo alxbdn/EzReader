@@ -130,6 +130,8 @@ pub struct TextAnnotation {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strikethrough: bool,
     pub alignment: TextAlignment,
     #[serde(default)]
     pub font_family: FontFamily,
@@ -243,6 +245,8 @@ pub struct NoteAnnotation {
     pub italic: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub underline: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strikethrough: bool,
     #[serde(default)]
     pub font_family: FontFamily,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -266,6 +270,7 @@ impl NoteAnnotation {
             bold: false,
             italic: false,
             underline: false,
+            strikethrough: false,
             font_family: FontFamily::default(),
             font_name: None,
         }

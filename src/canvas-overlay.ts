@@ -6,6 +6,7 @@ import {
   pdfToCanvas,
   rgbToCss,
   rgbToHex,
+  textDecoration,
   type ActiveToolState,
   type Annotation,
   type CircleAnnotation,
@@ -892,15 +893,15 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       lines.forEach((line, i) => {
         const ly = i * lineH;
         ctx.fillText(line, tx, ly);
-        if (ann.underline) {
+        for (const above of [...(ann.underline ? [-0.12] : []), ...(ann.strikethrough ? [0.3] : [])]) {
           const w      = ctx.measureText(line).width;
-          const ulY    = ly + ann.fontSize * scale * 0.12;
+          const ruleY  = ly - ann.fontSize * scale * above;
           const startX = ann.alignment === "left" ? 0 : ann.alignment === "right" ? tx - w : tx - w / 2;
           ctx.strokeStyle = rgbToCss(ann.color);
-          ctx.lineWidth   = 1;
+          ctx.lineWidth   = Math.max(1, ann.fontSize * scale * 0.05);
           ctx.beginPath();
-          ctx.moveTo(startX, ulY);
-          ctx.lineTo(startX + w, ulY);
+          ctx.moveTo(startX, ruleY);
+          ctx.lineTo(startX + w, ruleY);
           ctx.stroke();
         }
       });
@@ -1881,7 +1882,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       font-size: ${fontSize}px; line-height: 1.2; font-family: ${fontCss(this.style.fontFamily, this.style.fontName)};
       font-weight: ${this.style.bold ? "bold" : "300"};
       font-style: ${this.style.italic ? "italic" : "normal"};
-      text-decoration: ${this.style.underline ? "underline" : "none"};
+      text-decoration: ${textDecoration(this.style)};
       text-align: ${this.style.alignment};
       color: ${rgbToCss(this.style.color)};
       outline: 1px dashed #aaa; background: ${this.style.textBackground ? rgbToCss(this.style.textBackground) : "rgba(0,0,0,0.08)"};
@@ -1913,6 +1914,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
           color: { ...this.style.color },
           fontSize: this.style.fontSize,
           bold: this.style.bold, italic: this.style.italic, underline: this.style.underline,
+          ...(this.style.strikethrough ? { strikethrough: true } : {}),
           alignment: this.style.alignment,
           fontFamily: this.style.fontFamily,
           ...(this.style.fontName ? { fontName: this.style.fontName } : {}),
@@ -1999,7 +2001,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       font-size: ${ann.fontSize * scale}px; line-height: 1.2; font-family: ${fontCss(ann.fontFamily, ann.fontName)};
       font-weight: ${ann.bold ? "bold" : "300"};
       font-style: ${ann.italic ? "italic" : "normal"};
-      text-decoration: ${ann.underline ? "underline" : "none"};
+      text-decoration: ${textDecoration(ann)};
       text-align: ${ann.alignment};
       color: ${rgbToCss(ann.color)};
       outline: 1px dashed #aaa; background: ${bg};
@@ -2126,7 +2128,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     field.style.lineHeight = String(NOTE_LINE);
     field.style.padding = `${NOTE_PAD * s}px`;
     field.style.color = rgbToCss(look.color);
-    field.style.textDecoration = look.underline ? "underline" : "none";
+    field.style.textDecoration = textDecoration(look);
   }
 
   private closePill(): void {
@@ -2256,7 +2258,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       position: absolute; left: ${bx - 4}px; top: ${by - fs - 2}px; min-width: ${c.w + 8}px;
       font-size: ${fs}px; line-height: 1.2; font-family: ${fontCss(st.fontFamily, st.fontName)};
       font-weight: ${st.bold ? "bold" : "300"}; font-style: ${st.italic ? "italic" : "normal"};
-      text-decoration: ${st.underline ? "underline" : "none"};
+      text-decoration: ${textDecoration(st)};
       color: ${rgbToCss(st.color)}; background: ${rgbToCss(item.background)};
       outline: 1.5px dashed #E53935; padding: 2px 4px; white-space: pre; z-index: 20;
     `;
@@ -2282,6 +2284,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
         content: content || " ",
         color: { ...s2.color }, fontSize: s2.fontSize,
         bold: s2.bold, italic: s2.italic, underline: s2.underline,
+        ...(s2.strikethrough ? { strikethrough: true } : {}),
         alignment: "left", fontFamily: s2.fontFamily, backgroundColor: null,
         ...(s2.fontName ? { fontName: s2.fontName } : {}),
         cover,

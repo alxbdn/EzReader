@@ -450,6 +450,7 @@ pub fn write_note(
         bold: true,
         italic: false,
         underline: false,
+        strikethrough: false,
         alignment: TextAlignment::Left,
         font_family: FontFamily::Helvetica,
         font_name: None,
@@ -474,6 +475,7 @@ pub fn write_note(
         text.bold = ann.bold;
         text.italic = ann.italic;
         text.underline = ann.underline;
+        text.strikethrough = ann.strikethrough;
         text.font_family = ann.font_family;
         text.font_name.clone_from(&ann.font_name);
         buf.extend_from_slice(clip(ann.x, ann.y, ann.width, body).as_bytes());
@@ -635,7 +637,7 @@ fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: &Tex
         ann.font_size,
     ));
 
-    let mut underlines: Vec<(f64, f64, f64)> = Vec::new();
+    let mut rules: Vec<(f64, f64, f64)> = Vec::new();
 
     for (i, line) in lines.iter().enumerate() {
         let line_w = measure(line);
@@ -650,13 +652,16 @@ fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: &Tex
         ops.push_str(&format!("1 0 0 1 {:.4} {:.4} Tm\n{} Tj\n", x, y, face.show(line)));
 
         if ann.underline {
-            underlines.push((x, y - ann.font_size * 0.12, line_w.min(ann.width)));
+            rules.push((x, y - ann.font_size * 0.12, line_w.min(ann.width)));
+        }
+        if ann.strikethrough {
+            rules.push((x, y + ann.font_size * 0.3, line_w.min(ann.width)));
         }
     }
 
     ops.push_str("ET\n");
 
-    if !underlines.is_empty() {
+    if !rules.is_empty() {
         ops.push_str(&format!(
             "{:.4} {:.4} {:.4} RG\n{:.4} w\n",
             ann.color.r_f(),
@@ -664,8 +669,8 @@ fn write_text_in(buf: &mut Vec<u8>, ann: &TextAnnotation, fkey: &str, face: &Tex
             ann.color.b_f(),
             ann.font_size * 0.05,
         ));
-        for (x, ul_y, ul_len) in underlines {
-            ops.push_str(&format!("{:.4} {:.4} m\n{:.4} {:.4} l\nS\n", x, ul_y, x + ul_len, ul_y));
+        for (x, rule_y, rule_len) in rules {
+            ops.push_str(&format!("{:.4} {:.4} m\n{:.4} {:.4} l\nS\n", x, rule_y, x + rule_len, rule_y));
         }
     }
 
@@ -1300,6 +1305,7 @@ mod tests {
             bold: false,
             italic: false,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Left,
             font_family: FontFamily::Helvetica,
             font_name: None,
@@ -1601,6 +1607,7 @@ mod tests {
             bold: false,
             italic: false,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Left,
             font_family: FontFamily::Helvetica,
             font_name: None,
@@ -1652,6 +1659,7 @@ mod tests {
             bold: false,
             italic: false,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Left,
             font_family: FontFamily::Helvetica,
             font_name: None,
@@ -1684,6 +1692,7 @@ mod tests {
             bold: true,
             italic: true,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Center,
             font_family: FontFamily::Helvetica,
             font_name: None,
@@ -1709,6 +1718,7 @@ mod tests {
             bold: false,
             italic: true,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Left,
             font_family: FontFamily::Times,
             font_name: None,
@@ -1741,6 +1751,26 @@ mod tests {
         let ann: Annotation = serde_json::from_str(json).unwrap();
         let Annotation::Text(t) = ann else { panic!("not text") };
         assert_eq!(t.font_family, FontFamily::Helvetica);
+    }
+
+    #[test]
+    fn strikethrough_draws_a_line_through_each_line_of_text() {
+        let json = r#"{"kind":"text","page":1,"x":10,"y":100,"width":200,"content":"a\nb","color":{"r":0,"g":0,"b":0},"fontSize":10,"bold":false,"italic":false,"underline":true,"strikethrough":true,"alignment":"left"}"#;
+        let Annotation::Text(mut text) = serde_json::from_str(json).unwrap() else { panic!("not text") };
+        let drawn = |text: &TextAnnotation| {
+            let mut buf = Vec::new();
+            write_text(&mut buf, text);
+            String::from_utf8(buf).unwrap()
+        };
+        let both = drawn(&text);
+        assert!(both.contains("10.0000 103.0000 m"), "{both}");
+        assert!(both.contains("10.0000 98.8000 m"), "{both}");
+        assert_eq!(both.matches("l\nS\n").count(), 4);
+        text.underline = false;
+        assert_eq!(drawn(&text).matches("l\nS\n").count(), 2);
+        text.strikethrough = false;
+        assert!(!drawn(&text).contains("l\nS\n"));
+        assert!(!serde_json::to_string(&text).unwrap().contains("strikethrough"));
     }
 
     #[test]
@@ -2052,6 +2082,7 @@ mod tests {
             bold: false,
             italic: false,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Left,
             font_family: FontFamily::Helvetica,
             font_name: None,
@@ -2125,6 +2156,7 @@ mod tests {
             bold: false,
             italic: false,
             underline: false,
+            strikethrough: false,
             alignment: TextAlignment::Left,
             font_family: FontFamily::Helvetica,
             font_name: None,
