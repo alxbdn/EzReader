@@ -765,8 +765,8 @@ export class ActiveDocument {
     const answer = await this.host.askUnsaved({
       title: msg("msgUnsavedTitle"),
       text: msg(key, { name: this.session.displayName ?? "" }),
-      yes: msg("msgYes"),
-      no: msg("msgNo"),
+      yes: msg("btnSave"),
+      no: msg("msgDontSave"),
       cancel: msg("msgCancel"),
     });
     if (answer === "cancel") return false;

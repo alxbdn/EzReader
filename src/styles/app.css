@@ -3691,6 +3691,11 @@ body.mac .titlebar-logo { display: none !important; }
   border: 1px solid var(--input); border-radius: var(--radius-md);
   background: var(--background); color: var(--foreground); font: inherit;
 }
+select.ez-input {
+  appearance: none; -webkit-appearance: none; padding-right: 30px; text-overflow: ellipsis; cursor: pointer;
+  background: var(--background) var(--select-chevron) right 10px center / 12px no-repeat;
+}
+select.ez-input option { background: var(--popover); color: var(--foreground); }
 .ez-input:focus { outline: none; border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 35%, transparent); }
 .ez-input.invalid { border-color: var(--destructive); }
 .ez-input-wrap { position: relative; display: flex; }
