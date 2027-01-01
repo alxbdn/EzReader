@@ -154,7 +154,7 @@ function securityHtml() {
       <tbody>${details.map((d) => `<tr><td class="mono">${esc(d.id)}</td><td>${esc(d.component)}</td><td>${esc(d.description)}</td><td>${esc(d.severity)}</td></tr>`).join("")}</tbody>
     </table>` : ""}
     <h2>Why fuzzing rather than a web DAST</h2>
-    <p>A DAST scanner attacks a running web server. EzReader is a desktop app with no server and no network surface: what it receives from the outside is the files it opens. Its dynamic testing therefore feeds malformed PDFs and pictures to the Rust code that parses them (cargo-fuzz with libFuzzer), on every push and for 15 minutes every week.</p>
+    <p>A DAST scanner attacks a running web server. EzReader is a desktop app with no server and no network surface: what it receives from the outside is the files it opens. Its dynamic testing therefore feeds malformed PDFs and pictures to the Rust code that parses them (cargo-fuzz with libFuzzer), on <span class="mono">main</span> after each merge and for 10 minutes per target before each release.</p>
     <h2>Protections against hostile PDFs</h2>
     <table>
       <thead><tr><th>Measure</th><th>Effect</th></tr></thead>
@@ -167,7 +167,7 @@ function securityHtml() {
       </tbody>
     </table>
     <h2>Pipeline</h2>
-    <p>These checks run in GitHub Actions on every push, every pull request and every week: npm audit, cargo deny, CodeQL in three languages, and fuzzing of three targets. Dependabot proposes dependency updates every week, and every third-party action is pinned to a commit.
+    <p>GitHub Actions runs npm audit, cargo deny, CodeQL in three languages and fuzzing of three targets on <span class="mono">main</span> after each merge. A release needs all of them. Dependabot proposes dependency updates every week, and every third-party action is pinned to a commit.
     ${fuzz.runUrl ? `Run used for this report: <a href="${esc(fuzz.runUrl)}">${esc(fuzz.runUrl)}</a>.` : ""}</p>
     <p>To report a vulnerability privately, see <a href="https://github.com/${esc(repo)}/security/policy">SECURITY.md</a>.</p>
   `);
@@ -207,7 +207,7 @@ function performanceHtml() {
   const failed = rows.filter((r) => !r.ok).length;
   const verdict = failed
     ? [`${plural(failed, "measure")} above the limit`, "The rows marked below went past their threshold."]
-    : ["Every measure under its limit", "The same test runs on every pull request and blocks it at the first threshold exceeded."];
+    : ["Every measure under its limit", "A release is blocked at the first threshold exceeded."];
   const pages = results.pdf?.pages ?? "?";
   const mb = typeof results.pdf?.mb === "number" ? results.pdf.mb.toFixed(1) : "?";
   return page("Performance report", verdict, failed ? FAIL : OK, `
@@ -218,7 +218,7 @@ function performanceHtml() {
       <tbody>${rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="num">${esc(r.value)}</td><td class="num">${esc(r.max)}</td><td>${badge(r.ok ? OK : FAIL, r.ok ? "OK" : "Above")}</td></tr>`).join("")}</tbody>
     </table>
     <h2>Method</h2>
-    <p>The test builds the front end, generates the PDF, and drives the viewer in Chromium through Playwright while it measures memory (all processes, JavaScript heap, canvases), CPU, DOM size and response times. The thresholds live in <span class="mono">tests/perf/thresholds.json</span>; the full measurements are in the <span class="mono">perf-results.json</span> file of <span class="mono">ezreader-reports.zip</span>, attached to this release.</p>
+    <p>The test builds the front end, generates the PDF, and drives the viewer in Chromium through Playwright while it measures memory (all processes, JavaScript heap, canvases), CPU, DOM size and response times. The thresholds live in <span class="mono">tests/perf/thresholds.json</span>.</p>
   `);
 }
 

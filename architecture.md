@@ -80,7 +80,7 @@ A separate program (`ezreader-voice`) that turns text into speech with [Pocket T
 
 - `npm run tauri build` produces the app for the current platform; GitHub Actions builds Windows (installer, MSIX), Linux (AppImage) and the macOS universal `.dmg` for each release and attaches them all to the same GitHub release, under names without a version ([ADR 0016](docs/adr/0016-release-files-have-short-fixed-names.md)).
 - The AppImage is built on Ubuntu 24.04, not on the latest one: it only starts on systems with the same glibc or a later one. The workflow fails if a file of the AppImage needs more than glibc 2.39.
-- Releases come only from the *Bump & Release* and *Release* workflows. See [SECURITY.md](.github/SECURITY.md#how-ezreader-is-checked) and [GOVERNANCE.md](.github/GOVERNANCE.md#releases).
+- Releases come only from the *Bump & Release* and *Release* workflows. [docs/pipeline.md](docs/pipeline.md#a-release) shows their steps. See also [SECURITY.md](.github/SECURITY.md#how-ezreader-is-checked) and [GOVERNANCE.md](.github/GOVERNANCE.md#releases).
 
 ## Tests
 

@@ -45,7 +45,7 @@
 
 Read `docs/pipeline.md` before you change a workflow or add a type of test.
 
-- Put the test of a feature where its kind lives; do not add a workflow for it. Logic: `src/__tests__/` or a Rust test next to the code. Button or dialog: `tests/ui/`. Action that reads or writes a file: a Rust test and one scenario in `tests/e2e/`. File format: a valid sample and a fuzz target.
+- Put the test of a feature where its kind lives; do not add a workflow for it. Logic: `src/__tests__/` or a Rust test next to the code. Button or dialog: `tests/ui/`. Action that reads or writes a file: a Rust test and one scenario in `tests/e2e/`. File format: a valid sample and a fuzz target. Program or library that ships: `scripts/install-test.ps1` and `scripts/sbom.mjs`.
 - For a bug fix, add a test that fails before the fix.
 - Add a new folder to `.github/ci-paths.json`. List code that saves, redacts, signs, encrypts or updates in its `sensitive` zone.
 - Write each test job one time, in `checks.yml`, and add it to the list in `main.yml`.
@@ -63,7 +63,8 @@ Read `docs/pipeline.md` before you change a workflow or add a type of test.
 ## Releases
 
 - Never start a release (Bump & Release or a tag push) without Alex's go-ahead.
-- Add `docs/release-notes/vX.Y.Z.md` on `main` before running Bump & Release.
+- Add `docs/release-notes/vX.Y.Z.md` on `main` before running Bump & Release, and wait for a green `main`.
+- Try a change of the release workflows with a manual run of Release on `main`. It publishes nothing.
 - Write user-facing English notes from PRs merged since the last tag in STE style (`asd-ste100` skill: <=25-word active-voice sentences in simple tenses, lists for 3+ items, verified with `scripts/ste-lint.py`).
 - Layout: `## What's new in X.Y.Z`, then `### New`, `### Improvements`, `### Fixes`, `### Under the hood` as needed. Fix published release notes by merging the file and running Apply release notes with the tag.
 

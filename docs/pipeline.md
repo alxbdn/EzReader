@@ -59,6 +59,38 @@ A new merge stops the run of the previous merge. If `main` is red, find the pull
 
 No test compares screenshots ([ADR 0018](adr/0018-no-test-compares-screenshots.md)). A person looks at the before and after pictures of each pull request that changes the interface.
 
+## A release
+
+Alex starts a release with *Bump & Release*. It refuses to make the tag if `main` is not green on this commit, or if the release notes are missing.
+
+```mermaid
+flowchart LR
+  ready[Ready to release] --> build[Build: Windows, macOS, Linux]
+  ready --> tests[Tests of the release]
+  tests --> reports[Reports and SBOM]
+  build --> install[Install test]
+  install --> draft[Draft]
+  reports --> draft
+  draft --> publish[Publish]
+```
+
+- **Build**: the setup `.exe` and the Store `.msix`, the universal `.dmg`, the `.AppImage`. GitHub signs the origin of each file (SLSA).
+- **Tests of the release**, during the build:
+  - the real app on Windows, with the optimizations of a release, and an MP3 file made by a real voice;
+  - ten minutes of broken files for each fuzz target;
+  - longer speed tests;
+  - two builds of the same code, which must give the same file.
+- **Install test**: install, upgrade from the previous release, open a PDF, hear each voice, uninstall.
+- **Documents**: `ezreader.cdx.json` is the list of all the parts of the app, its voices and its models (`scripts/sbom.mjs`). `ezreader-reports.zip` holds the security report and the performance report.
+
+`publish` needs every job. One red job stops the release.
+
+The published app refuses a WebDriver, so a test cannot control it. The tests use a copy with the same optimizations that accepts one (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS`). The install test checks the published files themselves.
+
+To try the release without publishing, run *Release* from `main` by hand. It uses a version 99 and stops before the draft.
+
+The setup `.exe` uses zlib. LZMA needed eight more minutes, because the voices, which are most of the file, do not compress.
+
 ## Add a feature
 
 Put the test in the folder of its kind. The pipeline finds it there, without a change to a workflow.
@@ -70,12 +102,15 @@ Put the test in the folder of its kind. The pipeline finds it there, without a c
 | An action that reads or writes a file | A Rust test and one scenario in `tests/e2e/` | None |
 | A bug fix | A test that fails before the fix | None |
 | A file format | A valid sample in `src-tauri/tests/corpus/` or `fixtures/` | Add a fuzz target |
+| A program or a library that ships with the app | `scripts/install-test.ps1` | Add it to `scripts/sbom.mjs` |
 | A folder | | Add it to `.github/ci-paths.json` |
 | Code that saves, redacts, signs, encrypts or updates | A Rust test and one scenario in `tests/e2e/` | Add it to the `sensitive` zone |
 
-`scripts/ci-plan.test.mjs` makes sure that these rules stay true. It fails if:
+`scripts/ci-plan.test.mjs` and `scripts/sbom.test.mjs` make sure that these rules stay true. They fail if:
 
 - a job of a pull request is not in the list of `CI required`;
 - a test of `checks.yml` does not run on `main`;
 - another workflow starts on a pull request or on a push to `main`;
+- a release can make its draft before one of its jobs is finished;
+- a program of the app is not in the SBOM;
 - a file belongs to no part of the map, or the map names a file that does not exist.

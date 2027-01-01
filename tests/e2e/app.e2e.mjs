@@ -11,7 +11,7 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const exe = process.platform === "win32" ? "ezreader.exe" : "ezreader";
-const APP = process.env.EZREADER_APP ?? join(root, "src-tauri", "target", "debug", exe);
+const APP = process.env.EZREADER_APP || join(root, "src-tauri", "target", "debug", exe);
 const CORPUS = join(root, "src-tauri", "tests", "corpus");
 const SHOTS = join(root, "tests", "e2e", "results");
 
@@ -1158,6 +1158,32 @@ describe("tools", () => {
       assert.ok(bytes.length > 0 && bytes.toString("utf8").trimStart().startsWith(starts), `${format}: ${bytes.toString("utf8").slice(0, 20)}`);
       if (format === "txt" || format === "html") assert.match(bytes.toString("utf8"), /Total dû/);
     }
+  });
+
+  test("a document goes out as an MP3 file with a real voice", { skip: !process.env.EZREADER_VOICES && "this build has no voices" }, async () => {
+    const out = temporaryFile("mp3");
+    await launch(copyOf("pdf14-mixed-sizes-rotated.pdf"));
+    await waitForDocument(4);
+    await until("the voices", () => invoke("read_aloud_available"));
+    await answerCommand("save_as_dialog", out);
+    await menuEntry("file", /^export/i);
+    await waitFor("the MP3 choice", () => {
+      const card = [...document.querySelectorAll(".ez-card")].find((one) => /MP3/.test(one.textContent) && one.offsetParent);
+      card?.click();
+      return !!card;
+    });
+    await driver.executeScript(() => [...document.querySelectorAll(".btn-primary")].find((one) => one.offsetParent && one.textContent.trim() === "Export").click());
+    await until("the MP3 file", async () => existsSync(out), 120000);
+    const sound = await driver.executeAsyncScript((base64, done) => {
+      const bytes = Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0));
+      new OfflineAudioContext(1, 1, 24000).decodeAudioData(bytes.buffer).then((audio) => {
+        const samples = audio.getChannelData(0);
+        let loudest = 0;
+        for (const sample of samples) loudest = Math.max(loudest, Math.abs(sample));
+        done({ seconds: audio.duration, loudest });
+      }, (error) => done({ error: String(error) }));
+    }, readFileSync(out).toString("base64"));
+    assert.ok(sound.seconds > 1 && sound.loudest > 0.05, JSON.stringify(sound));
   });
 
   test("text recognition reads a scan", async () => {

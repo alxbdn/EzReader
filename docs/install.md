@@ -57,6 +57,7 @@ Each [release](https://github.com/alxbdn/EzReader/releases/latest) contains thes
 | **Linux** | `ezreader.AppImage` | One file for all distributions. Make it executable with `chmod +x`. |
 | **macOS** | `ezreader.dmg` | Disk image for Intel and Apple Silicon |
 | **All** | `ezreader.intoto.jsonl` | Signed build provenance of the files above |
+| | `ezreader.cdx.json` | Software bill of materials (CycloneDX) |
 | | `ezreader-reports.zip` | Security and performance reports |
 
 The file names do not change between versions. Version 1.8.1 and earlier versions have longer file names.
@@ -84,4 +85,5 @@ The file [`ezreader-reports.zip`](https://github.com/alxbdn/EzReader/releases/la
 
 - the security report
 - the performance report
-- the software bills of materials (CycloneDX)
+
+The file `ezreader.cdx.json` is the software bill of materials (CycloneDX). It lists the libraries, the helper programs, the voices and the models of the app.
