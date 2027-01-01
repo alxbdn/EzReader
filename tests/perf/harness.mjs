@@ -84,6 +84,15 @@ export function treeUsage(detail = false) {
 
 export const cpuPercent = (a, b) => (100 * (b.cpuSec - a.cpuSec)) / ((b.at - a.at) / 1000);
 
+const QUIET_BEFORE_IDLE_MS = 20000;
+
+export async function idleCpuPercent(page) {
+  await page.waitForTimeout(QUIET_BEFORE_IDLE_MS);
+  const before = treeUsage();
+  await page.waitForTimeout(5000);
+  return cpuPercent(before, treeUsage());
+}
+
 export const percentile = (arr, p) => {
   const s = [...arr].sort((a, b) => a - b);
   return s.length ? s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] : 0;
