@@ -127,6 +127,8 @@ mod tests {
             stroke_width: 1.0,
             fill_color: None,
             opacity: None,
+            look: None,
+            drawing: None,
         })
     }
 

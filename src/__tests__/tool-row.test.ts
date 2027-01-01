@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StampStore } from "../stamp-store";
 import type { ToolbarEvent } from "../toolbar";
-import { brushOf, BRUSHES, ToolRow } from "../tool-row";
+import { ToolRow } from "../tool-row";
 
 function setup(mode: "annotate" | "edit", group: string) {
   const events: ToolbarEvent[] = [];
@@ -24,11 +24,42 @@ const enter = (input: HTMLInputElement) => input.dispatchEvent(new KeyboardEvent
 
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
 
-describe("brushes", () => {
-  it("are ten, and a thickness and opacity name one back", () => {
-    expect(BRUSHES).toHaveLength(10);
-    for (const b of BRUSHES) expect(brushOf(b.width, b.opacity)).toBe(b.id);
-    expect(brushOf(7, 1)).toBeNull();
+describe("samples of strokes", () => {
+  const samples = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>("[data-sample]")];
+
+  it("offers six brushes, each drawn, and a brush brings its thickness", () => {
+    const { row, panel } = setup("annotate", "pencil");
+    const items = samples(panel());
+    expect(items.map((b) => b.dataset["sample"])).toEqual(["pen", "fountain", "marker", "brush", "pencil", "airbrush"]);
+    expect(items.every((b) => b.querySelector("svg path"))).toBe(true);
+    expect(panel().querySelector(".sample-item.active")?.textContent).toBe("Ballpoint pen");
+    items[2].click();
+    expect(row.getStyle()).toMatchObject({ brush: "marker", strokeWidth: 8 });
+    expect(panel().querySelector(".sample-item.active")?.textContent).toBe("Marker");
+    row.row.querySelector<HTMLButtonElement>("[data-group=shapes]")!.click();
+    expect(row.getStyle().strokeWidth).toBe(2);
+    row.row.querySelector<HTMLButtonElement>("[data-group=pencil]")!.click();
+    expect(row.getStyle()).toMatchObject({ brush: "marker", strokeWidth: 8 });
+  });
+
+  it("offers six styles for a shape and draws them on the chosen shape", () => {
+    const { row, panel } = setup("annotate", "shapes");
+    const items = samples(panel());
+    expect(items.map((b) => b.dataset["sample"])).toEqual(["clean", "quill", "brush", "sketch", "dashed", "cartoon"]);
+    const frame = items[0].querySelector("svg")!.innerHTML;
+    panel().querySelector<HTMLElement>('[data-style="arrow"]')!.click();
+    expect(items[0].querySelector("svg")!.innerHTML).not.toBe(frame);
+    items[5].click();
+    expect(row.getStyle().look).toBe("cartoon");
+  });
+
+  it("shows the style of the selected annotation", () => {
+    const { row, panel } = setup("annotate", "shapes");
+    const red = { r: 255, g: 0, b: 0 };
+    row.showShapeStyles({ kind: "circle", color: red, strokeWidth: 2, look: "sketch" });
+    expect(panel().querySelector(".sample-item.active")?.textContent).toBe("Sketch");
+    row.showShapeStyles({ kind: "ink", color: red, strokeWidth: 2, brush: "pencil" }, "pencil");
+    expect(row.getStyle().brush).toBe("pencil");
   });
 });
 

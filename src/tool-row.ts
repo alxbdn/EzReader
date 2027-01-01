@@ -9,10 +9,12 @@ import {
   STAMP_PRESETS,
   SYSTEM_FONTS,
   type ActiveToolState,
+  type BrushKind,
   type FontFamilyValue,
   type HighlightStyle,
   type RedactShape,
   type RgbColor,
+  type ShapeLook,
   type TextLook,
   type ToolKind,
 } from "./models";
@@ -21,6 +23,7 @@ import type { AppMode, ToolbarEvent } from "./toolbar";
 import { MIN_MARK_MM } from "./annotation-geometry";
 import { ColorRow, SliderRow } from "./color-row";
 import { Popover } from "./popover";
+import { brushSample, lookSample } from "./strokes";
 import {
   ICON_TOOL_TEXT,
   ICON_TOOL_PENCIL,
@@ -84,6 +87,11 @@ type PencilStyle = "ink" | "line" | "eraser";
 type ShapeStyle = "rect" | "circle" | "arrow";
 type Key = keyof Translations;
 
+interface SampleMenu<T> {
+  el: HTMLElement;
+  set: (current: T, kind: string, sample: (id: T, place: "opener" | "item") => string) => void;
+}
+
 const INK_COLORS: [string, string][] = INK_PRESETS;
 const BACKGROUNDS: [string, string][] = [
   ["#ffffff", "White"], ["#fde047", "Yellow"], ["#fca5a5", "Pink"], ["#93c5fd", "Blue"], ["#86efac", "Green"],
@@ -104,28 +112,23 @@ export function colorName(t: Partial<Translations>, english: string): string {
 const FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
 const SIGNATURE_INKS: [string, string][] = SIGNATURE_PRESETS;
 
-export const BRUSHES: { id: string; key: Key; fb: string; width: number; opacity: number }[] = [
-  { id: "ballpoint", key: "brushBallpoint", fb: "Ballpoint pen", width: 1, opacity: 1 },
-  { id: "fineliner", key: "brushFineliner", fb: "Fineliner", width: 2, opacity: 1 },
-  { id: "fountain", key: "brushFountain", fb: "Fountain pen", width: 3, opacity: 1 },
-  { id: "brush", key: "brushBrush", fb: "Brush", width: 6, opacity: 1 },
-  { id: "calligraphy", key: "brushCalligraphy", fb: "Calligraphy", width: 4, opacity: 0.9 },
-  { id: "marker", key: "brushMarker", fb: "Marker", width: 10, opacity: 0.7 },
-  { id: "pencil", key: "brushPencil", fb: "Pencil", width: 1, opacity: 0.6 },
-  { id: "charcoal", key: "brushCharcoal", fb: "Charcoal", width: 5, opacity: 0.55 },
-  { id: "airbrush", key: "brushAirbrush", fb: "Airbrush", width: 12, opacity: 0.25 },
-  { id: "watercolor", key: "brushWatercolor", fb: "Watercolor", width: 8, opacity: 0.4 },
+export const BRUSHES: { id: BrushKind; key: Key; fb: string; width: number }[] = [
+  { id: "pen", key: "brushBallpoint", fb: "Ballpoint pen", width: 2 },
+  { id: "fountain", key: "brushFountain", fb: "Fountain pen", width: 4 },
+  { id: "marker", key: "brushMarker", fb: "Marker", width: 8 },
+  { id: "brush", key: "brushBrush", fb: "Brush", width: 8 },
+  { id: "pencil", key: "brushPencil", fb: "Pencil", width: 5 },
+  { id: "airbrush", key: "brushAirbrush", fb: "Airbrush", width: 12 },
 ];
 
-export function brushOf(width: number, opacity: number): string | null {
-  return BRUSHES.find((b) => b.width === width && Math.abs(b.opacity - opacity) < 0.005)?.id ?? null;
-}
-
-const brushWeight = (width: number): number => Math.min(10, 0.6 + width * 0.85);
-
-function brushSample(width: number, opacity: number): string {
-  return `<svg class="brush-sample" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><path d="M5 12C32 2 52 17 78 11S108 6 115 9" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="${brushWeight(width)}" opacity="${opacity}"/></svg>`;
-}
+export const LOOKS: { id: ShapeLook; key: Key; fb: string }[] = [
+  { id: "clean", key: "lookClean", fb: "Clean" },
+  { id: "quill", key: "brushFountain", fb: "Fountain pen" },
+  { id: "brush", key: "brushBrush", fb: "Brush" },
+  { id: "sketch", key: "lookSketch", fb: "Sketch" },
+  { id: "dashed", key: "lookDashed", fb: "Dashed" },
+  { id: "cartoon", key: "lookCartoon", fb: "Cartoon" },
+];
 
 export interface SignatureChip { id: string; dataUrl: string }
 export interface StampChip { id: string; name: string; dataUrl: string; ratio: number }
@@ -190,6 +193,7 @@ export class ToolRow {
   private textBg!: ColorRow;
   private styleBtns = new Map<string, HTMLButtonElement>();
   private lastStrokeWidth = 2;
+  private readonly widths = { pencil: 2, shapes: 2 };
   private noteColor!: ColorRow;
   private noteInk!: ColorRow;
   private hlColor!: ColorRow;
@@ -220,11 +224,11 @@ export class ToolRow {
   private loaded = true;
   private editingInk = false;
   private editingArrow = false;
+  private editingKind: ShapeStyle = "rect";
   private sigInk!: ColorRow;
   private signatures: SignatureChip[] = [];
-  private brushBtns = new Map<string, HTMLButtonElement>();
-  private brushWrap!: HTMLElement;
-  private brushLine!: SVGPathElement;
+  private brushMenu!: SampleMenu<BrushKind>;
+  private lookMenu!: SampleMenu<ShapeLook>;
   private strokes = new Map<"pencil" | "shapes", StrokeControls>();
   moveBar: (change: () => number) => void = (change) => { change(); };
   onAction: ((action: MarkAction) => Promise<boolean> | void) | null = null;
@@ -413,11 +417,15 @@ export class ToolRow {
     this.hideSelectionPanel("etext");
   }
 
-  showShapeStyles(st: { kind?: string; arrow?: boolean; color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
+  showShapeStyles(st: { kind?: string; arrow?: boolean; look?: ShapeLook; brush?: BrushKind; color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
     this.editingInk = st.kind === "ink";
     this.editingArrow = !!st.arrow;
+    this.editingKind = st.arrow ? "arrow" : st.kind === "circle" ? "circle" : "rect";
+    if (panel === "pencil") this.state.brush = st.brush ?? "pen";
+    else this.state.look = st.look ?? "clean";
     this.state.shapeColor = { ...st.color };
     this.state.strokeWidth = st.strokeWidth;
+    if (st.strokeWidth > 0) this.widths[panel] = st.strokeWidth;
     this.state.fillColor = st.fillColor ? { ...st.fillColor } : null;
     this.state.opacity = st.opacity ?? 1;
     this.selectionPanel = panel;
@@ -591,7 +599,7 @@ export class ToolRow {
     this.selectionPanel = null;
     this.panel = this.panels.has(g) ? g : null;
     this.state.tool = this.toolFor(g);
-    if (this.state.strokeWidth === 0) this.state.strokeWidth = this.lastStrokeWidth;
+    if (g === "pencil" || g === "shapes") this.state.strokeWidth = this.widths[g];
     if (g === "rotate") this.rotateScope = defaultRotateScope(this.rotatePages());
     this.syncAll();
     this.emit({ type: "tool-change", tool: this.state.tool });
@@ -814,7 +822,7 @@ export class ToolRow {
     });
     const thickness = this.slider(1, 12, " px", "optThickness", "Thickness", (v) => {
       this.state.strokeWidth = v;
-      if (v > 0) this.lastStrokeWidth = v;
+      if (v > 0) this.lastStrokeWidth = this.widths[group] = v;
       this.changed();
     });
     const opacity = this.slider(10, 100, " %", "optOpacity", "Opacity", (v) => {
@@ -822,46 +830,80 @@ export class ToolRow {
       this.changed();
     });
     this.strokes.set(group, { styles, outline, fill, thickness, opacity });
-    p.append(styles, ...(shapes ? [] : [this.buildBrushes()]), outline.el, fill.el, thickness.el, opacity.el);
+    p.append(styles, shapes ? this.buildLooks() : this.buildBrushes(), outline.el, fill.el, thickness.el, opacity.el);
+  }
+
+  private sampleMenu<T extends string>(
+    name: [Key, string],
+    choices: { id: T; key: Key; fb: string }[],
+    layout: string,
+    onPick: (id: T) => void,
+  ): SampleMenu<T> {
+    const el = document.createElement("div");
+    el.className = "opt-drop";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "opt-tile opt-opener sample-open";
+    this.title(open, ...name);
+    const list = document.createElement("div");
+    list.className = `opt-menu ${layout}`;
+    list.setAttribute("role", "listbox");
+    this.label(list, ...name);
+    const menu = new Popover(open, list);
+    const buttons = new Map<T, HTMLButtonElement>();
+    for (const { id, key, fb } of choices) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "sample-item";
+      b.dataset["sample"] = id;
+      b.setAttribute("role", "option");
+      const text = document.createElement("span");
+      this.text(text, key, fb);
+      b.append(text);
+      b.addEventListener("click", () => {
+        menu.close();
+        onPick(id);
+      });
+      buttons.set(id, b);
+      list.append(b);
+    }
+    el.append(open, list);
+    let drawn = "";
+    return {
+      el,
+      set: (current, kind, sample) => {
+        for (const [id, b] of buttons) {
+          b.classList.toggle("active", id === current);
+          b.setAttribute("aria-selected", String(id === current));
+        }
+        const now = `${kind}:${current}`;
+        if (now === drawn) return;
+        drawn = now;
+        const show = (on: HTMLElement, id: T, place: "opener" | "item"): void => {
+          on.querySelector("svg")?.remove();
+          on.insertAdjacentHTML("afterbegin", sample(id, place));
+        };
+        show(open, current, "opener");
+        for (const [id, b] of buttons) show(b, id, "item");
+      },
+    };
   }
 
   private buildBrushes(): HTMLElement {
-    this.brushWrap = document.createElement("div");
-    this.brushWrap.className = "opt-drop";
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "opt-tile opt-opener brush-open";
-    open.insertAdjacentHTML("beforeend", brushSample(2, 1));
-    this.brushLine = open.querySelector("path")!;
-    this.title(open, "optBrush", "Brush");
-    const list = document.createElement("div");
-    list.className = "opt-menu brush-list";
-    list.setAttribute("role", "listbox");
-    this.label(list, "optBrush", "Brush");
-    const menu = new Popover(open, list);
-    for (const b of BRUSHES) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "brush-item";
-      btn.dataset["brush"] = b.id;
-      btn.setAttribute("role", "option");
-      const name = document.createElement("span");
-      name.className = "brush-name";
-      this.text(name, b.key, b.fb);
-      btn.insertAdjacentHTML("beforeend", brushSample(b.width, b.opacity));
-      btn.append(name);
-      btn.addEventListener("click", () => {
-        this.state.strokeWidth = b.width;
-        this.state.opacity = b.opacity;
-        this.state.calligraphy = b.id === "calligraphy";
-        menu.close();
-        this.changed();
-      });
-      this.brushBtns.set(b.id, btn);
-      list.append(btn);
-    }
-    this.brushWrap.append(open, list);
-    return this.brushWrap;
+    this.brushMenu = this.sampleMenu(["optBrush", "Brush"], BRUSHES, "sample-list", (id) => {
+      this.state.brush = id;
+      this.state.strokeWidth = this.widths.pencil = BRUSHES.find((b) => b.id === id)!.width;
+      this.changed();
+    });
+    return this.brushMenu.el;
+  }
+
+  private buildLooks(): HTMLElement {
+    this.lookMenu = this.sampleMenu(["optLook", "Style"], LOOKS, "sample-grid", (id) => {
+      this.state.look = id;
+      this.changed();
+    });
+    return this.lookMenu.el;
   }
 
   private buildNotePanel(): void {
@@ -1292,14 +1334,10 @@ export class ToolRow {
       for (const el of [c.outline.el, c.thickness.el, c.opacity.el]) el.hidden = erasing;
       c.fill.el.hidden = erasing || (editing ? this.editingArrow : (shapes ? this.shapeStyle === "arrow" : this.pencilStyle !== "ink"));
     }
-    this.brushWrap.hidden = !editing && this.pencilStyle !== "ink";
-    this.brushLine.setAttribute("stroke-width", String(brushWeight(st.strokeWidth)));
-    this.brushLine.setAttribute("opacity", String(Math.max(0.4, st.opacity)));
-    const brush = brushOf(st.strokeWidth, st.opacity);
-    for (const [id, b] of this.brushBtns) {
-      b.classList.toggle("active", id === brush);
-      b.setAttribute("aria-selected", String(id === brush));
-    }
+    this.brushMenu.el.hidden = !editing && this.pencilStyle === "eraser";
+    this.brushMenu.set(st.brush, "line", (id, place) => (place === "item" ? brushSample(id, 150, 34) : brushSample(id, 62, 20)));
+    const kind = editing ? this.editingKind : this.shapeStyle;
+    this.lookMenu.set(st.look, kind, (id, place) => (place === "item" ? lookSample(id, kind, 92, 50) : lookSample(id, kind, 44, 24)));
   }
 
   private syncBar(): void {

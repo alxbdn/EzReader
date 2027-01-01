@@ -8,6 +8,7 @@ import type { TextDoc } from "./text-layout";
 import type { DocFormat } from "./export-modal";
 import type { OcrLanguage, OcrResult } from "./ocr-modal";
 import type { FormFieldValue, StoredAnnotation } from "./models";
+import { withDrawing } from "./strokes";
 import type { AudioHost, AudioJob, SpokenRequest, VoiceHost, VoiceMessage } from "./speaker";
 import type { RecoveredDocument, RecoveryState } from "./recovery";
 
@@ -201,7 +202,7 @@ export interface IpcCommands {
   list_pdf_fonts: { args: { filePath: string; password: string | null }; result: string[] };
   get_page_count: { args: { filePath: string }; result: number };
   save_annotated_pdf: {
-    args: { inputPath: string; outputPath: string; annotations: StoredAnnotation[]; formFields: FormFieldValue[] };
+    args: { inputPath: string; outputPath: string; annotations: ReturnType<typeof withDrawing>[]; formFields: FormFieldValue[] };
     result: void;
   };
   strip_annotation_streams: { args: { inputPath: string; outputPath: string }; result: boolean };
@@ -384,7 +385,7 @@ export async function saveAnnotatedPdf(
   annotations: StoredAnnotation[],
   formFields: FormFieldValue[] = [],
 ): Promise<void> {
-  return call("save_annotated_pdf", { inputPath, outputPath, annotations, formFields });
+  return call("save_annotated_pdf", { inputPath, outputPath, annotations: annotations.map(withDrawing), formFields });
 }
 
 export async function stripAnnotationStreams(inputPath: string, outputPath: string): Promise<boolean> {

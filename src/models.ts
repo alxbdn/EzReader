@@ -33,6 +33,9 @@ interface BaseAnnotation {
   y: number;
 }
 
+export type ShapeLook = "clean" | "quill" | "brush" | "sketch" | "dashed" | "cartoon";
+export type BrushKind = "pen" | "fountain" | "marker" | "brush" | "pencil" | "airbrush";
+
 export interface RectAnnotation extends BaseAnnotation {
   kind: "rect";
   width: number;
@@ -41,6 +44,7 @@ export interface RectAnnotation extends BaseAnnotation {
   strokeWidth: number;
   fillColor?: RgbColor | null;
   opacity?: number;
+  look?: ShapeLook;
 }
 
 export interface CircleAnnotation extends BaseAnnotation {
@@ -51,6 +55,7 @@ export interface CircleAnnotation extends BaseAnnotation {
   strokeWidth: number;
   fillColor?: RgbColor | null;
   opacity?: number;
+  look?: ShapeLook;
 }
 
 export type HighlightStyle = "highlight" | "underline" | "strikeout";
@@ -67,6 +72,8 @@ export interface InkAnnotation extends BaseAnnotation {
   arrow?: boolean;
   pressures?: number[];
   calligraphy?: boolean;
+  brush?: BrushKind;
+  look?: ShapeLook;
 }
 
 export interface HighlightAnnotation extends BaseAnnotation {
@@ -283,7 +290,8 @@ export interface ActiveToolState {
   highlightColor: RgbColor;
   highlightOpacity: number;
   highlightStyle: HighlightStyle;
-  calligraphy: boolean;
+  brush: BrushKind;
+  look: ShapeLook;
   noteColor: RgbColor;
   noteText: TextLook;
   redactShape: RedactShape;
@@ -349,7 +357,8 @@ export function defaultToolState(): ActiveToolState {
     highlightColor: { r: 254, g: 240, b: 138 },
     highlightOpacity: 0.55,
     highlightStyle: "highlight",
-    calligraphy: false,
+    brush: "pen",
+    look: "clean",
     noteColor: { r: 253, g: 224, b: 71 },
     noteText: defaultNoteLook(),
     redactShape: "rect",

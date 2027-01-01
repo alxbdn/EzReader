@@ -35,6 +35,12 @@ One **Document** in a window. A tab that is not shown is parked and keeps its un
 Something added on top of a page that stays editable: highlight, shape, ink, note, text, picture, signature or stamp.
 _Avoid_: Comment, markup
 
+**Brush**:
+How a pencil stroke looks: ballpoint pen, fountain pen, marker, brush, pencil or airbrush.
+
+**Look**:
+How the line of a frame, a circle or an arrow is drawn: clean, fountain pen, brush, sketch, dashed or cartoon. The app shows it as *Style*.
+
 **Annotation layer**:
 The part of a page that holds the **Annotations** drawn into the page itself, such as signatures, pictures, stamps and **Covering text**.
 

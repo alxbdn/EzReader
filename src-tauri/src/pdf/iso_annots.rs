@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use lopdf::{dictionary, Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, StringFormat};
 
 use super::models::{
-    Annotation, CircleAnnotation, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation, NoteAnnotation,
-    PdfRect, RectAnnotation, RgbColor, TextAlignment, TextAnnotation,
+    Annotation, CircleAnnotation, DrawnPart, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation,
+    NoteAnnotation, PdfRect, RectAnnotation, RgbColor, TextAlignment, TextAnnotation,
 };
 use super::{page, writer};
 
@@ -283,6 +283,8 @@ fn parse_annot(doc: &Document, page: u32, dict: &Dictionary) -> Option<Annotatio
                 stroke_width,
                 fill_color,
                 opacity,
+                look: None,
+                drawing: None,
             }))
         }
         b"Circle" => {
@@ -300,6 +302,8 @@ fn parse_annot(doc: &Document, page: u32, dict: &Dictionary) -> Option<Annotatio
                 stroke_width,
                 fill_color,
                 opacity,
+                look: None,
+                drawing: None,
             }))
         }
         b"Line" => {
@@ -342,6 +346,9 @@ fn parse_annot(doc: &Document, page: u32, dict: &Dictionary) -> Option<Annotatio
                 arrow,
                 pressures: None,
                 calligraphy: false,
+                brush: None,
+                look: None,
+                drawing: None,
             }))
         }
         b"Ink" => {
@@ -386,6 +393,9 @@ fn parse_annot(doc: &Document, page: u32, dict: &Dictionary) -> Option<Annotatio
                 arrow: false,
                 pressures: None,
                 calligraphy: false,
+                brush: None,
+                look: None,
+                drawing: None,
             }))
         }
         b"Text" => {
@@ -457,28 +467,8 @@ fn rect_array(r: [f64; 4]) -> Object {
     Object::Array(r.into_iter().map(Object::Real).collect())
 }
 
-fn build_appearance(
-    doc: &mut Document,
-    bbox: [f64; 4],
-    ops: Vec<u8>,
-    alpha: Option<writer::Alpha>,
-    fonts: Vec<(String, ObjectId)>,
-) -> ObjectId {
-    let mut resources = Dictionary::new();
-    if let Some(a) = alpha {
-        let gs_id = doc.add_object(Object::Dictionary(a.extgstate_dict()));
-        let mut gs_map = Dictionary::new();
-        gs_map.set(a.name().into_bytes(), Object::Reference(gs_id));
-        resources.set("ExtGState", Object::Dictionary(gs_map));
-    }
-    if !fonts.is_empty() {
-        let mut named = Dictionary::new();
-        for (fkey, font_id) in fonts {
-            named.set(fkey, Object::Reference(font_id));
-        }
-        resources.set("Font", Object::Dictionary(named));
-    }
-    let dict = dictionary! {
+fn add_form(doc: &mut Document, bbox: [f64; 4], ops: Vec<u8>, resources: Dictionary, group: bool) -> ObjectId {
+    let mut dict = dictionary! {
         "Type" => Object::Name(b"XObject".to_vec()),
         "Subtype" => Object::Name(b"Form".to_vec()),
         "FormType" => Object::Integer(1),
@@ -489,9 +479,75 @@ fn build_appearance(
         ]),
         "Resources" => Object::Dictionary(resources),
     };
+    if group {
+        dict.set("Group", dictionary! { "Type" => "Group", "S" => "Transparency" });
+    }
     let mut stream = Stream::new(dict, ops);
     let _ = stream.compress();
     doc.add_object(Object::Stream(stream))
+}
+
+fn alpha_states(doc: &mut Document, alphas: &[writer::Alpha]) -> Dictionary {
+    let mut states = Dictionary::new();
+    for a in alphas {
+        let id = doc.add_object(Object::Dictionary(a.extgstate_dict()));
+        states.set(a.name().into_bytes(), Object::Reference(id));
+    }
+    states
+}
+
+fn build_appearance(
+    doc: &mut Document,
+    bbox: [f64; 4],
+    ops: Vec<u8>,
+    alpha: Option<writer::Alpha>,
+    fonts: Vec<(String, ObjectId)>,
+) -> ObjectId {
+    let mut resources = Dictionary::new();
+    if let Some(a) = alpha {
+        resources.set("ExtGState", alpha_states(doc, &[a]));
+    }
+    if !fonts.is_empty() {
+        let mut named = Dictionary::new();
+        for (fkey, font_id) in fonts {
+            named.set(fkey, Object::Reference(font_id));
+        }
+        resources.set("Font", Object::Dictionary(named));
+    }
+    add_form(doc, bbox, ops, resources, false)
+}
+
+fn build_drawn_appearance(
+    doc: &mut Document,
+    parts: &[DrawnPart],
+    opacity: Option<f64>,
+) -> Option<([f64; 4], ObjectId)> {
+    let bbox = drawn_box(parts)?;
+    let (ops, alphas) = writer::write_drawing(parts);
+    let mut resources = Dictionary::new();
+    if !alphas.is_empty() {
+        resources.set("ExtGState", alpha_states(doc, &alphas));
+    }
+    let Some(shared) = writer::alpha(opacity, false) else {
+        return Some((bbox, add_form(doc, bbox, ops, resources, false)));
+    };
+    let drawing = add_form(doc, bbox, ops, resources, true);
+    let states = alpha_states(doc, &[shared]);
+    let resources = dictionary! { "ExtGState" => states, "XObject" => dictionary! { "EzDrawing" => drawing } };
+    let ops = format!("q\n/{} gs\n/EzDrawing Do\nQ\n", shared.name());
+    Some((bbox, add_form(doc, bbox, ops.into_bytes(), resources, false)))
+}
+
+fn drawn_box(parts: &[DrawnPart]) -> Option<[f64; 4]> {
+    let mut bbox: Option<[f64; 4]> = None;
+    for part in parts {
+        let pad = part.width.unwrap_or(0.0).max(0.0) / 2.0 + 1.0;
+        for [x, y] in part.lines.iter().flatten().copied().filter(|[x, y]| x.is_finite() && y.is_finite()) {
+            let b = bbox.get_or_insert([x - pad, y - pad, x + pad, y + pad]);
+            *b = [b[0].min(x - pad), b[1].min(y - pad), b[2].max(x + pad), b[3].max(y + pad)];
+        }
+    }
+    bbox
 }
 
 fn build_iso_annot(
@@ -555,7 +611,6 @@ fn build_iso_annot(
             dict.set("BS", dictionary! { "W" => Object::Real(r.stroke_width), "S" => Object::Name(b"S".to_vec()) });
             let pad = r.stroke_width.max(1.0);
             let bbox = [r.x - pad, r.y - pad, r.x + r.width + pad, r.y + r.height + pad];
-            dict.set("Rect", rect_array([r.x, r.y, r.x + r.width, r.y + r.height]));
             let a = writer::write_rect(&mut ops, r);
             (bbox, a, Vec::new())
         }
@@ -571,7 +626,6 @@ fn build_iso_annot(
             dict.set("BS", dictionary! { "W" => Object::Real(c.stroke_width), "S" => Object::Name(b"S".to_vec()) });
             let pad = c.stroke_width.max(1.0);
             let bbox = [c.x - pad, c.y - pad, c.x + c.width + pad, c.y + c.height + pad];
-            dict.set("Rect", rect_array([c.x, c.y, c.x + c.width, c.y + c.height]));
             let a = writer::write_circle(&mut ops, c);
             (bbox, a, Vec::new())
         }
@@ -599,7 +653,6 @@ fn build_iso_annot(
             let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
             let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
             let bbox = [min_x - pad, min_y - pad, max_x + pad, max_y + pad];
-            dict.set("Rect", rect_array(bbox));
             if ink.arrow && pts.len() == 2 {
                 dict.set("Subtype", Object::Name(b"Line".to_vec()));
                 dict.set(
@@ -688,7 +741,25 @@ fn build_iso_annot(
     if ops.is_empty() {
         return Ok(None);
     }
-    let form_id = build_appearance(doc, bbox, ops, alpha, fonts);
+    let drawing = match ann {
+        Annotation::Rect(r) => r.drawing.as_deref().map(|parts| (parts, r.opacity)),
+        Annotation::Circle(c) => c.drawing.as_deref().map(|parts| (parts, c.opacity)),
+        Annotation::Ink(i) => i.drawing.as_deref().map(|parts| (parts, i.opacity)),
+        _ => None,
+    };
+    let drawn = drawing.and_then(|(parts, opacity)| build_drawn_appearance(doc, parts, opacity));
+    let (bbox, form_id) = drawn.unwrap_or_else(|| (bbox, build_appearance(doc, bbox, ops, alpha, fonts)));
+    if let Some([x, y, width, height]) = match ann {
+        Annotation::Rect(r) => Some([r.x, r.y, r.width, r.height]),
+        Annotation::Circle(c) => Some([c.x, c.y, c.width, c.height]),
+        _ => None,
+    } {
+        let margins = [x - bbox[0], y - bbox[1], bbox[2] - x - width, bbox[3] - y - height];
+        dict.set("RD", rect_array(margins.map(|m| m.max(0.0))));
+        dict.set("Rect", rect_array(bbox));
+    } else if matches!(ann, Annotation::Ink(_)) {
+        dict.set("Rect", rect_array(bbox));
+    }
     dict.set("AP", dictionary! { "N" => Object::Reference(form_id) });
     Ok(Some(doc.add_object(Object::Dictionary(dict))))
 }
@@ -773,6 +844,8 @@ mod tests {
                 stroke_width: 2.0,
                 fill_color: None,
                 opacity: Some(0.9),
+                look: None,
+                drawing: None,
             }),
             Annotation::Ink(InkAnnotation {
                 page: 1,
@@ -788,6 +861,9 @@ mod tests {
                 arrow: false,
                 pressures: Some(vec![0.3, 0.9, 0.4]),
                 calligraphy: true,
+                brush: None,
+                look: None,
+                drawing: None,
             }),
             Annotation::Note(NoteAnnotation::plain(
                 1,
@@ -917,5 +993,82 @@ mod tests {
             let font = page::as_dict(&doc, font).unwrap();
             assert_eq!(font.get(b"Subtype").unwrap().as_name().unwrap(), subtype, "{font_name}");
         }
+    }
+
+    fn shape(kind: &str, extra: serde_json::Value) -> Annotation {
+        let mut v = serde_json::json!({
+            "kind": kind, "page": 1, "x": 100.0, "y": 200.0, "width": 80.0, "height": 40.0,
+            "color": { "r": 255, "g": 0, "b": 0 }, "strokeWidth": 4.0,
+        });
+        for (k, val) in extra.as_object().unwrap() {
+            v[k] = val.clone();
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn written(ann: Annotation) -> (Document, Dictionary, Stream) {
+        let (mut doc, page_id) = blank_doc();
+        write_iso_annotations_for_page(&mut doc, page_id, 1, Vec::new(), &[ann]).unwrap();
+        let dict = page::as_dict(&doc, &page_annots(&doc, page_id)[0]).unwrap().clone();
+        let form = dict.get(b"AP").unwrap().as_dict().unwrap().get(b"N").unwrap().as_reference().unwrap();
+        let form = doc.get_object(form).unwrap().as_stream().unwrap().clone();
+        (doc, dict, form)
+    }
+
+    fn ops_of(form: &Stream) -> String {
+        String::from_utf8(form.decompressed_content().unwrap_or_else(|_| form.content.clone())).unwrap()
+    }
+
+    #[test]
+    fn a_shape_keeps_its_size_in_other_programs() {
+        for kind in ["rect", "circle"] {
+            let (doc, dict, form) = written(shape(kind, serde_json::json!({})));
+            let rect = page::rect(&doc, dict.get(b"Rect").unwrap()).unwrap();
+            assert_eq!(rect, page::rect(&doc, form.dict.get(b"BBox").unwrap()).unwrap(), "{kind}");
+            assert_eq!(numbers(&doc, dict.get(b"RD").unwrap()).unwrap(), vec![4.0; 4], "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_drawing_replaces_the_plain_shape() {
+        let drawing = serde_json::json!([
+            { "lines": [[[100.0, 200.0], [190.0, 200.0], [190.0, 245.0]]], "closed": true, "stroke": { "r": 24, "g": 24, "b": 27 }, "width": 10.0 },
+            { "lines": [[[100.0, 200.0], [150.0, 220.0]]], "stroke": { "r": 255, "g": 0, "b": 0 }, "width": 2.0, "dash": [6.0, 3.0], "opacity": 0.8 },
+        ]);
+        let extra = serde_json::json!({ "look": "cartoon", "drawing": drawing });
+        let (doc, dict, form) = written(shape("rect", extra));
+        assert_eq!(page::rect(&doc, dict.get(b"Rect").unwrap()).unwrap(), [94.0, 194.0, 196.0, 251.0]);
+        let ops = ops_of(&form);
+        assert!(ops.contains("100.00 200.00 m\n190.00 200.00 l\n190.00 245.00 l\nh\nS\n"), "{ops}");
+        assert!(ops.contains("[6.00 3.00] 0 d"), "{ops}");
+        assert!(ops.contains("/EzA80 gs"), "{ops}");
+        assert!(!ops.contains(" re\n"), "{ops}");
+    }
+
+    #[test]
+    fn a_see_through_drawing_is_one_group() {
+        let drawing = serde_json::json!([
+            { "lines": [[[100.0, 200.0], [190.0, 200.0], [190.0, 245.0]]], "closed": true, "fill": { "r": 255, "g": 0, "b": 0 } },
+        ]);
+        let points = serde_json::json!([[0.0, 0.0], [0.5, 1.0], [1.0, 1.0]]);
+        let extra = serde_json::json!({ "points": points, "arrow": true, "opacity": 0.5, "drawing": drawing });
+        let (doc, dict, form) = written(shape("ink", extra));
+        assert_eq!(dict.get(b"Subtype").unwrap().as_name().unwrap(), b"Ink");
+        assert_eq!(ops_of(&form), "q\n/EzA50 gs\n/EzDrawing Do\nQ\n");
+        let resources = page::dictionary(&doc, &form.dict, b"Resources").unwrap();
+        let inner = page::dictionary(&doc, resources, b"XObject").unwrap().get(b"EzDrawing").unwrap();
+        let inner = page::resolve(&doc, inner).unwrap().as_stream().unwrap();
+        assert!(inner.dict.has(b"Group"));
+        assert!(ops_of(inner).contains("h\nf\n"));
+    }
+
+    #[test]
+    fn a_drawing_is_not_stored_with_the_annotation() {
+        let extra = serde_json::json!({ "look": "sketch", "drawing": [{ "lines": [[[1.0, 2.0], [3.0, 4.0]]] }] });
+        let stored = serde_json::to_value(shape("rect", extra)).unwrap();
+        assert_eq!(stored["look"], "sketch");
+        assert!(stored.get("drawing").is_none());
+        let unknown = serde_json::to_value(shape("circle", serde_json::json!({ "look": "neon" }))).unwrap();
+        assert_eq!(unknown["look"], "clean");
     }
 }

@@ -341,6 +341,16 @@ async function picturesOn(path, number) {
   }
 }
 
+async function strokeColorsOn(path, number) {
+  const task = getDocument({ data: new Uint8Array(readFileSync(path)), isEvalSupported: false, verbosity: 0 });
+  try {
+    const { fnArray, argsArray } = await (await (await task.promise).getPage(number)).getOperatorList();
+    return argsArray.filter((_, i) => fnArray[i] === OPS.setStrokeRGBColor).map((args) => args[0]);
+  } finally {
+    await task.destroy();
+  }
+}
+
 async function firstPage(path, read) {
   const task = getDocument({ data: new Uint8Array(readFileSync(path)), isEvalSupported: false, verbosity: 0 });
   try {
@@ -1552,6 +1562,19 @@ describe("tour: annotation tools", () => {
     await menuEntry("edit", /^duplicate/);
     await until("a copy", async () => (await listedAnnotations()) === 4);
     await savedAs("four shapes", file, [["Square", "Circle", "Line", "Square"], []], marksOn);
+    assert.ok(!(await strokeColorsOn(file, 1)).includes("#18181b"), "a clean shape has no dark edge");
+  });
+
+  test("the style of an arrow is drawn in the file", async () => {
+    const file = await openToMark();
+    await pickTool("annotate", "shapes");
+    await pickOption("Arrow");
+    await driver.executeScript(() => document.querySelector(".opt-panel:not([hidden]) .sample-open").click());
+    await pickOption("Cartoon");
+    await dragOnPage([0.2, 0.6], [0.6, 0.7]);
+    await until("an arrow", async () => (await listedAnnotations()) === 1);
+    await savedAs("the arrow", file, [["Line"], []], marksOn);
+    assert.ok((await strokeColorsOn(file, 1)).includes("#18181b"), "the dark edge of the arrow is in the file");
   });
 
   test("highlight, underline and strike out the words", async () => {
