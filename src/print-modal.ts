@@ -31,6 +31,9 @@ export class PrintModal {
   private scaleInput: HTMLInputElement;
   private printBtn: HTMLButtonElement;
   private noPrintersMsg: HTMLElement;
+  private allLabel: HTMLElement;
+  private thisLabel: HTMLElement;
+  private t: Translations | null = null;
 
   private _i18nText  = new Map<HTMLElement, keyof Translations>();
   private _i18nTitle = new Map<HTMLElement, keyof Translations>();
@@ -57,10 +60,14 @@ export class PrintModal {
     this.scaleInput    = document.getElementById("print-scale-input") as HTMLInputElement;
     this.printBtn      = document.getElementById("print-confirm-btn") as HTMLButtonElement;
     this.noPrintersMsg = document.getElementById("print-no-printers")!;
+    this.allLabel      = document.getElementById("print-all-label")!;
+    this.thisLabel     = document.getElementById("print-this-label")!;
     this.bind();
   }
 
   applyTranslations(t: Translations): void {
+    this.t = t;
+    this.syncPageLabels();
     this._i18nText.forEach((key, el)  => { el.textContent = t[key] ?? null; });
     this._i18nTitle.forEach((key, el) => { el.title = t[key] ?? ""; });
     this.preview.applyTranslations(t);
@@ -76,11 +83,12 @@ export class PrintModal {
     this.sheets.clear();
     this._pageCount = source.pageCount;
     this._currentPage = currentPage;
+    this.syncPageLabels();
 
     this.copiesInput.value = "1";
     (this.backdrop.querySelector("input[name='print-range'][value='all']") as HTMLInputElement).checked = true;
     this.rangeCustomInput.value = "";
-    this.rangeCustomInput.disabled = true;
+    this.rangeCustomInput.hidden = true;
     this.scaleSelect.value = "fit";
     this.scaleInput.value = String(ACTUAL_SIZE_PERCENT);
 
@@ -128,6 +136,11 @@ export class PrintModal {
     this.preview.close();
     this.backdrop.classList.add("hidden");
     return source;
+  }
+
+  private syncPageLabels(): void {
+    this.allLabel.textContent = (this.t?.wmPagesAll ?? "All ({n})").replace("{n}", String(this._pageCount));
+    this.thisLabel.textContent = (this.t?.wmPagesThis ?? "This one ({n})").replace("{n}", String(this._currentPage));
   }
 
   private get keepsPages(): boolean {
@@ -230,7 +243,7 @@ export class PrintModal {
     const rangeRadios = this.backdrop.querySelectorAll<HTMLInputElement>("input[name='print-range']");
     rangeRadios.forEach(radio => {
       radio.addEventListener("change", () => {
-        this.rangeCustomInput.disabled = radio.value !== "custom" || !radio.checked;
+        this.rangeCustomInput.hidden = radio.value !== "custom" || !radio.checked;
         if (radio.value === "custom" && radio.checked) {
           this.rangeCustomInput.focus();
         }

@@ -249,10 +249,7 @@ body.drag-over::after {
 
 .input,
 input[type="number"].toolbar-input,
-.settings-select,
-.print-range-input,
-.print-copies-input,
-.print-scale-input {
+.settings-select {
   height: 32px;
   padding: 0 10px;
   background: var(--background);
@@ -266,10 +263,7 @@ input[type="number"].toolbar-input,
 
 .input:focus,
 input[type="number"].toolbar-input:focus,
-.settings-select:focus,
-.print-range-input:focus,
-.print-copies-input:focus,
-.print-scale-input:focus {
+.settings-select:focus {
   outline: none;
   border-color: var(--ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 30%, transparent);
@@ -2650,8 +2644,7 @@ kbd,
 }
 
 .sig-saved-header,
-.settings-section-title,
-.print-section-title {
+.settings-section-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted-foreground);
@@ -2958,15 +2951,12 @@ body:has(.audio-card) .toast { bottom: calc(var(--over-player, 44px) + 116px); }
 .ctx-menu .menu-entry.danger { color: var(--destructive); }
 @media (prefers-reduced-motion: reduce) { .ctx-menu { animation: none; } }
 
-.print-box {
-  max-width: 740px;
-  width: 100%;
-}
+.ez-modal.print-box { width: min(700px, calc(100vw - 32px)); }
 
 .print-columns {
   display: grid;
   grid-template-columns: 264px minmax(0, 1fr);
-  gap: 24px;
+  gap: 12px;
 }
 
 .print-preview {
@@ -3026,52 +3016,26 @@ body:has(.audio-card) .toast { bottom: calc(var(--over-player, 44px) + 116px); }
 
 .print-preview-note.cropped { color: var(--foreground); }
 
-.print-options {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.print-options { align-content: start; }
+.print-options .settings-select { flex: 0 1 210px; }
+.print-options .settings-select:has(+ .print-scale-custom:not([hidden])) { margin-left: auto; flex-basis: 150px; }
+
+.print-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  background: var(--background);
 }
 
-.print-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
+.print-seg .opt-btn { position: relative; min-width: 0; text-align: center; }
+.print-seg .opt-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt-btn:has(> .ez-radio-input:checked) { background: var(--primary); color: var(--primary-foreground); }
+.opt-btn:has(> .ez-radio-input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.opt-btn:has(> .ez-radio-input:disabled) { opacity: 0.5; cursor: default; }
 
-.print-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--foreground);
-  white-space: nowrap;
-  min-width: 80px;
-}
-
-.print-row .settings-select { flex: 1 1 auto; }
-
-.print-section-title { margin-bottom: -6px; }
-
-.print-range-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.print-range-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  font-size: 13px;
-  color: var(--foreground);
-  cursor: pointer;
-}
-
-.print-range-input { width: 150px; }
-
-.print-copies-input,
-.print-scale-input {
-  width: 70px;
+.print-options .print-number {
+  width: 72px;
+  height: 30px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -3084,39 +3048,12 @@ body:has(.audio-card) .toast { bottom: calc(var(--over-player, 44px) + 116px); }
   color: var(--muted-foreground);
 }
 
-.print-scale-custom[hidden] { display: none; }
-
-.print-orient-group {
-  display: flex;
-  gap: 16px;
-  font-size: 13px;
-  color: var(--foreground);
-}
-
-.print-orient-group label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-
-.print-no-printers {
-  color: var(--destructive);
-  background: var(--destructive-muted);
-  border-radius: var(--radius-md);
-  font-size: 12px;
-  padding: 8px 10px;
-}
-
-.print-no-printers.hidden {
-  display: none;
-}
+.print-options [hidden], .print-options .hidden { display: none; }
 
 @media (max-height: 590px) {
   .print-preview-stage { height: 190px; }
   .print-preview-paper { width: 134px; height: 190px; }
-  .print-columns .print-options { gap: 8px; }
-  .print-columns .print-range-options { gap: 0; }
+  .print-options .settings-card { padding-block: 6px; }
 }
 
 @media print {
