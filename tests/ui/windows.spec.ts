@@ -211,7 +211,8 @@ test.describe("windows and files", () => {
     expect(await called(page, "plugin:window|destroy")).toBe(destroyed);
 
     await emit(page, "tauri://close-requested", null);
-    await dialog.getByRole("button", { name: "No" }).click();
+    await expect(dialog.locator(".modal-footer button")).toHaveText(["Save", "Don't save", "Cancel"]);
+    await dialog.getByRole("button", { name: "Don't save" }).click();
     await expect.poll(() => called(page, "plugin:window|destroy")).toBeGreaterThan(destroyed);
   });
 
@@ -369,6 +370,7 @@ test.describe("windows and files", () => {
     await start(page, { doc: true });
     await menuEntry(page, 0, /Export/);
     const modal = page.locator(".modal-backdrop:not(.hidden)");
+    await expect(modal.locator("select.ez-input").first()).toHaveCSS("appearance", "none");
     await modal.getByRole("button", { name: /Word/ }).click();
     await modal.locator(".btn-primary").click();
     await expect.poll(() => called(page, "convert_text")).toBeGreaterThan(0);
