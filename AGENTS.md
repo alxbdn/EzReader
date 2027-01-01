@@ -32,6 +32,13 @@
   - Codex or GPT: `Co-Authored-By: Codex <noreply@openai.com>` (GitHub account `codex`).
   - Antigravity or Gemini: Google has no GitHub account for it, so add no trailer. `noreply@google.com` and `antigravity@google.com` belong to unrelated GitHub users. Name the agent in the PR body instead.
 - Keep these trailers in the squash commit message when you merge, and sign the PR body with your short model name alongside the human author.
+- Obey these rules when you use the work of a contributor (a PR or code from a fork):
+  - Keep the original commits. Do not change them.
+  - If you use only a part of a commit, make a new commit with the contributor as its author.
+  - Put your corrections in separate commits.
+  - Include the last commit of the PR. GitHub then shows the PR as merged.
+  - Merge with a merge commit. Do not squash.
+  - After the merge, make sure that `git log` on `main` shows the contributor as the author.
 - Do not run tests, linters or builds on Alex's computer when GitHub Actions runs them. Push the branch, open the PR, and read the checks there. The local checks in `.github/CONTRIBUTING.md` are for other contributors. Run locally, once, only what CI cannot do.
 
 ## CI and dependencies
