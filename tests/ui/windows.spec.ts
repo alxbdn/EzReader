@@ -431,7 +431,7 @@ test.describe("windows and files", () => {
     const groups = page.locator("#split-every-n");
     await groups.press("Control+a");
     await groups.pressSequentially(missing);
-    await expect(groups).toHaveValue(missing.slice(0, -1));
+    await expect(groups).toHaveValue("2");
     await page.keyboard.press("Escape");
     await settle(page, 200);
     await page.keyboard.press("Control+p");
