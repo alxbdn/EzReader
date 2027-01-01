@@ -317,7 +317,9 @@ test.describe("annotation editing", () => {
     await page.keyboard.type("Draft");
     await page.mouse.click(box.x + 10, box.y + box.height - 10);
     await page.keyboard.press("Escape");
-    await settle(page, 200);
+    await settle(page, 400);
+    await expect(page.locator(".tb-options")).toBeHidden();
+    expect((await pageBox(page)).y).toBe(box.y);
     await page.mouse.dblclick(box.x + 108, box.y + 195);
     await settle(page, 200);
     await page.keyboard.type("Final wording");

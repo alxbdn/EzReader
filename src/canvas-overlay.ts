@@ -1722,6 +1722,20 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
   };
 
+  private keepPageStill(change: () => void): void {
+    const scrollEl = document.getElementById("viewer-scroll");
+    const top = this.container.getBoundingClientRect().top;
+    const hold = (): void => {
+      if (!scrollEl || !this.container.isConnected) return;
+      const moved = this.container.getBoundingClientRect().top - top;
+      if (Math.abs(moved) >= 1) scrollEl.scrollTop += moved;
+    };
+    scrollEl?.addEventListener("scroll", hold);
+    change();
+    hold();
+    setTimeout(() => { scrollEl?.removeEventListener("scroll", hold); hold(); }, 300);
+  }
+
   private openTextInput(left: number, top: number, widthPx: number): void {
     const container = this.container;
     const fontSize  = this.style.fontSize * this.scale;
@@ -1744,16 +1758,10 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     `;
 
     const cleanup = (): void => {
-      const scrollEl = document.getElementById("viewer-scroll");
-      const savedScroll = scrollEl?.scrollTop ?? 0;
-      const lock = () => { scrollEl!.scrollTop = savedScroll; };
-      if (scrollEl) scrollEl.addEventListener("scroll", lock);
-      input.remove();
-      document.removeEventListener("mousedown", outsideClick, true);
-      if (scrollEl) {
-        scrollEl.scrollTop = savedScroll;
-        setTimeout(() => { scrollEl.removeEventListener("scroll", lock); scrollEl.scrollTop = savedScroll; }, 300);
-      }
+      this.keepPageStill(() => {
+        input.remove();
+        document.removeEventListener("mousedown", outsideClick, true);
+      });
     };
 
     const commit = (): void => {
@@ -1862,16 +1870,10 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     `;
     const finish = (): void => {
       this.editingAnn = null;
-      const scrollEl = document.getElementById("viewer-scroll");
-      const savedScroll = scrollEl?.scrollTop ?? 0;
-      const lock = () => { scrollEl!.scrollTop = savedScroll; };
-      if (scrollEl) scrollEl.addEventListener("scroll", lock);
-      input.remove();
-      document.removeEventListener("mousedown", outsideClick, true);
-      if (scrollEl) {
-        scrollEl.scrollTop = savedScroll;
-        setTimeout(() => { scrollEl.removeEventListener("scroll", lock); scrollEl.scrollTop = savedScroll; }, 300);
-      }
+      this.keepPageStill(() => {
+        input.remove();
+        document.removeEventListener("mousedown", outsideClick, true);
+      });
     };
     const commit = (): void => {
       if (!input.isConnected) return;
