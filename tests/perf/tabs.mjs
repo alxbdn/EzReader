@@ -112,7 +112,7 @@ const tauriStub = ({ origin, specs }) => {
   };
 };
 
-const QUIET_BEFORE_IDLE_MS = 12000;
+const QUIET_BEFORE_IDLE_MS = 20000;
 
 const specs = Object.fromEntries(docs.filter((d) => d.annotationsPerPage > 0).map((d) => [d.path, { pages: d.pages, annotationsPerPage: d.annotationsPerPage, inkHeavy: !!d.inkHeavy }]));
 const app = await openApp(tauriStub, { origin, specs });
