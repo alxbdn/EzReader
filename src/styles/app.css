@@ -2921,7 +2921,7 @@ label.settings-card:hover {
 .audio-card {
   position: fixed;
   right: 20px;
-  bottom: var(--over-player, 44px);
+  bottom: var(--over-player, 48px);
   z-index: 150;
   width: 300px;
   box-sizing: border-box;
@@ -2941,9 +2941,9 @@ label.settings-card:hover {
 .audio-card-percent { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .audio-card .ez-bar { height: 4px; }
 .audio-card .ez-bar-fill { background: var(--primary); }
-body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-player.cornered:not([hidden])) { --over-player: 118px; }
-body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-player.cornered.open:not([hidden])) { --over-player: 276px; }
-body:has(.audio-card) .toast { bottom: calc(var(--over-player, 44px) + 116px); }
+body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-player.cornered:not([hidden])) { --over-player: 122px; }
+body:has(:is(#viewer-area, .epub-reader:not([hidden]) .epub-body) > .read-aloud-player.cornered.open:not([hidden])) { --over-player: 280px; }
+body:has(.audio-card) .toast { bottom: calc(var(--over-player, 48px) + 116px); }
 @media (prefers-reduced-motion: reduce) { .audio-card { animation: none; } }
 
 .ctx-menu {
