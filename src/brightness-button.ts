@@ -18,7 +18,7 @@ export class BrightnessButton {
   private readonly range: HTMLInputElement;
   private readonly sliders: Slider[] = [];
   private readonly barIcons: HTMLElement[] = [];
-  private readonly barNames: HTMLElement[] = [];
+  private readonly bars: HTMLElement[] = [];
   private title = "Page brightness";
   private inputHandlers: ((v: number) => void)[] = [];
   private commitHandlers: ((v: number) => void)[] = [];
@@ -67,7 +67,7 @@ export class BrightnessButton {
     this.title = title;
     this.button.title = title;
     for (const { range } of this.sliders) range.setAttribute("aria-label", title);
-    for (const name of this.barNames) name.textContent = title;
+    for (const bar of this.bars) bar.title = title;
   }
 
   createBar(): HTMLElement {
@@ -76,16 +76,9 @@ export class BrightnessButton {
     const icon = document.createElement("span");
     icon.className = "brightness-bar-icon";
     this.barIcons.push(icon);
-    const track = document.createElement("div");
-    track.className = "brightness-bar-track";
-    track.append(icon);
-    const name = document.createElement("span");
-    this.barNames.push(name);
-    const caption = document.createElement("div");
-    caption.className = "brightness-bar-caption";
-    caption.append(name);
-    this.addSlider(track, caption);
-    bar.append(track, caption);
+    bar.append(icon);
+    this.bars.push(bar);
+    this.addSlider(bar);
     this.setTitle(this.title);
     this.show(this.value);
     return bar;
@@ -109,7 +102,7 @@ export class BrightnessButton {
     this.button.setAttribute("aria-expanded", "false");
   }
 
-  private addSlider(host: HTMLElement, labelHost = host): HTMLInputElement {
+  private addSlider(host: HTMLElement): HTMLInputElement {
     const range = document.createElement("input");
     range.type = "range";
     range.className = "settings-range";
@@ -119,7 +112,7 @@ export class BrightnessButton {
     const label = document.createElement("span");
     label.className = "brightness-val";
     host.append(range);
-    labelHost.append(label);
+    host.append(label);
     this.sliders.push({ range, label });
     range.addEventListener("input", () => {
       this.show(Number(range.value));

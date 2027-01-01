@@ -28,7 +28,7 @@ export class Toolbox {
     this.button.setAttribute("aria-expanded", "false");
     this.panel.className = "toolbox-panel";
     this.panel.setAttribute("role", "dialog");
-    for (const tool of tools) this.panel.append(this.tile(tool));
+    for (const tool of tools) this.panel.append(this.addTile(tool));
     last.classList.add("toolbox-wide");
     this.panel.append(last);
     this.el.append(this.button, this.panel);
@@ -66,31 +66,24 @@ export class Toolbox {
     this.panel.setAttribute("aria-label", title);
   }
 
-  label(id: string): HTMLElement {
-    return this.tiles.get(id)!.querySelector<HTMLElement>(".toolbox-label")!;
-  }
+  tile(id: string): HTMLButtonElement { return this.tiles.get(id)!; }
 
   show(id: string, look: TileLook): void {
     const tile = this.tiles.get(id)!;
-    if (look.icon !== undefined) tile.querySelector(".toolbox-icon")!.innerHTML = look.icon;
+    if (look.icon !== undefined) tile.innerHTML = look.icon;
     if (look.title !== undefined) tile.title = look.title;
     if (look.current !== undefined) {
-      tile.classList.toggle("current", look.current);
+      tile.classList.toggle("active", look.current);
       tile.setAttribute("aria-pressed", String(look.current));
     }
   }
 
-  private tile(tool: ToolboxTool): HTMLButtonElement {
+  private addTile(tool: ToolboxTool): HTMLButtonElement {
     const tile = document.createElement("button");
     tile.type = "button";
-    tile.className = "toolbox-tile";
+    tile.className = "icon-btn toolbox-tile";
     tile.dataset["tool"] = tool.id;
-    const icon = document.createElement("span");
-    icon.className = "toolbox-icon";
-    icon.innerHTML = tool.icon;
-    const label = document.createElement("span");
-    label.className = "toolbox-label";
-    tile.append(icon, label);
+    tile.innerHTML = tool.icon;
     tile.addEventListener("click", () => {
       if (!tool.staysOpen) this.close();
       tool.run();

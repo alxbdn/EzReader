@@ -213,7 +213,7 @@ test.describe("document", () => {
     await expect(label).toHaveText("150 %");
   });
 
-  test("the toolbox shows the tools in a grid when the window is narrow", async ({ page }) => {
+  test("the toolbox shows the tools of the top bar, with the same buttons, when the window is narrow", async ({ page }) => {
     await start(page, { doc: true });
     const button = page.locator(".toolbox-btn");
     const panel = page.locator(".toolbox-panel");
@@ -221,6 +221,7 @@ test.describe("document", () => {
     await expect(inline).toHaveCount(6);
     await expect(inline.first()).toBeVisible();
     await expect(button).toBeHidden();
+    const size = await inline.first().boundingBox();
     for (let i = 0; i < 6; i++) {
       await inline.nth(i).click();
       await settle(page, 300);
@@ -236,6 +237,10 @@ test.describe("document", () => {
     await expect(tiles).toHaveCount(5);
     const lefts = new Set(await tiles.evaluateAll((all) => all.map((t) => Math.round(t.getBoundingClientRect().left))));
     expect(lefts.size).toBe(5);
+    for (const tile of await tiles.all()) {
+      expect(await tile.boundingBox()).toMatchObject({ width: size!.width, height: size!.height });
+      await expect(tile).toHaveAttribute("title", /\S/);
+    }
     await page.keyboard.press("ArrowDown");
     await expect(tiles.nth(1)).toBeFocused();
     await page.keyboard.press("Escape");
