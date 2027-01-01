@@ -6,6 +6,7 @@ import { buildRenameField, type RenameField } from "./rename-field";
 const DRAG_THRESHOLD_PX = 5;
 
 export interface SideTabsLabels {
+  title: string;
   close: string;
   open: string;
   openHint: string;
@@ -23,10 +24,11 @@ export interface SideTabsHandlers {
 
 export class SideTabs {
   readonly el: HTMLElement;
+  private title: HTMLElement;
   private list: HTMLElement;
   private openBtn: HTMLButtonElement;
   private openLabel: HTMLElement;
-  private labels: SideTabsLabels = { close: "Close tab (Ctrl+W)", open: "Open a PDF", openHint: "Open PDFs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
+  private labels: SideTabsLabels = { title: "Documents", close: "Close tab (Ctrl+W)", open: "Open a PDF", openHint: "Open PDFs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
   private tabs: readonly DocTab<unknown>[] = [];
   private activeId: number | null = null;
   private drag: { id: number; el: HTMLElement; pointerId: number; startX: number; startY: number; dragging: boolean; outside: boolean } | null = null;
@@ -36,7 +38,9 @@ export class SideTabs {
 
   constructor(private readonly on: SideTabsHandlers) {
     this.el = document.createElement("nav");
-    this.el.className = "side-tabs";
+    this.el.className = "side-tabs sb-section";
+    this.title = document.createElement("div");
+    this.title.className = "sb-title";
     this.list = document.createElement("div");
     this.list.className = "side-tabs-list";
     this.list.setAttribute("role", "tablist");
@@ -49,7 +53,7 @@ export class SideTabs {
     this.openLabel.className = "side-tab-name";
     this.openBtn.append(this.openLabel);
     this.openBtn.addEventListener("click", () => this.on.open());
-    this.el.append(this.list, this.openBtn);
+    this.el.append(this.title, this.list, this.openBtn);
     this.el.addEventListener("click", (e) => {
       if (!this.suppressClick) return;
       e.stopPropagation();
@@ -60,6 +64,7 @@ export class SideTabs {
 
   applyTranslations(labels: Partial<SideTabsLabels>): void {
     this.labels = { ...this.labels, ...Object.fromEntries(Object.entries(labels).filter(([, v]) => v)) };
+    this.title.textContent = this.labels.title;
     this.openLabel.textContent = this.labels.open;
     this.openBtn.title = this.labels.openHint;
     this.render(this.tabs, this.activeId);

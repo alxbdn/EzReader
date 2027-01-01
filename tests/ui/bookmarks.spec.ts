@@ -85,7 +85,7 @@ test("double-click a bookmark to rename it, also when it is not the page on scre
   await expect(row(page, 1).locator(".epub-mark-label")).toHaveText("Page 1");
 
   const visibleTrash = page.locator(".sb-mark .epub-mark-remove:visible");
-  await page.locator(".sb-marks-title").hover();
+  await page.locator(".sb-bookmarks .sb-title").hover();
   await expect(visibleTrash).toHaveCount(0);
   await row(page, 1).hover();
   await expect(visibleTrash).toHaveCount(1);

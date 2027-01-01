@@ -16,6 +16,8 @@
   --border: #e4e4e7;
   --input: #e4e4e7;
   --chip: #ffffff;
+  --scroll-thumb: #e4e4e7;
+  --scroll-thumb-strong: #c4c4cc;
   --ring: #a1a1aa;
   --destructive: #dc2626;
   --success: #16a34a;
@@ -50,6 +52,8 @@
   --border: #27272a;
   --input: #3f3f46;
   --chip: #323238;
+  --scroll-thumb: #2e2e33;
+  --scroll-thumb-strong: #52525b;
   --ring: #71717a;
   --destructive: #f87171;
   --success: #4ade80;
@@ -81,6 +85,8 @@
     --border: #27272a;
     --input: #3f3f46;
     --chip: #323238;
+    --scroll-thumb: #2e2e33;
+    --scroll-thumb-strong: #52525b;
     --ring: #71717a;
     --destructive: #f87171;
     --success: #4ade80;
@@ -1143,7 +1149,8 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
 
 .page-sidebar {
   --sidebar-select: #E53935;
-  width: 232px;
+  --panel-width: 290px;
+  width: var(--panel-width);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1180,25 +1187,56 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
 .page-sidebar.busy { cursor: progress; }
 .page-sidebar.busy .page-sidebar-list { opacity: 0.6; pointer-events: none; }
 
-.page-sidebar-header {
+.sb-section {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 12px 10px;
+  flex-shrink: 0;
+  padding: 10px 8px;
 }
 
-.page-sidebar-title-row {
+.sb-section:not(.sb-pages)::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 1px;
+  background: var(--input);
+}
+
+.sb-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-shrink: 0;
+  height: 22px;
+  margin-bottom: 4px;
+  padding: 0 5px 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
 }
 
-.page-sidebar-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--foreground);
-}
+button.sb-title { cursor: pointer; }
+button.sb-title:hover { color: var(--foreground); }
+button.sb-title:focus-visible { outline-offset: -2px; }
+.sb-chevron { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; }
+.sb-chevron svg { transition: transform 0.12s ease-out; }
+.sb-section.folded .sb-chevron svg { transform: rotate(-90deg); }
+.sb-section.folded > .sb-title { margin-bottom: 0; }
+.sb-section.folded > :not(.sb-title) { display: none; }
+.sb-section.sb-pages { flex: 1; min-height: 0; padding: 10px 0 0; }
+.sb-pages > .sb-title { margin-left: 8px; margin-right: 8px; }
+
+:is(.side-tabs-list, .sb-marks, .page-sidebar-list, .page-sidebar-outline)::-webkit-scrollbar { width: 8px; }
+:is(.side-tabs-list, .sb-marks, .page-sidebar-list, .page-sidebar-outline)::-webkit-scrollbar-thumb { border-width: 2px; background-color: var(--scroll-thumb); }
+.sb-section:hover :is(.side-tabs-list, .sb-marks, .page-sidebar-list, .page-sidebar-outline)::-webkit-scrollbar-thumb { background-color: var(--scroll-thumb-strong); }
 
 .page-nav-pill {
   flex: 1;
@@ -1271,8 +1309,11 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
 .page-sidebar-pills {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
+  padding: 0 8px 8px;
 }
+.page-sidebar-pills .page-nav-pill { max-width: none; }
 
 .sb-pill {
   height: 28px;
@@ -1292,7 +1333,6 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.sb-pill:first-child { flex: 1; padding: 0 8px; }
 .sb-icon-pill {
   width: 30px;
   padding: 0;
@@ -1305,7 +1345,6 @@ input[type="color"].color-picker.is-off::-webkit-color-swatch {
   color: var(--foreground);
 }
 
-.sb-pill span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .sb-pill:hover { background: var(--accent); }
 .sb-pill:disabled { opacity: 0.5; cursor: default; }
 .sb-pill svg { flex-shrink: 0; }
@@ -4438,9 +4477,6 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .page-mark:hover { opacity: 0.4; }
 .page-mark.on { opacity: 1; }
 #viewer-scroll.tool-active .page-mark { pointer-events: none; }
-.sb-bookmarks { flex-shrink: 0; padding: 0 8px 8px; border-bottom: 1px solid var(--border); }
-.sb-marks-title { padding: 4px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; }
-.sb-marks { display: flex; flex-direction: column; gap: 2px; max-height: 150px; margin: 0 -8px; padding: 0 8px; overflow-y: auto; scrollbar-width: thin; }
 .sb-mark .epub-mark-page,
 .sb-mark .epub-mark-remove {
   display: inline-flex;
@@ -4561,24 +4597,17 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
   .contents-toggle svg { transition: none; }
 }
 
-.side-tabs {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 40%;
-  flex-shrink: 0;
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
-  transition: background-color 0.12s ease-out;
-}
+.side-tabs { transition: background-color 0.12s ease-out; }
 .side-tabs[hidden] { display: none; }
-.side-tabs-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0 -8px; padding: 0 8px; }
+.side-tabs-list, .sb-marks { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-height: min(150px, 20vh); margin: 0 -8px; padding-left: 8px; overflow-x: hidden; overflow-y: auto; }
+.side-tab-open { margin-top: 2px; }
 .side-tab,
 .sb-mark {
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
+  width: calc(var(--panel-width) - 17px);
   height: 32px;
   flex-shrink: 0;
   padding: 0 4px 0 6px;
@@ -4673,7 +4702,7 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .side-tab-open { cursor: pointer; }
 .side-tabs.drop-target { background: color-mix(in srgb, var(--muted) 70%, var(--background)); }
 .side-tabs.drop-target .side-tab-open { border: 1px dashed var(--ring); color: var(--foreground); }
-@media (prefers-reduced-motion: reduce) { .side-tabs { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .side-tabs, .sb-chevron svg { transition: none; } }
 
 .tb-summary {
   margin-left: auto;

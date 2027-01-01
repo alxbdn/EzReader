@@ -126,9 +126,9 @@ describe("Shared Bookmarks module (EPUB + PDF)", () => {
     for (const outline of [false, true]) {
       sidebar.setOutlineMode(outline);
       sidebar.setBookmarks([]);
-      expect([".sb-marks-title", ".sb-marks-empty", ".sb-marks"].map(shown)).toEqual([true, true, false]);
+      expect([".sb-bookmarks .sb-title", ".sb-marks-empty", ".sb-marks"].map(shown)).toEqual([true, true, false]);
       sidebar.setBookmarks([2]);
-      expect([".sb-marks-title", ".sb-marks-empty", ".sb-marks"].map(shown)).toEqual([true, false, true]);
+      expect([".sb-bookmarks .sb-title", ".sb-marks-empty", ".sb-marks"].map(shown)).toEqual([true, false, true]);
     }
   });
 
