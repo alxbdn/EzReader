@@ -128,3 +128,11 @@ test("the corner works with the hand tool and leaves the page to a drawing tool"
   await page.click("[data-group=shapes]");
   await expect(corner(page, 1)).toHaveCSS("pointer-events", "none");
 });
+
+test("Ctrl+B adds and removes the bookmark of the page on screen", async ({ page }) => {
+  await start(page, { doc: true });
+  await page.keyboard.press("Control+b");
+  await expect(corner(page, 1)).toHaveClass(/\bon\b/);
+  await page.keyboard.press("Control+b");
+  await expect(corner(page, 1)).not.toHaveClass(/\bon\b/);
+});
