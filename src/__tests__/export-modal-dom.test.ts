@@ -96,14 +96,26 @@ describe("export dialog: MP3", () => {
 
   it("keeps the language that the person chose", async () => {
     const { modal, voice } = openAudio({ language: "fr", letters: 100 });
-    const language = [...modal.box.querySelectorAll("select")].find((s) => !s.closest<HTMLElement>(".ez-field")!.hidden)!;
-    language.value = "de";
-    language.dispatchEvent(new Event("change"));
+    const language = modal.box.querySelector<HTMLButtonElement>(".lang-select-button")!;
+    language.click();
+    modal.box.querySelector<HTMLButtonElement>("[data-lang=de]")!.click();
     await settle();
-    expect(language.value).toBe("de");
+    expect(language.textContent).toBe("Deutsch");
+    expect(language.querySelector(".lang-flag svg")).not.toBeNull();
     voice("Hans").click();
     expect(voice("Hans").getAttribute("aria-checked")).toBe("true");
     expect(localStorage.getItem("ezreader.readAloud.voice.de")).toBe("hans");
+  });
+
+  it("closes the list of languages before the dialog with Escape", () => {
+    const { modal } = openAudio({ language: "fr", letters: 100 });
+    const language = modal.box.querySelector<HTMLButtonElement>(".lang-select-button")!;
+    const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    language.click();
+    escape();
+    expect([language.getAttribute("aria-expanded"), modal.isOpen]).toEqual(["false", true]);
+    escape();
+    expect(modal.isOpen).toBe(false);
   });
 
   it("does not guess a voice for a language that no voice speaks", async () => {

@@ -61,7 +61,6 @@ export function appReadingLanguage(): ReadingLanguage {
 }
 
 const locale = (): string => document.documentElement.lang || "en";
-const capital = (name: string): string => name.charAt(0).toLocaleUpperCase() + name.slice(1);
 
 export const speedText = (speed: number): string => `${new Intl.NumberFormat(locale()).format(speed)}×`;
 
@@ -69,10 +68,6 @@ export function languageNames(): Map<ReadingLanguage, string> {
   const names = new Intl.DisplayNames([locale()], { type: "language" });
   return new Map(READING_LANGUAGES.map((code): [ReadingLanguage, string] => [code, names.of(code) ?? code])
     .sort(([, a], [, b]) => a.localeCompare(b, locale())));
-}
-
-export function languageOptions(): HTMLOptionElement[] {
-  return [...languageNames()].map(([code, name]) => new Option(capital(name), code));
 }
 
 export function spokenLanguages(): string {

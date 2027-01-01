@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { TRANSLATIONS } from "../i18n";
 import { joinPages, OcrModal, type OcrDeps, type OcrResult } from "../ocr-modal";
 
 const result = (text: string): OcrResult => ({
@@ -42,6 +43,26 @@ describe("OCR dialog", () => {
     await flush();
     expect(deps.copy).toHaveBeenCalledWith("Hello PAGE2");
     expect(q(".ocr-status").textContent).toBe("Text copied to the clipboard.");
+  });
+
+  it("lists Automatic and the languages of the computer with their flags", async () => {
+    localStorage.removeItem("ezreader.ocrLanguage");
+    const { modal, deps, q } = setUp(3, { languages: async () => [{ tag: "fr-FR", name: "français (France)" }, { tag: "pl-PL", name: "" }] });
+    modal.applyTranslations(TRANSLATIONS["fr"]!);
+    modal.open();
+    await flush(); await flush();
+    const button = q<HTMLButtonElement>(".lang-select-button");
+    expect(button.textContent).toBe("Automatique");
+    button.click();
+    const items = [...modal.box.querySelectorAll<HTMLButtonElement>(".lang-menu-item")];
+    expect(items.map((item) => item.textContent)).toEqual(["Automatique", "français (France)", "pl-PL"]);
+    expect(items.map((item) => item.querySelector(".lang-flag svg") !== null)).toEqual([false, true, false]);
+    items[1]!.click();
+    await flush(); await flush();
+    expect(button.textContent).toBe("français (France)");
+    expect(deps.recognize).toHaveBeenLastCalledWith("data:image/png;base64,PAGE2", "fr-FR");
+    expect(localStorage.getItem("ezreader.ocrLanguage")).toBe("fr-FR");
+    localStorage.removeItem("ezreader.ocrLanguage");
   });
 
   it("reads every page, once each", async () => {

@@ -123,15 +123,17 @@ export class ExportModal extends Modal {
       f.append(head, control);
       return f;
     };
-    const language = this.el("select", "ez-input");
+    const language = this.el("div", "ez-field");
+    const languageLabel = this.el("span", "ez-label", "infoLanguage", "Language");
+    language.append(languageLabel);
     const voices = this.el("div", "ez-segments");
     voices.setAttribute("role", "radiogroup");
     const voiceField = this.el("div", "ez-field");
     voiceField.append(this.el("span", "ez-label", "readAloudVoice", "Voice"), voices);
-    const speed = this.el("input", "ez-slider");
+    const speed = this.el("input", "settings-range");
     const speedValue = this.el("span", "ez-value");
     this.audioFields = [
-      field("infoLanguage", "Language", language), voiceField, field("ttReadAloudSpeed", "Reading speed", speed, speedValue),
+      language, voiceField, field("ttReadAloudSpeed", "Reading speed", speed, speedValue),
     ];
     const [languageField, , speedField] = this.audioFields as [HTMLElement, HTMLElement, HTMLElement];
     row.append(languageField, voiceField, pagesField, this.dpiField, speedField);
@@ -150,8 +152,9 @@ export class ExportModal extends Modal {
     this.listenLabel = this.el("span");
     listen.append(this.el("span", "ez-listen-icon"), this.listenLabel);
     this.footer.prepend(listen);
-    this.audio = new AudioOptions({ language, voices, speed, speedValue, listen }, () => this.refresh());
+    this.audio = new AudioOptions({ language, languageLabel, voices, speed, speedValue, listen }, () => this.refresh());
     this.audioFields.push(listen);
+    this.picker = this.audio.picker;
   }
 
   onExport(cb: (r: ExportRequest) => void): void { this.handlers.push(cb); }

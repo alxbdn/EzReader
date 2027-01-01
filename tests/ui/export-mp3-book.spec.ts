@@ -7,6 +7,7 @@ interface Job { language: string; voice: string; speed: number; output: string; 
 const reader = (page: Page) => page.locator("#epub-reader");
 const position = (page: Page) => reader(page).locator(".epub-position");
 const box = (page: Page) => page.getByRole("dialog").filter({ hasText: "Export & convert" });
+const language = (page: Page) => box(page).getByRole("button", { name: /^Language: / });
 const summary = (page: Page) => box(page).locator(".ez-summary");
 const pages = (page: Page) => box(page).getByRole("textbox", { name: "Pages" });
 const format = (page: Page, name: "PDF" | "MP3") => box(page).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -58,7 +59,7 @@ test.describe("Export a book as MP3", () => {
     await openExport(page);
     await format(page, "MP3").click();
     await expect(summary(page)).toHaveText(/^About .+ of listening\. Ready in about .+\.$/);
-    await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("en");
+    await expect(language(page)).toHaveText("English");
     await ok(page).click();
     await expect(toast(page)).toHaveText("Saved as Test Book.mp3", { timeout: 20_000 });
     await expect(card(page)).toHaveCount(0);
