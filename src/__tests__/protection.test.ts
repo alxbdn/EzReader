@@ -22,7 +22,7 @@ function setUp(state: { protected?: string; pending?: string } = {}) {
 
 describe("Protection", () => {
   it("makes a protected document read-only and refuses with a message", () => {
-    const { protection, toolbar, notify } = setUp({ protected: "secret" });
+    const { protection, toolbar, showProtected, notify } = setUp({ protected: "secret" });
     protection.sync();
     expect(showProtected).toHaveBeenLastCalledWith(true);
     expect(toolbar.setReadOnly).toHaveBeenLastCalledWith(true);
@@ -47,7 +47,7 @@ describe("Protection", () => {
   });
 
   it("the padlock chooses a password, then cancels it before saving", async () => {
-    const { protection, passwords, toolbar } = setUp();
+    const { protection, passwords, toolbar, showProtected } = setUp();
     passwords.askNew.mockResolvedValue("pw");
     await protection.edit();
     expect(showProtected).toHaveBeenLastCalledWith(true);
