@@ -378,6 +378,30 @@ test.describe("windows and files", () => {
     expect(await called(page, "split_pdf")).toBeGreaterThan(0);
   });
 
+  test("the formats of Export fit on their cards in every language", async ({ page }) => {
+    await start(page);
+    const tooLong = await page.evaluate(async () => {
+      const load = (path: string) => import(path) as Promise<Record<string, unknown>>;
+      const { TRANSLATIONS } = await load("/src/i18n.ts") as { TRANSLATIONS: Record<string, unknown> };
+      const { ExportModal } = await load("/src/export-modal.ts") as { ExportModal: new () => { box: HTMLElement; applyTranslations(t: unknown): void; open(pages: number, name: string): void; close(): void } };
+      const modal = new ExportModal();
+      modal.open(4, "report");
+      const found = Object.entries(TRANSLATIONS).flatMap(([lang, t]) => {
+        modal.applyTranslations(t);
+        return [...modal.box.querySelectorAll<HTMLElement>(".ez-card-center .ez-card-sub")].filter((e) => e.offsetHeight > 24).map((e) => `${lang}: ${e.textContent}`);
+      });
+      modal.close();
+      return found;
+    });
+    expect(tooLong).toEqual([]);
+  });
+
+  test("the chosen format has an outline and no fill", async ({ page }) => {
+    await start(page, { doc: true });
+    await menuEntry(page, 0, /Export/);
+    await expect(page.locator(".export-box .ez-card.active")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  });
+
   test("export the text to Word", async ({ page }) => {
     await start(page, { doc: true });
     await menuEntry(page, 0, /Export/);
