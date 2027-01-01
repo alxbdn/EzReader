@@ -133,10 +133,9 @@ test.describe("windows and files", () => {
     await start(page, { doc: true });
     const html = page.locator("html");
     await expect(html).toHaveAttribute("lang", "en");
-    await page.keyboard.press("Control+,");
-    await page.locator("#settings-lang").selectOption("fr");
+    await page.locator(".lang-btn").click();
+    await page.locator('.lang-menu-item[data-lang="fr"]').click();
     await expect(html).toHaveAttribute("lang", "fr");
-    await page.locator("#settings-close-btn").click();
     await menuEntry(page, 3, /Compresser/);
     await expect(page.locator(".compress-box")).toContainText(/1,4\sMo/);
     await page.locator(".compress-box .btn-primary").click();

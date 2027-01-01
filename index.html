@@ -231,92 +231,57 @@
         </span>
         <button id="settings-close-btn" class="icon-btn" title="Close" data-i18n-title="settingsClose"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M6.99 5.01 12 10.02 17.01 5.01Q17.21 4.81 17.46 4.71Q17.72 4.6 18 4.6Q18.28 4.6 18.54 4.71Q18.79 4.81 18.99 5.01Q19.19 5.21 19.29 5.46Q19.4 5.72 19.4 6Q19.4 6.28 19.29 6.54Q19.19 6.79 18.99 6.99L13.98 12L18.99 17.01Q19.19 17.21 19.29 17.46Q19.4 17.72 19.4 18Q19.4 18.28 19.29 18.54Q19.19 18.79 18.99 18.99Q18.79 19.19 18.54 19.29Q18.28 19.4 18 19.4Q17.72 19.4 17.46 19.29Q17.21 19.19 17.01 18.99L12 13.98L6.99 18.99Q6.79 19.19 6.54 19.29Q6.28 19.4 6 19.4Q5.72 19.4 5.46 19.29Q5.21 19.19 5.01 18.99Q4.81 18.79 4.71 18.54Q4.6 18.28 4.6 18Q4.6 17.72 4.71 17.46Q4.81 17.21 5.01 17.01L10.02 12L5.01 6.99Q4.81 6.79 4.71 6.54Q4.6 6.28 4.6 6Q4.6 5.72 4.71 5.46Q4.81 5.21 5.01 5.01Q5.21 4.81 5.46 4.71Q5.72 4.6 6 4.6Q6.28 4.6 6.54 4.71Q6.79 4.81 6.99 5.01Z"/></svg></button>
       </div>
-      <div class="settings-section">
-        <h3 class="settings-section-title" data-i18n="settingsInterface">Interface</h3>
-        <div class="settings-group">
-          <div class="settings-row">
-            <label for="settings-lang" class="settings-label" data-i18n="settingsLanguage">Language</label>
-            <select id="settings-lang" class="settings-select"></select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-theme" class="settings-label" data-i18n="settingsTheme">Theme</label>
-            <select id="settings-theme" class="settings-select">
-              <option value="system" data-i18n="settingsThemeSystem">System</option>
-              <option value="light" data-i18n="settingsThemeLight">Light</option>
-              <option value="dark" data-i18n="settingsThemeDark">Dark</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-zoom" class="settings-label" data-i18n="settingsDefaultZoom">Default zoom</label>
-            <select id="settings-zoom" class="settings-select">
-              <option value="fit-width" data-i18n="settingsZoomFitWidth">Fit width</option>
-              <option value="fit-page" data-i18n="settingsZoomFitPage">Fit page</option>
-              <option value="50">50 %</option>
-              <option value="75">75 %</option>
-              <option value="100">100 %</option>
-              <option value="125">125 %</option>
-              <option value="150">150 %</option>
-              <option value="200">200 %</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-date-format" class="settings-label" data-i18n="settingsDateFormat">Date format</label>
-            <select id="settings-date-format" class="settings-select"></select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-opening" class="settings-label" data-i18n="settingsOpening">Open files in</label>
-            <select id="settings-opening" class="settings-select">
-              <option value="tabs" data-i18n="settingsOpeningTabs">Tabs in the current window</option>
-              <option value="windows" data-i18n="settingsOpeningWindows">Separate windows</option>
-            </select>
-          </div>
-          <div class="settings-row">
-            <label for="settings-brightness" class="settings-label" data-i18n="settingsBrightness">Page brightness</label>
-            <div class="settings-brightness">
-              <input type="range" id="settings-brightness" class="settings-range" min="40" max="100" step="1" />
-              <span id="settings-brightness-val" class="settings-val">100 %</span>
-            </div>
-          </div>
-          <label class="settings-row" for="settings-outline-expanded">
-            <span class="settings-label" data-i18n="settingsOutlineExpanded">Expand chapters in document structure</span>
-            <input type="checkbox" id="settings-outline-expanded" class="settings-switch" />
-          </label>
-          <label class="settings-row" for="settings-spellcheck">
-            <span class="settings-row-text">
-              <span class="settings-label" data-i18n="settingsSpellcheck">Check spelling as you type</span>
-              <span class="settings-hint" data-i18n="settingsSpellcheckHint">Underlines typos in notes, text boxes and forms with your computer's own dictionaries. Right-click a word for suggestions.</span>
-            </span>
-            <input type="checkbox" id="settings-spellcheck" class="settings-switch" />
-          </label>
-          <div class="settings-calib">
-            <div class="settings-row-text">
-              <div class="settings-label" data-i18n="settingsRealSize">Actual size calibration</div>
-              <p class="settings-hint" data-i18n="settingsRealSizeHint">Drag the slider until the card on screen is the size of a real bank card.</p>
-            </div>
-            <div class="calib-card-wrap"><div class="calib-card" id="settings-calib-card"><span>85,6 × 54 mm</span></div></div>
-            <input type="range" id="settings-ppi" class="settings-range" min="70" max="140" step="0.5" />
-          </div>
+      <div class="settings-grid">
+        <div class="settings-card settings-card-row">
+          <label for="settings-zoom" class="settings-label" data-i18n="settingsDefaultZoom">Default zoom</label>
+          <select id="settings-zoom" class="settings-select settings-select-compact">
+            <option value="fit-width" data-i18n="settingsZoomFitWidth">Fit width</option>
+            <option value="fit-page" data-i18n="settingsZoomFitPage">Fit page</option>
+            <option value="50">50 %</option>
+            <option value="75">75 %</option>
+            <option value="100">100 %</option>
+            <option value="125">125 %</option>
+            <option value="150">150 %</option>
+            <option value="200">200 %</option>
+          </select>
         </div>
-      </div>
-      <div class="settings-section" id="settings-default-app-section">
-        <h3 class="settings-section-title" data-i18n="settingsDefaultApp">Default App</h3>
-        <div class="settings-group">
-          <div class="settings-row">
-            <button id="settings-default-btn" class="settings-btn" data-i18n="settingsSetDefault">Set as default PDF viewer</button>
+        <div class="settings-card settings-card-row">
+          <label for="settings-date-format" class="settings-label" data-i18n="settingsDateFormat">Date format</label>
+          <select id="settings-date-format" class="settings-select settings-select-compact"></select>
+        </div>
+        <div class="settings-card settings-card-wide settings-card-row">
+          <label for="settings-opening" class="settings-label" data-i18n="settingsOpening">Open files in</label>
+          <select id="settings-opening" class="settings-select settings-select-wide">
+            <option value="tabs" data-i18n="settingsOpeningTabs">Tabs in the current window</option>
+            <option value="windows" data-i18n="settingsOpeningWindows">Separate windows</option>
+          </select>
+        </div>
+        <label class="settings-card settings-card-wide settings-card-row" for="settings-outline-expanded">
+          <span class="settings-label" data-i18n="settingsOutlineExpanded">Expand chapters in document structure</span>
+          <input type="checkbox" id="settings-outline-expanded" class="settings-switch" />
+        </label>
+        <label class="settings-card settings-card-wide settings-card-row" for="settings-spellcheck">
+          <span class="settings-card-text">
+            <span class="settings-label" data-i18n="settingsSpellcheck">Check spelling as you type</span>
+            <span class="settings-hint" data-i18n="settingsSpellcheckHint">Underlines typos in notes, text boxes and forms with your computer's own dictionaries. Right-click a word for suggestions.</span>
+          </span>
+          <input type="checkbox" id="settings-spellcheck" class="settings-switch" />
+        </label>
+        <div class="settings-card settings-card-wide">
+          <div class="settings-card-text">
+            <div class="settings-label" data-i18n="settingsRealSize">Actual size calibration</div>
+            <p class="settings-hint" data-i18n="settingsRealSizeHint">Drag the slider until the card on screen is the size of a real bank card.</p>
           </div>
+          <div class="calib-card-wrap"><div class="calib-card" id="settings-calib-card"><span>85,6 × 54 mm</span></div></div>
+          <input type="range" id="settings-ppi" class="settings-range" min="70" max="140" step="0.5" />
         </div>
-      </div>
-      <div class="settings-section hidden" id="settings-quick-look-section">
-        <h3 class="settings-section-title" data-i18n="settingsExplorer">File Explorer</h3>
-        <div class="settings-group">
-          <label class="settings-row" for="settings-quick-look">
-            <span class="settings-row-text">
-              <span class="settings-label" data-i18n="settingsQuickLook">Quick look with Space</span>
-              <span class="settings-hint" id="settings-quick-look-hint" data-i18n="settingsQuickLookHint">Select a PDF in File Explorer and press Space to preview it. A small helper starts with Windows.</span>
-            </span>
-            <input type="checkbox" id="settings-quick-look" class="settings-switch" />
-          </label>
-        </div>
+        <label class="settings-card settings-card-wide settings-card-row hidden" id="settings-quick-look-section" for="settings-quick-look">
+          <span class="settings-card-text">
+            <span class="settings-label" data-i18n="settingsQuickLook">Quick look with Space</span>
+            <span class="settings-hint" id="settings-quick-look-hint" data-i18n="settingsQuickLookHint">Select a PDF in File Explorer and press Space to preview it. A small helper starts with Windows.</span>
+          </span>
+          <input type="checkbox" id="settings-quick-look" class="settings-switch" />
+        </label>
       </div>
     </div>
   </div>

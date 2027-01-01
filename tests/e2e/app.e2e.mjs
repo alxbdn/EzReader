@@ -641,13 +641,9 @@ describe("opening screen", () => {
 
   test("switching the language to French translates the opening screen and the menus", async () => {
     await launch();
-    await ctrl(",");
-    await waitFor("the settings", () => !document.getElementById("settings-modal").classList.contains("hidden"));
-    await driver.executeScript(() => {
-      const s = document.getElementById("settings-lang");
-      s.value = "fr";
-      s.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await driver.executeScript(() => document.querySelector(".lang-btn").click());
+    await waitFor("French choice", () => document.querySelector('.lang-menu-item[data-lang="fr"]') !== null);
+    await driver.executeScript(() => document.querySelector('.lang-menu-item[data-lang="fr"]').click());
     await waitFor("French menus", () => document.querySelector("[data-menu-id=file]").textContent.trim() === "Fichier");
     await waitFor("a French button", () => /Ouvrir/.test(document.getElementById("welcome-open-btn").textContent));
   });
@@ -1771,15 +1767,9 @@ describe("menus", () => {
     assert.equal(info.rotate, (before.rotate + 90) % 360, "page 1 turned a quarter");
   });
 
-  test("Settings > dark theme switches the whole window", async () => {
+  test("theme toggle switches the whole window", async () => {
     await launch();
-    await ctrl(",");
-    await waitFor("the settings", () => !document.getElementById("settings-modal").classList.contains("hidden"));
-    await driver.executeScript(() => {
-      const s = document.getElementById("settings-theme");
-      s.value = "dark";
-      s.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await driver.executeScript(() => document.querySelector(".theme-switch").click());
     await waitFor("the dark theme", () => document.documentElement.dataset.theme === "dark");
   });
 

@@ -5,6 +5,7 @@
   --background: #ffffff;
   --foreground: #09090b;
   --card: #ffffff;
+  --card-subtle: #fafafa;
   --popover: #ffffff;
   --muted: #f4f4f5;
   --muted-foreground: #71717a;
@@ -33,6 +34,9 @@
   --radius-md: 6px;
   --radius-sm: 4px;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2371717a'%3E%3Cpath fill-rule='evenodd' d='M6.56 7.94 12 13.38 17.44 7.94Q17.65 7.73 17.93 7.61Q18.2 7.5 18.5 7.5Q18.8 7.5 19.07 7.61Q19.35 7.73 19.56 7.94Q19.77 8.15 19.89 8.43Q20 8.7 20 9Q20 9.3 19.89 9.57Q19.77 9.85 19.56 10.06L13.06 16.56Q12.85 16.77 12.57 16.89Q12.3 17 12 17Q11.7 17 11.43 16.89Q11.15 16.77 10.94 16.56L4.44 10.06Q4.23 9.85 4.11 9.57Q4 9.3 4 9Q4 8.7 4.11 8.43Q4.23 8.15 4.44 7.94Q4.65 7.73 4.93 7.61Q5.2 7.5 5.5 7.5Q5.8 7.5 6.07 7.61Q6.35 7.73 6.56 7.94Z'/%3E%3C/svg%3E");
+  --slider-thumb-bg: #ffffff;
+  --slider-thumb-border: 1.5px solid #a1a1aa;
+  --slider-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
@@ -41,6 +45,7 @@
   --background: #09090b;
   --foreground: #fafafa;
   --card: #09090b;
+  --card-subtle: #111114;
   --popover: #18181b;
   --muted: #27272a;
   --muted-foreground: #a1a1aa;
@@ -66,6 +71,9 @@
   --overlay: rgba(0, 0, 0, 0.7);
   --selection: #E53935;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23a1a1aa'%3E%3Cpath fill-rule='evenodd' d='M6.56 7.94 12 13.38 17.44 7.94Q17.65 7.73 17.93 7.61Q18.2 7.5 18.5 7.5Q18.8 7.5 19.07 7.61Q19.35 7.73 19.56 7.94Q19.77 8.15 19.89 8.43Q20 8.7 20 9Q20 9.3 19.89 9.57Q19.77 9.85 19.56 10.06L13.06 16.56Q12.85 16.77 12.57 16.89Q12.3 17 12 17Q11.7 17 11.43 16.89Q11.15 16.77 10.94 16.56L4.44 10.06Q4.23 9.85 4.11 9.57Q4 9.3 4 9Q4 8.7 4.11 8.43Q4.23 8.15 4.44 7.94Q4.65 7.73 4.93 7.61Q5.2 7.5 5.5 7.5Q5.8 7.5 6.07 7.61Q6.35 7.73 6.56 7.94Z'/%3E%3C/svg%3E");
+  --slider-thumb-bg: var(--primary);
+  --slider-thumb-border: 2px solid var(--background);
+  --slider-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -74,6 +82,7 @@
     --background: #09090b;
     --foreground: #fafafa;
     --card: #09090b;
+    --card-subtle: #111114;
     --popover: #18181b;
     --muted: #27272a;
     --muted-foreground: #a1a1aa;
@@ -99,6 +108,9 @@
     --overlay: rgba(0, 0, 0, 0.7);
     --selection: #E53935;
     --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23a1a1aa'%3E%3Cpath fill-rule='evenodd' d='M6.56 7.94 12 13.38 17.44 7.94Q17.65 7.73 17.93 7.61Q18.2 7.5 18.5 7.5Q18.8 7.5 19.07 7.61Q19.35 7.73 19.56 7.94Q19.77 8.15 19.89 8.43Q20 8.7 20 9Q20 9.3 19.89 9.57Q19.77 9.85 19.56 10.06L13.06 16.56Q12.85 16.77 12.57 16.89Q12.3 17 12 17Q11.7 17 11.43 16.89Q11.15 16.77 10.94 16.56L4.44 10.06Q4.23 9.85 4.11 9.57Q4 9.3 4 9Q4 8.7 4.11 8.43Q4.23 8.15 4.44 7.94Q4.65 7.73 4.93 7.61Q5.2 7.5 5.5 7.5Q5.8 7.5 6.07 7.61Q6.35 7.73 6.56 7.94Z'/%3E%3C/svg%3E");
+    --slider-thumb-bg: var(--primary);
+    --slider-thumb-border: 2px solid var(--background);
+    --slider-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
   }
 }
 
@@ -2499,53 +2511,52 @@ kbd,
 
 .settings-box {
   min-width: 340px;
-  max-width: 520px;
+  max-width: 580px;
   width: 100%;
-  padding: 16px 20px;
+  padding: 18px 20px 20px;
   gap: 12px;
 }
 
-.settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
-.settings-section.hidden { display: none; }
-
-.settings-group {
+.settings-card {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--card);
-  overflow: hidden;
+  background: var(--card-subtle);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
-.settings-row {
-  display: flex;
+.settings-card.hidden { display: none; }
+
+.settings-card-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-card-row {
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  min-height: 38px;
-  padding: 6px 12px;
+  gap: 12px;
 }
 
-.settings-row + .settings-row,
-.settings-row + .settings-calib {
-  border-top: 1px solid var(--border);
-}
-
-label.settings-row {
+label.settings-card {
   cursor: pointer;
-  transition: background-color 0.12s ease;
 }
 
-label.settings-row:hover {
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
+label.settings-card:hover {
+  border-color: var(--ring);
+  background: var(--accent);
 }
 
-.settings-row-text {
+.settings-card-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2562,9 +2573,24 @@ label.settings-row:hover {
 .settings-select {
   flex: 0 1 240px;
   min-width: 0;
-  padding: 0 30px 0 10px;
+  padding: 0 28px 0 10px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+.settings-card .settings-select {
+  height: 30px;
+}
+
+.settings-card .settings-select-compact {
+  flex: 0 1 auto;
+  min-width: 112px;
+  max-width: 148px;
+}
+
+.settings-card .settings-select-wide {
+  flex: 0 1 240px;
+  min-width: 200px;
 }
 
 .settings-switch {
@@ -3027,9 +3053,9 @@ body.mac .titlebar-logo { display: none !important; }
 .calib-card-wrap {
   display: flex;
   justify-content: center;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background-color: var(--viewer);
   background-image: radial-gradient(circle, var(--viewer-dot) 1px, transparent 1.5px);
   background-size: 20px 20px;
@@ -3062,12 +3088,12 @@ body.mac .titlebar-logo { display: none !important; }
 .settings-range::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: var(--radius-sm);
-  background: var(--primary);
-  border: 2px solid var(--background);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  background: var(--slider-thumb-bg);
+  border: var(--slider-thumb-border);
+  box-shadow: var(--slider-thumb-shadow);
   cursor: pointer;
   transition: transform 0.12s ease;
 }
@@ -3083,12 +3109,12 @@ body.mac .titlebar-logo { display: none !important; }
 }
 
 .settings-range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: var(--radius-sm);
-  background: var(--primary);
-  border: 2px solid var(--background);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  background: var(--slider-thumb-bg);
+  border: var(--slider-thumb-border);
+  box-shadow: var(--slider-thumb-shadow);
   cursor: pointer;
 }
 
