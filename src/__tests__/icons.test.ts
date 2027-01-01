@@ -21,13 +21,20 @@ describe("icons", () => {
   });
 
   it.each([
-    "TOOL_SHAPES", "CROP", "STRAIGHTEN", "ROTATE_PAGE", "TRASH", "DOC",
+    "TOOL_SHAPES", "TOOL_SIGN", "CROP", "STRAIGHTEN", "ROTATE_PAGE", "TRASH", "DOC",
     "SEARCH_MIRRORED", "SIDEBAR", "BOOKMARK", "FORM", "PRINT", "SETTINGS", "TOC", "HL_UNDERLINE", "HL_STRIKEOUT",
     "SHAPE_RECT", "SHAPE_ELLIPSE", "SHAPE_LASSO", "SHAPE_POLY", "SHAPE_ARROW", "SHAPE_FRAME", "SHAPE_RING",
     "UNDO", "REDO", "TURN_LEFT", "TURN_RIGHT", "ROTATE_CW", "LOADER", "CHEVRON_UP", "CHEVRON_DOWN", "CHEVRON_LEFT", "CHEVRON_RIGHT",
     "CLOSE", "PLUS", "MINUS", "CHECK", "DISCARD", "STYLE_FREEFORM", "STYLE_STRAIGHT",
   ] as const)("ICON_%s is solid without an outline", (name) => {
     expect(icons[`ICON_${name}`]).not.toContain("stroke");
+  });
+
+  it.each(["TOOL_TEXT", "TOOL_PENCIL", "TOOL_NOTE", "TOOL_HIGHLIGHT", "TOOL_SIGN"] as const)("ICON_%s stays inside its box", (name) => {
+    const path = drawn(icons[`ICON_${name}`]).querySelector("path")?.getAttribute("d") ?? "";
+    const numbers = (path.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+    expect(Math.min(...numbers)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...numbers)).toBeLessThanOrEqual(24);
   });
 
   it("ICON_SIDEBAR has a door that closes the panel", () => {
