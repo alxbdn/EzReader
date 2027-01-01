@@ -421,19 +421,19 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private copyPageUnderHighlights(ctx: CanvasRenderingContext2D, dpr: number): void {
+    const rects = this.committed.flatMap((ann) =>
+      ann.kind === "highlight" && (ann.style ?? "highlight") === "highlight" ? ann.rects : []);
+    if (rects.length === 0) return;
     const page = this.container.querySelector<HTMLCanvasElement>(".page-canvas");
     if (!page?.width || !page.height) return;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    for (const ann of this.committed) {
-      if (ann.kind !== "highlight" || (ann.style ?? "highlight") !== "highlight") continue;
-      for (const r of ann.rects) {
-        const b = rectBounds(r, this);
-        const left = Math.max(0, Math.floor(b.left * dpr)), top = Math.max(0, Math.floor(b.top * dpr));
-        const width = Math.min(page.width, Math.ceil(b.right * dpr)) - left;
-        const height = Math.min(page.height, Math.ceil(b.bottom * dpr)) - top;
-        if (width > 0 && height > 0) ctx.drawImage(page, left, top, width, height, left, top, width, height);
-      }
+    for (const r of rects) {
+      const b = rectBounds(r, this);
+      const left = Math.max(0, Math.floor(b.left * dpr)), top = Math.max(0, Math.floor(b.top * dpr));
+      const width = Math.min(page.width, Math.ceil(b.right * dpr)) - left;
+      const height = Math.min(page.height, Math.ceil(b.bottom * dpr)) - top;
+      if (width > 0 && height > 0) ctx.drawImage(page, left, top, width, height, left, top, width, height);
     }
     ctx.restore();
   }
