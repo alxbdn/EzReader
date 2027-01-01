@@ -32,7 +32,7 @@ describe("ReadAloudPlayer", () => {
   const options = () => player.el.querySelector<HTMLElement>(".read-aloud-options")!;
   const voices = () => [...player.el.querySelectorAll('[role="radio"]')].map((el) => `${el.textContent}${el.getAttribute("aria-checked") === "true" ? "*" : ""}`);
   const pick = (code: string) => {
-    player.el.querySelector<HTMLButtonElement>(".read-aloud-field-button")!.click();
+    player.el.querySelector<HTMLButtonElement>(".lang-select-button")!.click();
     const items = [...player.el.querySelectorAll<HTMLButtonElement>(".lang-menu-item")];
     expect(items.every((item) => item.querySelector("svg"))).toBe(true);
     const names = items.map((item) => item.textContent);
@@ -243,7 +243,7 @@ describe("ReadAloudPlayer", () => {
 
   it("closes the list of languages with Escape before it stops", async () => {
     await player.toggle();
-    player.el.querySelector<HTMLButtonElement>(".read-aloud-field-button")!.click();
+    player.el.querySelector<HTMLButtonElement>(".lang-select-button")!.click();
     press("Escape");
     expect(player.active).toBe(true);
     press("Escape");

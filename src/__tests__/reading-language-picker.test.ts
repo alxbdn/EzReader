@@ -1,27 +1,36 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReadingLanguage } from "../reading-language";
-import { ReadingLanguagePicker } from "../reading-language-picker";
+import type { LanguagePicker } from "../language-picker";
+import { readingChoice, readingLanguagePicker } from "../reading-language-picker";
 
-describe("ReadingLanguagePicker", () => {
+describe("the list of the languages that have a voice", () => {
   const picked = vi.fn<(language: ReadingLanguage) => void>();
-  let picker: ReadingLanguagePicker;
-  const button = () => picker.el.querySelector<HTMLButtonElement>(".read-aloud-field-button")!;
+  let picker: LanguagePicker<ReadingLanguage>;
+  const button = () => picker.el.querySelector<HTMLButtonElement>(".lang-select-button")!;
   const items = () => [...picker.el.querySelectorAll<HTMLButtonElement>(".lang-menu-item")];
   const key = (name: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
 
   beforeEach(() => {
     picked.mockClear();
     document.documentElement.lang = "ja";
-    picker = new ReadingLanguagePicker(() => document.body, picked);
+    picker = readingLanguagePicker(() => document.body, picked);
     document.body.replaceChildren(picker.el);
-    picker.show("fr", "Language", false);
+    picker.show(readingChoice("fr"), "Language", false);
   });
 
   it("shows the flag and the name that its readers use", () => {
     expect(button().textContent).toBe("Français");
     expect(button().querySelector("svg")).not.toBeNull();
     expect(button().getAttribute("aria-label")).toBe("Language: Français");
+  });
+
+  it("shows a dash until a language is known", () => {
+    picker.show(null, "Language", false);
+    expect(button().textContent).toBe("–");
+    expect(button().querySelector(".lang-flag")).toBeNull();
+    button().click();
+    expect(items().some((item) => item.getAttribute("aria-checked") === "true")).toBe(false);
   });
 
   it("ticks the language that reads", () => {

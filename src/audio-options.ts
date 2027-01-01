@@ -1,15 +1,18 @@
 import type { AudioSource, Survey } from "./audio-export";
 import { ICON_PLAY, ICON_STOP } from "./icons";
+import type { LanguagePicker } from "./language-picker";
 import type { ReadingState } from "./read-aloud";
 import type { ReadingLanguage } from "./reading-language";
+import { readingChoice, readingLanguagePicker } from "./reading-language-picker";
 import {
-  appReadingLanguage, languageOptions, savedVoice, saveVoice, SPEEDS, speedText, type Voice, type VoiceChoice, VOICE_NAMES, VOICES,
+  appReadingLanguage, savedVoice, saveVoice, SPEEDS, speedText, type Voice, type VoiceChoice, VOICE_NAMES, VOICES,
 } from "./reading-voices";
 
 const SURVEY_DELAY = 250;
 
 export interface AudioFields {
-  language: HTMLSelectElement;
+  language: HTMLElement;
+  languageLabel: HTMLElement;
   voices: HTMLElement;
   speed: HTMLInputElement;
   speedValue: HTMLElement;
@@ -27,17 +30,19 @@ export class AudioOptions {
   private pages: number[] = [];
   private asked = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  readonly picker: LanguagePicker<ReadingLanguage>;
 
   constructor(private readonly fields: AudioFields, private readonly changed: () => void) {
     const { language, speed, listen } = fields;
     speed.type = "range";
     speed.min = "0";
     speed.max = String(SPEEDS.length - 1);
-    language.addEventListener("change", () => {
+    this.picker = readingLanguagePicker(() => language.closest<HTMLElement>(".modal-box")!, (picked) => {
       this.picked = true;
-      this.speak(language.value as ReadingLanguage);
+      this.speak(picked);
       this.replay();
     });
+    language.append(this.picker.el);
     speed.addEventListener("input", () => {
       this.speed = SPEEDS[Number(speed.value)] ?? 1;
       this.changed();
@@ -59,11 +64,11 @@ export class AudioOptions {
     this.letters = null;
     this.picked = false;
     this.speed = 1;
-    this.fields.language.replaceChildren(...languageOptions());
     this.speak(appReadingLanguage());
   }
 
   close(): void {
+    this.picker.close();
     clearTimeout(this.timer);
     this.asked++;
     this.source?.silence();
@@ -80,8 +85,8 @@ export class AudioOptions {
   }
 
   render(): void {
-    const { language, voices, speed, speedValue, listen } = this.fields;
-    language.value = this.language ?? "";
+    const { languageLabel, voices, speed, speedValue, listen } = this.fields;
+    this.picker.show(this.language && readingChoice(this.language), languageLabel.textContent ?? "", false);
     const names = this.language ? VOICES[this.language] : [];
     if (names.join() !== voices.dataset["names"]) {
       voices.dataset["names"] = names.join();
@@ -102,7 +107,6 @@ export class AudioOptions {
     }
     const at = SPEEDS.findIndex((one) => one === this.speed);
     speed.value = String(at);
-    speed.style.setProperty("--filled", `${(at / (SPEEDS.length - 1)) * 100}%`);
     speed.setAttribute("aria-valuetext", speedText(this.speed));
     speedValue.textContent = speedText(this.speed);
     listen.firstElementChild!.innerHTML = this.state === "stopped" ? ICON_PLAY : ICON_STOP;

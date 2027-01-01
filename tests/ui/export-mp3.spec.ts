@@ -6,6 +6,11 @@ import { garbledPaper, harbourPaper, pdfFile } from "./pdf-file";
 interface Job { language: string; voice: string; speed: number; output: string; sentences: { text: string; pause: number }[] }
 
 const box = (page: Page) => page.getByRole("dialog").filter({ hasText: "Export & convert" });
+const language = (page: Page) => box(page).getByRole("button", { name: /^Language: / });
+const pickLanguage = async (page: Page, code: string) => {
+  await language(page).click();
+  await box(page).locator(`.lang-menu-item[data-lang=${code}]`).click();
+};
 const summary = (page: Page) => box(page).locator(".ez-summary");
 const mp3 = (page: Page) => box(page).getByRole("button", { name: /^MP3/ });
 const ok = (page: Page) => box(page).getByRole("button", { name: "Export", exact: true });
@@ -57,7 +62,7 @@ test.describe("Export as MP3", () => {
     await openPaper(page);
     await openExport(page);
     await expect(summary(page)).toHaveText(/^About .+ of listening\. Ready in about .+\.$/);
-    await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("en");
+    await expect(language(page)).toHaveText("English");
     await expect(box(page).getByRole("radio", { name: "Violet" })).toBeChecked();
     await ok(page).click();
     await expect(box(page)).toBeHidden();
@@ -78,18 +83,18 @@ test.describe("Export as MP3", () => {
     const before = await summary(page).textContent();
     await box(page).getByRole("slider").fill("0");
     await expect(summary(page)).not.toHaveText(before!);
-    await box(page).getByRole("combobox", { name: "Language" }).selectOption("fr");
+    await pickLanguage(page, "fr");
     await box(page).getByRole("radio", { name: "Arthur" }).click();
     await box(page).getByRole("textbox").fill("2");
     await expect(summary(page)).toContainText("listening");
-    await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("fr");
+    await expect(language(page)).toHaveText("Français");
     await ok(page).click();
     await expect.poll(() => jobs(page)).toHaveLength(1);
     const [job] = await jobs(page);
     expect(job).toMatchObject({ language: "fr", voice: "arthur", speed: 0.75 });
     expect(job!.sentences.map((s) => s.text)).toEqual(["The ships waited outside until morning.", "The town never forgot that long night."]);
     await openExport(page);
-    await box(page).getByRole("combobox", { name: "Language" }).selectOption("fr");
+    await pickLanguage(page, "fr");
     await expect(box(page).getByRole("radio", { name: "Arthur" })).toBeChecked();
   });
 
@@ -179,7 +184,7 @@ test.describe("Export as MP3", () => {
     await openExport(page);
     await expect(summary(page)).toContainText("Read aloud speaks these languages:");
     await expect(ok(page)).toBeDisabled();
-    await box(page).getByRole("combobox", { name: "Language" }).selectOption("en");
+    await pickLanguage(page, "en");
     await expect(ok(page)).toBeEnabled();
   });
 

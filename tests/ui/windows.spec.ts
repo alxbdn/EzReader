@@ -439,6 +439,14 @@ test.describe("windows and files", () => {
     await refuses(page.locator("#print-range-input"));
   });
 
+  test("every slider of a setting has the same handle", async ({ page }) => {
+    await start(page, { doc: true });
+    const others = await page.evaluate(() => [...document.querySelectorAll("input[type=range]")]
+      .filter((e) => !e.matches(".settings-range, .slider-row input, .cp-hue"))
+      .map((e) => e.className || e.id));
+    expect(others).toEqual([]);
+  });
+
   test("export the text to Word", async ({ page }) => {
     await start(page, { doc: true });
     await menuEntry(page, 0, /Export/);

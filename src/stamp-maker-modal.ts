@@ -106,7 +106,7 @@ export class StampMakerModal extends Modal {
     const cutHead = this.el("div", "stm-row");
     this.strengthVal = this.el("b", "stm-value");
     cutHead.append(this.el("span", "ez-label", "stmCutout", "Cut-out"), this.strengthVal);
-    this.strength = this.el("input", "wm-range");
+    this.strength = this.el("input", "settings-range wm-range");
     this.strength.type = "range";
     this.strength.min = "0";
     this.strength.max = "100";

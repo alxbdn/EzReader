@@ -11,10 +11,15 @@ export class Modal {
   readonly cancelBtn: HTMLButtonElement;
   readonly okBtn: HTMLButtonElement;
   protected t: Translations = {} as Translations;
+  protected picker: { readonly isOpen: boolean; cancel(): void } | null = null;
   private texts: [HTMLElement, Key, string][] = [];
   private titles: [HTMLElement, Key, string][] = [];
   private onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); this.close(); }
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (this.picker?.isOpen) this.picker.cancel();
+    else this.close();
   };
 
   constructor(cls: string, titleKey: Key, titleFb: string, okKey: Key, okFb: string, icon = "") {

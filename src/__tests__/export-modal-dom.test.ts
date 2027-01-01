@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioSource, Survey } from "../audio-export";
 import { ExportModal, type ExportRequest } from "../export-modal";
 
+const made: ExportModal[] = [];
+
+function newModal(): ExportModal {
+  const modal = new ExportModal();
+  made.push(modal);
+  return modal;
+}
+
+afterEach(() => made.splice(0).forEach((modal) => modal.close()));
+
 function open(): { modal: ExportModal; requests: ExportRequest[] } {
   document.body.innerHTML = "";
-  const modal = new ExportModal();
+  const modal = newModal();
   const requests: ExportRequest[] = [];
   modal.onExport((r) => requests.push(r));
   modal.open(4);
@@ -69,7 +79,7 @@ describe("export dialog: MP3", () => {
   function openAudio(found: Survey, busy = false) {
     document.body.innerHTML = "";
     const source = { busy, survey: vi.fn(async () => found), listen: vi.fn(async () => {}), silence: vi.fn() } satisfies AudioSource;
-    const modal = new ExportModal();
+    const modal = newModal();
     const requests: ExportRequest[] = [];
     modal.onExport((r) => requests.push(r));
     modal.open(40, source);
@@ -96,14 +106,26 @@ describe("export dialog: MP3", () => {
 
   it("keeps the language that the person chose", async () => {
     const { modal, voice } = openAudio({ language: "fr", letters: 100 });
-    const language = [...modal.box.querySelectorAll("select")].find((s) => !s.closest<HTMLElement>(".ez-field")!.hidden)!;
-    language.value = "de";
-    language.dispatchEvent(new Event("change"));
+    const language = modal.box.querySelector<HTMLButtonElement>(".lang-select-button")!;
+    language.click();
+    modal.box.querySelector<HTMLButtonElement>("[data-lang=de]")!.click();
     await settle();
-    expect(language.value).toBe("de");
+    expect(language.textContent).toBe("Deutsch");
+    expect(language.querySelector(".lang-flag svg")).not.toBeNull();
     voice("Hans").click();
     expect(voice("Hans").getAttribute("aria-checked")).toBe("true");
     expect(localStorage.getItem("ezreader.readAloud.voice.de")).toBe("hans");
+  });
+
+  it("closes the list of languages before the dialog with Escape", () => {
+    const { modal } = openAudio({ language: "fr", letters: 100 });
+    const language = modal.box.querySelector<HTMLButtonElement>(".lang-select-button")!;
+    const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    language.click();
+    escape();
+    expect([language.getAttribute("aria-expanded"), modal.isOpen]).toEqual(["false", true]);
+    escape();
+    expect(modal.isOpen).toBe(false);
   });
 
   it("does not guess a voice for a language that no voice speaks", async () => {
@@ -130,7 +152,7 @@ describe("export dialog: a book", () => {
     document.body.innerHTML = "";
     localStorage.clear();
     const source = { busy: false, survey: vi.fn(async () => ({ language: "fr", letters: 60_480 }) as Survey), listen: vi.fn(async () => {}), silence: vi.fn() } satisfies AudioSource;
-    const modal = new ExportModal();
+    const modal = newModal();
     const requests: ExportRequest[] = [];
     modal.onExport((r) => requests.push(r));
     modal.openBook({ pageCount: 3, canConvert }, source);

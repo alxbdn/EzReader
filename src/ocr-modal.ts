@@ -1,3 +1,4 @@
+import { LanguagePicker, type LanguageChoice } from "./language-picker";
 import { Modal } from "./modal";
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_OCR } from "./icons";
 
@@ -44,7 +45,8 @@ export class OcrModal extends Modal {
   private prevBtn: HTMLButtonElement;
   private nextBtn: HTMLButtonElement;
   private pageLabel: HTMLElement;
-  private langSelect: HTMLSelectElement;
+  private languages: LanguageChoice<string>[] = [];
+  private languagePicker: LanguagePicker<string>;
   private allBtn: HTMLButtonElement;
   private embedBtn: HTMLButtonElement;
   private preview: HTMLElement;
@@ -72,10 +74,9 @@ export class OcrModal extends Modal {
     this.pageLabel = this.el("span", "ocr-page");
     this.nav.append(this.prevBtn, this.pageLabel, this.nextBtn);
 
-    this.langSelect = this.el("select", "ez-input ocr-lang");
-    this.title(this.langSelect, "ocrLanguage", "Language of the text");
-    this.langSelect.addEventListener("change", () => {
-      this.language = this.langSelect.value;
+    this.languagePicker = new LanguagePicker(() => this.box, () => ({ first: this.automatic, others: this.languages }), (code) => {
+      this.language = code;
+      this.refresh();
       try { localStorage.setItem(LANG_KEY, this.language); } catch {}
       this.results.clear();
       void this.showPage();
@@ -90,7 +91,8 @@ export class OcrModal extends Modal {
     this.embedBtn = this.el("button", "btn", "ocrMakeSearchable", "Make searchable");
     this.embedBtn.type = "button";
     this.embedBtn.addEventListener("click", () => void this.makeSearchable());
-    bar.append(this.nav, this.langSelect, this.el("span", "ocr-spacer"), picture, this.allBtn, this.embedBtn);
+    this.picker = this.languagePicker;
+    bar.append(this.nav, this.languagePicker.el, this.el("span", "ocr-spacer"), picture, this.allBtn, this.embedBtn);
 
     const panes = this.el("div", "ocr-panes");
     this.preview = this.el("div", "ocr-preview");
@@ -131,17 +133,12 @@ export class OcrModal extends Modal {
   private async loadLanguages(): Promise<void> {
     let langs: OcrLanguage[] = [];
     try { langs = await this.d.languages(); } catch {}
-    const auto = this.el("option", "", "ocrAuto", "Automatic");
-    auto.value = "";
-    this.langSelect.replaceChildren(auto, ...langs.map((l) => {
-      const o = this.el("option");
-      o.value = l.tag;
-      o.textContent = l.name || l.tag;
-      return o;
-    }));
+    this.languages = langs.map(({ tag, name }) => ({ code: tag, name: name || tag }));
     if (!langs.some((l) => l.tag === this.language)) this.language = "";
-    this.langSelect.value = this.language;
+    this.refresh();
   }
+
+  private get automatic(): LanguageChoice<string> { return { code: "", name: this.tr("ocrAuto", "Automatic") }; }
 
   private key(page: number): string { return `${this.source?.kind === "picture" ? "pic" : page}|${this.language}`; }
 
@@ -304,7 +301,7 @@ export class OcrModal extends Modal {
     this.nextBtn.disabled = this.busy || this.page >= this.pageCount;
     this.allBtn.disabled = this.busy;
     this.embedBtn.disabled = this.busy;
-    this.langSelect.disabled = this.busy;
+    this.languagePicker.show(this.languages.find((l) => l.code === this.language) ?? this.automatic, this.tr("ocrLanguage", "Language of the text"), this.busy);
     this.preview.classList.toggle("busy", this.busy);
     this.preview.hidden = !this.source;
     this.okBtn.disabled = this.textArea.value.trim() === "";

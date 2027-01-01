@@ -6,7 +6,8 @@ import {
 } from "./icons";
 import { ReadAloud, type SpeechSource } from "./read-aloud";
 import type { ReadingLanguage } from "./reading-language";
-import { ReadingLanguagePicker } from "./reading-language-picker";
+import type { LanguagePicker } from "./language-picker";
+import { readingChoice, readingLanguagePicker } from "./reading-language-picker";
 import { appReadingLanguage, savedVoice, SPEEDS, speedText, spokenLanguages, type Voice, VOICE_NAMES, VOICES } from "./reading-voices";
 import type { VoiceHost } from "./speaker";
 import type { AudioOutput } from "./voice-player";
@@ -86,7 +87,7 @@ export class ReadAloudPlayer {
   private readonly page = document.createElement("span");
   private readonly percent = document.createElement("span");
   private readonly languageLabel = document.createElement("span");
-  private readonly picker: ReadingLanguagePicker;
+  private readonly picker: LanguagePicker<ReadingLanguage>;
   private readonly voiceLabel = document.createElement("span");
   private readonly voices = div("read-aloud-voices");
   private readonly speedLabel = document.createElement("span");
@@ -118,7 +119,7 @@ export class ReadAloudPlayer {
       appReadingLanguage,
       deps.openOutput,
     );
-    this.picker = new ReadingLanguagePicker(deps.room, (language) => {
+    this.picker = readingLanguagePicker(deps.room, (language) => {
       if (!this.active) this.wantedLanguage = language;
       this.reading.setVoice(language, savedVoice(language));
     });
@@ -294,7 +295,7 @@ export class ReadAloudPlayer {
     this.percent.textContent = place ? `${Math.round(share * 100)} %` : "";
 
     this.languageLabel.textContent = this.text("infoLanguage");
-    this.picker.show(language, this.text("infoLanguage"), state === "starting");
+    this.picker.show(readingChoice(language), this.text("infoLanguage"), state === "starting");
     this.voiceLabel.textContent = this.text("readAloudVoice");
     this.voices.setAttribute("aria-label", this.text("readAloudVoice"));
     this.showVoices(language, voice, state === "starting");
