@@ -982,6 +982,8 @@ function applyLanguage(language: string): void {
   sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
   setSelectionPillLabels({
     color: t.selColor ?? "Color",
+    customColor: t.optCustomColor ?? "Custom color",
+    eyedropper: t.optEyedropper ?? "Pick a color from the screen",
     copyText: t.selCopyText ?? "Copy text",
     duplicate: `${t.menuDuplicate ?? "Duplicate"} (${isMac ? "⌘D" : "Ctrl+D"})`,
     delete: `${t.selDelete ?? "Delete"} (${isMac ? "⌫" : "Del"})`,

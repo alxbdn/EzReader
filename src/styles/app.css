@@ -3997,6 +3997,20 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .sel-pill-btn:hover { background: #3f3f46; color: #fafafa; }
 .sel-pill-del:hover { color: #f87171; }
 .sel-pill-copy.done { color: #4ade80; }
+.sel-pill-swatch.custom {
+  background:
+    linear-gradient(var(--custom, transparent), var(--custom, transparent)),
+    conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444);
+}
+.sel-pill .color-picker-pop {
+  left: auto;
+  right: 0;
+  background: #27272a;
+  border-color: #3f3f46;
+}
+.sel-pill.picker-up .color-picker-pop { top: auto; bottom: calc(100% + 6px); }
+.sel-pill .cp-dropper:not(.on) { background: transparent; border-color: #3f3f46; color: #d4d4d8; }
+.sel-pill .cp-dropper:not(.on):hover { background: #3f3f46; color: #fafafa; }
 
 .epub-reader {
   flex: 1;
