@@ -70,7 +70,7 @@ Limits are in `tabs-thresholds.json`.
 Idle CPU is measured 20 s after the last save. V8 runs two "reduce memory" collections
 over the whole heap once the work stops. They take 0.2 to 0.6 s of CPU once and are not
 work the app keeps doing. They came 8 to 13 s after the last save in 12 runs on GitHub,
-then nothing ran until 27 s. A window that starts earlier can catch them and read 5 to
+then the app stayed quiet until 27 s. A window that starts earlier can catch them and read 5 to
 20 %. Run it locally: `npm run test:perf:tabs`, with
 `--profile soak` for the long one and `--rounds N` to change the number of rounds.
 
