@@ -465,10 +465,13 @@ async function savedAs(what, path, expected, read) {
 }
 
 async function drag(from, to, start = {}, end = {}) {
-  const [a, b] = await driver.executeScript((...places) => places.map((css) => {
-    const r = document.querySelector(css).getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-  }), from, to);
+  const [a, b] = await driver.executeScript((...places) => {
+    document.querySelector(places[0]).scrollIntoView({ block: "nearest" });
+    return places.map((css) => {
+      const r = document.querySelector(css).getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    });
+  }, from, to);
   const x = a.x + (start.x ?? 0), y = a.y + (start.y ?? 0);
   await driver.actions({ async: true })
     .move({ x, y }).press()
