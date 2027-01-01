@@ -1664,6 +1664,28 @@ describe("tour: editing tools", () => {
     assert.equal((await pageLabels(file)).length, 2);
   });
 
+  test("Redact takes every letter of a word and leaves its neighbours", async () => {
+    const lines = ["Will illicit lilies lamp MAMMOTH WOMBAT lamp, still", "WWWW the lamps of a small village shine"];
+    const text = `BT /F1 20 Tf 23 TL 40 600 Td ${lines.map((line) => `(${line}) Tj T*`).join(" ")} ET`;
+    const file = writePdf("neighbours", [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    ]);
+    await launch(file);
+    await waitForDocument(1);
+    await pickTool("edit", "redact");
+    await driver.findElement(By.css(".opt-find input")).sendKeys("lamp", Key.ENTER);
+    await until("the three marks", async () => (await listedAnnotations()) === 3);
+    await answerCommand("plugin:dialog|message", "Yes");
+    await ctrl("s");
+    const words = async () => (await readPdf(file, async (page) => (await page.getTextContent()).items.map((i) => i.str).join(" ")))[0].split(/\s+/).filter(Boolean).join(" ");
+    await until("the word to leave the file", async () => !/lamp/.test(await words()));
+    assert.equal(await words(), "Will illicit lilies MAMMOTH WOMBAT , still WWWW the s of a small village shine");
+  });
+
   test("Watermark writes a copy and leaves the file as it is", async () => {
     const file = await openToEdit();
     const before = readFileSync(file);

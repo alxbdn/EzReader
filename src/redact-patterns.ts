@@ -1,4 +1,7 @@
+import type { PDFPageProxy } from "pdfjs-dist";
 import type { RedactAnnotation } from "./models";
+import type { Box } from "./page-drawings";
+import { boxFinder, glyphsOn, type PageGlyph } from "./page-glyphs";
 
 export type RedactPatternKind = "email" | "phone" | "iban" | "card" | "id";
 
@@ -20,7 +23,7 @@ export interface PageTextSpan {
 
 export interface RedactionTextDoc {
   numPages: number;
-  getPage(pageNum: number): Promise<{ getTextContent(): Promise<{ items: readonly unknown[] }> }>;
+  getPage(pageNum: number): Promise<Pick<PDFPageProxy, "getOperatorList" | "commonObjs" | "cleanup"> & { getTextContent(): Promise<{ items: readonly unknown[] }> }>;
 }
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
@@ -165,19 +168,9 @@ export function findLiteralMatches(text: string, query: string): TextMatch[] {
 }
 
 interface PlacedSpan {
-  item: PageTextSpan;
+  index: number;
   start: number;
   end: number;
-}
-
-function spanHeight(item: PageTextSpan): number {
-  const t = item.transform;
-  const h = Math.max(
-    item.height || 0,
-    t.length >= 4 ? Math.hypot(t[2], t[3]) : 0,
-    t.length >= 2 ? Math.hypot(t[0], t[1]) : 0,
-  );
-  return h > 0.5 ? h : 10;
 }
 
 function isPageTextSpan(v: unknown): v is PageTextSpan {
@@ -186,11 +179,12 @@ function isPageTextSpan(v: unknown): v is PageTextSpan {
   return typeof o["str"] === "string" && Array.isArray(o["transform"]) && typeof o["width"] === "number";
 }
 
-export function collectPageRedactionRects(
+export async function collectPageRedactionRects(
   page: number,
   items: readonly PageTextSpan[],
   findMatches: (text: string) => TextMatch[],
-): RedactAnnotation[] {
+  readGlyphs: () => Promise<readonly PageGlyph[]>,
+): Promise<RedactAnnotation[]> {
   const placed: PlacedSpan[] = [];
   let joined = "";
   for (let i = 0; i < items.length; i++) {
@@ -208,59 +202,36 @@ export function collectPageRedactionRects(
     const start = joined.length;
     joined += item.str;
     const end = joined.length;
-    if (end > start) placed.push({ item, start, end });
+    if (end > start) placed.push({ index: i, start, end });
   }
   if (!joined) return [];
 
   const matches = findMatches(joined);
   if (matches.length === 0) return [];
 
+  const boxOf = boxFinder(items, await readGlyphs());
   const results: RedactAnnotation[] = [];
   for (const m of matches) {
-    const boxes: { x: number; y: number; width: number; height: number }[] = [];
+    const boxes: Box[] = [];
     for (const span of placed) {
       if (span.end <= m.start) continue;
       if (span.start >= m.end) break;
-      const len = span.end - span.start;
-      const subStart = Math.max(0, m.start - span.start);
-      const subEnd = Math.min(len, m.end - span.start);
-      if (subEnd <= subStart) continue;
-
-      const x0 = span.item.transform[4] ?? 0;
-      const y0 = span.item.transform[5] ?? 0;
-      const totalW = Math.max(span.item.width, len * 4);
-      const h = spanHeight(span.item);
-      const rx = x0 + (totalW * subStart) / len;
-      const rw = Math.max(2, (totalW * (subEnd - subStart)) / len);
-      const next = {
-        x: rx - 1,
-        y: y0 - h * 0.25,
-        width: rw + 2,
-        height: h * 1.25,
-      };
+      const next = boxOf(span.index, Math.max(0, m.start - span.start), Math.min(span.end, m.end) - span.start);
+      if (!next) continue;
 
       const prev = boxes[boxes.length - 1];
-      if (prev && Math.abs(prev.y - next.y) <= Math.max(prev.height, next.height) * 0.45 && next.x <= prev.x + prev.width + h * 1.5) {
-        const right = Math.max(prev.x + prev.width, next.x + next.width);
-        const top = Math.max(prev.y + prev.height, next.y + next.height);
+      const height = prev ? Math.max(prev.bottom - prev.y, next.bottom - next.y) : 0;
+      if (prev && Math.abs(prev.y - next.y) <= height * 0.45 && next.x <= prev.right + height * 1.2) {
         prev.x = Math.min(prev.x, next.x);
         prev.y = Math.min(prev.y, next.y);
-        prev.width = right - prev.x;
-        prev.height = top - prev.y;
+        prev.right = Math.max(prev.right, next.right);
+        prev.bottom = Math.max(prev.bottom, next.bottom);
       } else {
         boxes.push(next);
       }
     }
-    for (const box of boxes) {
-      results.push({
-        kind: "redact",
-        page,
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        text: m.match,
-      });
+    for (const { x, y, right, bottom } of boxes) {
+      results.push({ kind: "redact", page, x, y, width: right - x, height: bottom - y, text: m.match });
     }
   }
   return results;
@@ -275,7 +246,11 @@ export async function collectDocumentRedactions(
     const page = await doc.getPage(p);
     const tc = await page.getTextContent();
     const spans = tc.items.filter(isPageTextSpan);
-    out.push(...collectPageRedactionRects(p, spans, findMatches));
+    out.push(...await collectPageRedactionRects(p, spans, findMatches, async () => {
+      const glyphs = await glyphsOn(page).catch(() => []);
+      page.cleanup();
+      return glyphs;
+    }));
   }
   return out;
 }

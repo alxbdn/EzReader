@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   collectDocumentRedactions,
-  collectPageRedactionRects,
   findLiteralMatches,
   findPatternMatches,
   isValidFrenchNir,
   isValidIban,
   isValidLuhn,
   isValidUsSsn,
-  type PageTextSpan,
 } from "../redact-patterns";
+import { textPage } from "./text-page";
 
 describe("offline redaction validators", () => {
   it("validates IBAN with ISO 7064 Mod-97", () => {
@@ -66,30 +65,28 @@ describe("pattern and literal matching", () => {
 });
 
 describe("PDF coordinate redaction mapping", () => {
-  it("slices proportional X bounds within a single span and merges multi-span matches on one line", async () => {
-    const spans: PageTextSpan[] = [
-      { str: "Email: alice@example.com done", transform: [12, 0, 0, 12, 50, 700], width: 290, height: 12, hasEOL: true },
-      { str: "FR76 3000 6000", transform: [12, 0, 0, 12, 50, 660], width: 100, height: 12 },
-      { str: "0112 3456 7890 189", transform: [12, 0, 0, 12, 155, 660], width: 130, height: 12, hasEOL: true },
-    ];
+  const documentOf = (page: ReturnType<typeof textPage>) => ({ numPages: 1, getPage: async () => page });
+  const found = (page: ReturnType<typeof textPage>, kind: "email" | "iban") =>
+    collectDocumentRedactions(documentOf(page), (text) => findPatternMatches(text, kind));
 
-    const emailRects = collectPageRedactionRects(1, spans, (t) => findPatternMatches(t, "email"));
-    expect(emailRects).toHaveLength(1);
-    expect(emailRects[0].page).toBe(1);
-    expect(emailRects[0].text).toBe("alice@example.com");
-    expect(emailRects[0].x).toBeGreaterThan(100);
-    expect(emailRects[0].x + emailRects[0].width).toBeLessThan(310);
+  it("covers the match and not the words around it", async () => {
+    const [mark, ...others] = await found(textPage([{ str: "Email: alice@example.com done", x: 50, y: 700 }]), "email");
+    expect(others).toEqual([]);
+    expect(mark).toMatchObject({ page: 1, text: "alice@example.com" });
+    expect(mark!.x).toBeCloseTo(50 + 7 * 6, 0);
+    expect(mark!.x + mark!.width).toBeCloseTo(50 + 24 * 6, 0);
+  });
 
-    const doc = {
-      numPages: 1,
-      async getPage() {
-        return { async getTextContent() { return { items: spans }; } };
-      },
-    };
-    const ibanRects = await collectDocumentRedactions(doc, (t) => findPatternMatches(t, "iban"));
-    expect(ibanRects).toHaveLength(1);
-    expect(ibanRects[0].text).toBe("FR76 3000 6000 0112 3456 7890 189");
-    expect(ibanRects[0].x).toBeCloseTo(49, 0);
-    expect(ibanRects[0].x + ibanRects[0].width).toBeCloseTo(286, 0);
+  it("makes one box of the pieces of a match on one line", async () => {
+    const marks = await found(textPage([{ str: "FR76 3000 6000", x: 50, y: 660 }, { str: "0112 3456 7890 189", x: 140, y: 660 }]), "iban");
+    expect(marks.map((mark) => mark.text)).toEqual(["FR76 3000 6000 0112 3456 7890 189"]);
+    expect(marks[0]!.x).toBeCloseTo(50, 0);
+    expect(marks[0]!.x + marks[0]!.width).toBeCloseTo(140 + 18 * 6, 0);
+  });
+
+  it("covers the whole piece of text when the letters cannot be found", async () => {
+    const page = { ...textPage([{ str: "Email: alice@example.com done", x: 50, y: 700 }]), getOperatorList: () => Promise.reject(new Error("broken page")) };
+    const [mark] = await found(page, "email");
+    expect([mark!.x, mark!.x + mark!.width]).toEqual([50, 50 + 29 * 6]);
   });
 });
