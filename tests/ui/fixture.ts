@@ -54,7 +54,6 @@ function answers(png: string) {
     split_pdf: () => ["/out/a.pdf", "/out/b.pdf"],
   };
   internals.invoke = async (cmd, args) => {
-    (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__.push(cmd);
     if (cmd === "plugin:event|listen") {
       const { event, handler } = args as { event: string; handler: number };
       const all = ((window as unknown as { __EZ_LISTENERS__?: Record<string, number[]> }).__EZ_LISTENERS__ ??= {});
@@ -63,7 +62,9 @@ function answers(png: string) {
     if (cmd === "save_annotated_pdf") (window as unknown as { __EZ_SAVED__: unknown }).__EZ_SAVED__ = (args as { annotations: unknown }).annotations;
     if (cmd === "save_annotated_pdf") (window as unknown as { __EZ_SAVED_FIELDS__: unknown }).__EZ_SAVED_FIELDS__ = (args as { formFields: unknown }).formFields;
     const handler = (extra as Record<string, (a?: unknown) => unknown>)[cmd];
-    return handler ? handler(args) : base(cmd, args);
+    if (!handler) return base(cmd, args);
+    (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__.push(cmd);
+    return handler(args);
   };
 }
 
