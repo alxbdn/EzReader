@@ -2170,6 +2170,11 @@ kbd,
   width: 100%;
 }
 
+@media (min-width: 861px) and (min-height: 1000px) {
+  .welcome-inner { max-width: 1000px; }
+  .welcome-feature > .welcome-art { height: auto; aspect-ratio: 300 / 128; }
+}
+
 @media (max-height: 700px) {
   #welcome-screen { padding: 16px 24px; }
   .welcome-inner { gap: 8px; }

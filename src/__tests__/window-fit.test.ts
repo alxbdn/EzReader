@@ -68,18 +68,18 @@ describe("keepCentred", () => {
 });
 
 describe("a4WelcomeWindow", () => {
-  it("takes 90 % of the screen height and makes the opening screen A4 portrait", () => {
-    const w = a4WelcomeWindow({ width: 853, height: 991 }, { width: 561, height: 843 }, { width: 2560, height: 1400 });
+  it("takes 90 % of the screen height and has room for an A4 page beside the left panel", () => {
+    const w = a4WelcomeWindow({ width: 1097, height: 1260 }, { width: 1097, height: 1142 }, { width: 2560, height: 1400 }, 290);
     expect(w.height).toBe(1260);
-    expect(w.width).toBe(853 + Math.round((843 + 1260 - 991) / Math.SQRT2 - 561));
+    expect((w.height - 118) / (w.width - 290)).toBeCloseTo(Math.SQRT2, 2);
   });
 
   it("never goes under the minimum size", () => {
-    expect(a4WelcomeWindow({ width: 800, height: 500 }, { width: 568, height: 380 }, { width: 2560, height: 400 }))
+    expect(a4WelcomeWindow({ width: 800, height: 500 }, { width: 568, height: 380 }, { width: 2560, height: 400 }, 0))
       .toEqual({ width: 720, height: 480 });
   });
 
   it("never goes wider than the screen", () => {
-    expect(a4WelcomeWindow({ width: 900, height: 2000 }, { width: 668, height: 1880 }, { width: 1000, height: 2400 }).width).toBe(950);
+    expect(a4WelcomeWindow({ width: 900, height: 2000 }, { width: 668, height: 1880 }, { width: 1000, height: 2400 }, 290).width).toBe(950);
   });
 });
