@@ -16,6 +16,7 @@ async function saved(page: Page): Promise<Saved[]> {
 }
 
 async function selectWords(page: Page, from: number, to: number) {
+  await page.locator("#viewer-scroll").evaluate((el) => { el.scrollTop = 0; });
   const spans = page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span");
   const a = (await spans.nth(from).boundingBox())!;
   const b = (await spans.nth(to).boundingBox())!;
