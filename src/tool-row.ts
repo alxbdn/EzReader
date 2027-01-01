@@ -57,13 +57,13 @@ import {
   ICON_TURN_RIGHT,
   ICON_PLUS,
   ICON_LOCK,
+  ICON_UNLOCK,
   ICON_REDACT_EYE,
   ICON_STAMP,
-  ICON_BOOKMARK,
   ICON_FORM,
   ICON_PRINT,
-  ICON_IDENTIFY,
-  ICON_SETTINGS,
+  ICON_PRESENT,
+  ICON_TOUR,
 } from "./icons";
 import { tintedPng } from "./stamp-maker";
 import { scopePages, type PageScope, type ScopePages } from "./adjust-view";
@@ -137,8 +137,8 @@ export class ToolRow {
 
   private groupBtns = new Map<ToolGroup, HTMLButtonElement>();
   private readSeg: HTMLElement;
-  private bookmarkBtn: HTMLButtonElement;
-  private bookmarked = false;
+  private lockBtn: HTMLButtonElement;
+  private locked = false;
   private annotateSeg: HTMLElement;
   private editSeg: HTMLElement;
   private panels = new Map<ToolGroup, HTMLElement>();
@@ -224,15 +224,15 @@ export class ToolRow {
       ["sign", ICON_TOOL_SIGN, "toolSign", "Sign"],
     ];
     this.readSeg = this.segment("tool-seg read-tools");
-    this.bookmarkBtn = this.actionButton("bookmark", ICON_BOOKMARK, "toolBookmark", "Bookmark");
+    this.lockBtn = this.actionButton("password", ICON_UNLOCK, "pwProtectOk", "Protect");
     this.readSeg.append(
-      this.bookmarkBtn,
-      this.actionButton("find-fields", ICON_FORM, "toolForm", "Form", "ttForm", "Find the fields to fill in"),
       this.actionButton("print", ICON_PRINT, "menuPrint", "Print"),
-      this.actionButton("identify-copy", ICON_IDENTIFY, "idTitle", "Identify a copy"),
-      this.actionButton("settings", ICON_SETTINGS, "menuSettings", "Settings"),
+      this.actionButton("find-fields", ICON_FORM, "toolForm", "Fill in", "ttForm", "Find the fields to fill in"),
+      this.actionButton("present", ICON_PRESENT, "menuPresent", "Present", "ttPresent", "Present (F5)"),
+      this.lockBtn,
+      this.actionButton("tour", ICON_TOUR, "tourMenu", "Welcome tour"),
     );
-    this.syncBookmark();
+    this.syncLock();
 
     this.annotateSeg = this.segment("tool-seg");
     for (const [g, icon, key, fb] of defs) this.annotateSeg.append(this.groupButton(g, icon, key, fb));
@@ -315,19 +315,22 @@ export class ToolRow {
     this.syncAll();
   }
 
-  setBookmarked(on: boolean): void {
-    if (on === this.bookmarked) return;
-    this.bookmarked = on;
-    this.syncBookmark();
+  setProtected(on: boolean): void {
+    if (on === this.locked) return;
+    this.locked = on;
+    this.syncLock();
+    this.fitRow();
   }
 
-  private syncBookmark(): void {
-    const b = this.bookmarkBtn;
-    b.classList.toggle("active", this.bookmarked);
-    b.setAttribute("aria-pressed", String(this.bookmarked));
-    b.title = this.bookmarked
-      ? this.tr("ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)")
-      : this.tr("ttEpubBookmark", "Bookmark this page (Ctrl+B)");
+  private syncLock(): void {
+    const label = this.lockBtn.querySelector("span")!;
+    label.textContent = this.locked ? this.tr("pwRemoveOk", "Remove protection") : this.tr("pwProtectOk", "Protect");
+    this.lockBtn.innerHTML = this.locked ? ICON_LOCK : ICON_UNLOCK;
+    this.lockBtn.append(label);
+    this.lockBtn.classList.toggle("locked", this.locked);
+    this.lockBtn.title = this.locked
+      ? this.tr("ttLockOn", "Protected: remove the password")
+      : this.tr("ttLockOff", "Protect with a password");
   }
 
   setPending(pending: boolean): void {
@@ -460,7 +463,7 @@ export class ToolRow {
     if (this.redactQuery) this.redactQuery.placeholder = this.tr("redactFindPlaceholder", "Word or phrase…");
     this.renderSignatures();
     this.renderStamps();
-    this.syncBookmark();
+    this.syncLock();
     this.syncHint();
     this.syncSummary();
   }
@@ -1328,7 +1331,7 @@ export class ToolRow {
     return b;
   }
 
-  private actionButton(type: "bookmark" | "find-fields" | "print" | "identify-copy" | "settings", icon: string, key: Key, fb: string, ttKey: Key = key, ttFb: string = fb): HTMLButtonElement {
+  private actionButton(type: "print" | "find-fields" | "present" | "password" | "tour", icon: string, key: Key, fb: string, ttKey: Key = key, ttFb: string = fb): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tool-btn";

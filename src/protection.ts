@@ -4,10 +4,10 @@ import type { Messages } from "./messages";
 export interface ProtectionDeps {
   session: Pick<DocumentSession, "isOpen" | "isProtected" | "hasPendingPassword" | "unlock" | "protect">;
   toolbar: {
-    setProtected(on: boolean): void;
     setReadOnly(on: boolean): void;
     onReadOnlyRefused(cb: () => void): void;
   };
+  showProtected(on: boolean): void;
   passwords: {
     askCurrent(check: (pw: string) => boolean): Promise<boolean>;
     askNew(): Promise<string | null>;
@@ -24,7 +24,7 @@ export class Protection {
 
   sync(): void {
     const s = this.d.session;
-    this.d.toolbar.setProtected(s.isProtected || s.hasPendingPassword);
+    this.d.showProtected(s.isProtected || s.hasPendingPassword);
     this.d.toolbar.setReadOnly(s.isProtected);
   }
 

@@ -8,11 +8,9 @@ export interface ToolboxTool {
 export interface TileLook {
   icon?: string;
   title?: string;
-  on?: boolean;
   current?: boolean;
 }
 
-const COLUMNS = 3;
 const KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Enter", " "]);
 
 export class Toolbox {
@@ -76,7 +74,6 @@ export class Toolbox {
     const tile = this.tiles.get(id)!;
     if (look.icon !== undefined) tile.querySelector(".toolbox-icon")!.innerHTML = look.icon;
     if (look.title !== undefined) tile.title = look.title;
-    if (look.on !== undefined) tile.classList.toggle("on", look.on);
     if (look.current !== undefined) {
       tile.classList.toggle("current", look.current);
       tile.setAttribute("aria-pressed", String(look.current));
@@ -117,10 +114,8 @@ export class Toolbox {
     if (at < 0 || e.key === "Enter" || e.key === " ") return;
     e.preventDefault();
     const last = tiles.length - 1;
-    const next = e.key === "ArrowLeft" ? at - 1
-      : e.key === "ArrowRight" ? at + 1
-      : e.key === "ArrowUp" ? at - COLUMNS
-      : e.key === "ArrowDown" ? at + COLUMNS
+    const next = e.key === "ArrowLeft" || e.key === "ArrowUp" ? at - 1
+      : e.key === "ArrowRight" || e.key === "ArrowDown" ? at + 1
       : e.key === "Home" ? 0 : last;
     tiles[Math.min(last, Math.max(0, next))]?.focus();
   }

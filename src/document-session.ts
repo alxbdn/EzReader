@@ -301,7 +301,6 @@ export interface DocumentToolbarPort {
   allowed(): boolean;
   setSaving(on: boolean): void;
   flashSave(state: "ok" | "error"): void;
-  setProtected(on: boolean): void;
   setReadOnly(on: boolean): void;
   onReadOnlyRefused(cb: () => void): void;
 }
@@ -338,6 +337,7 @@ export interface DocumentViewPort {
   refreshInfo(): Promise<void>;
   setPageSelection(pages: number[]): void;
   setSidebarBusy(busy: boolean): void;
+  showProtected(on: boolean): void;
   onDirtyChange(dirty: boolean, displayName: string | null): void;
   onSourceChange(path: string | null): void;
   showBookmarks(pages: number[], names: ReadonlyMap<number, string>): void;
@@ -377,6 +377,7 @@ export class ActiveDocument {
     this.protection = new Protection({
       session: this.session,
       toolbar: view.toolbar,
+      showProtected: (on) => view.showProtected(on),
       passwords: host.passwords,
       msg: host.messages.msg,
       notify: (text, isError) => host.ui.notify(text, isError),

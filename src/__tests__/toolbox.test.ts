@@ -52,10 +52,10 @@ describe("Toolbox", () => {
     expect(box.isOpen).toBe(false);
   });
 
-  it("moves with the arrow keys in rows of three", () => {
+  it("moves with the arrow keys along the row", () => {
     const { box, press, focused } = mount();
     box.open();
-    for (const [key, id] of [["ArrowRight", "b"], ["ArrowDown", "e"], ["ArrowDown", "g"], ["ArrowUp", "d"], ["ArrowLeft", "c"], ["End", "g"], ["ArrowRight", "g"], ["Home", "a"], ["ArrowUp", "a"]] as const) {
+    for (const [key, id] of [["ArrowRight", "b"], ["ArrowDown", "c"], ["ArrowDown", "d"], ["ArrowUp", "c"], ["ArrowLeft", "b"], ["End", "g"], ["ArrowRight", "g"], ["Home", "a"], ["ArrowUp", "a"]] as const) {
       press(key);
       expect(focused(), key).toBe(id);
     }
@@ -79,11 +79,11 @@ describe("Toolbox", () => {
 
   it("shows the state of a tool", () => {
     const { box, tile } = mount();
-    box.show("b", { icon: `<svg data-icon="new"></svg>`, title: "Remove", on: true, current: true });
+    box.show("b", { icon: `<svg data-icon="new"></svg>`, title: "Remove", current: true });
     box.label("b").textContent = "Unlock";
     expect(tile("b").querySelector("[data-icon=new]")).not.toBeNull();
     expect(tile("b").title).toBe("Remove");
-    expect(tile("b").className).toBe("toolbox-tile on current");
+    expect(tile("b").className).toBe("toolbox-tile current");
     expect(tile("b").getAttribute("aria-pressed")).toBe("true");
     expect(tile("b").textContent).toBe("Unlock");
   });
