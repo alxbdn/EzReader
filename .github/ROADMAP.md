@@ -17,7 +17,6 @@ What EzReader plans for the next twelve months, in rough order. Plans change; th
 
 ## Features
 
-- A studio panel that gathers tool options and the list of annotations.
 - Better PDF form filling: more field types, and validation.
 - Faster opening and lower memory on very large PDFs.
 - More interface languages, contributed by users.

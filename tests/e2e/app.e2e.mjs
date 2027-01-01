@@ -541,7 +541,7 @@ function activeTab() {
 }
 
 function listedAnnotations() {
-  return driver.executeScript(() => document.querySelectorAll(".studio-ann").length);
+  return driver.executeScript(() => document.querySelectorAll(".sb-annotations .sb-mark").length);
 }
 
 async function otherWindow() {
@@ -1168,6 +1168,8 @@ describe("tools", () => {
     await click("[data-group=redact]");
     await click("[data-redact=area]");
     await waitForStillPage();
+    await driver.executeScript(() => { document.getElementById("viewer-scroll").scrollTop = 0; });
+    await waitForStillPage();
     const page = await driver.findElement(By.css("#viewer-scroll .page-wrapper"));
     const { width, height } = await page.getRect();
     await driver.actions({ async: true })
@@ -1520,9 +1522,9 @@ describe("tour: annotation tools", () => {
   test("shapes: a rectangle, an ellipse and an arrow, with undo, redo and duplicate", async () => {
     const file = await openToMark();
     await pickTool("annotate", "shapes");
-    await pickOption("Rectangle");
+    await pickOption("Frame");
     await dragOnPage([0.2, 0.35], [0.4, 0.45]);
-    await pickOption("Ellipse");
+    await pickOption("Circle");
     await dragOnPage([0.5, 0.35], [0.7, 0.45]);
     await pickOption("Arrow");
     await dragOnPage([0.2, 0.6], [0.6, 0.7]);
@@ -1633,7 +1635,7 @@ describe("tour: editing tools", () => {
     writeFileSync(picture, Buffer.from(png, "base64"));
     await answerCommand("open_image_dialog", picture);
     await click("[data-group=image]");
-    await click(".opt-panel:not([hidden]) .opt-browse");
+    await click(".opt-panel:not([hidden]) .opt-tile");
     await until("the picture", async () => (await listedAnnotations()) === 3);
     await ctrl("s");
     await until("three annotations in the file", async () => (await invoke("read_annotations", { filePath: file })).length === 3);
@@ -1654,7 +1656,7 @@ describe("tour: editing tools", () => {
   test("Redact finds and marks every place of a word", async () => {
     const file = await openToEdit();
     await pickTool("edit", "redact");
-    await driver.findElement(By.css(".redact-find-row input")).sendKeys("words", Key.ENTER);
+    await driver.findElement(By.css(".opt-find input")).sendKeys("words", Key.ENTER);
     await until("one mark per page", async () => (await listedAnnotations()) === 2);
     await answerCommand("plugin:dialog|message", "Yes");
     await ctrl("s");

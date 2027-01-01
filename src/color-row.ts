@@ -1,5 +1,6 @@
 import { ICON_EYEDROPPER } from "./icons";
 import { hexToRgb, rgbToHex, type RgbColor } from "./models";
+import { Popover } from "./popover";
 
 export function pickScreenColor(cancelEl?: Element | null): Promise<string | null> {
   return new Promise((resolve) => {
@@ -90,13 +91,18 @@ function canvasPixel(el: HTMLCanvasElement, x: number, y: number): string | null
 const NONE_SWATCH = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 23 23 1" stroke="#E53935" stroke-width="1.8"/></svg>`;
 
 export interface ColorRowOptions {
-  icon: string;
   title: string;
   presets: [string, string][];
   noneTitle?: string;
   customTitle: string;
   eyedropperTitle?: string;
+  labelled?: boolean;
   onPick: (color: RgbColor | null) => void;
+}
+
+function tickOn(hex: string): string {
+  const { r, g, b } = hexToRgb(hex);
+  return r * 0.3 + g * 0.59 + b * 0.11 > 150 ? "#18181b" : "#ffffff";
 }
 
 export function parseHex(text: string): RgbColor | null {
@@ -107,60 +113,55 @@ export function parseHex(text: string): RgbColor | null {
 
 export class ColorRow {
   readonly el: HTMLElement;
-  private icon: HTMLElement;
   private label: HTMLElement;
-  private swatchRow: HTMLElement;
-  private hexWrap: HTMLElement;
+  private dropBtn: HTMLButtonElement;
+  private dot: HTMLElement;
+  private drop: Popover;
   private hexChip: HTMLElement;
   private hexInput: HTMLInputElement;
   private noneBtn: HTMLButtonElement | null = null;
   private swatches: HTMLButtonElement[] = [];
-  private customWrap: HTMLButtonElement;
   private picker: HsvPicker;
+  private current: string | null = null;
 
   constructor(private opts: ColorRowOptions) {
     this.el = document.createElement("div");
     this.el.className = "color-row";
-    this.icon = document.createElement("span");
-    this.icon.className = "color-row-icon";
-    this.icon.innerHTML = opts.icon;
+    this.el.setAttribute("role", "group");
     this.label = document.createElement("span");
-    this.label.className = "color-row-label";
-    this.swatchRow = document.createElement("div");
-    this.swatchRow.className = "color-row-swatches";
-    this.el.append(this.icon, this.label, this.swatchRow);
+    this.label.className = "opt-label";
+    this.label.hidden = !opts.labelled;
 
+    this.dropBtn = this.button("color-drop");
+    this.dot = document.createElement("span");
+    this.dot.className = "color-dot";
+    this.dropBtn.append(this.dot);
+
+    const swatchRow = document.createElement("div");
+    swatchRow.className = "color-row-swatches";
     if (opts.noneTitle !== undefined) {
-      this.noneBtn = this.swatch("color-swatch none");
+      this.noneBtn = this.button("color-swatch none");
       this.noneBtn.innerHTML = NONE_SWATCH;
-      this.noneBtn.addEventListener("click", () => { this.closePicker(); this.set(null); opts.onPick(null); });
-      this.swatchRow.append(this.noneBtn);
+      this.noneBtn.addEventListener("click", () => this.choose(null));
+      swatchRow.append(this.noneBtn);
     }
     for (const [hex] of opts.presets) {
-      const b = this.swatch("color-swatch");
+      const b = this.button("color-swatch");
       b.style.background = hex;
+      b.style.setProperty("--tick", tickOn(hex));
       b.dataset["hex"] = hex.toLowerCase();
-      b.addEventListener("click", () => { const c = hexToRgb(hex); this.closePicker(); this.set(c); opts.onPick(c); });
+      b.addEventListener("click", () => this.choose(hexToRgb(hex)));
       this.swatches.push(b);
-      this.swatchRow.append(b);
+      swatchRow.append(b);
     }
 
-    this.customWrap = this.swatch("color-swatch custom");
-    this.customWrap.setAttribute("aria-expanded", "false");
-    this.customWrap.addEventListener("click", () => this.togglePicker());
-    this.swatchRow.append(this.customWrap);
-
-    this.picker = new HsvPicker((c) => { this.set(c); opts.onPick(c); }, async (dropper) => {
+    this.picker = new HsvPicker((c) => this.pick(c), async (dropper) => {
       const hex = await pickScreenColor(dropper);
-      if (!hex) return;
-      const c = hexToRgb(hex);
-      this.set(c);
-      opts.onPick(c);
+      if (hex) this.pick(hexToRgb(hex));
     });
-    this.el.append(this.picker.el);
 
-    this.hexWrap = document.createElement("label");
-    this.hexWrap.className = "color-hex";
+    const hexWrap = document.createElement("label");
+    hexWrap.className = "color-hex";
     this.hexChip = document.createElement("span");
     this.hexChip.className = "color-hex-chip";
     this.hexInput = document.createElement("input");
@@ -171,64 +172,72 @@ export class ColorRow {
     const fmt = document.createElement("span");
     fmt.className = "color-hex-fmt";
     fmt.textContent = "Hex";
-    this.hexWrap.append(this.hexChip, this.hexInput, fmt);
-    const commit = () => {
-      const c = parseHex(this.hexInput.value);
-      if (c) { this.set(c); opts.onPick(c); } else this.showHex();
-    };
-    this.hexInput.addEventListener("change", commit);
+    hexWrap.append(this.hexChip, this.hexInput, fmt);
+    this.hexInput.addEventListener("change", () => this.commitHex());
     this.hexInput.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Enter") { e.preventDefault(); commit(); this.hexInput.blur(); }
-      if (e.key === "Escape") { e.preventDefault(); this.showHex(); this.hexInput.blur(); }
+      if (e.key !== "Escape") e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); this.commitHex(); this.hexInput.blur(); }
     });
-    this.el.append(this.hexWrap);
+
+    const menu = document.createElement("div");
+    menu.className = "opt-menu color-menu";
+    menu.append(swatchRow, this.picker.el, hexWrap);
+    const anchor = document.createElement("div");
+    anchor.className = "opt-drop";
+    anchor.append(this.dropBtn, menu);
+    this.el.append(this.label, anchor);
+    this.drop = new Popover(this.dropBtn, menu, {
+      hover: true,
+      busy: () => this.picker.dragging || document.documentElement.classList.contains("eyedropping"),
+    });
     this.setTitles(opts.title, opts.presets.map(p => p[1]), opts.noneTitle, opts.customTitle, opts.eyedropperTitle);
   }
 
   setTitles(title: string, names: string[], noneTitle: string | undefined, customTitle: string, eyedropperTitle = "Pick a color from the screen"): void {
-    this.icon.title = title;
     this.label.textContent = title;
+    this.el.setAttribute("aria-label", title);
+    this.dropBtn.title = title;
+    this.dropBtn.setAttribute("aria-label", title);
     this.hexInput.setAttribute("aria-label", `${title} (hex)`);
     this.swatches.forEach((b, i) => { b.title = names[i] ?? ""; b.setAttribute("aria-label", b.title); });
     if (this.noneBtn && noneTitle !== undefined) { this.noneBtn.title = noneTitle; this.noneBtn.setAttribute("aria-label", noneTitle); }
-    this.customWrap.title = customTitle;
-    this.customWrap.setAttribute("aria-label", customTitle);
     this.picker.setLabel(customTitle, eyedropperTitle);
+  }
+
+  offerNone(offered: boolean): void {
+    if (this.noneBtn) this.noneBtn.hidden = !offered;
   }
 
   set(color: RgbColor | null): void {
     const hex = color ? rgbToHex(color).toLowerCase() : null;
     this.current = hex;
     this.showHex();
-    let matched = false;
-    for (const b of this.swatches) {
-      const on = b.dataset["hex"] === hex;
-      b.classList.toggle("on", on);
-      matched ||= on;
-    }
-    this.noneBtn?.classList.toggle("on", hex === null);
-    const isCustom = hex !== null && !matched;
-    this.customWrap.classList.toggle("on", isCustom);
-    if (hex && !this.picker.dragging) this.picker.setHex(hex);
-    this.customWrap.style.setProperty("--custom", isCustom && hex ? hex : "transparent");
+    for (const b of this.swatches) this.mark(b, b.dataset["hex"] === hex);
+    if (this.noneBtn) this.mark(this.noneBtn, hex === null);
+    if (!this.picker.dragging) this.picker.setHex(hex ?? "#ffffff");
+    this.dot.classList.toggle("none", hex === null);
+    this.dot.style.background = hex ?? "";
   }
 
-  private current: string | null = null;
-
-  private togglePicker(): void {
-    if (this.picker.el.hidden) {
-      this.picker.setHex(this.current ?? "#ff0000");
-      this.picker.el.hidden = false;
-      this.customWrap.setAttribute("aria-expanded", "true");
-    } else {
-      this.closePicker();
-    }
+  private choose(color: RgbColor | null): void {
+    this.drop.close();
+    this.pick(color);
   }
 
-  private closePicker(): void {
-    this.picker.el.hidden = true;
-    this.customWrap.setAttribute("aria-expanded", "false");
+  private pick(color: RgbColor | null): void {
+    this.set(color);
+    this.opts.onPick(color);
+  }
+
+  private mark(b: HTMLButtonElement, on: boolean): void {
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  }
+
+  private commitHex(): void {
+    const c = parseHex(this.hexInput.value);
+    if (c) this.pick(c);
+    else this.showHex();
   }
 
   private showHex(): void {
@@ -238,7 +247,7 @@ export class ColorRow {
     this.hexChip.classList.toggle("none", this.current === null);
   }
 
-  private swatch(cls: string): HTMLButtonElement {
+  private button(cls: string): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = cls;
@@ -317,8 +326,7 @@ export class HsvPicker {
 
   constructor(private onPick: (c: RgbColor) => void, onDropper: (dropper: HTMLElement) => Promise<void>) {
     this.el = document.createElement("div");
-    this.el.className = "color-picker-pop";
-    this.el.hidden = true;
+    this.el.className = "color-picker";
     this.sv = document.createElement("div");
     this.sv.className = "cp-sv";
     this.sv.tabIndex = 0;

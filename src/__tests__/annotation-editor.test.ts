@@ -6,6 +6,7 @@ import {
   defaultToolState,
   type HighlightAnnotation,
   type InkAnnotation,
+  type NoteAnnotation,
   type RectAnnotation,
   type SignatureAnnotation,
   type TextAnnotation,
@@ -76,6 +77,17 @@ const makeSignature = (page = 2): SignatureAnnotation => ({
   color: { r: 1, g: 2, b: 3 },
 });
 
+const makeNote = (): NoteAnnotation => ({
+  kind: "note",
+  page: 1,
+  x: 0,
+  y: 0,
+  width: 90,
+  height: 60,
+  content: "",
+  color: { r: 254, g: 240, b: 138 },
+});
+
 const owner = () => ({ selectionLost: vi.fn<() => void>() }) satisfies SelectionOwner;
 
 function setup() {
@@ -94,6 +106,8 @@ function setup() {
       showShape: (_a, panel) => log.push(`show shape ${panel}`),
       showHighlight: () => log.push("show highlight"),
       showSignature: () => log.push("show signature"),
+      showNote: () => log.push("show note"),
+      showStamp: () => log.push("show stamp"),
       hide: (p) => log.push(`hide ${p}`),
     },
   );
@@ -206,28 +220,32 @@ describe("ToolSelection and AnnotationEditor", () => {
     expect(log).toEqual([]);
   });
 
-  it("reorders text boxes and shapes inside AnnotationSession, ignoring highlights", () => {
+  it("recolors a selected sticky note", () => {
     const { log, tools, session, editor } = setup();
-    const first = makeText(1);
-    const second = makeRect(1);
-    const hl = makeHighlight(1);
-    session.add(first);
-    session.add(second);
-    session.add(hl);
-
-    tools.select(hl);
-    log.length = 0;
-    editor.reorder("up");
-    expect(log).toEqual([]);
-
-    tools.select(second);
-    log.length = 0;
-    editor.reorder("down");
-    expect(log).toEqual(["redraw 1"]);
-    expect(session.forPage(1).indexOf(second)).toBeLessThan(session.forPage(1).indexOf(first));
+    const note = makeNote();
+    session.add(note);
+    tools.select(note);
+    expect(log).toEqual(["show note"]);
+    editor.restyle({ ...defaultToolState(), noteColor: { r: 1, g: 2, b: 3 } });
+    expect(note.color).toEqual({ r: 1, g: 2, b: 3 });
   });
 
-  it("drops selection and hides all four panels including signatures, or releases quietly", () => {
+  it("takes a whole drag back with one undo, and the next drag with another", () => {
+    const { tools, session, editor } = setup();
+    session.add(makeRect());
+    const width = () => (session.forPage(1)[0] as RectAnnotation).strokeWidth;
+    tools.select(session.forPage(1)[0]!);
+    for (const strokeWidth of [3, 4, 5]) editor.restyle({ ...defaultToolState(), strokeWidth });
+    editor.settle();
+    for (const strokeWidth of [6, 7]) editor.restyle({ ...defaultToolState(), strokeWidth });
+    expect(width()).toBe(7);
+    session.undo();
+    expect(width()).toBe(5);
+    session.undo();
+    expect(width()).toBe(2);
+  });
+
+  it("drops selection and hides every panel including signatures, or releases quietly", () => {
     const { log, tools, session, editor } = setup();
     const sig = makeSignature(2);
     session.add(sig);
@@ -270,7 +288,7 @@ describe("ToolSelection and AnnotationEditor", () => {
 });
 
 describe("AnnotationWorkbench", () => {
-  it("shares one ActiveToolState between tool controls, studio panel, and selected annotation restyling", () => {
+  it("shares one ActiveToolState between tool controls, options bar, and selected annotation restyling", () => {
     document.body.innerHTML = `<div id="bar"></div><div id="area"></div>`;
     const redrawn: number[] = [];
     const session = new AnnotationSession();
@@ -285,9 +303,9 @@ describe("AnnotationWorkbench", () => {
     const text = makeText(1, true);
     session.add(text);
     workbench.tools.select(text);
-    expect(workbench.studioEl.querySelector(".studio-title")!.textContent).toBe("Text");
+    expect(workbench.optionsEl.hidden).toBe(false);
 
-    const sizeSelect = workbench.studioEl.querySelector<HTMLSelectElement>(".opt-size")!;
+    const sizeSelect = workbench.optionsEl.querySelector<HTMLSelectElement>(".opt-size")!;
     sizeSelect.value = "24";
     sizeSelect.dispatchEvent(new Event("change"));
 
@@ -315,5 +333,71 @@ describe("AnnotationWorkbench", () => {
     workbench.removeAnnotation(text);
     expect(workbench.selected).toBeNull();
     expect(session.has(text)).toBe(false);
+  });
+
+  function mountBar() {
+    document.body.innerHTML = `<div id="bar"></div><div id="area"></div>`;
+    const session = new AnnotationSession();
+    const duplicate = vi.fn();
+    const moveBar = vi.fn((change: () => number) => { change(); });
+    const workbench = new AnnotationWorkbench(session, { redraw: () => {}, duplicate, moveBar });
+    workbench.mount(document.getElementById("bar")!, document.getElementById("area")!);
+    workbench.setLoaded(true);
+    const bar = workbench.optionsEl;
+    const action = (name: string) => bar.querySelector<HTMLButtonElement>(`[data-mark=${name}]`)!;
+    return { session, workbench, bar, action, duplicate, moveBar };
+  }
+
+  it("shows the bar for a tool or a selected annotation only, and never in Read mode", () => {
+    const { session, workbench, bar, moveBar } = mountBar();
+    expect(bar.hidden).toBe(true);
+    workbench.setMode("annotate");
+    expect(bar.hidden).toBe(true);
+    document.querySelector<HTMLButtonElement>("[data-group=pencil]")!.click();
+    expect(bar.hidden).toBe(false);
+    workbench.clearActiveTool();
+    expect(bar.hidden).toBe(true);
+
+    const rect = makeRect();
+    session.add(rect);
+    workbench.tools.select(rect);
+    expect(bar.hidden).toBe(false);
+    workbench.setMode("read");
+    expect(bar.hidden).toBe(true);
+    expect(workbench.tools.floating).toBe(true);
+    workbench.setMode("edit");
+    expect(bar.hidden).toBe(false);
+    expect(workbench.tools.floating).toBe(false);
+    expect(moveBar).toHaveBeenCalledTimes(5);
+  });
+
+  it("waits for the mouse button to go up before the bar moves the page", () => {
+    vi.useFakeTimers();
+    const { session, workbench, bar } = mountBar();
+    workbench.setMode("annotate");
+    const rect = makeRect();
+    session.add(rect);
+    document.getElementById("area")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    workbench.tools.select(rect);
+    expect(bar.hidden).toBe(true);
+    window.dispatchEvent(new MouseEvent("pointerup"));
+    vi.runAllTimers();
+    expect(bar.hidden).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("copies a selected annotation and deletes it", () => {
+    const { session, workbench, action, duplicate } = mountBar();
+    workbench.setMode("annotate");
+    const a = makeRect(), b = makeRect();
+    session.add(a);
+    session.add(b);
+    workbench.tools.select(b);
+    action("copy").click();
+    expect(duplicate).toHaveBeenCalledWith(b);
+    action("delete").click();
+    expect(session.forPage(1)).toHaveLength(1);
+    expect(session.forPage(1)[0]).toBe(a);
+    expect(workbench.optionsEl.hidden).toBe(true);
   });
 });

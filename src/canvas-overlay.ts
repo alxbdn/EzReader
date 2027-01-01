@@ -478,7 +478,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private syncSelectionPill(): void {
-    const ann = this.selected && this.committed.includes(this.selected) && this.selected !== this.editingAnn
+    const ann = this.tools.floating
+      && this.selected && this.committed.includes(this.selected) && this.selected !== this.editingAnn
       && (this.activeTool === "select" || this.selected.kind === "highlight")
       ? this.selected
       : null;
@@ -580,6 +581,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
         },
       );
       picker.setLabel(pillLabels.customColor, pillLabels.eyedropper);
+      picker.el.className = "color-picker-pop";
+      picker.el.hidden = true;
       const custom = document.createElement("button");
       custom.type = "button";
       custom.className = "sel-pill-swatch custom";
@@ -682,15 +685,20 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     return textUnder(layer, boxes);
   }
 
-  private async copyHighlight(ann: HighlightAnnotation, btn: HTMLButtonElement): Promise<void> {
+  async copyWords(ann: HighlightAnnotation): Promise<boolean> {
     const selected = window.getSelection()?.toString() ?? "";
     const text = selected || this.highlightText(ann);
-    if (!text) return;
+    if (!text) return false;
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch {
-      return;
+      return false;
     }
+  }
+
+  private async copyHighlight(ann: HighlightAnnotation, btn: HTMLButtonElement): Promise<void> {
+    if (!await this.copyWords(ann)) return;
     btn.innerHTML = ICON_CHECK;
     btn.classList.add("done");
     setTimeout(() => {
@@ -1714,6 +1722,20 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
   };
 
+  private keepPageStill(change: () => void): void {
+    const scrollEl = document.getElementById("viewer-scroll");
+    const top = this.container.getBoundingClientRect().top;
+    const hold = (): void => {
+      if (!scrollEl || !this.container.isConnected) return;
+      const moved = this.container.getBoundingClientRect().top - top;
+      if (Math.abs(moved) >= 1) scrollEl.scrollTop += moved;
+    };
+    scrollEl?.addEventListener("scroll", hold);
+    change();
+    hold();
+    setTimeout(() => { scrollEl?.removeEventListener("scroll", hold); hold(); }, 300);
+  }
+
   private openTextInput(left: number, top: number, widthPx: number): void {
     const container = this.container;
     const fontSize  = this.style.fontSize * this.scale;
@@ -1736,16 +1758,10 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     `;
 
     const cleanup = (): void => {
-      const scrollEl = document.getElementById("viewer-scroll");
-      const savedScroll = scrollEl?.scrollTop ?? 0;
-      const lock = () => { scrollEl!.scrollTop = savedScroll; };
-      if (scrollEl) scrollEl.addEventListener("scroll", lock);
-      input.remove();
-      document.removeEventListener("mousedown", outsideClick, true);
-      if (scrollEl) {
-        scrollEl.scrollTop = savedScroll;
-        setTimeout(() => { scrollEl.removeEventListener("scroll", lock); scrollEl.scrollTop = savedScroll; }, 300);
-      }
+      this.keepPageStill(() => {
+        input.remove();
+        document.removeEventListener("mousedown", outsideClick, true);
+      });
     };
 
     const commit = (): void => {
@@ -1854,16 +1870,10 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     `;
     const finish = (): void => {
       this.editingAnn = null;
-      const scrollEl = document.getElementById("viewer-scroll");
-      const savedScroll = scrollEl?.scrollTop ?? 0;
-      const lock = () => { scrollEl!.scrollTop = savedScroll; };
-      if (scrollEl) scrollEl.addEventListener("scroll", lock);
-      input.remove();
-      document.removeEventListener("mousedown", outsideClick, true);
-      if (scrollEl) {
-        scrollEl.scrollTop = savedScroll;
-        setTimeout(() => { scrollEl.removeEventListener("scroll", lock); scrollEl.scrollTop = savedScroll; }, 300);
-      }
+      this.keepPageStill(() => {
+        input.remove();
+        document.removeEventListener("mousedown", outsideClick, true);
+      });
     };
     const commit = (): void => {
       if (!input.isConnected) return;

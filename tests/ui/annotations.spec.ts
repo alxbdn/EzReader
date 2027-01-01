@@ -30,28 +30,26 @@ async function drawRect(page: Page, from: [number, number], to: [number, number]
   await page.click("[data-group=shapes]");
   await drag(page, from, to);
   await page.keyboard.press("Escape");
-  await panelOpen(page);
   await settle(page, 150);
 }
 
-async function panelOpen(page: Page) {
-  const expand = page.locator(".studio-panel.collapsed .studio-expand");
-  if (await expand.count()) {
-    await expand.click();
-    await settle(page, 250);
-  }
-}
-
-const options = (page: Page) => page.locator(".studio-panel .opt-panel:not([hidden])");
-const rows = (page: Page) => page.locator(".studio-ann");
+const options = (page: Page) => page.locator(".tb-options .opt-panel:not([hidden])");
+const actions = (page: Page) => page.locator(".tb-options .opt-actions");
+const rows = (page: Page) => page.locator(".sb-annotations .sb-mark");
+const rowPage = (page: Page, n = 0) => rows(page).nth(n).locator(".epub-mark-page");
 const slider = (page: Page, n: number) => options(page).locator(".slider-row input:visible").nth(n);
+
+async function pickColor(page: Page, hex: string) {
+  await options(page).locator(".color-drop:visible").first().click();
+  await options(page).locator(`.color-menu:visible .color-swatch[data-hex='${hex}']`).click();
+  await expect(options(page).locator(".color-menu:visible")).toHaveCount(0);
+}
 
 test.describe("annotation editing", () => {
   test("highlight text, recolor it and copy its words", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     await page.click("[data-group=highlight]");
     await selectWords(page, 0, 2);
     await expect(rows(page)).toHaveCount(1);
@@ -60,16 +58,15 @@ test.describe("annotation editing", () => {
 
     await page.keyboard.press("Escape");
 
-    await panelOpen(page);
     const span = (await page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span").first().boundingBox())!;
     await page.mouse.click(span.x + 5, span.y + span.height / 2);
-    await expect(page.locator(".sel-pill")).toBeVisible();
-    await page.click(".sel-pill-color");
-    await page.click(".sel-pill-swatch >> nth=1");
-    expect((await saved(page))[0]!.color).not.toEqual(first!.color);
+    await expect(actions(page)).toBeVisible();
+    await expect(page.locator(".sel-pill")).toHaveCount(0);
+    await pickColor(page, "#bbf7d0");
+    expect((await saved(page))[0]!.color).toEqual({ r: 187, g: 247, b: 208 });
 
     await page.mouse.click(span.x + 5, span.y + span.height / 2);
-    await page.click(".sel-pill-copy");
+    await page.click("[data-mark=copy]");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("contrat");
 
     await page.mouse.click(span.x + 5, span.y + span.height / 2);
@@ -86,7 +83,6 @@ test.describe("annotation editing", () => {
     const baseline = 100, size = 48;
     await start(page, { stub: { startupFile: "/docs/tails.pdf", pages: 1 }, files: { "tails.pdf": pdfFile([[{ x: 60, y: baseline, size, text: "Happy gym" }]]) } });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     await page.click("[data-group=highlight]");
     await selectWords(page, 0, 0);
     await expect(rows(page)).toHaveCount(1);
@@ -112,16 +108,15 @@ test.describe("annotation editing", () => {
     expect(colors.blend).toBe("normal");
   });
 
-  test("a right-click on a highlight gives any color, and one undo takes a whole drag back", async ({ page }) => {
+  test("a right-click on a highlight in Read mode gives any color, and one undo takes a whole drag back", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     await page.click("[data-group=highlight]");
     await selectWords(page, 0, 2);
     await expect(rows(page)).toHaveCount(1);
     const before = (await saved(page))[0]!.color;
     await page.keyboard.press("Escape");
-    await panelOpen(page);
+    await page.click("[data-mode=read]");
 
     const span = (await page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span").first().boundingBox())!;
     await page.mouse.click(span.x + 5, span.y + span.height / 2, { button: "right" });
@@ -156,14 +151,40 @@ test.describe("annotation editing", () => {
     expect((await saved(page))[0]!.color).toEqual(before);
   });
 
-  test("restyle a selected shape and text box from the panel", async ({ page }) => {
+  test("the bar gives any color, and one undo takes a whole drag back", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
+    const box = await pageBox(page);
+    await drawRect(page, [box.x + 100, box.y + 200], [box.x + 250, box.y + 300]);
+    await page.mouse.click(box.x + 100, box.y + 250);
+    const before = (await saved(page))[0]!.color;
+    const field = options(page).locator(".cp-sv:visible");
+    await options(page).locator(".color-drop:visible").first().click();
+    await expect(field).toBeVisible();
+    await options(page).locator(".cp-hue:visible").fill("200");
+    const hued = (await saved(page))[0]!.color!;
+    expect(hued.b).toBeGreaterThan(hued.r);
+
+    const area = (await field.boundingBox())!;
+    await drag(page, [area.x + 20, area.y + 60], [area.x + area.width - 2, area.y + 2]);
+    await expect(field).toBeVisible();
+    const vivid = (await saved(page))[0]!.color!;
+    expect(vivid.b).toBeGreaterThan(240);
+    expect(vivid.r).toBeLessThan(20);
+
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.color).toEqual(hued);
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.color).toEqual(before);
+  });
+
+  test("restyle a selected shape and text box from the bar", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
     const box = await pageBox(page);
     await drawRect(page, [box.x + 100, box.y + 400], [box.x + 250, box.y + 500]);
     await page.mouse.click(box.x + 100, box.y + 450);
-    await options(page).locator(".color-swatch[data-hex='#2563eb']").first().click();
+    await pickColor(page, "#2563eb");
     const thickness = slider(page, 0);
     await thickness.fill(String(await thickness.getAttribute("max")));
     const rect = (await saved(page)).find((a) => a.kind === "rect")!;
@@ -176,12 +197,11 @@ test.describe("annotation editing", () => {
     await page.keyboard.type("Styled");
     await page.mouse.click(box.x + 10, box.y + box.height - 10);
     await page.keyboard.press("Escape");
-    await panelOpen(page);
     await settle(page, 200);
     await page.mouse.click(box.x + 108, box.y + 195);
     await options(page).locator(".opt-bold").click();
     await options(page).locator("select").first().selectOption("times");
-    await options(page).locator(".color-swatch[data-hex='#e53935']").first().click();
+    await pickColor(page, "#e53935");
     const text = (await saved(page)).find((a) => a.kind === "text")!;
     expect(text).toMatchObject({ content: "Styled", bold: true, fontFamily: "times", color: { r: 229, g: 57, b: 53 } });
   });
@@ -189,7 +209,6 @@ test.describe("annotation editing", () => {
   test("drag a shape onto the next page", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     await expect(async () => {
       await page.locator("#viewer-scroll").evaluate((el) => { el.scrollTop = 400; });
       await settle(page, 200);
@@ -199,23 +218,22 @@ test.describe("annotation editing", () => {
     const two = await pageBox(page, 1);
     const top = one.y + one.height - 120;
     await drawRect(page, [one.x + 100, top], [one.x + 200, top + 60]);
-    await expect(rows(page).first()).toHaveAttribute("data-page", "1");
+    await expect(rowPage(page)).toHaveText("1");
     await page.mouse.click(one.x + 125, top);
     await drag(page, [one.x + 125, top], [two.x + 120, two.y + 100]);
     await expect(rows(page)).toHaveCount(1);
-    await expect(rows(page).first()).toHaveAttribute("data-page", "2");
+    await expect(rowPage(page)).toHaveText("2");
     expect((await saved(page))[0]!.page).toBe(2);
     await page.keyboard.press("Control+z");
-    await expect(rows(page).first()).toHaveAttribute("data-page", "1");
+    await expect(rowPage(page)).toHaveText("1");
   });
 
   test("move a corner of a freeform redaction", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=edit]");
-    await panelOpen(page);
     await page.click("[data-group=redact]");
     await page.click("[data-redact=area]");
-    await page.click(".studio-panel button:visible:has-text(\"Freeform\")");
+    await page.click("[data-shape=lasso]");
     const box = await pageBox(page);
     const corners: [number, number][] = [[100, 300], [260, 300], [260, 420], [100, 420]];
     await page.mouse.move(box.x + corners[0]![0], box.y + corners[0]![1]);
@@ -224,23 +242,22 @@ test.describe("annotation editing", () => {
     await page.mouse.up();
     await expect(rows(page)).toHaveCount(1);
     await page.keyboard.press("Escape");
-    await panelOpen(page);
-    const pill = page.locator(".sel-pill");
+    const marked = actions(page);
     const outside: [number, number] = [box.x + 320, box.y + 470];
     const away: [number, number] = [box.x + 400, box.y + 150];
     await page.mouse.click(...outside);
-    await expect(pill).toHaveCount(0);
+    await expect(marked).toBeHidden();
     await page.mouse.click(box.x + 180, box.y + 360);
-    await expect(pill).toBeVisible();
+    await expect(marked).toBeVisible();
     await drag(page, [box.x + 260, box.y + 420], [box.x + 340, box.y + 490]);
     await page.mouse.click(...away);
-    await expect(pill).toHaveCount(0);
+    await expect(marked).toBeHidden();
     await page.mouse.click(...outside);
-    await expect(pill).toBeVisible();
+    await expect(marked).toBeVisible();
     await page.mouse.click(...away);
     await page.keyboard.press("Control+z");
     await page.mouse.click(...outside);
-    await expect(pill).toHaveCount(0);
+    await expect(marked).toBeHidden();
   });
 
   test("save while the cursor is still in the text", async ({ page }) => {
@@ -293,7 +310,6 @@ test.describe("annotation editing", () => {
   test("edit the words of a text box after placing it", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     const box = await pageBox(page);
     await page.click("[data-group=text]");
     await page.mouse.click(box.x + 100, box.y + 200);
@@ -301,8 +317,9 @@ test.describe("annotation editing", () => {
     await page.keyboard.type("Draft");
     await page.mouse.click(box.x + 10, box.y + box.height - 10);
     await page.keyboard.press("Escape");
-    await panelOpen(page);
-    await settle(page, 200);
+    await settle(page, 400);
+    await expect(page.locator(".tb-options")).toBeHidden();
+    expect((await pageBox(page)).y).toBe(box.y);
     await page.mouse.dblclick(box.x + 108, box.y + 195);
     await settle(page, 200);
     await page.keyboard.type("Final wording");
@@ -341,7 +358,6 @@ test.describe("annotation editing", () => {
   test("pick and delete annotations from the list", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     const one = await pageBox(page);
     await drawRect(page, [one.x + 100, one.y + 100], [one.x + 200, one.y + 160]);
     await page.locator("#viewer-scroll .page-wrapper").nth(3).scrollIntoViewIfNeeded();
@@ -351,16 +367,19 @@ test.describe("annotation editing", () => {
     await expect(rows(page)).toHaveCount(2);
 
     const scroll = page.locator("#viewer-scroll");
-    await page.locator(".studio-ann[data-page='1']").click();
+    await expect(rowPage(page, 0)).toHaveText("1");
+    await expect(rowPage(page, 1)).toHaveText("4");
+    await rows(page).nth(0).click();
     await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeLessThan(200);
-    await expect(page.locator(".sel-pill")).toBeVisible();
-    await page.locator(".studio-ann[data-page='4']").focus();
+    await expect(actions(page)).toBeVisible();
+    await rows(page).nth(1).focus();
     await page.keyboard.press("Enter");
     await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
 
-    await page.locator(".studio-ann[data-page='4'] .studio-ann-del").click();
+    await rows(page).nth(1).hover();
+    await rows(page).nth(1).locator(".epub-mark-remove").click();
     await expect(rows(page)).toHaveCount(1);
-    await page.locator(".studio-ann[data-page='1']").focus();
+    await rows(page).nth(0).focus();
     await page.keyboard.press("Delete");
     await expect(rows(page)).toHaveCount(0);
     await page.keyboard.press("Control+z");
@@ -371,7 +390,6 @@ test.describe("annotation editing", () => {
     await start(page, { stub: { startupFile: "/docs/form.pdf" }, files: { "form.pdf": harbourPaper() } });
     await expect(page.locator("#viewer-scroll .page-wrapper")).toHaveCount(2);
     await page.click("[data-mode=edit]");
-    await panelOpen(page);
     await page.click(".edit-tools [data-group=stamp]");
     await page.click("[data-mark=cross]");
     const size = slider(page, 0);
@@ -390,7 +408,6 @@ test.describe("annotation editing", () => {
     expect(placed[1]!.width).toBeCloseTo(8 * smallest, 2);
 
     await page.keyboard.press("Escape");
-    await panelOpen(page);
     await settle(page, 300);
     const now = await pageBox(page);
     const small = at(now, 200), large = at(now, 300);
@@ -412,7 +429,6 @@ test.describe("annotation editing", () => {
   test("finish a shape released past the page edge", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    await panelOpen(page);
     await expect(async () => {
       await page.locator("#viewer-scroll").evaluate((el) => { el.scrollTop = 400; });
       await settle(page, 200);

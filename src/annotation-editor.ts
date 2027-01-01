@@ -6,9 +6,11 @@ import {
   type FontFamilyValue,
   type HighlightAnnotation,
   type InkAnnotation,
+  type NoteAnnotation,
   type RectAnnotation,
   type RgbColor,
   type SignatureAnnotation,
+  type StampAnnotation,
   type TextAnnotation,
   type ToolKind,
 } from "./models";
@@ -17,8 +19,9 @@ import type { Translations } from "./i18n";
 import type { AppMode, ToolbarEvent } from "./toolbar";
 import type { ScopePages } from "./adjust-view";
 import { SIGNATURE_INK } from "./signature-ink";
-import { StudioPanel, followTool } from "./studio-panel";
-import { ToolRow, type SignatureChip, type StampChip } from "./tool-row";
+import { copyable } from "./annotation-clipboard";
+import type { RedactPatternKind } from "./redact-patterns";
+import { ToolRow, type MarkAction, type MarkTools, type SignatureChip, type StampChip, type StampSizes } from "./tool-row";
 
 export type ShapeAnnotation = RectAnnotation | CircleAnnotation | InkAnnotation;
 
@@ -28,6 +31,7 @@ export interface SelectionOwner {
 
 export class ToolSelection {
   readonly state: ActiveToolState = defaultToolState();
+  floating = true;
   private _selected: Annotation | null = null;
   private owner: SelectionOwner | null = null;
   private selectHandlers: ((ann: Annotation | null) => void)[] = [];
@@ -65,15 +69,17 @@ export class ToolSelection {
   }
 }
 
-export type StylePanel = "text" | "shape" | "highlight" | "signature";
+export type StylePanel = "text" | "shape" | "highlight" | "signature" | "note" | "stamp";
 
-const ALL_PANELS: readonly StylePanel[] = ["text", "shape", "highlight", "signature"];
+const ALL_PANELS: readonly StylePanel[] = ["text", "shape", "highlight", "signature", "note", "stamp"];
 
 export interface StylePanels {
   showText(ann: TextAnnotation): void;
   showShape(ann: ShapeAnnotation, panel: "pencil" | "shapes"): void;
   showHighlight(ann: HighlightAnnotation): void;
   showSignature(color: RgbColor): void;
+  showNote(ann: NoteAnnotation): void;
+  showStamp(ann: StampAnnotation): void;
   hide(panel: StylePanel): void;
 }
 
@@ -92,12 +98,14 @@ function panelOf(ann: Annotation | null): StylePanel | null {
   if (isShape(ann)) return "shape";
   if (ann.kind === "highlight") return "highlight";
   if (ann.kind === "signature" && ann.vector) return "signature";
+  if (ann.kind === "note" || ann.kind === "stamp") return ann.kind;
   return null;
 }
 
 export class AnnotationEditor {
   private target: Annotation | null = null;
   private shownPanel: StylePanel | null = null;
+  private openEdit: Annotation | null = null;
 
   constructor(
     private readonly tools: ToolSelection,
@@ -131,12 +139,21 @@ export class AnnotationEditor {
     if (this.tools.selected === ann) this.tools.select(null);
   }
 
+  settle(): void { this.openEdit = null; }
+
+  resync(): void { this.sync(this.tools.selected); }
+
+  private beginEdit(ann: Annotation): void {
+    if (this.openEdit !== ann) this.session.beginEdit(ann);
+    this.openEdit = ann;
+  }
+
   restyle(style: ActiveToolState): void {
     const ann = this.target;
     if (!ann || !this.session.has(ann)) return;
 
     if (ann.kind === "text") {
-      this.session.beginEdit(ann);
+      this.beginEdit(ann);
       ann.color = { ...style.color };
       ann.backgroundColor = style.textBackground ? { ...style.textBackground } : null;
       ann.fontFamily = style.fontFamily;
@@ -156,7 +173,7 @@ export class AnnotationEditor {
     }
 
     if (isShape(ann)) {
-      this.session.beginEdit(ann);
+      this.beginEdit(ann);
       ann.color = { ...style.shapeColor };
       ann.strokeWidth = ann.kind === "ink" ? Math.max(1, style.strokeWidth) : style.strokeWidth;
       ann.fillColor = style.fillColor ? { ...style.fillColor } : null;
@@ -167,7 +184,7 @@ export class AnnotationEditor {
     }
 
     if (ann.kind === "highlight") {
-      this.session.beginEdit(ann);
+      this.beginEdit(ann);
       ann.color = { ...style.highlightColor };
       ann.opacity = style.highlightOpacity;
       if (style.highlightStyle === "highlight") delete ann.style;
@@ -180,18 +197,18 @@ export class AnnotationEditor {
     if (ann.kind === "signature" && ann.vector) {
       const c = style.signatureColor;
       if (ann.color && ann.color.r === c.r && ann.color.g === c.g && ann.color.b === c.b) return;
-      this.session.beginEdit(ann);
+      this.beginEdit(ann);
       ann.color = { ...c };
       this.view.redraw(ann.page);
       this.session.edited();
+      return;
     }
-  }
 
-  reorder(dir: "up" | "down"): void {
-    const ann = this.target;
-    if (!ann || (ann.kind !== "text" && !isShape(ann))) return;
-    if (this.session.moveLayer(ann, dir === "up" ? 1 : -1)) {
+    if (ann.kind === "note" || ann.kind === "stamp") {
+      this.beginEdit(ann);
+      ann.color = { ...(ann.kind === "note" ? style.noteColor : style.stampColor) };
       this.view.redraw(ann.page);
+      this.session.edited();
     }
   }
 
@@ -218,6 +235,10 @@ export class AnnotationEditor {
       this.panels.showHighlight(ann);
     } else if (ann.kind === "signature") {
       this.panels.showSignature((ann as SignatureAnnotation).color ?? SIGNATURE_INK);
+    } else if (ann.kind === "note") {
+      this.panels.showNote(ann);
+    } else if (ann.kind === "stamp") {
+      this.panels.showStamp(ann);
     }
   }
 }
@@ -225,7 +246,9 @@ export class AnnotationEditor {
 export interface AnnotationWorkbenchDeps extends EditorView {
   canSwitch?: () => boolean;
   onEvent?: (e: ToolbarEvent) => void;
-  onPickAnnotation?: (ann: Annotation) => void;
+  moveBar?: (change: () => number) => void;
+  duplicate?: (ann: Annotation) => void;
+  copyWords?: (ann: HighlightAnnotation) => Promise<boolean>;
   onStyleSync?: () => void;
 }
 
@@ -233,9 +256,7 @@ export class AnnotationWorkbench {
   readonly tools = new ToolSelection();
   private readonly row: ToolRow;
   private readonly editor: AnnotationEditor;
-  private readonly studio: StudioPanel;
   private pending = false;
-  private studioTool: string | null = null;
 
   constructor(
     private readonly session: AnnotationSession,
@@ -251,39 +272,32 @@ export class AnnotationWorkbench {
       showShape: (ann, panel) => this.row.showShapeStyles(ann, panel),
       showHighlight: (ann) => this.row.showHighlightStyles(ann),
       showSignature: (color) => this.row.showSignatureStyles(color),
+      showNote: (ann) => this.row.showNoteStyles(ann.color),
+      showStamp: (ann) => this.row.showStampStyles(ann.color),
       hide: (panel) => {
         if (panel === "text") this.row.hideTextStyles();
         else if (panel === "shape") this.row.hideShapeStyles();
         else if (panel === "highlight") this.row.hideHighlightStyles();
-        else this.row.hideSignatureStyles();
+        else if (panel === "signature") this.row.hideSignatureStyles();
+        else if (panel === "note") this.row.hideNoteStyles();
+        else this.row.hideStampStyles();
       },
     });
-    this.studio = new StudioPanel(this.row.options, {
-      list: () => this.session.all(),
-      selected: () => this.tools.selected,
-      pick: (ann) => this.deps.onPickAnnotation?.(ann),
-      remove: (ann) => this.removeAnnotation(ann),
-      reorder: (ann, index) => {
-        if (this.session.moveTo(ann, index)) this.deps.redraw(ann.page);
-      },
-    });
-
-    this.studio.onCollapse = (collapsed) => this.row.setPanelCollapsed(collapsed);
-    this.row.onExpand = () => this.studio.setCollapsed(false);
-    this.row.setPanelCollapsed(this.studio.isCollapsed);
-    this.row.onSync = (title, mode, group) => {
-      this.studio.setOptions(title);
-      this.studio.setShown(mode !== "read");
-      const collapse = followTool(this.studioTool, group, mode === "read");
-      this.studioTool = mode === "read" ? null : group;
-      if (collapse !== null) this.studio.setCollapsed(collapse);
-    };
-    this.session.onContentChange(() => this.studio.refresh());
+    if (this.deps.moveBar) this.row.moveBar = this.deps.moveBar;
+    this.row.onAction = (action) => this.runAction(action);
+    this.row.options.addEventListener("pointerdown", () => this.editor.settle(), true);
+    for (const type of ["pointerup", "pointercancel", "change", "keyup", "click"]) {
+      this.row.options.addEventListener(type, () => this.editor.settle());
+    }
+    this.session.onContentChange(() => this.syncMarkTools());
     this.session.onPendingChange((pending) => {
       this.pending = pending;
       this.row.setPending(pending);
     });
-    this.tools.onSelect((ann) => this.studio.setSelected(ann));
+    this.tools.onSelect(() => {
+      this.editor.settle();
+      this.syncMarkTools();
+    });
     this.setLoaded(false);
   }
 
@@ -291,13 +305,15 @@ export class AnnotationWorkbench {
   get tool(): ToolKind { return this.tools.tool; }
   get selected(): Annotation | null { return this.tools.selected; }
   get isPending(): boolean { return this.pending; }
-  get toolRowEl(): HTMLElement { return this.row.row; }
-  get studioEl(): HTMLElement { return this.studio.el; }
-  get isPanelCollapsed(): boolean { return this.studio.isCollapsed; }
+  get optionsEl(): HTMLElement { return this.row.options; }
 
-  mount(toolbarContainer: HTMLElement, studioContainer: HTMLElement): void {
-    toolbarContainer.append(this.row.row);
-    studioContainer.append(this.studio.el);
+  mount(toolbarContainer: HTMLElement, pageArea: HTMLElement): void {
+    toolbarContainer.append(this.row.row, this.row.options);
+    const release = () => setTimeout(() => this.row.holdBar(false), 0);
+    pageArea.addEventListener("pointerdown", () => this.row.holdBar(true), true);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", release);
   }
 
   allowSwitch(): boolean {
@@ -307,11 +323,16 @@ export class AnnotationWorkbench {
   }
 
   setMode(mode: AppMode): void {
+    this.tools.floating = mode === "read";
     this.row.setMode(mode);
+    this.editor.resync();
+    this.syncMarkTools();
+    if (this.tools.selected) this.deps.redraw(this.tools.selected.page);
   }
 
   setLoaded(loaded: boolean): void {
     this.row.row.inert = !loaded;
+    this.row.setLoaded(loaded);
   }
 
   clearActiveTool(): void {
@@ -322,8 +343,23 @@ export class AnnotationWorkbench {
     this.editor.drop();
   }
 
-  reorderSelected(dir: "up" | "down"): void {
-    this.editor.reorder(dir);
+  private syncMarkTools(): void {
+    this.row.setMarkTools(this.markTools());
+  }
+
+  private markTools(): MarkTools | null {
+    const ann = this.tools.selected;
+    if (!ann || !this.session.has(ann) || (this.tools.tool !== "select" && ann.kind !== "highlight")) return null;
+    return { copies: ann.kind === "highlight" ? "words" : copyable(ann) ? "mark" : null };
+  }
+
+  private async runAction(action: MarkAction): Promise<boolean> {
+    const ann = this.tools.selected;
+    if (!ann) return false;
+    if (action === "delete") this.removeAnnotation(ann);
+    else if (ann.kind === "highlight") return await this.deps.copyWords?.(ann) ?? false;
+    else this.deps.duplicate?.(ann);
+    return false;
   }
 
   removeAnnotation(ann: Annotation): void {
@@ -343,20 +379,19 @@ export class AnnotationWorkbench {
     this.row.showTextStyles({ ...style, backgroundColor: null });
   }
 
-  togglePanel(): boolean {
-    return this.studio.toggle();
-  }
-
   applyTranslations(t: Translations): void {
     this.row.applyTranslations(t);
-    this.studio.applyTranslations(t);
   }
 
   setSystemFonts(names: string[]): void { this.row.setSystemFonts(names); }
   setSignatures(list: SignatureChip[]): void { this.row.setSignatures(list); }
   setActiveSignature(id: string | null): void { this.row.setActiveSignature(id); }
   setStamps(list: StampChip[]): void { this.row.setStamps(list); }
+  setStampSizes(sizes: StampSizes): void { this.row.setStampSizes(sizes); }
   useStamp(id: string): void { this.row.useStamp(id); }
+  setRedactMatches(query: string, count: number, hidden: boolean): void { this.row.setRedactMatches(query, count, hidden); }
+  setHiddenPatterns(hidden: ReadonlySet<RedactPatternKind>): void { this.row.setHiddenPatterns(hidden); }
+  get redactQuery(): string { return this.row.redactTarget; }
   setProtected(on: boolean): void { this.row.setProtected(on); }
   setRotateSource(pages: () => ScopePages | null): void { this.row.setRotateSource(pages); }
   refreshRotate(): void { this.row.refreshRotate(); }
@@ -366,6 +401,7 @@ export class AnnotationWorkbench {
       this.tools.setTool(e.tool);
       this.editor.release();
       this.deps.onEvent?.(e);
+      this.syncMarkTools();
       return;
     }
     if (e.type === "style-change") {

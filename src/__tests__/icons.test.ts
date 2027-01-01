@@ -22,16 +22,16 @@ describe("icons", () => {
 
   it.each([
     "TOOL_SHAPES", "CROP", "STRAIGHTEN", "ROTATE_PAGE", "TRASH", "DOC",
-    "SEARCH_MIRRORED", "SIDEBAR", "PANEL_RIGHT", "BOOKMARK", "FORM", "PRINT", "SETTINGS", "TOC", "OPT_TEXT_COLOR", "OPT_OUTLINE", "HL_UNDERLINE", "HL_STRIKEOUT",
-    "SHAPE_RECT", "SHAPE_ELLIPSE", "SHAPE_LASSO", "SHAPE_POLY", "SHAPE_ARROW",
+    "SEARCH_MIRRORED", "SIDEBAR", "BOOKMARK", "FORM", "PRINT", "SETTINGS", "TOC", "HL_UNDERLINE", "HL_STRIKEOUT",
+    "SHAPE_RECT", "SHAPE_ELLIPSE", "SHAPE_LASSO", "SHAPE_POLY", "SHAPE_ARROW", "SHAPE_FRAME", "SHAPE_RING",
     "UNDO", "REDO", "TURN_LEFT", "TURN_RIGHT", "ROTATE_CW", "LOADER", "CHEVRON_UP", "CHEVRON_DOWN", "CHEVRON_LEFT", "CHEVRON_RIGHT",
     "CLOSE", "PLUS", "MINUS", "CHECK", "DISCARD", "STYLE_FREEFORM", "STYLE_STRAIGHT",
   ] as const)("ICON_%s is solid without an outline", (name) => {
     expect(icons[`ICON_${name}`]).not.toContain("stroke");
   });
 
-  it.each(["SIDEBAR", "PANEL_RIGHT"] as const)("ICON_%s has a door that closes the panel", (name) => {
-    expect(drawn(icons[`ICON_${name}`]).querySelectorAll(".pnl-door")).toHaveLength(1);
+  it("ICON_SIDEBAR has a door that closes the panel", () => {
+    expect(drawn(icons.ICON_SIDEBAR).querySelectorAll(".pnl-door")).toHaveLength(1);
   });
 
   it("fades one more pair of rays at each lower brightness", () => {

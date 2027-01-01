@@ -11,7 +11,6 @@ import {
   type ActiveToolState,
   type FontFamilyValue,
   type HighlightStyle,
-  rgbToHex,
   type RedactShape,
   type RgbColor,
   type ToolKind,
@@ -20,6 +19,7 @@ import type { Translations } from "./i18n";
 import type { AppMode, ToolbarEvent } from "./toolbar";
 import { MIN_MARK_MM } from "./annotation-geometry";
 import { ColorRow, SliderRow } from "./color-row";
+import { Popover } from "./popover";
 import {
   ICON_TOOL_TEXT,
   ICON_TOOL_PENCIL,
@@ -35,10 +35,6 @@ import {
   ICON_SHAPE_RECT,
   ICON_SHAPE_ELLIPSE,
   ICON_SHAPE_ARROW,
-  ICON_OPT_TEXT_COLOR,
-  ICON_OPT_OUTLINE,
-  ICON_OPT_FILL,
-  ICON_OPT_COLOR,
   ICON_CHECK,
   ICON_DISCARD,
   ICON_EDIT_TEXT,
@@ -59,6 +55,12 @@ import {
   ICON_LOCK,
   ICON_UNLOCK,
   ICON_REDACT_EYE,
+  ICON_EYE,
+  ICON_SEARCH_MIRRORED,
+  ICON_SHAPE_FRAME,
+  ICON_SHAPE_RING,
+  ICON_COPY,
+  ICON_TRASH,
   ICON_STAMP,
   ICON_FORM,
   ICON_PRINT,
@@ -69,10 +71,12 @@ import { tintedPng } from "./stamp-maker";
 import { scopePages, type PageScope, type ScopePages } from "./adjust-view";
 import { StampStore } from "./stamp-store";
 import type { RedactPatternKind } from "./redact-patterns";
+import type { RedactTarget } from "./redact-finder";
 
 export type ToolGroup = "text" | "pencil" | "shapes" | "note" | "highlight" | "sign"
   | "etext" | "image" | "redact" | "stamp" | "rotate";
 const MIN_STAMP_MM = 4;
+const { stampSize: DEFAULT_STAMP_MM, markSize: DEFAULT_MARK_MM } = defaultToolState();
 type RedactKind = "text" | "area";
 type StampColorMode = "original" | "recolor";
 type PencilStyle = "ink" | "line" | "eraser";
@@ -116,8 +120,22 @@ export function brushOf(width: number, opacity: number): string | null {
   return BRUSHES.find((b) => b.width === width && Math.abs(b.opacity - opacity) < 0.005)?.id ?? null;
 }
 
+const brushWeight = (width: number): number => Math.min(10, 0.6 + width * 0.85);
+
+function brushSample(width: number, opacity: number): string {
+  return `<svg class="brush-sample" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><path d="M5 12C32 2 52 17 78 11S108 6 115 9" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="${brushWeight(width)}" opacity="${opacity}"/></svg>`;
+}
+
 export interface SignatureChip { id: string; dataUrl: string }
 export interface StampChip { id: string; name: string; dataUrl: string; ratio: number }
+export type MarkAction = "copy" | "delete";
+export interface MarkTools { copies: "mark" | "words" | null }
+export type StampSizes = Readonly<Record<string, number>>;
+
+const FOLDS = ["fold-notes", "fold-labels", "fold-sliders", "fold-tight"];
+const SEARCH_PAUSE_MS = 250;
+
+interface StrokeControls { styles: HTMLElement; outline: ColorRow; fill: ColorRow; thickness: SliderRow; opacity: SliderRow }
 
 export class ToolRow {
   readonly row: HTMLElement;
@@ -153,6 +171,7 @@ export class ToolRow {
   private t: Translations = {} as Translations;
   private texts: [HTMLElement, Key, string][] = [];
   private titles: [HTMLElement, Key, string][] = [];
+  private labels: [HTMLElement, Key, string][] = [];
   private colorRows: [ColorRow, Key, [string, string][], Key | null][] = [];
   private sliders: [SliderRow, Key, string][] = [];
   private fontGroups: [HTMLOptGroupElement, Key, string][] = [];
@@ -165,43 +184,44 @@ export class ToolRow {
   private textColor!: ColorRow;
   private textBg!: ColorRow;
   private styleBtns = new Map<string, HTMLButtonElement>();
-  private outline: ColorRow[] = [];
-  private shapeOutline!: ColorRow;
   private lastStrokeWidth = 2;
-  private fill: ColorRow[] = [];
-  private shapeFillWrap!: HTMLElement;
-  private pencilFillWrap!: HTMLElement;
-  private thickness: SliderRow[] = [];
-  private opacity: SliderRow[] = [];
   private noteColor!: ColorRow;
   private hlColor!: ColorRow;
   private hlOpacity!: SliderRow;
   private hlStyleBtns = new Map<HighlightStyle, HTMLButtonElement>();
-  private textTitle!: HTMLElement;
-  private textBgWrap!: HTMLElement;
   private stampColor!: ColorRow;
-  private stampColorWrap!: HTMLElement;
   private stampModeSeg!: HTMLElement;
   private stampModeBtns = new Map<StampColorMode, HTMLButtonElement>();
   private markBtns = new Map<string, HTMLButtonElement>();
   private stampList!: HTMLElement;
-  private stampCount!: HTMLElement;
+  private stampNew!: HTMLButtonElement;
   private stampSize!: SliderRow;
-  private stampSizeWrap!: HTMLElement;
+  private stampSizes: StampSizes = {};
   private redactBtns = new Map<RedactKind, HTMLButtonElement>();
   private redactShapes!: HTMLElement;
+  private redactFinds!: HTMLElement[];
   private redactQuery!: HTMLInputElement;
-  private summary!: HTMLButtonElement;
-  private panelCollapsed = false;
+  private redactCount!: HTMLElement;
+  private redactEye!: HTMLButtonElement;
+  private patternBtns = new Map<RedactPatternKind, HTMLButtonElement>();
+  private searchTimer = 0;
   private sigList!: HTMLElement;
-  private sigNew!: HTMLButtonElement;
-  private sigCount!: HTMLElement;
+  private makers: HTMLElement[] = [];
+  private actions!: HTMLElement;
+  private actionBtns = new Map<MarkAction, HTMLButtonElement>();
+  private markTools: MarkTools | null = null;
+  private held = false;
+  private loaded = true;
+  private editingInk = false;
+  private editingArrow = false;
   private sigInk!: ColorRow;
   private signatures: SignatureChip[] = [];
   private brushBtns = new Map<string, HTMLButtonElement>();
   private brushWrap!: HTMLElement;
-  onSync: ((title: string | null, mode: AppMode, tool: ToolGroup | null) => void) | null = null;
-  onExpand: (() => void) | null = null;
+  private brushLine!: SVGPathElement;
+  private strokes = new Map<"pencil" | "shapes", StrokeControls>();
+  moveBar: (change: () => number) => void = (change) => { change(); };
+  onAction: ((action: MarkAction) => Promise<boolean> | void) | null = null;
 
   constructor(
     private emit: (e: ToolbarEvent) => void,
@@ -213,6 +233,8 @@ export class ToolRow {
     this.row.className = "tb-row tb-tools";
     this.options = document.createElement("div");
     this.options.className = "tb-row tb-options";
+    this.options.setAttribute("role", "toolbar");
+    this.label(this.options, "studioTitle", "Options");
     this.options.hidden = true;
 
     const defs: [ToolGroup, string, Key, string][] = [
@@ -272,12 +294,6 @@ export class ToolRow {
 
     this.hint = document.createElement("span");
     this.hint.className = "tb-hint";
-    this.summary = document.createElement("button");
-    this.summary.type = "button";
-    this.summary.className = "tb-summary";
-    this.summary.hidden = true;
-    this.summary.addEventListener("click", () => this.onExpand?.());
-
     this.validate = document.createElement("div");
     this.validate.className = "tb-validate";
     const ok = this.roundBtn("validate-btn", ICON_CHECK, "ttValidate", "Validate (Enter)");
@@ -287,7 +303,7 @@ export class ToolRow {
     this.validate.append(ok, no);
     this.validate.addEventListener("animationend", () => this.validate.classList.remove("shake"));
 
-    this.row.append(this.readSeg, this.annotateSeg, this.editSeg, this.hint, this.summary, this.validate);
+    this.row.append(this.readSeg, this.annotateSeg, this.editSeg, this.hint, this.validate);
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitRow()).observe(this.row);
 
     this.buildTextPanel();
@@ -300,13 +316,23 @@ export class ToolRow {
     this.buildRedactPanel();
     this.buildStampPanel();
     this.buildRotatePanel();
-    for (const p of new Set(this.panels.values())) this.options.append(p);
+    this.actions = this.buildActions();
+    this.options.append(...new Set(this.panels.values()), this.actions);
+    this.options.addEventListener("animationend", (e) => {
+      if (e.target === this.options) this.options.classList.remove("leaving");
+    });
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitOptions()).observe(this.options);
 
     this.syncAll();
   }
 
   getStyle(): ActiveToolState { return { ...this.state }; }
   get activeGroup(): ToolGroup | null { return this.group; }
+
+  setLoaded(loaded: boolean): void {
+    this.loaded = loaded;
+    this.syncBar();
+  }
 
   setMode(mode: AppMode): void {
     this.mode = mode;
@@ -381,7 +407,9 @@ export class ToolRow {
     this.hideSelectionPanel("etext");
   }
 
-  showShapeStyles(st: { color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
+  showShapeStyles(st: { kind?: string; arrow?: boolean; color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
+    this.editingInk = st.kind === "ink";
+    this.editingArrow = !!st.arrow;
     this.state.shapeColor = { ...st.color };
     this.state.strokeWidth = st.strokeWidth;
     this.state.fillColor = st.fillColor ? { ...st.fillColor } : null;
@@ -416,6 +444,58 @@ export class ToolRow {
 
   hideHighlightStyles(): void { this.hideSelectionPanel("highlight"); }
 
+  showNoteStyles(color: RgbColor): void {
+    this.state.noteColor = { ...color };
+    this.selectionPanel = "note";
+    this.panel = "note";
+    this.syncAll();
+  }
+
+  hideNoteStyles(): void { this.hideSelectionPanel("note"); }
+
+  showStampStyles(color: RgbColor): void {
+    this.state.stampColor = { ...color };
+    this.selectionPanel = "stamp";
+    this.panel = "stamp";
+    this.syncAll();
+  }
+
+  hideStampStyles(): void { this.hideSelectionPanel("stamp"); }
+
+  setMarkTools(tools: MarkTools | null): void {
+    this.markTools = tools;
+    this.syncAll();
+  }
+
+  holdBar(held: boolean): void {
+    if (this.held === held) return;
+    this.held = held;
+    if (!held) this.syncBar();
+  }
+
+  get redactTarget(): string { return this.redactQuery.value.trim(); }
+
+  setRedactMatches(query: string, count: number, hidden: boolean): void {
+    if (query !== this.redactTarget) return;
+    this.redactCount.textContent = query ? String(count) : "";
+    this.redactCount.parentElement!.classList.toggle("searched", query !== "");
+    this.redactEye.disabled = count === 0;
+    this.redactEye.innerHTML = hidden ? ICON_REDACT_EYE : ICON_EYE;
+    this.redactEye.setAttribute("aria-pressed", String(hidden));
+    this.redactEye.title = hidden ? this.tr("ttRedactShow", "Show them again") : this.tr("ttRedactHide", "Hide all of them");
+    this.redactEye.setAttribute("aria-label", this.redactEye.title);
+  }
+
+  setHiddenPatterns(hidden: ReadonlySet<RedactPatternKind>): void {
+    for (const [kind, b] of this.patternBtns) this.press(b, hidden.has(kind));
+  }
+
+  setStampSizes(sizes: StampSizes): void {
+    this.stampSizes = sizes;
+    this.adoptStampSize();
+    this.syncAll();
+  }
+
   setSystemFonts(names: string[]): void {
     this.sysFonts.replaceChildren(...SYSTEM_FONTS.filter((f) => names.includes(f.name)).map((f) => {
       const o = document.createElement("option");
@@ -436,11 +516,11 @@ export class ToolRow {
   private activeSignature: string | null = null;
   setActiveSignature(id: string | null): void {
     this.activeSignature = id;
-    this.sigList?.querySelectorAll<HTMLElement>(".sig-chip").forEach((c) => {
-      const on = c.dataset.id === id;
-      c.classList.toggle("active", on);
-      c.querySelector(".sig-chip-use")?.setAttribute("aria-pressed", String(on));
-    });
+    this.markChips(this.sigList, id);
+  }
+
+  private markChips(list: HTMLElement, active: string | null): void {
+    list.querySelectorAll<HTMLElement>(".opt-chip").forEach((c) => this.press(c.querySelector<HTMLButtonElement>(".opt-tile")!, c.dataset.id === active));
   }
 
   setRotateSource(pages: () => ScopePages | null): void { this.rotatePages = pages; }
@@ -453,6 +533,7 @@ export class ToolRow {
     this.t = t;
     for (const [el, key, fb] of this.texts) el.textContent = this.tr(key, fb);
     for (const [el, key, fb] of this.titles) { el.title = this.tr(key, fb); el.setAttribute("aria-label", el.title); }
+    for (const [el, key, fb] of this.labels) el.setAttribute("aria-label", this.tr(key, fb));
     for (const [row, key, presets, noneKey] of this.colorRows) {
       row.setTitles(this.tr(key, ""), presets.map(([, n]) => colorName(this.t, n)),
         noneKey ? this.tr(noneKey, noneKey === "optNoOutline" ? "No outline" : "No background") : undefined,
@@ -460,12 +541,11 @@ export class ToolRow {
     }
     for (const [s, key, fb] of this.sliders) s.setLabel(this.tr(key, fb));
     for (const [g, key, fb] of this.fontGroups) g.label = this.tr(key, fb);
-    if (this.redactQuery) this.redactQuery.placeholder = this.tr("redactFindPlaceholder", "Word or phrase…");
+    if (this.redactQuery) this.redactQuery.placeholder = this.tr("redactFindPlaceholder", "Find a word…");
     this.renderSignatures();
     this.renderStamps();
     this.syncLock();
-    this.syncHint();
-    this.syncSummary();
+    this.syncAll();
   }
 
   private selectionPanel: ToolGroup | null = null;
@@ -502,6 +582,7 @@ export class ToolRow {
     this.selectionPanel = null;
     this.panel = this.panels.has(g) ? g : null;
     this.state.tool = this.toolFor(g);
+    if (this.state.strokeWidth === 0) this.state.strokeWidth = this.lastStrokeWidth;
     if (g === "rotate") this.rotateScope = defaultRotateScope(this.rotatePages());
     this.syncAll();
     this.emit({ type: "tool-change", tool: this.state.tool });
@@ -521,11 +602,18 @@ export class ToolRow {
     this.state.stampMark = mark;
     this.customStamp = null;
     this.state.stampImage = null;
+    this.adoptStampSize();
     this.changed();
+  }
+
+  private adoptStampSize(): void {
+    if (this.customStamp) this.state.stampSize = this.stampSizes[this.customStamp] ?? DEFAULT_STAMP_MM;
+    else this.state.markSize = this.stampSizes[this.state.stampMark] ?? DEFAULT_MARK_MM;
   }
 
   private pickStamp(id: string): void {
     this.customStamp = id;
+    this.adoptStampSize();
     this.syncStampImage();
     this.changed();
   }
@@ -577,9 +665,8 @@ export class ToolRow {
   }
 
   private buildTextPanel(): void {
-    const p = this.panelEl("text", "toolText", "Text");
+    const p = this.panelEl("text");
     this.panels.set("etext", p);
-    this.textTitle = p.querySelector(".opt-title")!;
     this.fontSelect = document.createElement("select");
     this.fontSelect.className = "opt-select";
     this.title(this.fontSelect, "optFont", "Font");
@@ -620,7 +707,10 @@ export class ToolRow {
     const biu: ["bold" | "italic" | "underline", string, Key, string][] = [
       ["bold", "B", "ttBold", "Bold"], ["italic", "I", "ttItalic", "Italic"], ["underline", "U", "ttUnderline", "Underline"],
     ];
-    const biuSeg = this.segment("opt-seg");
+    const fonts = document.createElement("div");
+    fonts.className = "opt-tiles";
+    const box = this.segment("opt-box");
+    fonts.append(this.pick(this.fontSelect), this.pick(this.sizeSelect), box);
     this.biuBtns = biu.map(([k, label, key, fb]) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -629,52 +719,52 @@ export class ToolRow {
       b.dataset["k"] = k;
       this.title(b, key, fb);
       b.addEventListener("click", () => { this.state[k] = !this.state[k]; this.changed(); });
-      biuSeg.append(b);
+      box.append(b);
       return b;
     });
 
-    this.textColor = this.colorRow(ICON_OPT_TEXT_COLOR, "optTextColor", INK_COLORS, null, (c) => {
+    this.textColor = this.colorRow("optTextColor", INK_COLORS, null, (c) => {
       if (c) this.state.color = c;
       this.changed();
     });
-    this.textBg = this.colorRow(ICON_OPT_FILL, "optBackground", BACKGROUNDS, "optNoBackground", (c) => {
+    this.textBg = this.fillRow((c) => {
       this.state.textBackground = c;
       this.changed();
     });
-    this.textBgWrap = document.createElement("div");
-    this.textBgWrap.className = "opt-group";
-    this.textBgWrap.append(this.divider(), this.textBg.el);
-    const line = document.createElement("div");
-    line.className = "opt-line";
-    line.append(this.sizeSelect, biuSeg);
-    p.append(this.fontSelect, line, this.divider(), this.textColor.el, this.textBgWrap);
+    p.append(fonts, this.textColor.el, this.textBg.el);
+  }
+
+  private fillRow(onPick: (c: RgbColor | null) => void): ColorRow {
+    return this.colorRow("optBackground", BACKGROUNDS, "optNoBackground", onPick, true);
+  }
+
+  private pick(select: HTMLSelectElement): HTMLElement {
+    const wrap = document.createElement("span");
+    wrap.className = "opt-pick";
+    wrap.append(select);
+    return wrap;
   }
 
   private buildStrokePanel(group: "pencil" | "shapes"): void {
-    const p = this.panelEl(group, group === "pencil" ? "toolPencil" : "toolShapes", group === "pencil" ? "Pencil" : "Shapes");
-    const styles: [string, string, Key, string][] = group === "pencil"
-      ? [
+    const p = this.panelEl(group);
+    const shapes = group === "shapes";
+    const choices: [string, string, Key, string][] = shapes
+      ? [["rect", ICON_SHAPE_FRAME, "shapeFrame", "Frame"], ["circle", ICON_SHAPE_RING, "shapeRing", "Circle"], ["arrow", ICON_SHAPE_ARROW, "shapeArrow", "Arrow"]]
+      : [
         ["ink", ICON_STYLE_FREEFORM, "styleFreeform", "Freeform"],
         ["line", ICON_STYLE_STRAIGHT, "styleStraight", "Straight"],
         ["eraser", ICON_STYLE_ERASER, "styleEraser", "Eraser"],
-      ]
-      : [["rect", ICON_SHAPE_RECT, "shapeRect", "Rectangle"], ["circle", ICON_SHAPE_ELLIPSE, "shapeEllipse", "Ellipse"], ["arrow", ICON_SHAPE_ARROW, "shapeArrow", "Arrow"]];
-    const seg = this.segment(group === "pencil" ? "opt-seg opt-stack" : "opt-seg");
-    for (const [style, icon, key, fb] of styles) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "opt-btn opt-style";
-      b.innerHTML = icon;
-      const label = document.createElement("span");
-      this.text(label, key, fb);
-      b.append(label);
+      ];
+    const styles = this.segment("opt-box");
+    for (const [style, icon, key, fb] of choices) {
+      const b = this.optButton(icon, key, fb);
+      b.dataset["style"] = style;
       b.addEventListener("click", () => this.pickStyle(group, style as PencilStyle | ShapeStyle));
       this.styleBtns.set(`${group}:${style}`, b);
-      seg.append(b);
+      styles.append(b);
     }
 
-    const shapes = group === "shapes";
-    const outline = this.colorRow(ICON_OPT_OUTLINE, "optOutline", INK_COLORS, shapes ? "optNoOutline" : null, (c) => {
+    const outline = this.colorRow("optOutline", INK_COLORS, shapes ? "optNoOutline" : null, (c) => {
       if (c) {
         this.state.shapeColor = c;
         if (this.state.strokeWidth === 0) this.state.strokeWidth = this.lastStrokeWidth;
@@ -684,44 +774,37 @@ export class ToolRow {
       }
       this.changed();
     });
-    const fill = this.colorRow(ICON_OPT_FILL, "optBackground", BACKGROUNDS, "optNoBackground", (c) => {
+    const fill = this.fillRow((c) => {
       this.state.fillColor = c;
       this.changed();
     });
-    const fillWrap = document.createElement("div");
-    fillWrap.className = "opt-group";
-    fillWrap.append(this.divider(), fill.el);
-    if (group === "pencil") this.pencilFillWrap = fillWrap; else this.shapeFillWrap = fillWrap;
-
-    const thick = this.slider(shapes ? 0 : 1, 12, " px", "optThickness", "Thickness", (v) => {
+    const thickness = this.slider(1, 12, " px", "optThickness", "Thickness", (v) => {
       this.state.strokeWidth = v;
       if (v > 0) this.lastStrokeWidth = v;
       this.changed();
     });
-    const op = this.slider(10, 100, " %", "optOpacity", "Opacity", (v) => {
+    const opacity = this.slider(10, 100, " %", "optOpacity", "Opacity", (v) => {
       this.state.opacity = v / 100;
       this.changed();
     });
-    if (shapes) this.shapeOutline = outline; else this.outline.push(outline);
-    this.fill.push(fill);
-    this.thickness.push(thick);
-    this.opacity.push(op);
-    if (group === "pencil") {
-      p.append(seg, this.buildBrushes(), this.divider(), outline.el, fillWrap, this.divider(), thick.el, op.el);
-    } else {
-      p.append(seg, this.divider(), outline.el, fillWrap, this.divider(), thick.el, op.el);
-    }
+    this.strokes.set(group, { styles, outline, fill, thickness, opacity });
+    p.append(styles, ...(shapes ? [] : [this.buildBrushes()]), outline.el, fill.el, thickness.el, opacity.el);
   }
 
   private buildBrushes(): HTMLElement {
     this.brushWrap = document.createElement("div");
-    this.brushWrap.className = "opt-brushes";
-    const label = document.createElement("span");
-    label.className = "opt-label";
-    this.text(label, "optBrush", "Brush");
+    this.brushWrap.className = "opt-drop";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "opt-tile opt-opener brush-open";
+    open.insertAdjacentHTML("beforeend", brushSample(2, 1));
+    this.brushLine = open.querySelector("path")!;
+    this.title(open, "optBrush", "Brush");
     const list = document.createElement("div");
-    list.className = "brush-list";
+    list.className = "opt-menu brush-list";
     list.setAttribute("role", "listbox");
+    this.label(list, "optBrush", "Brush");
+    const menu = new Popover(open, list);
     for (const b of BRUSHES) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -731,26 +814,25 @@ export class ToolRow {
       const name = document.createElement("span");
       name.className = "brush-name";
       this.text(name, b.key, b.fb);
-      const sw = Math.min(10, 0.6 + b.width * 0.85);
-      btn.insertAdjacentHTML("beforeend",
-        `<svg class="brush-sample" viewBox="0 0 120 20" preserveAspectRatio="none" aria-hidden="true"><path d="M4 12 C 30 4, 52 16, 78 9 S 108 6, 116 9" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="${sw}" opacity="${b.opacity}"/></svg>`);
-      btn.prepend(name);
+      btn.insertAdjacentHTML("beforeend", brushSample(b.width, b.opacity));
+      btn.append(name);
       btn.addEventListener("click", () => {
         this.state.strokeWidth = b.width;
         this.state.opacity = b.opacity;
         this.state.calligraphy = b.id === "calligraphy";
+        menu.close();
         this.changed();
       });
       this.brushBtns.set(b.id, btn);
       list.append(btn);
     }
-    this.brushWrap.append(label, list);
+    this.brushWrap.append(open, list);
     return this.brushWrap;
   }
 
   private buildNotePanel(): void {
-    const p = this.panelEl("note", "toolNote", "Sticky note");
-    this.noteColor = this.colorRow(ICON_OPT_COLOR, "optColor", NOTE_COLORS, null, (c) => {
+    const p = this.panelEl("note");
+    this.noteColor = this.colorRow("optColor", NOTE_COLORS, null, (c) => {
       if (c) this.state.noteColor = c;
       this.changed();
     });
@@ -758,22 +840,16 @@ export class ToolRow {
   }
 
   private buildHighlightPanel(): void {
-    const p = this.panelEl("highlight", "toolHighlight", "Highlighter");
-    const styleSeg = this.segment("opt-seg opt-stack");
+    const p = this.panelEl("highlight");
+    const styleSeg = this.segment("opt-box");
     const styles: [HighlightStyle, string, Key, string][] = [
       ["highlight", ICON_TOOL_HIGHLIGHT, "hlHighlight", "Highlight"],
       ["underline", ICON_HL_UNDERLINE, "hlUnderline", "Underline"],
       ["strikeout", ICON_HL_STRIKEOUT, "hlStrikeout", "Strikeout"],
     ];
     for (const [style, icon, key, fb] of styles) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "opt-btn opt-style";
+      const b = this.optButton(icon, key, fb);
       b.dataset["hlStyle"] = style;
-      b.innerHTML = icon;
-      const label = document.createElement("span");
-      this.text(label, key, fb);
-      b.append(label);
       b.addEventListener("click", () => {
         this.state.highlightStyle = style;
         this.changed();
@@ -781,62 +857,45 @@ export class ToolRow {
       this.hlStyleBtns.set(style, b);
       styleSeg.append(b);
     }
-    this.hlColor = this.colorRow(ICON_OPT_COLOR, "optColor", HIGHLIGHT_COLORS, null, (c) => {
+    this.hlColor = this.colorRow("optColor", HIGHLIGHT_COLORS, null, (c) => {
       if (c) this.state.highlightColor = c;
       this.changed();
     });
     this.hlOpacity = this.slider(10, 100, " %", "optOpacity", "Opacity", (v) => { this.state.highlightOpacity = v / 100; this.changed(); });
-    p.append(styleSeg, this.divider(), this.hlColor.el, this.divider(), this.hlOpacity.el);
+    p.append(styleSeg, this.hlColor.el, this.hlOpacity.el);
   }
 
   private buildSignPanel(): void {
-    const p = this.panelEl("sign", "toolSign", "Sign");
-    this.sigList = document.createElement("div");
-    this.sigList.className = "sig-chips";
-    this.sigNew = document.createElement("button");
-    this.sigNew.type = "button";
-    this.sigNew.className = "sig-new";
-    this.text(this.sigNew, "sigNew", "+ New signature");
-    this.sigNew.addEventListener("click", () => this.emit({ type: "signature" }));
-    this.sigCount = document.createElement("span");
-    this.sigCount.className = "opt-note";
-    this.sigInk = this.colorRow(ICON_OPT_COLOR, "optInk", SIGNATURE_INKS, null, (c) => {
+    const p = this.panelEl("sign");
+    this.sigList = this.chipList("sig-chips");
+    const create = this.tile(ICON_PLUS, "sigNew", "New signature", () => this.emit({ type: "signature" }));
+    create.classList.add("sig-new");
+    this.sigInk = this.colorRow("optInk", SIGNATURE_INKS, null, (c) => {
       if (c) this.state.signatureColor = c;
       this.changed();
     });
-    const certBtn = document.createElement("button");
-    certBtn.type = "button";
-    certBtn.className = "sig-new";
-    certBtn.dataset["action"] = "sign-certificate";
-    certBtn.innerHTML = ICON_LOCK;
-    const certLabel = document.createElement("span");
-    this.text(certLabel, "certSignBtn", "Certificate…");
-    certBtn.append(certLabel);
-    this.title(certBtn, "ttCertSign", "Sign this PDF with a digital certificate (PAdES)");
-    certBtn.addEventListener("click", () => this.emit({ type: "sign-certificate" }));
-    p.append(this.sigList, this.sigNew, this.sigCount, this.divider(), this.sigInk.el, this.divider(), certBtn);
+    const certificate = this.tile(ICON_LOCK, "certSignBtn", "Certificate…", () => this.emit({ type: "sign-certificate" }));
+    certificate.dataset["action"] = "sign-certificate";
+    this.title(certificate, "ttCertSign", "Sign this PDF with a digital certificate (PAdES)");
+    this.makers.push(this.sigList, create, certificate);
+    p.append(this.sigList, create, this.sigInk.el, certificate);
   }
 
   private buildImagePanel(): void {
-    const p = this.panelEl("image", "toolImage", "Image");
-    const browse = document.createElement("button");
-    browse.type = "button";
-    browse.className = "opt-browse";
-    this.text(browse, "optBrowse", "Browse…");
-    browse.addEventListener("click", () => this.emit({ type: "image-browse" }));
+    const p = this.panelEl("image");
     const note = document.createElement("span");
     note.className = "opt-note";
-    this.text(note, "optImageDrop", "or drop a picture on the page to place it, or in the side panel to add it as a new page");
-    p.append(browse, note);
+    this.text(note, "imageDropHere", "or drop it on the page");
+    p.append(this.tile(ICON_IMAGE, "imageChoose", "Choose a picture…", () => this.emit({ type: "image-browse" })), note);
   }
 
   private buildRedactPanel(): void {
-    const p = this.panelEl("redact", "toolRedact", "Redact");
+    const p = this.panelEl("redact");
     const kinds: [RedactKind, string, Key, string][] = [
       ["text", ICON_REDACT_TEXT, "redactText", "Text"],
       ["area", ICON_REDACT_AREA, "redactArea", "An area"],
     ];
-    const kindSeg = this.segment("opt-seg opt-split");
+    const kindSeg = this.segment("opt-box");
     for (const [kind, icon, key, fb] of kinds) {
       const b = this.optButton(icon, key, fb);
       b.dataset["redact"] = kind;
@@ -850,91 +909,145 @@ export class ToolRow {
       ["lasso", ICON_SHAPE_LASSO, "styleFreeform", "Freeform"],
       ["poly", ICON_SHAPE_POLY, "shapeStretch", "Stretchable"],
     ];
-    const seg = this.segment("opt-seg opt-tiles");
+    this.redactShapes = this.segment("opt-box");
     for (const [shape, icon, key, fb] of shapes) {
       const b = this.optButton(icon, key, fb);
+      b.dataset["shape"] = shape;
       b.addEventListener("click", () => { this.state.redactShape = shape; this.changed(); });
       this.styleBtns.set(`redact:${shape}`, b);
-      seg.append(b);
+      this.redactShapes.append(b);
     }
-    this.redactShapes = this.labelled("optShape", "Shape", seg);
 
-    const findRow = document.createElement("div");
-    findRow.className = "redact-find-row";
-    this.redactQuery = document.createElement("input");
-    this.redactQuery.type = "search";
-    this.redactQuery.className = "opt-input";
-    this.redactQuery.placeholder = "Word or phrase…";
-    this.redactQuery.setAttribute("aria-label", "Find text to redact");
-    const runFind = () => {
-      const q = this.redactQuery.value.trim();
-      if (!q) return;
-      this.emit({ type: "redact-find", query: q });
-    };
-    this.redactQuery.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        runFind();
-      }
-    });
-    const markBtn = document.createElement("button");
-    markBtn.type = "button";
-    markBtn.className = "opt-browse redact-mark-btn";
-    this.text(markBtn, "redactMarkAll", "Mark all");
-    markBtn.addEventListener("click", runFind);
-    findRow.append(this.redactQuery, markBtn);
-
-    const patternWrap = document.createElement("div");
-    patternWrap.className = "redact-patterns";
     const patterns: [RedactPatternKind, Key, string][] = [
-      ["email", "redactPatternEmail", "Email"],
-      ["phone", "redactPatternPhone", "Phone"],
+      ["email", "redactPatternEmail", "Emails"],
+      ["phone", "redactPatternPhone", "Phones"],
       ["iban", "redactPatternIban", "IBAN"],
-      ["card", "redactPatternCard", "Card"],
+      ["card", "redactPatternCard", "Cards"],
       ["id", "redactPatternId", "ID / SSN"],
     ];
+    const patternSeg = this.segment("opt-box");
     for (const [kind, key, fb] of patterns) {
+      const b = this.optButton("", key, fb);
+      b.dataset["pattern"] = kind;
+      b.addEventListener("click", () => this.toggleRedaction({ pattern: kind }, b));
+      this.patternBtns.set(kind, b);
+      patternSeg.append(b);
+    }
+    const field = this.buildRedactField();
+    const all = document.createElement("div");
+    all.className = "opt-labelled";
+    const label = document.createElement("span");
+    label.className = "opt-label";
+    this.text(label, "redactHideAll", "Hide all");
+    all.append(label, patternSeg);
+    this.redactFinds = [field, all];
+
+    const note = document.createElement("span");
+    note.className = "opt-note opt-aside";
+    this.text(note, "redactForGood", "Erased for good when you save");
+    p.append(kindSeg, this.redactShapes, field, all, note);
+  }
+
+  private buildRedactField(): HTMLElement {
+    const field = document.createElement("div");
+    field.className = "opt-find";
+    field.innerHTML = ICON_SEARCH_MIRRORED;
+    this.redactQuery = document.createElement("input");
+    this.redactQuery.type = "text";
+    this.redactQuery.spellcheck = false;
+    this.redactQuery.placeholder = "Find a word…";
+    this.label(this.redactQuery, "redactFindPlaceholder", "Find a word…");
+    this.redactCount = document.createElement("span");
+    this.redactCount.className = "opt-find-count";
+    this.redactCount.setAttribute("role", "status");
+    this.redactEye = document.createElement("button");
+    this.redactEye.type = "button";
+    this.redactEye.className = "opt-find-eye";
+    field.append(this.redactQuery, this.redactCount, this.redactEye);
+    this.redactQuery.addEventListener("input", () => {
+      clearTimeout(this.searchTimer);
+      if (!this.redactTarget) { this.setRedactMatches("", 0, false); return; }
+      this.redactEye.setAttribute("aria-pressed", "false");
+      this.searchTimer = window.setTimeout(() => this.emit({ type: "redact-search", query: this.redactTarget }), SEARCH_PAUSE_MS);
+    });
+    this.redactQuery.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      if (this.redactTarget) this.redact({ query: this.redactTarget }, true);
+    });
+    this.redactEye.addEventListener("click", () => this.toggleRedaction({ query: this.redactTarget }, this.redactEye));
+    this.setRedactMatches("", 0, false);
+    return field;
+  }
+
+  private toggleRedaction(target: RedactTarget, pressed: HTMLElement): void {
+    this.redact(target, pressed.getAttribute("aria-pressed") !== "true");
+  }
+
+  private redact(target: RedactTarget, hide: boolean): void {
+    clearTimeout(this.searchTimer);
+    this.emit({ type: "redact-all", target, hide });
+  }
+
+  private buildActions(): HTMLElement {
+    const box = this.segment("opt-box opt-actions");
+    for (const [action, icon] of [["copy", ICON_COPY], ["delete", ICON_TRASH]] as [MarkAction, string][]) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "redact-pattern-btn";
-      b.dataset["pattern"] = kind;
-      this.text(b, key, fb);
-      b.addEventListener("click", () => this.emit({ type: "redact-pattern", pattern: kind }));
-      patternWrap.append(b);
+      b.className = "opt-btn";
+      b.innerHTML = icon;
+      this.actionBtns.set(action, b);
     }
+    this.title(this.actionBtns.get("delete")!, "ttDeleteAnnotation", "Delete this annotation");
+    for (const [action, b] of this.actionBtns) {
+      b.dataset["mark"] = action;
+      b.addEventListener("click", () => void this.runAction(action, b));
+      box.append(b);
+    }
+    return box;
+  }
 
-    p.append(
-      this.labelled("toolRedact", "Redact", kindSeg),
-      this.redactShapes,
-      this.labelled("redactFind", "Find & mark", findRow),
-      this.labelled("redactPatterns", "Auto-detect", patternWrap),
-      this.lockNote("redactNote", "Permanent when saved: what is hidden is removed from the file."),
-    );
+  private async runAction(action: MarkAction, b: HTMLButtonElement): Promise<void> {
+    if (!await this.onAction?.(action) || action !== "copy") return;
+    b.innerHTML = ICON_CHECK;
+    setTimeout(() => { b.innerHTML = ICON_COPY; }, 1200);
+  }
+
+  private syncActions(): void {
+    const tools = this.markTools;
+    this.actions.hidden = tools === null;
+    if (!tools) return;
+    const copy = this.actionBtns.get("copy")!;
+    copy.hidden = tools.copies === null;
+    copy.title = tools.copies === "words" ? this.tr("selCopyText", "Copy text") : `${this.tr("menuDuplicate", "Duplicate")} (Ctrl+D)`;
+    copy.setAttribute("aria-label", copy.title);
   }
 
   private buildRotatePanel(): void {
-    const p = this.panelEl("rotate", "toolRotate", "Rotate");
-    this.rotateScopeSeg = this.segment("opt-seg opt-split opt-scope");
+    const p = this.panelEl("rotate");
+    this.rotateScopeSeg = this.segment("opt-box");
     for (const scope of ["this", "selection", "all"] as PageScope[]) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "opt-btn opt-style";
+      b.className = "opt-btn";
       b.dataset["scope"] = scope;
       b.addEventListener("click", () => { this.rotateScope = scope; this.syncRotate(); });
       this.rotateScopeBtns.set(scope, b);
       this.rotateScopeSeg.append(b);
     }
-    const turns = this.segment("opt-seg opt-tiles opt-marks opt-turns");
-    for (const [icon, key, fb, quarterTurns] of [
-      [ICON_TURN_LEFT, "sbRotateLeft", "Rotate left", -1],
-      [ICON_TURN_RIGHT, "ctxRotateRight", "Rotate right", 1],
-    ] as [string, Key, string, number][]) {
+    const turns = this.segment("opt-box");
+    for (const [icon, key, fb, ttKey, ttFb, quarterTurns] of [
+      [ICON_TURN_LEFT, "turnLeft", "Left", "sbRotateLeft", "Rotate left", -1],
+      [ICON_TURN_RIGHT, "turnRight", "Right", "ctxRotateRight", "Rotate right", 1],
+    ] as [string, Key, string, Key, string, number][]) {
       const b = this.optButton(icon, key, fb);
+      this.title(b, ttKey, ttFb);
       b.dataset["turn"] = String(quarterTurns);
       b.addEventListener("click", () => this.turn(quarterTurns));
       turns.append(b);
     }
-    p.append(this.labelled("pagesScope", "Pages", this.rotateScopeSeg), turns);
+    this.label(this.rotateScopeSeg, "pagesScope", "Pages");
+    p.append(this.rotateScopeSeg, turns);
   }
 
   private turn(quarterTurns: number): void {
@@ -950,23 +1063,21 @@ export class ToolRow {
     if (this.rotateScope === "selection" && p.selection.length === 0) this.rotateScope = "this";
     if (this.rotateScope === "all" && p.total < 2) this.rotateScope = "this";
     const labels: Record<PageScope, string> = {
-      this: this.tr("scopeThis", "This one"),
+      this: this.tr("rotateThisPage", "This page"),
       selection: this.tr("scopeSelection", "Selection ({n})").replace("{n}", String(p.selection.length)),
       all: this.tr("scopeAll", "All ({n})").replace("{n}", String(p.total)),
     };
     for (const [k, b] of this.rotateScopeBtns) {
       b.textContent = labels[k];
-      b.classList.toggle("active", k === this.rotateScope);
-      b.setAttribute("aria-pressed", String(k === this.rotateScope));
+      this.press(b, k === this.rotateScope);
     }
     this.rotateScopeBtns.get("selection")!.hidden = p.selection.length === 0;
     this.rotateScopeBtns.get("all")!.hidden = p.total < 2;
-    this.rotateScopeSeg.style.gridTemplateColumns = `repeat(${[...this.rotateScopeBtns.values()].filter((b) => !b.hidden).length}, 1fr)`;
   }
 
   private buildStampPanel(): void {
-    const p = this.panelEl("stamp", "toolStamp", "Stamp");
-    const marks = this.segment("opt-seg opt-tiles opt-marks");
+    const p = this.panelEl("stamp");
+    const marks = this.segment("opt-box");
     for (const [mark, icon, key, fb] of [
       ["check", ICON_STAMP_CHECK, "toolCheck", "Check mark"], ["cross", ICON_STAMP_CROSS, "toolCross", "Cross"],
     ] as ["check" | "cross", string, Key, string][]) {
@@ -976,27 +1087,17 @@ export class ToolRow {
       this.markBtns.set(mark, b);
       marks.append(b);
     }
+    this.stampList = this.chipList("stamp-chips");
+    const tiles = document.createElement("div");
+    tiles.className = "opt-tiles";
+    this.stampNew = this.tile(ICON_PLUS, "stampCreate", "Create…", () => this.emit({ type: "stamp-create" }));
+    this.stampNew.classList.add("stamp-new");
+    this.title(this.stampNew, "ttStampCreate", "Create a stamp from a PNG, JPEG or SVG picture");
+    tiles.append(marks, this.stampList, this.stampNew);
 
-    this.stampList = document.createElement("div");
-    this.stampList.className = "stamp-chips";
-    const mine = document.createElement("div");
-    mine.className = "opt-field";
-    const head = document.createElement("div");
-    head.className = "opt-field-head";
-    const label = document.createElement("span");
-    label.className = "opt-label";
-    this.text(label, "stampMine", "My stamps");
-    this.stampCount = document.createElement("span");
-    this.stampCount.className = "opt-label";
-    head.append(label, this.stampCount);
-    mine.append(head, this.stampList);
-
-    this.stampModeSeg = this.segment("opt-seg opt-split");
+    this.stampModeSeg = this.segment("opt-box");
     for (const [mode, key, fb] of [["original", "stmOriginal", "Original"], ["recolor", "stmRecolor", "Recolor"]] as [StampColorMode, Key, string][]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "opt-btn";
-      this.text(b, key, fb);
+      const b = this.optButton("", key, fb);
       b.addEventListener("click", () => {
         this.stampColorMode = mode;
         this.syncStampImage();
@@ -1005,23 +1106,21 @@ export class ToolRow {
       this.stampModeBtns.set(mode, b);
       this.stampModeSeg.append(b);
     }
-    this.stampColor = this.colorRow(ICON_OPT_COLOR, "optColor", STAMP_COLORS, null, (c) => {
+    this.stampColor = this.colorRow("optColor", STAMP_COLORS, null, (c) => {
       if (c) this.state.stampColor = c;
       this.syncStampImage();
       this.changed();
     });
-    this.stampColorWrap = document.createElement("div");
-    this.stampColorWrap.className = "opt-field";
-    this.stampColorWrap.append(this.stampModeSeg, this.stampColor.el);
-
     this.stampSize = this.slider(MIN_MARK_MM, 80, " mm", "optSize", "Size", (v) => {
+      const id = this.customStamp ?? this.state.stampMark;
       if (this.customStamp) this.state.stampSize = v;
       else this.state.markSize = v;
+      this.stampSizes = { ...this.stampSizes, [id]: v };
+      this.emit({ type: "stamp-size", id, size: v });
       this.changed();
     });
-    this.stampSizeWrap = this.stampSize.el;
-
-    p.append(this.labelled("optType", "Type", marks), mine, this.stampColorWrap, this.stampSizeWrap);
+    this.makers.push(tiles, this.stampSize.el);
+    p.append(tiles, this.stampModeSeg, this.stampColor.el, this.stampSize.el);
   }
 
   setStamps(list: StampChip[]): void {
@@ -1040,81 +1139,50 @@ export class ToolRow {
     this.pickStamp(id);
   }
 
-  setPanelCollapsed(collapsed: boolean): void {
-    this.panelCollapsed = collapsed;
-    this.syncSummary();
-  }
-
-  get summaryText(): string { return this.summary.hidden ? "" : this.summary.textContent ?? ""; }
-
   private renderStamps(): void {
-    if (!this.stampList) return;
-    const chips = this.stamps.map((s) => {
-      const chip = document.createElement("div");
-      chip.className = "stamp-chip";
-      chip.dataset.id = s.id;
-      const use = document.createElement("button");
-      use.type = "button";
-      use.className = "stamp-chip-use";
-      use.title = s.name;
-      use.setAttribute("aria-label", s.name);
-      const img = document.createElement("img");
-      img.src = s.dataUrl;
-      img.alt = "";
-      use.append(img);
-      use.addEventListener("click", () => this.pickStamp(s.id));
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "sig-chip-del";
-      del.textContent = "×";
-      del.title = this.tr("stampDelete", "Delete this stamp");
-      del.setAttribute("aria-label", del.title);
-      del.addEventListener("click", () => this.emit({ type: "stamp-delete", id: s.id }));
-      chip.append(use, del);
-      return chip;
-    });
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "stamp-new";
-    add.innerHTML = ICON_PLUS;
-    const addLabel = document.createElement("span");
-    addLabel.textContent = this.tr("stampCreate", "Create…");
-    add.append(addLabel);
-    add.title = this.tr("ttStampCreate", "Create a stamp from a PNG, JPEG or SVG picture");
-    add.hidden = this.stamps.length >= STAMP_MAX;
-    add.addEventListener("click", () => this.emit({ type: "stamp-create" }));
-    this.stampList.replaceChildren(...chips, add);
-    this.stampCount.textContent = this.stamps.length ? `${this.stamps.length}/${STAMP_MAX}` : "";
+    this.stampList.replaceChildren(...this.stamps.map((s) =>
+      this.chip("stamp-chip", s, s.name, this.tr("stampDelete", "Delete this stamp"),
+        () => this.pickStamp(s.id), () => this.emit({ type: "stamp-delete", id: s.id }))));
+    this.stampNew.hidden = this.stamps.length >= STAMP_MAX;
   }
 
   private renderSignatures(): void {
-    if (!this.sigList) return;
-    this.sigList.replaceChildren();
-    for (const s of this.signatures) {
-      const chip = document.createElement("div");
-      chip.className = "sig-chip";
-      chip.dataset.id = s.id;
-      chip.classList.toggle("active", s.id === this.activeSignature);
-      const use = document.createElement("button");
-      use.type = "button";
-      use.className = "sig-chip-use";
-      use.title = this.tr("sigUse", "Place this signature");
-      const img = document.createElement("img");
-      img.src = s.dataUrl;
-      img.alt = "";
-      use.append(img);
-      use.addEventListener("click", () => this.emit({ type: "signature-use", id: s.id }));
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "sig-chip-del";
-      del.textContent = "×";
-      del.title = this.tr("sigDelete", "Delete this signature");
-      del.setAttribute("aria-label", del.title);
-      del.addEventListener("click", () => this.emit({ type: "signature-delete", id: s.id }));
-      chip.append(use, del);
-      this.sigList.append(chip);
-    }
-    this.sigCount.textContent = this.tr("sigSavedCount", "{n}/3 saved").replace("{n}", String(this.signatures.length));
+    this.sigList.replaceChildren(...this.signatures.map((s) =>
+      this.chip("sig-chip", s, this.tr("sigUse", "Place this signature"), this.tr("sigDelete", "Delete this signature"),
+        () => this.emit({ type: "signature-use", id: s.id }), () => this.emit({ type: "signature-delete", id: s.id }))));
+    this.setActiveSignature(this.activeSignature);
+  }
+
+  private chipList(cls: string): HTMLElement {
+    const list = document.createElement("div");
+    list.className = `opt-tiles opt-chips ${cls}`;
+    list.addEventListener("wheel", (e) => { list.scrollLeft += e.deltaX || e.deltaY; }, { passive: true });
+    return list;
+  }
+
+  private chip(cls: string, picture: { id: string; dataUrl: string }, name: string, deleteName: string, onUse: () => void, onDelete: () => void): HTMLElement {
+    const chip = document.createElement("div");
+    chip.className = `opt-chip ${cls}`;
+    chip.dataset.id = picture.id;
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = `opt-tile ${cls}-use`;
+    use.title = name;
+    use.setAttribute("aria-label", name);
+    const img = document.createElement("img");
+    img.src = picture.dataUrl;
+    img.alt = "";
+    use.append(img);
+    use.addEventListener("click", onUse);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "opt-chip-del";
+    del.innerHTML = ICON_DISCARD;
+    del.title = deleteName;
+    del.setAttribute("aria-label", deleteName);
+    del.addEventListener("click", onDelete);
+    chip.append(use, del);
+    return chip;
   }
 
   private syncAll(): void {
@@ -1126,14 +1194,11 @@ export class ToolRow {
       b.classList.toggle("active", on);
       b.setAttribute("aria-pressed", String(on));
     }
-    const show = this.mode !== "read" && this.panel !== null && this.panels.has(this.panel);
-    this.options.hidden = !show;
     const shown = this.panel ? this.panels.get(this.panel) : undefined;
     for (const el of this.panels.values()) el.hidden = el !== shown;
     if (this.panel === "rotate") this.syncRotate();
-    const editText = this.panel === "etext";
-    this.textTitle.textContent = editText ? this.tr("toolEditText", "Edit text") : this.tr("toolText", "Text");
-    this.textBgWrap.hidden = editText;
+    const editing = this.isSelectionPanel;
+    for (const el of this.makers) el.hidden = editing;
 
     const st = this.state;
     this.fontSelect.value = st.fontName ? `sys:${st.fontName}` : st.fontFamily;
@@ -1152,56 +1217,86 @@ export class ToolRow {
       this.sizeSelect.append(o);
       this.sizeSelect.value = o.value;
     }
-    for (const b of this.biuBtns) b.classList.toggle("active", !!st[b.dataset["k"] as "bold"]);
+    for (const b of this.biuBtns) this.press(b, !!st[b.dataset["k"] as "bold"]);
     this.textColor.set(st.color);
     this.textBg.set(st.textBackground);
-    for (const r of this.outline) r.set(st.shapeColor);
-    this.shapeOutline.set(st.strokeWidth === 0 ? null : st.shapeColor);
-    for (const r of this.fill) r.set(st.fillColor);
-    for (const s of this.thickness) s.set(st.strokeWidth);
-    for (const s of this.opacity) s.set(st.opacity * 100);
+    this.textBg.el.hidden = this.panel === "etext";
+    this.syncStrokes(editing);
     this.noteColor.set(st.noteColor);
     this.hlColor.set(st.highlightColor);
     this.hlOpacity.set(st.highlightOpacity * 100);
     for (const [style, b] of this.hlStyleBtns) {
-      const on = style === st.highlightStyle;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", String(on));
+      this.press(b, style === st.highlightStyle);
     }
     for (const [k, b] of this.styleBtns) {
       const [g, style] = k.split(":");
       const current = g === "pencil" ? this.pencilStyle : g === "shapes" ? this.shapeStyle : st.redactShape;
-      b.classList.toggle("active", style === current);
+      this.press(b, style === current);
     }
     this.stampColor.set(st.stampColor);
-    for (const [k, b] of this.redactBtns) b.classList.toggle("active", k === this.redactKind);
+    for (const [k, b] of this.redactBtns) this.press(b, k === this.redactKind);
     this.redactShapes.hidden = this.redactKind !== "area";
-    const custom = this.customStamp !== null;
-    for (const [m, b] of this.markBtns) b.classList.toggle("active", !custom && m === st.stampMark);
-    this.stampList.querySelectorAll<HTMLElement>(".stamp-chip").forEach((c) => {
-      const on = c.dataset.id === this.customStamp;
-      c.classList.toggle("active", on);
-      c.querySelector(".stamp-chip-use")?.setAttribute("aria-pressed", String(on));
-    });
+    for (const el of this.redactFinds) el.hidden = this.redactKind === "area";
+    const custom = this.customStamp !== null && !editing;
+    for (const [m, b] of this.markBtns) this.press(b, !custom && m === st.stampMark);
+    this.markChips(this.stampList, this.customStamp);
     this.stampModeSeg.hidden = !custom;
-    for (const [m, b] of this.stampModeBtns) b.classList.toggle("active", m === this.stampColorMode);
+    for (const [m, b] of this.stampModeBtns) this.press(b, m === this.stampColorMode);
     this.stampColor.el.hidden = custom && this.stampColorMode === "original";
     this.stampSize.setMin(custom ? MIN_STAMP_MM : MIN_MARK_MM);
     this.stampSize.set(custom ? st.stampSize : st.markSize);
     this.sigInk.set(st.signatureColor);
+    this.syncHint();
+    this.syncActions();
+    this.syncBar();
+  }
+
+  private syncStrokes(editing: boolean): void {
+    const st = this.state;
+    for (const [group, c] of this.strokes) {
+      const shapes = group === "shapes";
+      const erasing = !shapes && !editing && this.pencilStyle === "eraser";
+      c.outline.set(shapes && st.strokeWidth === 0 ? null : st.shapeColor);
+      c.outline.offerNone(editing && !this.editingInk);
+      if (shapes) c.thickness.setMin(editing && !this.editingInk ? 0 : 1);
+      c.fill.set(st.fillColor);
+      c.thickness.set(st.strokeWidth);
+      c.opacity.set(st.opacity * 100);
+      c.styles.hidden = editing;
+      for (const el of [c.outline.el, c.thickness.el, c.opacity.el]) el.hidden = erasing;
+      c.fill.el.hidden = erasing || (editing ? this.editingArrow : (shapes ? this.shapeStyle === "arrow" : this.pencilStyle !== "ink"));
+    }
+    this.brushWrap.hidden = !editing && this.pencilStyle !== "ink";
+    this.brushLine.setAttribute("stroke-width", String(brushWeight(st.strokeWidth)));
+    this.brushLine.setAttribute("opacity", String(Math.max(0.4, st.opacity)));
     const brush = brushOf(st.strokeWidth, st.opacity);
     for (const [id, b] of this.brushBtns) {
-      const on = id === brush;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-selected", String(on));
+      b.classList.toggle("active", id === brush);
+      b.setAttribute("aria-selected", String(id === brush));
     }
-    this.pencilFillWrap.hidden = this.pencilStyle !== "ink" && this.selectionPanel !== "pencil";
-    this.shapeFillWrap.hidden = this.shapeStyle === "arrow" && this.selectionPanel !== "shapes";
-    this.brushWrap.hidden = this.pencilStyle !== "ink" && this.selectionPanel !== "pencil";
-    this.syncHint();
-    this.syncSummary();
-    const title = show && shown ? shown.querySelector(".opt-title")?.textContent ?? null : null;
-    this.onSync?.(title, this.mode, show && this.panel === this.group ? this.group : null);
+  }
+
+  private syncBar(): void {
+    const bar = this.options;
+    const show = this.loaded && this.mode !== "read" && (this.markTools !== null || this.panel !== null);
+    if (!this.held && show === bar.hidden) {
+      this.moveBar(() => {
+        bar.hidden = !show;
+        return show ? bar.offsetHeight : 0;
+      });
+      bar.classList.toggle("leaving", !show);
+    }
+    this.fitOptions();
+  }
+
+  private fitOptions(): void {
+    const bar = this.options;
+    if (bar.hidden || bar.clientWidth === 0) return;
+    bar.classList.remove(...FOLDS);
+    for (const fold of FOLDS) {
+      if (bar.scrollWidth <= bar.clientWidth) return;
+      bar.classList.add(fold);
+    }
   }
 
   get hintText(): string { return this.hint.textContent ?? ""; }
@@ -1238,56 +1333,6 @@ export class ToolRow {
     if (row.scrollWidth > row.clientWidth) row.classList.add("tools-icons");
   }
 
-  private syncSummary(): void {
-    const parts = this.panelCollapsed && this.mode !== "read" && this.group ? this.summaryParts(this.group) : [];
-    this.summary.hidden = parts.length === 0;
-    this.summary.textContent = parts.join(" · ");
-    this.summary.title = this.tr("ttStudioShow", "Show the panel");
-    this.hint.hidden = !this.summary.hidden && !this.pending;
-    this.fitRow();
-  }
-
-  private summaryParts(g: ToolGroup): string[] {
-    const st = this.state;
-    const color = (presets: [string, string][], c: RgbColor) => {
-      const hex = rgbToHex(c).toLowerCase();
-      const p = presets.find(([h]) => h.toLowerCase() === hex);
-      return p ? colorName(this.t, p[1]) : hex;
-    };
-    switch (g) {
-      case "redact": {
-        if (this.redactKind === "text") return [this.tr("redactText", "Text")];
-        const shape = this.styleBtns.get(`redact:${st.redactShape}`)?.textContent ?? "";
-        return [this.tr("redactArea", "An area"), shape];
-      }
-      case "stamp": {
-        const chip = this.stamps.find((s) => s.id === this.customStamp);
-        if (chip) {
-          return [chip.name, this.stampColorMode === "recolor" ? color(STAMP_COLORS, st.stampColor) : this.tr("stmOriginal", "Original"), `${st.stampSize} mm`];
-        }
-        const mark = st.stampMark === "cross" ? this.tr("toolCross", "Cross") : this.tr("toolCheck", "Check mark");
-        return [mark, color(STAMP_COLORS, st.stampColor), `${st.markSize} mm`];
-      }
-      case "etext":
-      case "text": {
-        const font = st.fontName ?? FONT_FAMILIES.find((f) => f.value === st.fontFamily)?.label ?? "";
-        return [font, String(st.fontSize)];
-      }
-      case "pencil":
-      case "shapes":
-        return [color(INK_COLORS, st.shapeColor), `${st.strokeWidth} px`];
-      case "highlight":
-        return [color(HIGHLIGHT_COLORS, st.highlightColor), `${Math.round(st.highlightOpacity * 100)} %`];
-      case "note":
-        return [color(NOTE_COLORS, st.noteColor)];
-      case "sign":
-        return [color(SIGNATURE_INKS, st.signatureColor)];
-      case "image":
-      case "rotate":
-        return [];
-    }
-  }
-
   private tr(key: Key, fb: string): string {
     const v = this.t[key];
     return typeof v === "string" ? v : fb;
@@ -1304,15 +1349,19 @@ export class ToolRow {
     this.titles.push([el, key, fb]);
   }
 
+  private label(el: HTMLElement, key: Key, fb: string): void {
+    el.setAttribute("aria-label", fb);
+    this.labels.push([el, key, fb]);
+  }
+
+  private press(b: HTMLButtonElement, on: boolean): void {
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
+  }
+
   private segment(cls: string): HTMLElement {
     const d = document.createElement("div");
     d.className = `toolbar-segment ${cls}`;
-    return d;
-  }
-
-  private divider(): HTMLElement {
-    const d = document.createElement("span");
-    d.className = "opt-divider";
     return d;
   }
 
@@ -1366,32 +1415,20 @@ export class ToolRow {
   private optButton(icon: string, key: Key, fb: string): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "opt-btn opt-style";
+    b.className = icon ? "opt-btn opt-style" : "opt-btn";
     b.innerHTML = icon;
     const label = document.createElement("span");
     this.text(label, key, fb);
     b.append(label);
+    this.title(b, key, fb);
     return b;
   }
 
-  private labelled(key: Key, fb: string, el: HTMLElement): HTMLElement {
-    const f = document.createElement("div");
-    f.className = "opt-field";
-    const label = document.createElement("span");
-    label.className = "opt-label";
-    this.text(label, key, fb);
-    f.append(label, el);
-    return f;
-  }
-
-  private lockNote(key: Key, fb: string): HTMLElement {
-    const n = document.createElement("div");
-    n.className = "opt-lock";
-    n.innerHTML = ICON_LOCK;
-    const t = document.createElement("span");
-    this.text(t, key, fb);
-    n.append(t);
-    return n;
+  private tile(icon: string, key: Key, fb: string, onClick: () => void): HTMLButtonElement {
+    const b = this.optButton(icon, key, fb);
+    b.className = "opt-tile";
+    b.addEventListener("click", onClick);
+    return b;
   }
 
   private roundBtn(cls: string, icon: string, key: Key, fb: string): HTMLButtonElement {
@@ -1403,21 +1440,18 @@ export class ToolRow {
     return b;
   }
 
-  private panelEl(g: ToolGroup, key: Key, fb: string): HTMLElement {
+  private panelEl(g: ToolGroup): HTMLElement {
     const p = document.createElement("div");
     p.className = "opt-panel";
+    p.dataset["options"] = g;
     p.hidden = true;
-    const title = document.createElement("span");
-    title.className = "opt-title";
-    this.text(title, key, fb);
-    p.append(title);
     this.panels.set(g, p);
     return p;
   }
 
-  private colorRow(icon: string, key: Key, presets: [string, string][], noneKey: Key | null, onPick: (c: RgbColor | null) => void): ColorRow {
+  private colorRow(key: Key, presets: [string, string][], noneKey: Key | null, onPick: (c: RgbColor | null) => void, labelled = false): ColorRow {
     const row = new ColorRow({
-      icon, title: key, presets, customTitle: "Custom color", onPick,
+      title: key, presets, customTitle: "Custom color", labelled, onPick,
       ...(noneKey ? { noneTitle: noneKey === "optNoOutline" ? "No outline" : "No background" } : {}),
     });
     this.colorRows.push([row, key, presets, noneKey]);

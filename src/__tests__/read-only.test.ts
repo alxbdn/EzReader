@@ -19,6 +19,7 @@ describe("blockedWhileProtected", () => {
     { type: "mode-change", mode: "annotate" },
     { type: "mode-change", mode: "edit" },
     { type: "tool-change", tool: "rect" },
+    { type: "redact-all", target: { query: "x" }, hide: true },
   ])("refuses $type that changes or copies the document", (e) => {
     expect(blockedWhileProtected(e)).toBe(true);
   });

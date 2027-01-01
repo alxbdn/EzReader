@@ -3,11 +3,11 @@ import type { Translations } from "./i18n";
 import {
   ICON_TOOL_TEXT,
   ICON_TOOL_PENCIL,
-  ICON_TOOL_SHAPES,
+  ICON_SHAPE_FRAME,
   ICON_TOOL_NOTE,
   ICON_TOOL_HIGHLIGHT,
   ICON_TOOL_SIGN,
-  ICON_SHAPE_ELLIPSE,
+  ICON_SHAPE_RING,
   ICON_SHAPE_ARROW,
   ICON_STYLE_STRAIGHT,
   ICON_REDACT_AREA,
@@ -28,8 +28,8 @@ export function describeAnnotation(ann: Annotation): { icon: string; key: keyof 
       if (ann.arrow) return { icon: ICON_SHAPE_ARROW, key: "annArrow", fb: "Arrow" };
       if (ann.points.length === 2) return { icon: ICON_STYLE_STRAIGHT, key: "annLine", fb: "Line" };
       return { icon: ICON_TOOL_PENCIL, key: "annInk", fb: "Freehand" };
-    case "rect": return { icon: ICON_TOOL_SHAPES, key: "annRect", fb: "Rectangle" };
-    case "circle": return { icon: ICON_SHAPE_ELLIPSE, key: "annCircle", fb: "Ellipse" };
+    case "rect": return { icon: ICON_SHAPE_FRAME, key: "annRect", fb: "Rectangle" };
+    case "circle": return { icon: ICON_SHAPE_RING, key: "annCircle", fb: "Ellipse" };
     case "highlight": return { icon: ICON_TOOL_HIGHLIGHT, key: "annHighlight", fb: "Highlight" };
     case "signature": return { icon: ICON_TOOL_SIGN, key: "annSignature", fb: "Signature" };
     case "image": return { icon: ICON_IMAGE_SMALL, key: "annImage", fb: "Picture" };

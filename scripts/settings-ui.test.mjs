@@ -7,7 +7,8 @@ const APP_CSS = readFileSync("src/styles/app.css", "utf8");
 describe("settings dialog and select controls", () => {
   it("replaces native dropdown arrows with the EzDesign chevron", () => {
     expect(APP_CSS).toContain("--select-chevron:");
-    expect(APP_CSS).toMatch(/\.settings-select,\s*\.opt-select,\s*\.toolbar-select\s*\{[\s\S]*?appearance:\s*none;[\s\S]*?background-image:\s*var\(--select-chevron\);/);
+    expect(APP_CSS).toMatch(/\.settings-select,\s*\.toolbar-select\s*\{[^}]*?appearance:\s*none;[^}]*?background-image:\s*var\(--select-chevron\);/);
+    expect(APP_CSS).toMatch(/\.opt-pick select\s*\{[^}]*?appearance:\s*none;[^}]*?background:\s*var\(--select-chevron\)/);
   });
 
   it("styles the settings dialog with EzDesign cards and omits controls already in the chrome", () => {

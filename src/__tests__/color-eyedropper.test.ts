@@ -4,9 +4,9 @@ import { ColorRow } from "../color-row";
 
 function setup() {
   const onPick = vi.fn();
-  const row = new ColorRow({ icon: "", title: "Background", presets: [["#ffffff", "White"]], noneTitle: "None", customTitle: "Custom", onPick });
+  const row = new ColorRow({ title: "Background", presets: [["#ffffff", "White"]], noneTitle: "None", customTitle: "Custom", onPick });
   document.body.append(row.el);
-  (row.el.querySelector(".color-swatch.custom") as HTMLButtonElement).click();
+  (row.el.querySelector(".color-drop") as HTMLButtonElement).click();
   const dropper = row.el.querySelector(".cp-dropper") as HTMLButtonElement;
   const target = document.createElement("div");
   target.style.backgroundColor = "rgb(10, 20, 30)";

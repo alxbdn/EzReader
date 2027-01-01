@@ -263,11 +263,11 @@ test.describe("windows and files", () => {
     await expect(page.locator("#print-copies")).toBeVisible();
   });
 
-  test("Ctrl+S saves while the cursor is in a field of the tool panel", async ({ page }) => {
+  test("Ctrl+S saves while the cursor is in a field of the options bar", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=edit]");
     await page.click("[data-group=redact]");
-    const field = page.locator(".redact-find-row input");
+    const field = page.locator(".opt-find input");
     await field.fill("contrat");
     const before = await called(page, "save_annotated_pdf");
     await field.press("Control+s");

@@ -102,30 +102,6 @@ export class AnnotationSession {
     return true;
   }
 
-  moveLayer(ann: Annotation, step: 1 | -1): boolean {
-    const list = this.pages.get(ann.page);
-    const idx = list?.indexOf(ann) ?? -1;
-    const to = idx + step;
-    if (!list || idx === -1 || to < 0 || to >= list.length) return false;
-    this.change(() => {
-      [list[idx], list[to]] = [list[to], list[idx]];
-    });
-    return true;
-  }
-
-  moveTo(ann: Annotation, index: number): boolean {
-    const list = this.pages.get(ann.page);
-    const idx = list?.indexOf(ann) ?? -1;
-    if (!list || idx === -1) return false;
-    const to = Math.max(0, Math.min(list.length - 1, index));
-    if (to === idx) return false;
-    this.change(() => {
-      list.splice(idx, 1);
-      list.splice(to, 0, ann);
-    });
-    return true;
-  }
-
   beginEdit(...changing: Annotation[]): void {
     this.begin(changing.length > 0 ? changing : null);
   }
