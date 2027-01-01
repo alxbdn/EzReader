@@ -179,7 +179,7 @@ test.describe("document", () => {
       expect(state.exportBesideSave, `${width}`).toBe(true);
       seen.add(`${state.tools}-${state.box}`);
     }
-    expect([...seen]).toEqual(["8-false", "0-true"]);
+    expect([...seen]).toEqual(["6-false", "0-true"]);
   });
 
   test("one button switches between text selection and the hand", async ({ page }) => {
@@ -218,10 +218,10 @@ test.describe("document", () => {
     const button = page.locator(".toolbox-btn");
     const panel = page.locator(".toolbox-panel");
     const inline = page.locator(".tb-actions .icon-btn");
-    await expect(inline).toHaveCount(8);
+    await expect(inline).toHaveCount(6);
     await expect(inline.first()).toBeVisible();
     await expect(button).toBeHidden();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       await inline.nth(i).click();
       await settle(page, 300);
       await dismiss(page);
@@ -233,11 +233,11 @@ test.describe("document", () => {
     await expect(panel).toBeVisible();
     await expect(button).toHaveAttribute("aria-expanded", "true");
     const tiles = panel.locator(".toolbox-tile");
-    await expect(tiles).toHaveCount(7);
+    await expect(tiles).toHaveCount(5);
     const lefts = new Set(await tiles.evaluateAll((all) => all.map((t) => Math.round(t.getBoundingClientRect().left))));
-    expect(lefts.size).toBe(3);
+    expect(lefts.size).toBe(5);
     await page.keyboard.press("ArrowDown");
-    await expect(tiles.nth(3)).toBeFocused();
+    await expect(tiles.nth(1)).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
     await expect(button).toBeFocused();
@@ -255,7 +255,7 @@ test.describe("document", () => {
     await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("--page-brightness"))).toBe("0.6");
     await page.keyboard.press("Escape");
 
-    for (const id of ["compress", "password", "real-size", "present", "info"]) {
+    for (const id of ["compress", "real-size", "info"]) {
       await button.click();
       await panel.locator(`[data-tool=${id}]`).click();
       await expect(panel).toBeHidden();
@@ -263,9 +263,9 @@ test.describe("document", () => {
       await dismiss(page);
     }
     await button.click();
-    await panel.locator("[data-tool=tour]").click();
+    await panel.locator("[data-tool=settings]").click();
     await expect(panel).toBeHidden();
-    await expect(page.locator(".tour-choice, .tour-next").first()).toBeVisible();
+    await expect(page.locator("#settings-modal")).not.toHaveClass(/hidden/);
   });
 
   test("page sidebar", async ({ page }) => {

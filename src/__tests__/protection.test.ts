@@ -11,19 +11,20 @@ function setUp(state: { protected?: string; pending?: string } = {}) {
     unlock: (pw: string) => { if (pw !== lock) return false; lock = null; return true; },
     protect: (pw: string | null) => { pending = pw; },
   };
-  const toolbar = { setProtected: vi.fn(), setReadOnly: vi.fn(), onReadOnlyRefused: vi.fn() };
+  const toolbar = { setReadOnly: vi.fn(), onReadOnlyRefused: vi.fn() };
+  const showProtected = vi.fn();
   const passwords = { askCurrent: vi.fn(), askNew: vi.fn() };
   const notify = vi.fn();
   const setDirty = vi.fn();
-  const deps: ProtectionDeps = { session: session as never, toolbar, passwords, msg: (k) => k, notify, setDirty };
-  return { protection: new Protection(deps), toolbar, passwords, notify, setDirty };
+  const deps: ProtectionDeps = { session: session as never, toolbar, showProtected, passwords, msg: (k) => k, notify, setDirty };
+  return { protection: new Protection(deps), toolbar, showProtected, passwords, notify, setDirty };
 }
 
 describe("Protection", () => {
   it("makes a protected document read-only and refuses with a message", () => {
-    const { protection, toolbar, notify } = setUp({ protected: "secret" });
+    const { protection, toolbar, showProtected, notify } = setUp({ protected: "secret" });
     protection.sync();
-    expect(toolbar.setProtected).toHaveBeenLastCalledWith(true);
+    expect(showProtected).toHaveBeenLastCalledWith(true);
     expect(toolbar.setReadOnly).toHaveBeenLastCalledWith(true);
     expect(protection.refuse()).toBe(true);
     expect(notify).toHaveBeenCalledWith("msgProtectedReadOnly", true);
@@ -46,12 +47,12 @@ describe("Protection", () => {
   });
 
   it("the padlock chooses a password, then cancels it before saving", async () => {
-    const { protection, passwords, toolbar } = setUp();
+    const { protection, passwords, toolbar, showProtected } = setUp();
     passwords.askNew.mockResolvedValue("pw");
     await protection.edit();
-    expect(toolbar.setProtected).toHaveBeenLastCalledWith(true);
+    expect(showProtected).toHaveBeenLastCalledWith(true);
     expect(toolbar.setReadOnly).toHaveBeenLastCalledWith(false);
     await protection.edit();
-    expect(toolbar.setProtected).toHaveBeenLastCalledWith(false);
+    expect(showProtected).toHaveBeenLastCalledWith(false);
   });
 });

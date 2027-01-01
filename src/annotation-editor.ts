@@ -392,7 +392,7 @@ export class AnnotationWorkbench {
   setRedactMatches(query: string, count: number, hidden: boolean): void { this.row.setRedactMatches(query, count, hidden); }
   setHiddenPatterns(hidden: ReadonlySet<RedactPatternKind>): void { this.row.setHiddenPatterns(hidden); }
   get redactQuery(): string { return this.row.redactTarget; }
-  setBookmarked(on: boolean): void { this.row.setBookmarked(on); }
+  setProtected(on: boolean): void { this.row.setProtected(on); }
   setRotateSource(pages: () => ScopePages | null): void { this.row.setRotateSource(pages); }
   refreshRotate(): void { this.row.refreshRotate(); }
 

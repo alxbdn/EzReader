@@ -582,8 +582,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 
 .tb-main:not(.tb-fold) .toolbox { display: none; }
 .tb-fold .tb-actions { display: none; }
-.tb-actions .icon-btn.tb-lock.on { color: #16a34a; }
-:root[data-theme="dark"] .tb-actions .icon-btn.tb-lock.on { color: #4ade80; }
+.tool-btn.locked svg { color: #16a34a; }
+:root[data-theme="dark"] .tool-btn.locked svg { color: #4ade80; }
 
 .tb-toggle { flex-shrink: 0; }
 .tb-toggle svg { animation: tb-toggle-in 160ms ease-out; }
@@ -3762,9 +3762,9 @@ body.mac .titlebar-logo { display: none !important; }
   top: calc(100% + 6px);
   right: 0;
   z-index: 150;
-  width: 304px;
+  width: 464px;
   padding: 12px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px 4px;
   background: var(--popover);
   border: 1px solid var(--border);
@@ -3799,9 +3799,6 @@ body.mac .titlebar-logo { display: none !important; }
 .toolbox-tile:hover .toolbox-icon { background: var(--border); }
 .toolbox-tile:focus-visible .toolbox-icon { outline: 2px solid var(--ring); outline-offset: 2px; }
 .toolbox-tile.current .toolbox-icon { background: var(--primary); color: var(--primary-foreground); }
-.toolbox-tile.on .toolbox-icon { color: #16a34a; }
-:root[data-theme="dark"] .toolbox-tile.on .toolbox-icon { color: #4ade80; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .toolbox-tile.on .toolbox-icon { color: #4ade80; } }
 .toolbox-label {
   max-width: 100%;
   font-size: 11px;
@@ -3810,8 +3807,8 @@ body.mac .titlebar-logo { display: none !important; }
   text-align: center;
   overflow-wrap: anywhere;
 }
-.toolbox-wide { grid-column: span 2; }
-.brightness-bar { padding: 0 17px 0 13px; }
+.toolbox-wide { grid-column: 1 / -1; }
+.brightness-bar { padding: 0 14px; }
 .brightness-bar-track {
   display: flex;
   align-items: center;
@@ -3821,7 +3818,7 @@ body.mac .titlebar-logo { display: none !important; }
   border-radius: var(--radius);
   background: var(--muted);
 }
-.brightness-bar .settings-range { flex: 1; width: auto; min-width: 0; }
+.brightness-bar .settings-range { flex: 1; width: auto; min-width: 0; background: color-mix(in srgb, var(--foreground) 16%, transparent); }
 .brightness-bar-caption {
   display: flex;
   justify-content: center;

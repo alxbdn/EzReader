@@ -13,9 +13,8 @@ import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-contr
 import {
   ICON_INFO,
   ICON_TOOLBOX,
-  ICON_TOUR,
   ICON_ACTUAL_SIZE,
-  ICON_PRESENT,
+  ICON_SETTINGS,
   ICON_MODE_READ,
   ICON_MODE_ANNOTATE,
   ICON_MODE_EDIT,
@@ -27,8 +26,6 @@ import {
   ICON_POINTER,
   ICON_EXPORT,
   ICON_COMPRESS_LAYERS,
-  ICON_LOCK,
-  ICON_UNLOCK,
 } from "./icons";
 import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
@@ -155,14 +152,10 @@ export class Toolbar {
   private toolbox!: Toolbox;
   private sidebarBtn!: HTMLButtonElement;
   private saveBtn!: HTMLButtonElement;
-  private lockBtn!: HTMLButtonElement;
   private infoBtn!: HTMLButtonElement;
   private themeSwitch!: ThemeSwitch;
   private idleParts: HTMLElement[] = [];
   private rowFit: ResizeObserver | null = null;
-  private lockTexts = { on: "Remove protection", off: "Protect" };
-  private lockTitles = { on: "Protected: remove the password", off: "Protect with a password" };
-  private locked = false;
 
   private macMenu: MacMenu | null = null;
 
@@ -195,9 +188,6 @@ export class Toolbar {
     this._lastT = t;
     this._i18nText.forEach((key, el)  => { const v = t[key]; if (v !== undefined) el.textContent = v; });
     this._i18nTitle.forEach((key, el) => { const v = t[key]; if (v !== undefined) el.title = v; });
-    this.lockTitles = { on: t.ttLockOn ?? "Protected: remove the password", off: t.ttLockOff ?? "Protect with a password" };
-    this.lockTexts = { on: t.pwRemoveOk ?? "Remove protection", off: t.pwProtectOk ?? "Protect" };
-    this.setProtected(this.locked);
     const shift = t.kbdShift ?? "Shift";
     for (const [el, raw] of this.shortcutEls) el.textContent = raw.replace("Shift", shift);
     this.syncPointerBtn();
@@ -298,17 +288,6 @@ export class Toolbar {
   setDocTitle(name: string | null, dirty: boolean): void {
     this.saveBtn.classList.toggle("dirty", !!name && dirty);
     document.title = name ? `${dirty ? "• " : ""}${name} – EzReader` : "EzReader";
-  }
-
-  setProtected(on: boolean): void {
-    this.locked = on;
-    const icon = on ? ICON_LOCK : ICON_UNLOCK;
-    const title = on ? this.lockTitles.on : this.lockTitles.off;
-    this.toolbox.show("password", { icon, title, on });
-    this.toolbox.label("password").textContent = on ? this.lockTexts.on : this.lockTexts.off;
-    this.lockBtn.innerHTML = icon;
-    this.lockBtn.classList.toggle("on", on);
-    this.lockBtn.title = title;
   }
 
   private syncThemeMark(): void {
@@ -709,21 +688,16 @@ export class Toolbar {
       b.addEventListener("click", () => this.emit(e));
       return b;
     };
-    this.lockBtn = action(ICON_UNLOCK, this.lockTitles.off, "ttLockOff", { type: "password" });
-    this._i18nTitle.delete(this.lockBtn);
-    this.lockBtn.classList.add("tb-lock");
     this.infoBtn = action(ICON_INFO, "Document info", "ttInfo", { type: "info" });
     const exportBtn = action(ICON_EXPORT, "Export or convert (pictures, Word, Excel…)", "ttExport", { type: "export" });
     exportBtn.classList.add("tb-square", "tb-export");
     const actions = this.segment(
       action(ICON_COMPRESS_LAYERS, "Compress PDF", "ttCompress", { type: "compress" }),
-      this.lockBtn,
       this.brightness.el,
       this.pages.el,
       action(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
-      action(ICON_PRESENT, "Present (F5)", "ttPresent", { type: "present" }),
       this.infoBtn,
-      action(ICON_TOUR, "Welcome tour", "tourMenu", { type: "tour" }),
+      action(ICON_SETTINGS, "Settings", "menuSettings", { type: "settings" }),
     );
     actions.classList.add("tb-actions");
 
@@ -766,19 +740,17 @@ export class Toolbar {
     const send = (e: ToolbarEvent) => () => this.emit(e);
     const tools: (ToolboxTool & { label: keyof Translations; name: string; title?: keyof Translations })[] = [
       { id: "compress", icon: ICON_COMPRESS_LAYERS, label: "compressTitle", name: "Compress", title: "ttCompress", run: send({ type: "compress" }) },
-      { id: "password", icon: ICON_UNLOCK, label: "pwProtectOk", name: "Protect", run: send({ type: "password" }) },
       { id: "pages", icon: this.pages.icon, label: "sbTitle", name: "Pages", run: () => this.pages.el.click(), staysOpen: true },
       { id: "real-size", icon: ICON_ACTUAL_SIZE, label: "menuActualSize", name: "Actual size", title: "ttRealSize", run: send({ type: "zoom-real" }) },
-      { id: "present", icon: ICON_PRESENT, label: "menuPresent", name: "Present", title: "ttPresent", run: send({ type: "present" }) },
       { id: "info", icon: ICON_INFO, label: "ttInfo", name: "Document info", title: "ttInfo", run: send({ type: "info" }) },
-      { id: "tour", icon: ICON_TOUR, label: "tourMenu", name: "Welcome tour", title: "tourMenu", run: send({ type: "tour" }) },
+      { id: "settings", icon: ICON_SETTINGS, label: "menuSettings", name: "Settings", title: "menuSettings", run: send({ type: "settings" }) },
     ];
     const toolbox = new Toolbox(ICON_TOOLBOX, tools, this.brightness.createBar(), () => this.closeAllMenus());
     toolbox.setTitle("More tools");
     for (const { id, label, name, title } of tools) {
       const text = toolbox.label(id);
       text.textContent = name;
-      if (id !== "password") this.reg(text, label);
+      this.reg(text, label);
       if (title) this.reg(text.parentElement!, undefined, title);
     }
     return toolbox;
