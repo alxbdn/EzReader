@@ -33,28 +33,11 @@ describe("AnnotationSession page index", () => {
     expect(s.isEmpty()).toBe(true);
   });
 
-  it("moveLayer swaps an annotation with its neighbour and stops at the ends", () => {
-    const { s } = setup();
-    const [a, b, c] = [rect(1), rect(2), rect(3)];
-    s.add(a); s.add(b); s.add(c);
-
-    expect(s.moveLayer(a, 1)).toBe(true);
-    expect(widths(s)).toEqual([2, 1, 3]);
-
-    expect(s.moveLayer(c, 1)).toBe(false);
-    expect(widths(s)).toEqual([2, 1, 3]);
-
-    expect(s.moveLayer(b, -1)).toBe(false);
-    s.moveLayer(c, -1);
-    expect(widths(s)).toEqual([2, 3, 1]);
-  });
-
   it("notifies every user change, not restores", () => {
     const { s, changed } = setup();
     const a = rect(1);
     s.add(a);
     s.beginEdit(); a.x = 5; s.edited();
-    s.moveLayer(a, 1);
     s.remove(a);
     expect(changed).toHaveBeenCalledTimes(3);
     s.undo(); s.redo(); s.load([rect(4)]);

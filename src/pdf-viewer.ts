@@ -944,6 +944,23 @@ export class PdfViewer {
     return null;
   }
 
+  private _topInset = 0;
+  private _roomSeen = { inset: 0, width: 0, height: 0 };
+
+  get topInset(): number { return this._topInset; }
+
+  changeTopInset(change: () => number): void {
+    const el = this.scrollEl;
+    const pos = el.scrollTop;
+    const inset = change();
+    const delta = inset - this._topInset;
+    if (delta === 0) return;
+    this._topInset = inset;
+    el.style.setProperty("--top-inset", `${inset}px`);
+    el.scrollTop = pos + delta;
+    this._lastScrollPos += delta;
+  }
+
   get currentPage(): number   { return this._currentPage; }
   get pageCount():   number   { return this._pageCount; }
   get scale():       number   { return this._scale; }
@@ -1294,10 +1311,11 @@ export class PdfViewer {
       this._scrollDir = pos > this._lastScrollPos ? 1 : -1;
       this._lastScrollPos = pos;
     }
+    const inset = this._topInset;
     const best = focusedPageAt(
-      pos,
-      horizontal ? el.clientWidth : el.clientHeight,
-      horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight,
+      horizontal ? pos : pos - inset,
+      horizontal ? el.clientWidth : el.clientHeight + inset,
+      horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight - inset,
       this._getPageOffsets(),
     );
     this._setCurrentAndFocusedPage(best);
@@ -1687,6 +1705,7 @@ export class PdfViewer {
   private setupResizeObserver(): void {
     this.resizeObserver?.disconnect();
     this.resizeObserver = new ResizeObserver(() => {
+      if (this._onlyInsetMoved()) return;
       if (this.resizeTimer) clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => {
         if (this.onResizeCb) this.onResizeCb();
@@ -1694,6 +1713,14 @@ export class PdfViewer {
       }, 100);
     });
     this.resizeObserver.observe(this.scrollEl);
+  }
+
+  private _onlyInsetMoved(): boolean {
+    const el = this.scrollEl;
+    const now = { inset: this._topInset, width: el.offsetWidth, height: el.offsetHeight + this._topInset };
+    const seen = this._roomSeen;
+    this._roomSeen = now;
+    return now.inset !== seen.inset && now.width === seen.width && Math.abs(now.height - seen.height) < 1;
   }
 
   async renderPageToFit(n: number, maxW: number, maxH: number): Promise<HTMLCanvasElement | null> {

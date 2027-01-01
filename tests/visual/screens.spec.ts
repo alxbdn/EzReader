@@ -130,6 +130,26 @@ for (const scheme of ["light", "dark"] as const) {
       });
     }
 
+    for (const [mode, group] of [["annotate", "text"], ["annotate", "pencil"], ["edit", "redact"]]) {
+      test(`${group} options`, async ({ page }) => {
+        await start(page, { doc: true });
+        await page.click(`[data-mode=${mode}]`);
+        await page.click(`[data-group=${group}]`);
+        await page.mouse.move(0, 0);
+        await expect(page.locator(".tb-options")).toHaveScreenshot(`options-${group}-${scheme}.png`);
+      });
+    }
+
+    test("color menu of a selected shape", async ({ page }) => {
+      const annotations = [100, 160].map((x) => ({ kind: "rect", page: 1, x, y: 300, width: 120, height: 80, color: { r: 229, g: 57, b: 53 }, strokeWidth: 3 }));
+      await start(page, { doc: true, annotations });
+      await page.click("[data-mode=annotate]");
+      await page.locator(".sb-annotations .sb-mark").first().click();
+      await page.locator(".color-drop:visible").first().click();
+      await page.mouse.move(0, 0);
+      await expect(page).toHaveScreenshot(`options-color-${scheme}.png`);
+    });
+
     test("toolbox in a narrow window", async ({ page }) => {
       await page.setViewportSize({ width: 740, height: 480 });
       await start(page, { doc: true, readAloud: true });

@@ -61,12 +61,7 @@ import { pictureKind, StampMakerModal } from "./stamp-maker-modal";
 import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
 import { setSelectionPillLabels, type CanvasOverlay, type PageTextItem } from "./canvas-overlay";
 import { colorName } from "./tool-row";
-import {
-  collectDocumentRedactions,
-  findLiteralMatches,
-  findPatternMatches,
-  type TextMatch,
-} from "./redact-patterns";
+import { RedactFinder, type RedactTarget } from "./redact-finder";
 import { fitWithin, isImagePath, openKind, type Picture } from "./pictures";
 import {
   openPagesDialog,
@@ -243,6 +238,7 @@ const activeDoc = new ActiveDocument(
       setWelcomeVisible(false);
       toolbar.setLoaded(true);
       workbench.setLoaded(true);
+      syncRedactions();
       toolbar.updateZoom(viewer.scale);
     },
     closeViewer: async () => {
@@ -315,12 +311,15 @@ const sideTabs = new SideTabs({
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
 });
 
+const overlayOf = (ann: Annotation) => viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay ?? null;
 const workbench = new AnnotationWorkbench(activeDoc.annotations, {
   redraw: (page) => viewer.pageViews.find((p) => p.pageNum === page)?.builtOverlay?.redrawCommitted(),
   fitTextWidth: (ann) => viewer.pageViews.find((p) => p.pageNum === ann.page)?.overlay.fitCoverWidth(ann) ?? ann.width,
   canSwitch: () => toolbar.allowed(),
   onEvent: (e) => toolbar.dispatch(e),
-  onPickAnnotation: (ann) => pickAnnotation(ann),
+  moveBar: (change) => viewer.changeTopInset(change),
+  duplicate: (ann) => { overlayOf(ann)?.placeCopy(structuredClone(ann), 1); },
+  copyWords: async (ann) => await overlayOf(ann)?.copyWords(ann) ?? false,
   onStyleSync: () => {
     for (const pv of viewer.pageViews) pv.builtOverlay?.refreshStyle();
   },
@@ -432,6 +431,7 @@ const stampMaker = new StampMakerModal(async () => {
 });
 function refreshStamps(): void {
   workbench.setStamps(stampStore.getAll());
+  workbench.setStampSizes(stampStore.sizes);
 }
 refreshStamps();
 stampMaker.onCreate((s) => {
@@ -540,40 +540,38 @@ const openCompress = setUpCompress({
   backend: tauriBackend,
 });
 
-async function markDocumentRedactions(finder: (text: string) => TextMatch[]): Promise<void> {
-  if (!viewer.document || activeDoc.refuseIfProtected()) return;
-  const found = await collectDocumentRedactions(viewer.document, finder);
-  const existing = activeDoc.annotations.all().filter((a) => a.kind === "redact");
-  const isDup = (a: { page: number; x: number; y: number; width: number; height: number }) =>
-    existing.some(
-      (b) =>
-        b.page === a.page &&
-        Math.abs(b.x - a.x) < 2 &&
-        Math.abs(b.y - a.y) < 2 &&
-        Math.abs(b.width - a.width) < 2 &&
-        Math.abs(b.height - a.height) < 2,
-    );
-  const fresh = found.filter((m) => !isDup(m));
-  if (fresh.length === 0) {
-    showToast(msg("msgRedactNoMatches"));
-    return;
-  }
-  const touched = new Set<number>();
-  activeDoc.annotations.change(() => {
-    for (const ann of fresh) {
-      activeDoc.annotations.add(ann);
-      touched.add(ann.page);
-    }
-  });
-  for (const pv of viewer.pageViews) {
-    if (touched.has(pv.pageNum)) pv.builtOverlay?.redrawCommitted();
-  }
-  if (!touched.has(viewer.currentPage)) {
-    const first = Math.min(...touched);
-    viewer.goToPage(first);
-  }
-  showToast(fresh.length === 1 ? msg("msgRedactMarkedOne") : msg("msgRedactMarkedMany", { n: String(fresh.length) }));
+const redactFinder = new RedactFinder(activeDoc.annotations, () => viewer.document);
+let redactSearched = "";
+
+async function showRedactMatches(query: string): Promise<void> {
+  const found = query ? await redactFinder.matches({ query }).catch(() => null) : { count: 0, marks: [] };
+  if (!found || query !== workbench.redactQuery) return;
+  const hidden = redactFinder.isHidden(found);
+  workbench.setRedactMatches(query, found.count, hidden);
+  const lit = toolState.tool === "redact-text" && !hidden ? query : "";
+  if (lit === redactSearched) return;
+  redactSearched = lit;
+  viewer.setSearch(lit);
 }
+
+async function redactAll(target: RedactTarget, hide: boolean): Promise<void> {
+  if (!viewer.document || activeDoc.refuseIfProtected()) return;
+  const found = await redactFinder.matches(target);
+  const marks = hide ? redactFinder.hide(found) : redactFinder.show(found);
+  const pages = new Set(marks.map((mark) => mark.page));
+  for (const pv of viewer.pageViews) if (pages.has(pv.pageNum)) pv.builtOverlay?.redrawCommitted();
+  syncRedactions();
+  if (!hide) return;
+  if (found.count === 0) { showToast(msg("msgRedactNoMatches")); return; }
+  if (pages.size > 0 && !pages.has(viewer.currentPage)) viewer.goToPage(Math.min(...pages));
+  showToast(found.count === 1 ? msg("msgRedactMarkedOne") : msg("msgRedactMarkedMany", { n: String(found.count) }));
+}
+
+function syncRedactions(): void {
+  workbench.setHiddenPatterns(redactFinder.hiddenPatterns);
+  void showRedactMatches(workbench.redactQuery);
+}
+activeDoc.annotations.onContentChange(syncRedactions);
 
 const { openWatermark, openIdentify } = setUpCopyTracking({
   session: activeDoc,
@@ -668,7 +666,7 @@ function pageRoom(): { width: number; height: number } {
   const bar = scrollbarSize();
   return {
     width: scroll.offsetWidth - bar,
-    height: scroll.offsetHeight - (horizontal ? bar : 0),
+    height: scroll.offsetHeight + viewer.topInset - (horizontal ? bar : 0),
   };
 }
 
@@ -1673,12 +1671,12 @@ toolbar.on(async (e) => {
       await openWatermark();
       break;
 
-    case "redact-find":
-      await markDocumentRedactions((text) => findLiteralMatches(text, e.query));
+    case "redact-search":
+      await showRedactMatches(e.query);
       break;
 
-    case "redact-pattern":
-      await markDocumentRedactions((text) => findPatternMatches(text, e.pattern));
+    case "redact-all":
+      await redactAll(e.target, e.hide);
       break;
 
     case "bookmark":
@@ -1818,13 +1816,10 @@ toolbar.on(async (e) => {
       updateHandMode();
       for (const pv of viewer.pageViews) pv.builtOverlay?.setTool(e.tool);
       if (e.tool !== "signature") signaturePlacement.cancel();
+      void showRedactMatches(workbench.redactQuery);
       break;
 
     case "style-change":
-      break;
-
-    case "layer-change":
-      workbench.reorderSelected(e.dir);
       break;
 
     case "signature":
@@ -1856,6 +1851,10 @@ toolbar.on(async (e) => {
     case "stamp-delete":
       stampStore.delete(e.id);
       refreshStamps();
+      break;
+
+    case "stamp-size":
+      stampStore.setSize(e.id, e.size);
       break;
 
     case "insert-image":
@@ -2226,10 +2225,6 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   const active = document.activeElement as HTMLElement | null;
   const typing = !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable);
   if (typing) return;
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ".") {
-    if (workbench.togglePanel()) e.preventDefault();
-    return;
-  }
   if (e.key === "Enter" && workbench.isPending) {
     e.preventDefault();
     activeDoc.annotations.apply();

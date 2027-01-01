@@ -39,14 +39,13 @@ describe("Page tools of the Edit row", () => {
 });
 
 describe("Rotate tool", () => {
-  it("is a tool of the Edit row that opens its options in the studio panel and folds when cleared", () => {
+  it("is a tool of the Edit row that opens its options in the bar and closes it when cleared", () => {
     const { q, workbench } = mount();
     expect(q('[data-group="rotate"]').classList.contains("active")).toBe(true);
-    expect(workbench.studioEl.querySelector(".studio-title")!.textContent).toBe("Rotate");
-    expect(workbench.isPanelCollapsed).toBe(false);
+    expect(workbench.optionsEl.hidden).toBe(false);
+    expect(q("[data-scope=this]").closest<HTMLElement>(".opt-panel")!.hidden).toBe(false);
     q('[data-group="rotate"]').click();
-    expect(workbench.studioEl.querySelector(".studio-title")!.textContent).toBe("Options");
-    expect(workbench.isPanelCollapsed).toBe(true);
+    expect(workbench.optionsEl.hidden).toBe(true);
   });
 
   it("turns the shown page left or right", () => {

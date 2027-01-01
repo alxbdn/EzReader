@@ -478,7 +478,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private syncSelectionPill(): void {
-    const ann = this.selected && this.committed.includes(this.selected) && this.selected !== this.editingAnn
+    const ann = this.tools.floating
+      && this.selected && this.committed.includes(this.selected) && this.selected !== this.editingAnn
       && (this.activeTool === "select" || this.selected.kind === "highlight")
       ? this.selected
       : null;
@@ -580,6 +581,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
         },
       );
       picker.setLabel(pillLabels.customColor, pillLabels.eyedropper);
+      picker.el.className = "color-picker-pop";
+      picker.el.hidden = true;
       const custom = document.createElement("button");
       custom.type = "button";
       custom.className = "sel-pill-swatch custom";
@@ -682,15 +685,20 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     return textUnder(layer, boxes);
   }
 
-  private async copyHighlight(ann: HighlightAnnotation, btn: HTMLButtonElement): Promise<void> {
+  async copyWords(ann: HighlightAnnotation): Promise<boolean> {
     const selected = window.getSelection()?.toString() ?? "";
     const text = selected || this.highlightText(ann);
-    if (!text) return;
+    if (!text) return false;
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch {
-      return;
+      return false;
     }
+  }
+
+  private async copyHighlight(ann: HighlightAnnotation, btn: HTMLButtonElement): Promise<void> {
+    if (!await this.copyWords(ann)) return;
     btn.innerHTML = ICON_CHECK;
     btn.classList.add("done");
     setTimeout(() => {

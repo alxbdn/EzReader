@@ -34,7 +34,7 @@ import { SearchPill } from "./search-pill";
 import { BrightnessButton } from "./brightness-button";
 import { Toolbox, type ToolboxTool } from "./toolbox";
 import { blockedWhileProtected } from "./read-only";
-import type { RedactPatternKind } from "./redact-patterns";
+import type { RedactTarget } from "./redact-finder";
 
 export type AppMode = "read" | "annotate" | "edit";
 export type PointerMode = "hand" | "select";
@@ -72,7 +72,6 @@ export type ToolbarEvent =
   | { type: "rename"; stem: string }
   | { type: "tool-change"; tool: ToolKind }
   | { type: "style-change"; style: ActiveToolState }
-  | { type: "layer-change"; dir: "up" | "down" }
   | { type: "signature" }
   | { type: "sign-certificate" }
   | { type: "signature-use"; id: string }
@@ -81,6 +80,7 @@ export type ToolbarEvent =
   | { type: "image-browse" }
   | { type: "stamp-create" }
   | { type: "stamp-delete"; id: string }
+  | { type: "stamp-size"; id: string; size: number }
   | { type: "adjust"; kind: "crop" | "straighten" }
   | { type: "draft-discard" }
   | { type: "pages" }
@@ -98,8 +98,8 @@ export type ToolbarEvent =
   | { type: "redo" }
   | { type: "duplicate" }
   | { type: "find" }
-  | { type: "redact-find"; query: string }
-  | { type: "redact-pattern"; pattern: RedactPatternKind }
+  | { type: "redact-search"; query: string }
+  | { type: "redact-all"; target: RedactTarget; hide: boolean }
   | { type: "insert-image" }
   | { type: "insert-image-page" };
 

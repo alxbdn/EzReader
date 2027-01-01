@@ -8,7 +8,7 @@ const ROUND_ON_PURPOSE = [
   ".cp-knob", ".cp-hue", ".cp-hue::-webkit-slider-thumb", ".ez-slider::-webkit-slider-thumb", "::-webkit-scrollbar-thumb",
   ".adj-corner", ".adj-corner::before", ".adj-loupe", ".wm-loupe",
   ".toast::before", ".side-tab.dirty .side-tab-icon::after", ".pw-bang", ".tour-badge",
-  ".studio-options .color-swatch", ".sel-pill-dot", ".sel-pill-swatch",
+  ".color-swatch", ".color-dot", ".color-hex-chip", ".opt-chip-del", ".sel-pill-dot", ".sel-pill-swatch",
   ".read-aloud-play",
 ];
 const LARGE_BOXES = [".kb-board", ".modal-box", ".calib-card", ".info-panel", ".tour-card", ".read-aloud-player"];

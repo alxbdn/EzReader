@@ -314,7 +314,7 @@ test.describe("document", () => {
           await settle(page);
           continue;
         }
-        const subs = await visible(page, ".tool-row button, .studio-panel button");
+        const subs = await visible(page, ".tb-options button");
         for (const s of subs.slice(0, 12)) {
           await tryClick(s);
           await settle(page, 80);
@@ -554,7 +554,7 @@ test.describe("documents", () => {
     await start(page, { doc: true });
     await page.click("[data-mode=edit]");
     await page.click(".edit-tools [data-group=stamp]");
-    const size = page.locator(".studio-options .slider-row input[type=range]").last();
+    const size = page.locator(".tb-options .slider-row input:visible");
     await expect(size).toBeVisible();
     await expect(size).toHaveValue("3");
     await page.click(".stamp-new");
@@ -568,19 +568,19 @@ test.describe("documents", () => {
     await dialog.locator(".btn-primary").click();
     await expect(dialog).toBeHidden();
     await expect(page.locator(".stamp-chip")).toHaveCount(1);
-    await expect(page.locator(".stamp-chip")).toHaveClass(/active/);
+    await expect(page.locator(".stamp-chip-use")).toHaveClass(/active/);
+    await expect(size).toHaveValue("35");
+    await size.fill("20");
+    await page.click("[data-mark=check]");
+    await expect(size).toHaveValue("3");
+    await page.click(".stamp-chip-use");
+    await expect(size).toHaveValue("20");
     const box = await pageBox(page);
     await page.mouse.click(box.x + 200, box.y + 300);
-    await expect(page.locator(".studio-ann")).toHaveCount(1);
-
-    await page.keyboard.press("Control+.");
-    await expect(page.locator(".studio-panel")).toHaveClass(/collapsed/);
-    await expect(page.locator(".tb-summary")).toHaveText("recu · Original · 35 mm");
-    await page.click(".tb-summary");
-    await expect(page.locator(".studio-panel")).not.toHaveClass(/collapsed/);
+    await expect(page.locator(".sb-annotations .sb-mark")).toHaveCount(1);
 
     await page.locator(".stamp-chip").hover();
-    await page.locator(".stamp-chip .sig-chip-del").click();
+    await page.locator(".stamp-chip .opt-chip-del").click();
     await expect(page.locator(".stamp-chip")).toHaveCount(0);
   });
 
@@ -748,7 +748,7 @@ test.describe("annotations", () => {
     await settle(page, 300);
     await page.mouse.click(box.x + 110, box.y + 305);
     await settle(page, 200);
-    await poke(page, ".studio-panel");
+    await poke(page, ".tb-options");
     await page.mouse.dblclick(box.x + 110, box.y + 305);
     await page.keyboard.type("!");
     await page.keyboard.press("Escape");
@@ -763,7 +763,7 @@ test.describe("annotations", () => {
     await drag(page, [box.x + 50, box.y + 450], [box.x + 300, box.y + 470]);
     await settle(page, 200);
     await page.mouse.click(box.x + 150, box.y + 460);
-    await poke(page, ".studio-panel, [class*=popover]");
+    await poke(page, ".tb-options");
     await page.keyboard.press("Delete");
 
     await page.click("[data-mode=edit]");
@@ -774,7 +774,7 @@ test.describe("annotations", () => {
       await settle(page, 200);
       await page.mouse.click(box.x + dx, box.y + 560);
       await drag(page, [box.x + dx, box.y + 560], [box.x + dx + 30, box.y + 600]);
-      await poke(page, ".studio-panel");
+      await poke(page, ".tb-options");
     }
     await tryClick(page.locator("[data-group=image]"));
     await settle(page, 500);
@@ -792,7 +792,7 @@ test.describe("annotations", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
-    const rows = page.locator(".studio-ann");
+    const rows = page.locator(".sb-annotations .sb-mark");
 
     await tryClick(page.locator("[data-group=note]"));
     await settle(page, 250);
