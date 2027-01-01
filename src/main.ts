@@ -524,11 +524,19 @@ function duplicateAnnotation(): void {
   if (ann && pv) pv.overlay.placeCopy(structuredClone(ann), 1);
 }
 
+function selectedPageText(): string {
+  const selection = window.getSelection();
+  const from = selection?.anchorNode;
+  const layer = (from instanceof Element ? from : from?.parentElement)?.closest(".page-text-layer");
+  return layer && !typingInField() ? selection!.toString() : "";
+}
+
 document.addEventListener("copy", (e) => {
   const ann = copyableSelection();
-  if (!ann || !e.clipboardData) return;
+  const text = ann ? clipboard.copy(ann) : selectedPageText();
+  if (!text || !e.clipboardData) return;
   e.preventDefault();
-  e.clipboardData.setData("text/plain", clipboard.copy(ann));
+  e.clipboardData.setData("text/plain", text);
 });
 
 const openCompress = setUpCompress({
