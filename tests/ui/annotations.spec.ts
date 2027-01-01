@@ -207,6 +207,51 @@ test.describe("annotation editing", () => {
     expect(text).toMatchObject({ content: "Styled", bold: true, fontFamily: "times", color: { r: 229, g: 57, b: 53 } });
   });
 
+  test("an arrow follows the gesture, and its style goes into the file", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    await page.click("[data-group=shapes]");
+    await options(page).locator("[data-style=arrow]").click();
+    const box = await pageBox(page);
+    await page.mouse.move(box.x + 100, box.y + 400);
+    await page.mouse.down();
+    for (let i = 1; i <= 30; i++) await page.mouse.move(box.x + 100 + 6 * i, box.y + 400 - 90 * Math.sin((i / 30) * (Math.PI / 2)));
+    await page.mouse.up();
+    await drag(page, [box.x + 100, box.y + 450], [box.x + 280, box.y + 430]);
+    const [curved, straight] = (await saved(page)) as (Saved & { arrow?: boolean; look?: string; drawing?: unknown[] })[];
+    expect(curved).toMatchObject({ kind: "ink", arrow: true });
+    expect(curved!.points!.length).toBeGreaterThan(10);
+    expect(straight!.points).toHaveLength(2);
+
+    await page.keyboard.press("Escape");
+    await page.mouse.click(box.x + 190, box.y + 440);
+    await options(page).locator(".sample-open").click();
+    await options(page).locator("[data-sample=cartoon]").click();
+    await expect(options(page).locator(".sample-grid")).toBeHidden();
+    const restyled = ((await saved(page)) as (Saved & { look?: string; drawing?: { fill?: object; stroke?: object }[] })[])[1]!;
+    expect(restyled.look).toBe("cartoon");
+    expect(restyled.drawing).toHaveLength(1);
+    expect(restyled.drawing![0]).toMatchObject({ fill: { r: 229, g: 57, b: 53 }, stroke: { r: 24, g: 24, b: 27 } });
+    await page.keyboard.press("Control+z");
+    expect(((await saved(page)) as { look?: string }[])[1]!.look).toBeUndefined();
+  });
+
+  test("a brush draws what the file gets, and the pen is ready at the start", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    await page.click("[data-group=pencil]");
+    const box = await pageBox(page);
+    await drag(page, [box.x + 100, box.y + 300], [box.x + 260, box.y + 340]);
+    for (const brush of ["fountain", "marker", "brush", "pencil", "airbrush"]) {
+      await options(page).locator(".sample-open").click();
+      await options(page).locator(`[data-sample=${brush}]`).click();
+      await drag(page, [box.x + 100, box.y + 360], [box.x + 260, box.y + 400]);
+    }
+    const all = (await saved(page)) as (Saved & { brush?: string; drawing?: { lines: unknown[] }[] })[];
+    expect(all.map((a) => a.brush)).toEqual([undefined, "fountain", "marker", "brush", "pencil", "airbrush"]);
+    expect(all.map((a) => a.drawing?.length)).toEqual([undefined, 1, 1, 1, 1, 9]);
+  });
+
   test("drag a shape onto the next page", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");

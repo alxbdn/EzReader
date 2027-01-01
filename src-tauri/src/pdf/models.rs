@@ -27,6 +27,47 @@ pub enum TextAlignment {
     Right,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ShapeLook {
+    Quill,
+    Brush,
+    Sketch,
+    Dashed,
+    Cartoon,
+    #[serde(other)]
+    Clean,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum BrushKind {
+    Fountain,
+    Marker,
+    Brush,
+    Pencil,
+    Airbrush,
+    #[serde(other)]
+    Pen,
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+pub struct DrawnPart {
+    pub lines: Vec<Vec<[f64; 2]>>,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub fill: Option<RgbColor>,
+    #[serde(default)]
+    pub stroke: Option<RgbColor>,
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub dash: Option<[f64; 2]>,
+    #[serde(default)]
+    pub opacity: Option<f64>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RectAnnotation {
@@ -41,6 +82,10 @@ pub struct RectAnnotation {
     pub fill_color: Option<RgbColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<ShapeLook>,
+    #[serde(default, skip_serializing)]
+    pub drawing: Option<Vec<DrawnPart>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -57,6 +102,10 @@ pub struct CircleAnnotation {
     pub fill_color: Option<RgbColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<ShapeLook>,
+    #[serde(default, skip_serializing)]
+    pub drawing: Option<Vec<DrawnPart>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
@@ -139,6 +188,12 @@ pub struct InkAnnotation {
     pub pressures: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub calligraphy: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush: Option<BrushKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<ShapeLook>,
+    #[serde(default, skip_serializing)]
+    pub drawing: Option<Vec<DrawnPart>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

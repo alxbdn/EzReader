@@ -179,6 +179,14 @@ export class AnnotationEditor {
       ann.strokeWidth = ann.kind === "ink" ? Math.max(1, style.strokeWidth) : style.strokeWidth;
       ann.fillColor = style.fillColor ? { ...style.fillColor } : null;
       ann.opacity = style.opacity;
+      if (ann.kind === "ink" && !ann.arrow) {
+        if (style.brush === "pen") delete ann.brush;
+        else ann.brush = style.brush;
+      } else if (style.look === "clean") {
+        delete ann.look;
+      } else {
+        ann.look = style.look;
+      }
       this.view.redraw(ann.page);
       this.session.edited();
       return;

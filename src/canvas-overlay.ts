@@ -62,6 +62,7 @@ import {
   type ResizeHandle,
 } from "./annotation-geometry";
 import { buildRibbonPolygon, strokeHitSegment } from "./ink-geometry";
+import { drawingOf, isDrawn, smoothArrow, type Drawn, type DrawnAnnotation } from "./strokes";
 import type { AnnotationSession } from "./annotation-session";
 import type { SelectionOwner, ShapeAnnotation, ToolSelection } from "./annotation-editor";
 
@@ -181,6 +182,40 @@ function placeFoldButtons(): void {
   const changes = [...awaitingFoldButtons].flatMap((overlay) => overlay.foldButtonChanges());
   awaitingFoldButtons.clear();
   for (const change of changes) change();
+}
+
+const strokePaths = new WeakMap<Drawn, Path2D>();
+
+function strokePath(part: Drawn): Path2D {
+  let path = strokePaths.get(part);
+  if (!path) {
+    path = new Path2D();
+    for (const line of part.lines) {
+      line.forEach(([x, y], i) => (i === 0 ? path!.moveTo(x, y) : path!.lineTo(x, y)));
+      if (part.closed) path.closePath();
+    }
+    strokePaths.set(part, path);
+  }
+  return path;
+}
+
+function paintStrokes(ctx: CanvasRenderingContext2D, drawing: Drawn[], alpha: number): void {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const part of drawing) {
+    ctx.globalAlpha = alpha * (part.opacity ?? 1);
+    const path = strokePath(part);
+    if (part.fill) {
+      ctx.fillStyle = rgbToCss(part.fill);
+      ctx.fill(path);
+    }
+    if (part.stroke) {
+      ctx.strokeStyle = rgbToCss(part.stroke);
+      ctx.lineWidth = part.width ?? 1;
+      ctx.setLineDash(part.dash ?? []);
+      ctx.stroke(path);
+    }
+  }
 }
 
 export class CanvasOverlay implements SelectionOwner, PageView {
@@ -761,6 +796,11 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   private drawAnnotationBody(ann: Annotation): void {
     const ctx = this.ctx;
     const { scale } = this;
+    const drawing = isDrawn(ann) ? drawingOf(ann) : null;
+    if (drawing && isDrawn(ann)) {
+      this.drawStrokes(ann, drawing);
+      return;
+    }
 
     if (ann.kind === "rect") {
       const [x1, y1] = this.toCanvas(ann.x, ann.y + ann.height);
@@ -789,7 +829,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
     } else if (ann.kind === "ink") {
       this.strokeInk(ann.points.map(([u, v]) => this.toCanvas(ann.x + u * ann.width, ann.y + v * ann.height)),
-        ann.color, ann.strokeWidth, ann.fillColor ?? null, !!ann.arrow, ann.pressures, !!ann.calligraphy);
+        ann.color, ann.strokeWidth, ann.fillColor ?? null, ann.pressures, !!ann.calligraphy);
 
     } else if (ann.kind === "highlight") {
       if (ann.style === "underline" || ann.style === "strikeout") {
@@ -945,19 +985,47 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     ctx.restore();
   }
 
+  private drawStrokes(ann: DrawnAnnotation, drawing: Drawn[]): void {
+    const top = ann.y + ann.height;
+    const [ox, oy] = this.toCanvas(ann.x, top);
+    const [rx, ry] = this.toCanvas(ann.x + 1, top);
+    const [dx, dy] = this.toCanvas(ann.x, top - 1);
+    const place = (ctx: CanvasRenderingContext2D): void => ctx.transform(rx - ox, ry - oy, dx - ox, dy - oy, ox, oy);
+    const ctx = this.ctx;
+    const shared = ctx.globalAlpha;
+    if (shared >= 1 || (drawing.length === 1 && !(drawing[0].fill && drawing[0].stroke))) {
+      ctx.save();
+      place(ctx);
+      paintStrokes(ctx, drawing, shared);
+      ctx.restore();
+      return;
+    }
+    const layer = document.createElement("canvas");
+    layer.width = this.canvas.width;
+    layer.height = this.canvas.height;
+    const on = layer.getContext("2d");
+    if (!on) return;
+    on.setTransform(ctx.getTransform());
+    place(on);
+    paintStrokes(on, drawing, 1);
+    ctx.save();
+    ctx.resetTransform();
+    ctx.drawImage(layer, 0, 0);
+    ctx.restore();
+  }
+
   private strokeInk(
     pts: [number, number][],
     color: RgbColor,
     strokeWidth: number,
     fill: RgbColor | null,
-    arrow: boolean,
     pressures?: number[],
     calligraphy = false,
   ): void {
     if (pts.length < 2) return;
     const ctx = this.ctx;
     const lw = Math.max(0.5, strokeWidth * this.scale);
-    if (!arrow && (calligraphy || (pressures && pressures.length === pts.length))) {
+    if (calligraphy || (pressures && pressures.length === pts.length)) {
       const poly = buildRibbonPolygon(pts, lw, pressures, calligraphy);
       if (poly.length >= 3) {
         ctx.save();
@@ -976,40 +1044,15 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     ctx.lineJoin = "round";
     ctx.lineWidth = lw;
     ctx.strokeStyle = rgbToCss(color);
-    ctx.fillStyle = rgbToCss(color);
-    const path = pts.slice();
-    let head: [number, number][] | null = null;
-    if (arrow) {
-      const [tx, ty] = path[path.length - 1];
-      const [px, py] = path[path.length - 2];
-      const len = Math.hypot(tx - px, ty - py);
-      if (len > 0) {
-        const ux = (tx - px) / len, uy = (ty - py) / len;
-        const l = Math.min(len, Math.max(6, strokeWidth * 3.5) * this.scale);
-        const hw = l * 0.55;
-        const bx = tx - ux * l, by = ty - uy * l;
-        head = [[tx, ty], [bx - uy * hw, by + ux * hw], [bx + uy * hw, by - ux * hw]];
-        path[path.length - 1] = [tx - ux * l * 0.8, ty - uy * l * 0.8];
-      }
-    }
     ctx.beginPath();
-    ctx.moveTo(path[0][0], path[0][1]);
-    for (const [x, y] of path.slice(1)) ctx.lineTo(x, y);
-    if (fill && !arrow) {
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+    if (fill) {
       ctx.closePath();
       ctx.fillStyle = rgbToCss(fill);
       ctx.fill();
     }
     if (strokeWidth > 0) ctx.stroke();
-    if (head) {
-      ctx.fillStyle = rgbToCss(color);
-      ctx.beginPath();
-      ctx.moveTo(head[0][0], head[0][1]);
-      ctx.lineTo(head[1][0], head[1][1]);
-      ctx.lineTo(head[2][0], head[2][1]);
-      ctx.closePath();
-      ctx.fill();
-    }
     ctx.restore();
   }
 
@@ -1140,22 +1183,18 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     this.redrawCommitted();
     const ctx = this.ctx;
     if (this.activeTool === "ink" || this.activeTool === "line" || this.activeTool === "arrow") {
-      const pts: [number, number][] = this.activeTool === "ink"
-        ? this.inkPts
-        : [[this.startX, this.startY], [curX, curY]];
-      ctx.save();
-      ctx.globalAlpha = this.style.opacity;
-      this.strokeInk(pts, this.style.shapeColor, Math.max(1, this.style.strokeWidth),
-        null, this.activeTool === "arrow",
-        this.activeTool === "ink" && this.isPen ? this.inkPressures : undefined,
-        this.activeTool === "ink" && this.style.calligraphy);
-      ctx.restore();
+      const ann = this.makeInk(this.strokeTo(curX, curY), this.isPen ? [...this.inkPressures, this.lastPressure] : undefined);
+      if (ann) this.drawAnnotation({ ...ann, fillColor: null });
       return;
     }
     const x0 = Math.min(this.startX, curX);
     const y0 = Math.min(this.startY, curY);
     const w  = Math.abs(curX - this.startX);
     const h  = Math.abs(curY - this.startY);
+    if ((this.activeTool === "rect" || this.activeTool === "circle") && this.style.look !== "clean" && w >= 4 && h >= 4) {
+      this.drawAnnotation(this.makeShape(this.activeTool, x0, y0, w, h));
+      return;
+    }
     ctx.strokeStyle = rgbToCss(this.style.shapeColor);
     ctx.lineWidth   = Math.max(1, this.style.strokeWidth * this.scale);
     ctx.setLineDash([4, 3]);
@@ -1335,7 +1374,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       return;
     }
 
-    if (this.activeTool === "ink" || this.lassoing) {
+    if (this.activeTool === "ink" || this.activeTool === "arrow" || this.lassoing) {
       this.inkPts = [[e.offsetX, e.offsetY]];
       this.inkPressures = this.activeTool === "ink" ? [this.lastPressure] : [];
     }
@@ -1387,7 +1426,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       this.eraseAlong(x, y);
       return;
     }
-    if (this.activeTool === "ink" || this.lassoing) {
+    if (this.activeTool === "ink" || this.activeTool === "arrow" || this.lassoing) {
       const last = this.inkPts[this.inkPts.length - 1];
       if (!last || Math.hypot(x - last[0], y - last[1]) >= 1.5) {
         this.inkPts.push([x, y]);
@@ -1433,15 +1472,9 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
 
     if (this.activeTool === "ink" || this.activeTool === "line" || this.activeTool === "arrow") {
-      const pts: [number, number][] = this.activeTool === "ink"
-        ? [...this.inkPts, [endX, endY]]
-        : [[this.startX, this.startY], [endX, endY]];
-      const pressures = this.activeTool === "ink" && this.isPen
-        ? [...this.inkPressures, this.lastPressure]
-        : undefined;
+      const ann = this.makeInk(this.strokeTo(endX, endY), this.isPen ? [...this.inkPressures, this.lastPressure] : undefined);
       this.inkPts = [];
       this.inkPressures = [];
-      const ann = this.makeInk(pts, this.activeTool === "arrow", pressures, this.activeTool === "ink" && this.style.calligraphy);
       if (ann) this.session.add(ann);
       this.redrawCommitted();
       return;
@@ -1519,38 +1552,17 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
     if (w < 4 || h < 4) { this.redrawCommitted(); return; }
 
-    const [p1x, p1y] = this.toPdf(x0,     y0    );
-    const [p2x, p2y] = this.toPdf(x0 + w, y0 + h);
-    const px = Math.min(p1x, p2x), py = Math.min(p1y, p2y);
-    const pw = Math.abs(p2x - p1x), ph = Math.abs(p2y - p1y);
-
-    if (this.activeTool === "rect") {
-      const ann: RectAnnotation = {
-        kind: "rect", page: this.currentPage,
-        x: px, y: py, width: pw, height: ph,
-        color: { ...this.style.shapeColor }, strokeWidth: this.style.strokeWidth,
-        fillColor: this.style.fillColor ? { ...this.style.fillColor } : null,
-        opacity: this.style.opacity,
-      };
-      this.session.add(ann);
+    if (this.activeTool === "rect" || this.activeTool === "circle") {
+      this.session.add(this.makeShape(this.activeTool, x0, y0, w, h));
       this.redrawCommitted();
     } else if (this.activeTool === "redact") {
+      const { x: px, y: py, width: pw, height: ph } = this.pdfBox(x0, y0, w, h);
       const shape = this.style.redactShape;
       const ann: RedactAnnotation = {
         kind: "redact", page: this.currentPage,
         x: px, y: py, width: pw, height: ph,
         ...(shape === "rect" ? {} : { shape }),
         ...(shape === "poly" ? { points: [[0, 1], [1, 1], [1, 0], [0, 0]] as [number, number][] } : {}),
-      };
-      this.session.add(ann);
-      this.redrawCommitted();
-    } else if (this.activeTool === "circle") {
-      const ann: CircleAnnotation = {
-        kind: "circle", page: this.currentPage,
-        x: px, y: py, width: pw, height: ph,
-        color: { ...this.style.shapeColor }, strokeWidth: this.style.strokeWidth,
-        fillColor: this.style.fillColor ? { ...this.style.fillColor } : null,
-        opacity: this.style.opacity,
       };
       this.session.add(ann);
       this.redrawCommitted();
@@ -1731,13 +1743,32 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     this.redrawCommitted();
   }
 
-  private makeInk(
-    canvasPts: [number, number][],
-    arrow: boolean,
-    pressures?: number[],
-    calligraphy = false,
-  ): InkAnnotation | null {
+  private strokeTo(x: number, y: number): [number, number][] {
+    if (this.activeTool === "line") return [[this.startX, this.startY], [x, y]];
+    const drawn: [number, number][] = [...this.inkPts, [x, y]];
+    return this.activeTool === "arrow" ? smoothArrow(drawn) : drawn;
+  }
+
+  private pdfBox(x0: number, y0: number, w: number, h: number): { x: number; y: number; width: number; height: number } {
+    const [ax, ay] = this.toPdf(x0, y0);
+    const [bx, by] = this.toPdf(x0 + w, y0 + h);
+    return { x: Math.min(ax, bx), y: Math.min(ay, by), width: Math.abs(bx - ax), height: Math.abs(by - ay) };
+  }
+
+  private makeShape(kind: "rect" | "circle", x0: number, y0: number, w: number, h: number): RectAnnotation | CircleAnnotation {
+    return {
+      kind, page: this.currentPage,
+      ...this.pdfBox(x0, y0, w, h),
+      color: { ...this.style.shapeColor }, strokeWidth: this.style.strokeWidth,
+      fillColor: this.style.fillColor ? { ...this.style.fillColor } : null,
+      opacity: this.style.opacity,
+      ...(this.style.look === "clean" ? {} : { look: this.style.look }),
+    };
+  }
+
+  private makeInk(canvasPts: [number, number][], pressures?: number[]): InkAnnotation | null {
     if (canvasPts.length < 2) return null;
+    const arrow = this.activeTool === "arrow";
     const lenPx = canvasPts.slice(1).reduce((acc, p, i) => acc + Math.hypot(p[0] - canvasPts[i][0], p[1] - canvasPts[i][1]), 0);
     if (lenPx < 4) return null;
     const pdf = canvasPts.map(([cx, cy]) => this.toPdf(cx, cy));
@@ -1746,7 +1777,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     const w = Math.max(maxX - minX, 1), h = Math.max(maxY - minY, 1);
     const x0 = (minX + maxX) / 2 - w / 2, y0 = (minY + maxY) / 2 - h / 2;
     const round = (n: number) => Math.round(n * 10000) / 10000;
-    const variedPressures = pressures && pressures.length === canvasPts.length
+    const variedPressures = this.activeTool === "ink" && pressures && pressures.length === canvasPts.length
       && (Math.max(...pressures) - Math.min(...pressures) > 0.02)
       ? pressures.map((p) => Math.round(p * 1000) / 1000)
       : undefined;
@@ -1756,11 +1787,12 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       points: pdf.map(([x, y]) => [round((x - x0) / w), round((y - y0) / h)]),
       color: { ...this.style.shapeColor },
       strokeWidth: Math.max(1, this.style.strokeWidth),
-      fillColor: !arrow && this.activeTool === "ink" && this.style.fillColor ? { ...this.style.fillColor } : null,
+      fillColor: this.activeTool === "ink" && this.style.fillColor ? { ...this.style.fillColor } : null,
       opacity: this.style.opacity,
       ...(arrow ? { arrow: true } : {}),
+      ...(arrow && this.style.look !== "clean" ? { look: this.style.look } : {}),
       ...(variedPressures ? { pressures: variedPressures } : {}),
-      ...(calligraphy ? { calligraphy: true } : {}),
+      ...(!arrow && this.style.brush !== "pen" ? { brush: this.style.brush } : {}),
     };
   }
 

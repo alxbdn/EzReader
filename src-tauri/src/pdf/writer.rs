@@ -5,7 +5,7 @@ use image::ImageReader;
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 
 use super::models::{
-    Annotation, CircleAnnotation, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation, InkVector,
+    Annotation, CircleAnnotation, DrawnPart, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation, InkVector,
     NoteAnnotation, PdfRect, RectAnnotation, RgbColor, SignatureAnnotation, StampAnnotation, StampMark, TextAlignment,
     TextAnnotation,
 };
@@ -41,7 +41,7 @@ impl Alpha {
     }
 }
 
-fn alpha(opacity: Option<f64>, multiply: bool) -> Option<Alpha> {
+pub(crate) fn alpha(opacity: Option<f64>, multiply: bool) -> Option<Alpha> {
     let o = opacity.unwrap_or(1.0);
     let o = if o.is_finite() { o.clamp(0.0, 1.0) } else { 1.0 };
     let pct = (o * 100.0).round() as u32;
@@ -73,6 +73,48 @@ fn shape_paint(fill: Option<&RgbColor>, stroke_width: f64) -> (String, &'static 
         (false, false) => "n",
     };
     (fill_op, paint)
+}
+
+pub fn write_drawing(parts: &[DrawnPart]) -> (Vec<u8>, Vec<Alpha>) {
+    let mut ops = String::new();
+    let mut alphas: Vec<Alpha> = Vec::new();
+    for part in parts {
+        let paint = match (part.fill.is_some(), part.stroke.is_some()) {
+            (true, true) => "B\n",
+            (true, false) => "f\n",
+            (false, true) => "S\n",
+            (false, false) => continue,
+        };
+        ops.push_str("q\n1 J\n1 j\n");
+        if let Some(a) = alpha(part.opacity, false) {
+            ops.push_str(&gs_op(Some(a)));
+            if !alphas.contains(&a) {
+                alphas.push(a);
+            }
+        }
+        if let Some(fill) = &part.fill {
+            ops.push_str(&rgb_fill(fill));
+        }
+        if let Some(stroke) = &part.stroke {
+            ops.push_str(&rgb_stroke(stroke));
+            ops.push_str(&format!("{:.2} w\n", part.width.unwrap_or(1.0).max(0.0)));
+        }
+        if let Some([on, off]) = part.dash.filter(|d| d[0] > 0.0 && d[1] > 0.0) {
+            ops.push_str(&format!("[{on:.2} {off:.2}] 0 d\n"));
+        }
+        for line in &part.lines {
+            let spots = line.iter().filter(|p| p[0].is_finite() && p[1].is_finite());
+            for (i, [x, y]) in spots.enumerate() {
+                ops.push_str(&format!("{x:.2} {y:.2} {}\n", if i == 0 { "m" } else { "l" }));
+            }
+            if part.closed && !line.is_empty() {
+                ops.push_str("h\n");
+            }
+        }
+        ops.push_str(paint);
+        ops.push_str("Q\n");
+    }
+    (ops.into_bytes(), alphas)
 }
 
 pub fn write_rect(buf: &mut Vec<u8>, ann: &RectAnnotation) -> Option<Alpha> {
@@ -1359,6 +1401,8 @@ mod tests {
             stroke_width: 1.5,
             fill_color: None,
             opacity: None,
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         write_rect(&mut buf, &ann);
@@ -1384,6 +1428,8 @@ mod tests {
             stroke_width: 2.0,
             fill_color: Some(black()),
             opacity: None,
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         write_rect(&mut buf, &ann);
@@ -1406,6 +1452,8 @@ mod tests {
             stroke_width: 1.0,
             fill_color: Some(red()),
             opacity: None,
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         write_circle(&mut buf, &circle);
@@ -1424,6 +1472,8 @@ mod tests {
             stroke_width: 1.0,
             fill_color: None,
             opacity: Some(0.5),
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         let a = write_rect(&mut buf, &ann).expect("needs transparency");
@@ -1448,6 +1498,9 @@ mod tests {
             arrow: false,
             pressures: None,
             calligraphy: false,
+            brush: None,
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         assert!(write_ink(&mut buf, &ann).is_none());
@@ -1473,6 +1526,9 @@ mod tests {
             arrow: true,
             pressures: None,
             calligraphy: false,
+            brush: None,
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         write_ink(&mut buf, &ann);
@@ -1570,6 +1626,8 @@ mod tests {
             stroke_width: 1.0,
             fill_color: None,
             opacity: None,
+            look: None,
+            drawing: None,
         };
         let mut buf = Vec::new();
         write_circle(&mut buf, &ann);
