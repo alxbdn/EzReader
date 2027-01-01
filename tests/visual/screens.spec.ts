@@ -130,6 +130,18 @@ for (const scheme of ["light", "dark"] as const) {
       });
     }
 
+    test("watermark", async ({ page }) => {
+      await start(page, { doc: true });
+      await page.click("[data-mode=edit]");
+      await page.click("[data-tool=watermark]");
+      await page.fill(".wm-text", "Bank 2026");
+      await page.fill(".wm-recipient", "contact@bank.example");
+      await expect(page.locator(".watermark-box .btn-primary")).toBeEnabled();
+      await page.mouse.move(0, 0);
+      const box = page.locator(".watermark-box");
+      await expect(box).toHaveScreenshot(`watermark-${scheme}.png`, { mask: [box.locator(".wm-stage"), box.locator(".wm-code"), box.locator(".settings-hint").first()] });
+    });
+
     test("toolbox in a narrow window", async ({ page }) => {
       await page.setViewportSize({ width: 740, height: 480 });
       await start(page, { doc: true, readAloud: true });

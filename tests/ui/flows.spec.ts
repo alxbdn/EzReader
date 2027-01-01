@@ -530,9 +530,20 @@ test.describe("documents", () => {
     await page.locator(".edit-tools .tool-btn", { hasText: "Watermark" }).click();
     const dialog = page.locator(".watermark-box");
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator("textarea")).toHaveValue("For the sole purpose of ");
-    await dialog.locator("textarea").pressSequentially("renting a flat");
-    await expect(dialog.locator(".wm-count")).toHaveText("38/100");
+    await expect(dialog.locator(".wm-text")).toBeFocused();
+    await expect(dialog.locator(".btn-primary")).toBeDisabled();
+    await dialog.locator(".wm-text").pressSequentially("Flat rental, spring 2026 and more");
+    await expect(dialog.locator(".wm-text")).toHaveValue("Flat rental, spring 2026");
+    await expect(dialog.locator(".wm-count")).toHaveText("24/24");
+    const code = dialog.locator(".wm-code");
+    const own = (await code.textContent())!;
+    await dialog.locator(".wm-recipient").fill("agency@flats.example");
+    await expect(code).not.toHaveText(own);
+    const given = (await code.textContent())!;
+    await dialog.locator(".wm-recipient").fill("");
+    await expect(code).toHaveText(own);
+    await dialog.locator(".wm-recipient").fill("Agency@Flats.example");
+    await expect(code).toHaveText(given);
     const preview = dialog.locator(".wm-page");
     await expect(preview).toHaveAttribute("data-ready", "true", { timeout: 10_000 });
     const b = (await preview.boundingBox())!;
@@ -548,6 +559,11 @@ test.describe("documents", () => {
     await dialog.locator(".btn-primary").click();
     await expect(dialog).toBeHidden({ timeout: 20_000 });
     expect(await page.evaluate(() => (window as unknown as { __EZ_CALLS__: string[] }).__EZ_CALLS__)).toContain("watermark_pages");
+
+    await page.locator(".edit-tools .tool-btn", { hasText: "Watermark" }).click();
+    await dialog.locator(".wm-identify").click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".identify-box")).toBeVisible();
   });
 
   test("create a stamp from a picture and place it", async ({ page }) => {
