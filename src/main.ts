@@ -279,6 +279,7 @@ const activeDoc = new ActiveDocument(
     },
     setPageSelection: (pages) => pageSidebar.setSelection(pages),
     setSidebarBusy: (busy) => pageSidebar.setBusy(busy),
+    showProtected: (on) => workbench.setProtected(on),
     onDirtyChange: (dirty, displayName) => {
       toolbar.setDocTitle(displayName, dirty);
       docs.sync();
@@ -288,7 +289,6 @@ const activeDoc = new ActiveDocument(
     showBookmarks: (pages, names) => {
       viewer.setBookmarks(pages);
       pageSidebar.setBookmarks(pages, names);
-      workbench.setBookmarked(pages.includes(viewer.currentPage));
     },
     confirmBreakingSignatures: async () => {
       if (!signatureBanner.hasSignatures) return true;
@@ -823,7 +823,6 @@ let placeTimer = 0;
 document.getElementById("viewer-scroll")!.addEventListener("focused-page-changed", (e: Event) => {
   const { page } = (e as CustomEvent<{ page: number }>).detail;
   pageSidebar.setCurrentPage(page);
-  workbench.setBookmarked(activeDoc.isBookmarked(page));
   workbench.refreshRotate();
   clearTimeout(placeTimer);
   placeTimer = window.setTimeout(() => activeDoc.rememberPlace(), 250);
