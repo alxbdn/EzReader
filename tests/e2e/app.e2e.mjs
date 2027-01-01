@@ -1311,7 +1311,10 @@ describe("tour: tabs and windows", () => {
     const main = await otherWindow();
     await waitForDocument(2);
     const other = await driver.getWindowHandle();
-    const inside = await driver.executeScript(() => ({ x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 }));
+    const inside = await waitFor("the new window to come onto the screen", () => {
+      const middle = { x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 };
+      return middle.x < screen.width && middle.y < screen.height && middle;
+    });
 
     await driver.switchTo().window(main);
     await until("two tabs left", async () => (await tabNames()).join() === "alpha.pdf,zeta.pdf");
