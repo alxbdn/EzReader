@@ -112,7 +112,7 @@ export class PageGrid {
   private pointerPressed(e: PointerEvent): void {
     const target = e.target as Element;
     if (e.button !== 0 || this.dropped || !this.hooks.ready()) return;
-    if (target.closest(".page-sidebar-rotate, .page-sidebar-mark, .page-sidebar-add")) return;
+    if (target.closest(".page-sidebar-mark, .page-sidebar-add")) return;
     const card = target.closest(".page-sidebar-frame")?.closest<HTMLElement>(".page-sidebar-thumb") ?? null;
     const adds = e.ctrlKey || e.metaKey;
     if (card ? adds || e.shiftKey : e.pointerType === "touch") return;

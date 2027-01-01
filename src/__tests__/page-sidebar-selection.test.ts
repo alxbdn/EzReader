@@ -36,7 +36,7 @@ function setUp(pages = 4) {
   const click = (el: Element, init: MouseEventInit = {}) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
   const clickPage = (page: number, init?: MouseEventInit) => click(part(page, "frame"), init);
   const clickNumber = (page: number, init?: MouseEventInit) => click(part(page, "number"), init);
-  return { root, goTo, selection, part, click, clickPage, clickNumber };
+  return { root, sidebar, goTo, selection, part, click, clickPage, clickNumber };
 }
 
 describe("PageSidebar selection", () => {
@@ -76,5 +76,21 @@ describe("PageSidebar selection", () => {
     expect(selection).toHaveBeenLastCalledWith([1]);
     click(root.querySelector(".page-sidebar-list")!);
     expect(selection).toHaveBeenLastCalledWith([]);
+  });
+
+  it("turns the selected pages to the left, and waits for a selection", () => {
+    const { root, sidebar, clickNumber } = setUp();
+    const rotate = vi.fn();
+    sidebar.onRotate(rotate);
+    const button = root.querySelector<HTMLButtonElement>(".sb-rotate")!;
+    expect(button.disabled).toBe(true);
+    clickNumber(3);
+    clickNumber(2);
+    expect(button.disabled).toBe(false);
+    button.click();
+    expect(rotate).toHaveBeenCalledWith([2, 3], -1);
+    clickNumber(2);
+    clickNumber(3);
+    expect(button.disabled).toBe(true);
   });
 });

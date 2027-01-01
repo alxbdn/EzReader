@@ -1464,8 +1464,7 @@ describe("tour: pages", () => {
     await waitFor("no selected page", () => document.querySelectorAll(".page-sidebar-thumb.selected").length === 0);
     await selectPage(2);
     await selectPage(3);
-    await driver.actions().move({ origin: await driver.findElement(By.css(".page-sidebar-thumb[data-page='2']")) }).perform();
-    await click(".page-sidebar-thumb[data-page='2'] .page-sidebar-rotate");
+    await click(".sb-rotate");
     await savedAs("two turned pages", file, [0, 270, 270], turns);
 
     const out = join(outputs, "extract.pdf");

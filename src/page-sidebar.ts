@@ -83,6 +83,7 @@ export class PageSidebar {
   private pageTotal!: HTMLElement;
   private selectAllBtn!: HTMLButtonElement;
   private deleteBtn!: HTMLButtonElement;
+  private rotateBtn!: HTMLButtonElement;
   private outlineBtn!: HTMLButtonElement;
   private outlineList!: HTMLElement;
   private outlineMode = false;
@@ -115,13 +116,19 @@ export class PageSidebar {
     this.title(this.deleteBtn, "sbDeleteHint", "Delete the selected pages");
     this.deleteBtn.addEventListener("click", () => this.emitSelection(this.deleteHandlers));
 
+    this.rotateBtn = document.createElement("button");
+    this.rotateBtn.className = "sb-pill sb-icon-pill sb-rotate";
+    this.rotateBtn.innerHTML = ICON_TURN_LEFT;
+    this.title(this.rotateBtn, "sbRotateLeft", "Rotate left");
+    this.rotateBtn.addEventListener("click", () => this.requestRotate(this.sortedSelection(), -1));
+
     this.outlineBtn = document.createElement("button");
     this.outlineBtn.className = "sb-pill sb-icon-pill sb-outline";
     this.outlineBtn.innerHTML = ICON_TOC;
     this.title(this.outlineBtn, "sbOutlineHint", "Document structure");
     this.outlineBtn.addEventListener("click", () => this.setOutlineMode(!this.outlineMode));
 
-    pills.append(this.outlineBtn, this.buildPageNav(), this.selectAllBtn, this.deleteBtn);
+    pills.append(this.outlineBtn, this.buildPageNav(), this.rotateBtn, this.selectAllBtn, this.deleteBtn);
 
     this.list = document.createElement("div");
     this.list.className = "page-sidebar-list";
@@ -422,8 +429,7 @@ export class PageSidebar {
     const mid = document.createElement("label");
     mid.className = "page-nav-mid";
     mid.append(this.pageInput, this.pageTotal);
-    const sep = () => { const d = document.createElement("span"); d.className = "page-nav-sep"; return d; };
-    pill.append(prev, sep(), mid, sep(), next);
+    pill.append(prev, mid, next);
     return pill;
   }
 
@@ -506,7 +512,7 @@ export class PageSidebar {
     this.deleteBtn.title = n > 0
       ? fmt(this.t("sbDeleteCount", "Delete ({n})"), { n })
       : this.t("sbDeleteHint", "Delete the selected pages");
-    this.deleteBtn.disabled = this.busy || n === 0;
+    this.deleteBtn.disabled = this.rotateBtn.disabled = this.busy || n === 0;
     this.outlineBtn.disabled = this.thumbs.length === 0;
   }
 
@@ -779,11 +785,7 @@ export class PageSidebar {
     const number = document.createElement("span");
     number.className = "page-sidebar-number";
     num.append(number);
-    const rotate = document.createElement("button");
-    rotate.className = "page-sidebar-rotate";
-    rotate.innerHTML = ICON_TURN_LEFT;
-    rotate.title = this.t("sbRotateLeft", "Rotate left");
-    meta.append(num, rotate);
+    meta.append(num);
 
     card.append(frame, meta);
     return card;
@@ -802,12 +804,12 @@ export class PageSidebar {
   }
 
   private listenToCards(): void {
-    const target = (e: Event): { page: number; kind: "mark" | "frame" | "label" | "rotate" } | null => {
+    const target = (e: Event): { page: number; kind: "mark" | "frame" | "label" } | null => {
       const el = e.target as Element | null;
       const card = el?.closest<HTMLElement>(".page-sidebar-thumb");
       if (!el || !card || card.parentElement !== this.list) return null;
       const page = Number(card.dataset.page);
-      for (const kind of ["mark", "frame", "label", "rotate"] as const) {
+      for (const kind of ["mark", "frame", "label"] as const) {
         const part = el.closest(`.page-sidebar-${kind}`);
         if (part && card.contains(part)) return { page, kind };
       }
@@ -822,12 +824,7 @@ export class PageSidebar {
       }
       if (hit.kind === "mark") {
         if (this.canAct()) for (const cb of this.bookmarkToggleHandlers) cb(hit.page);
-      } else if (hit.kind === "frame" || hit.kind === "label") this.handleClick(hit.page, e, hit.kind === "label");
-      else {
-        if (!this.canAct()) return;
-        const pages = this.selected.has(hit.page) ? this.sortedSelection() : [hit.page];
-        for (const cb of this.rotateHandlers) cb(pages, -1);
-      }
+      } else this.handleClick(hit.page, e, hit.kind === "label");
     });
   }
 
@@ -835,8 +832,6 @@ export class PageSidebar {
     const q = (sel: string) => thumb.card.querySelector(sel) as HTMLElement | null;
     const label = q(".page-sidebar-label");
     if (label) label.title = this.t("sbSelectPage", "Select page (Ctrl+click)");
-    const rotate = q(".page-sidebar-rotate");
-    if (rotate) rotate.title = this.t("sbRotateLeft", "Rotate left");
     const frame = q(".page-sidebar-frame");
     if (frame) frame.title = this.t("sbShowPage", "Show this page");
   }
