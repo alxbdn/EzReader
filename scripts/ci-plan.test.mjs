@@ -66,6 +66,14 @@ describe("rules of the pipeline", () => {
     expect(names.filter((name) => /^ {4}branches: \[main\]/m.test(events(name))).sort()).toEqual(["main.yml", "pull-request.yml"]);
   });
 
+  test("a release waits for every other job before the draft", () => {
+    const release = read("release.yml");
+    const needs = /\n {2}draft:\n {4}needs: \[(.*)\]/.exec(release)[1].split(", ");
+    const later = ["draft", "macos", "macos-attach", "retry-macos", "publish"];
+    expect(needs.sort()).toEqual(jobsOf(release).filter((job) => !later.includes(job)).sort());
+    expect(release).toMatch(/\n {2}publish:\n {4}needs: \[draft, macos-attach\]/);
+  });
+
   test("the browser image has the version of Playwright", () => {
     const { devDependencies } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     expect(read("checks.yml")).toContain(`mcr.microsoft.com/playwright:v${devDependencies["@playwright/test"]}-`);

@@ -20,7 +20,7 @@ EzReader is a small open-source project with one maintainer and one backup maint
 
 ## Releases
 
-The maintainer publishes releases with the *Bump & Release* workflow. A release is only published if the security scans and the install tests pass, and it carries signed build provenance, SBOMs and security and performance reports. See [SECURITY.md](SECURITY.md#how-ezreader-is-checked).
+The maintainer publishes releases with the *Bump & Release* workflow. A release is only published if `main` is green and the tests of the release pass, and it carries signed build provenance, an SBOM and security and performance reports. See [SECURITY.md](SECURITY.md#how-ezreader-is-checked).
 
 ## Continuity
 

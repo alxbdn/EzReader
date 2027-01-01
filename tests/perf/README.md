@@ -14,7 +14,7 @@ What it does:
    250 ms with 40 lines of words, like the Windows engine on a page.
 3. The PDF is opened, then each round reads fast with the wheel (~100
    pages), jumps to 30 random pages, zooms in and out 36 times, and reads
-   back up. Quick test: 3 rounds. Weekly soak test: 15 rounds, 3000 pages.
+   back up. Quick test: 3 rounds. Each release: 8 rounds.
 4. Memory (PSS of every browser process, from `/proc`), JS heaps, canvas
    pixels, DOM nodes, CPU and response times are measured. The job fails
    when one goes past `thresholds.json`.
@@ -45,7 +45,7 @@ the annotations sent to the save are counted. The `perf-tabs` job runs it.
 | Profile | When | Tabs | Pages | Annotations | Rounds |
 |---|---|---:|---:|---:|---:|
 | `quick` | Every push to `main` | 4 | 2,900 | 21,000 | 3 |
-| `soak` | Every release tag, and on demand | 8 | 6,000 | 50,000 | 10 |
+| `soak` | Every release, and on demand | 8 | 6,000 | 50,000 | 10 |
 
 The documents of each profile are in `tabs-profiles.json`: page count, annotations per
 page (highlights, ink with 50 to 200 points, text, shapes, notes, stamps, signatures),

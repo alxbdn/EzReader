@@ -3,14 +3,8 @@ name: Release reports
 on:
   workflow_call:
     inputs:
-      tag:
-        description: Release tag (e.g. v1.0.1)
-        required: true
-        type: string
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Tag de la release (ex: v1.0.0)'
+      version:
+        description: Version of the release, without the v
         required: true
         type: string
 
@@ -19,219 +13,77 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  TAG: ${{ inputs.tag }}
+  VERSION: ${{ inputs.version }}
 
 jobs:
-  security:
-    name: Security report and SBOMs
+  documents:
+    name: Security report, performance report and SBOM
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.tag }}
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: .report-tools
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            .report-tools/package-lock.json
 
       - name: Install dependencies and Chromium
         run: |
           npm ci
-          npm ci --prefix .report-tools
-          (cd .report-tools && npx playwright install --with-deps chromium)
-
-      - name: Version and commit
-        id: meta
-        run: |
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: SCA - npm audit
-        run: npm audit --omit=dev --json > npm-audit.json || true
+          npx playwright install chromium
 
       - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-deny,cargo-cyclonedx
 
-      - name: SCA - cargo deny
+      - name: Software bill of materials (CycloneDX)
         run: |
-          CONFIG=src-tauri/deny.toml
-          [ -f "$CONFIG" ] || CONFIG=.report-tools/src-tauri/deny.toml
-          cargo deny -L info --manifest-path src-tauri/Cargo.toml --format json --config "$CONFIG" \
+          npm sbom --sbom-format cyclonedx --omit dev > npm.cdx.json
+          lists=(npm.cdx.json)
+          for crate in src-tauri src-tauri/shell-ext src-tauri/voice; do
+            cargo cyclonedx --manifest-path "$crate/Cargo.toml" --format json --spec-version 1.5 --target all
+            lists+=("$(ls "$crate"/*.cdx.json)")
+          done
+          node scripts/sbom.mjs "$VERSION" ezreader.cdx.json "${lists[@]}"
+
+      - name: Results of the dependency checks
+        run: |
+          npm audit --omit=dev --json > npm-audit.json || true
+          cargo deny -L info --manifest-path src-tauri/Cargo.toml --format json --config src-tauri/deny.toml \
             check advisories licenses bans sources 2> cargo-deny.jsonl || true
 
-      - name: SAST - open CodeQL alerts
+      - name: Open CodeQL alerts and fuzzing results
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/${{ github.repository }}/code-scanning/alerts?state=open&tool_name=CodeQL&per_page=100" \
+          gh api "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&tool_name=CodeQL&per_page=100" \
             > codeql-alerts.json || echo null > codeql-alerts.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            | jq --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              '{html_url: $url, jobs: [.jobs[] | {name, conclusion}]}' > jobs.json
 
-      - name: Dynamic - fuzzing jobs of the Main workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.meta.outputs.sha }}
-        run: |
-          RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/main.yml/runs?head_sha=$SHA&status=completed&per_page=1" -q '.workflow_runs[0]')
-          if [ -z "$RUN" ] || [ "$RUN" = "null" ]; then
-            RUN=$(gh api "repos/${{ github.repository }}/actions/workflows/main.yml/runs?branch=main&status=completed&per_page=1" -q '.workflow_runs[0]')
-          fi
-          if [ -n "$RUN" ] && [ "$RUN" != "null" ]; then
-            ID=$(echo "$RUN" | jq -r .id)
-            JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$ID/jobs?per_page=100" -q '.jobs')
-            echo "$RUN" | jq --argjson jobs "$JOBS" '{html_url, head_sha, created_at, jobs: [$jobs[] | {name, conclusion}]}' > security-jobs.json
-          else
-            echo null > security-jobs.json
-          fi
-
-      - name: Software bills of materials (CycloneDX)
-        run: |
-          npm sbom --sbom-format cyclonedx --omit dev > "ezreader-${TAG#v}-sbom-npm.cdx.json"
-          cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --spec-version 1.5
-          cp src-tauri/*.cdx.json "ezreader-${TAG#v}-sbom-cargo.cdx.json"
-
-      - name: Security report
-        run: |
-          node .report-tools/scripts/release-report.mjs security \
-            --version "${{ steps.meta.outputs.version }}" --commit "${{ steps.meta.outputs.sha }}" \
-            --repo "${{ github.repository }}" \
-            --npm npm-audit.json --deny cargo-deny.jsonl --codeql codeql-alerts.json --runs security-jobs.json \
-            --out "ezreader-${TAG#v}-security-report.pdf"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reports-security
-          path: |
-            ezreader-${{ steps.meta.outputs.version }}-security-report.pdf
-            ezreader-${{ steps.meta.outputs.version }}-sbom-npm.cdx.json
-            ezreader-${{ steps.meta.outputs.version }}-sbom-cargo.cdx.json
-          if-no-files-found: error
-
-  performance:
-    name: Performance report
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.tag }}
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: .report-tools
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            .report-tools/package-lock.json
-
-      - name: Install dependencies and Chromium
-        run: |
-          npm ci
-          npm ci --prefix .report-tools
-          (cd .report-tools && npx playwright install --with-deps chromium)
-
-      - name: Build the front end
-        run: npm run build
-
-      - name: Load test
-        continue-on-error: true
-        run: |
-          rm -rf .report-tools/dist && cp -r dist .report-tools/dist
-          node .report-tools/tests/perf/make-big-pdf.mjs "$RUNNER_TEMP/big.pdf" 1500
-          set -o pipefail
-          node .report-tools/tests/perf/stress.mjs "$RUNNER_TEMP/big.pdf" --rounds 3 --out "$PWD/ezreader-${TAG#v}-perf-results.json" 2>&1 | tee perf-log.txt
-
-      - name: Performance report
-        run: |
-          node .report-tools/scripts/release-report.mjs performance \
-            --version "${TAG#v}" --commit "$(git rev-parse HEAD)" \
-            --results "ezreader-${TAG#v}-perf-results.json" --log perf-log.txt \
-            --out "ezreader-${TAG#v}-performance-report.pdf"
-
-      - name: Version
-        id: meta
-        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reports-performance
-          path: |
-            ezreader-${{ steps.meta.outputs.version }}-performance-report.pdf
-            ezreader-${{ steps.meta.outputs.version }}-perf-results.json
-          if-no-files-found: error
-
-  bundle:
-    name: Attach the reports zip
-    needs: [security, performance]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: reports-*
-          path: reports
-          merge-multiple: true
+          name: perf-results
 
-      - name: Zip the reports
+      - name: Write the reports
         run: |
-          shopt -s nullglob
-          files=(reports/*)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No report was produced."
-            exit 1
-          fi
-          (cd reports && zip -9 ../ezreader-reports.zip *)
+          node scripts/release-report.mjs security --version "$VERSION" --commit "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --npm npm-audit.json --deny cargo-deny.jsonl --codeql codeql-alerts.json --runs jobs.json \
+            --out "ezreader-${VERSION}-security-report.pdf"
+          node scripts/release-report.mjs performance --version "$VERSION" --commit "$GITHUB_SHA" \
+            --results perf-results.json --out "ezreader-${VERSION}-performance-report.pdf"
+          zip -9 ezreader-reports.zip "ezreader-${VERSION}-security-report.pdf" "ezreader-${VERSION}-performance-report.pdf"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ezreader-reports
-          path: ezreader-reports.zip
+          name: release-documents
+          path: |
+            ezreader-reports.zip
+            ezreader.cdx.json
           if-no-files-found: error
-
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ] &&
-             [ "$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.immutable // false')" = "true" ]; then
-            echo "::warning title=Release is immutable::$TAG is published and immutable: the zip is only kept as this run's artifact."
-            exit 0
-          fi
-          gh release upload "$TAG" --clobber ezreader-reports.zip
-
-          V="${TAG#v}"
-          for old in ezreader-security-report.pdf ezreader-performance-report.pdf \
-                     "ezreader-$V-security-report.pdf" "ezreader-$V-performance-report.pdf" \
-                     "ezreader-$V-perf-results.json" \
-                     "ezreader-$V-sbom-npm.cdx.json" "ezreader-$V-sbom-cargo.cdx.json"; do
-            if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$old"; then
-              gh release delete-asset "$TAG" "$old" --yes
-            fi
-          done
-
-      - name: Check that both reports were made
-        if: needs.security.result != 'success' || needs.performance.result != 'success'
-        run: |
-          echo "::error::Security report: ${{ needs.security.result }}, performance report: ${{ needs.performance.result }}"
-          exit 1

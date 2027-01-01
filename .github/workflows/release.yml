@@ -13,26 +13,67 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  security:
+  preflight:
+    name: Ready to release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Choose the version
+        id: version
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"; publish=true
+          else
+            version="99.0.${RUN}"; publish=false
+            echo "Trial of ${version}: nothing is published" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[.0-9]*)?$ ]]
+          [[ "$version" == *-* ]] && is_prerelease=true || is_prerelease=false
+          printf '%s\n' "version=$version" "publish=$publish" "is_prerelease=$is_prerelease" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Require a green main
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/require-green-main.sh "$GITHUB_SHA"
+
+  tests:
+    needs: preflight
     permissions:
       contents: read
       security-events: write
     uses: ./.github/workflows/checks.yml
     with:
-      jobs: '["deps","fuzz"]'
-      codeql: '["javascript-typescript","rust","actions"]'
+      jobs: '["deps","fuzz","e2e-windows","perf","perf-tabs"]'
+      fuzz-seconds: 600
+      optimized: true
+      endurance: true
+
+  reproducible:
+    needs: preflight
+    uses: ./.github/workflows/reproducible.yml
 
   build:
-    needs: security
+    needs: preflight
     runs-on: windows-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
       attestations: write
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      is_prerelease: ${{ steps.prerelease.outputs.is_prerelease }}
-
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,41 +92,21 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             src-tauri
             src-tauri/shell-ext
             src-tauri/voice
 
-      - name: Cache the read aloud voices
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: src-tauri/voice/pack
-          key: voices-${{ hashFiles('src-tauri/voice/originals.json', 'src-tauri/voice/recorded/*', 'src-tauri/voice/NOTICE.txt', 'src-tauri/voice/src/bin/pack.rs', 'src-tauri/voice/src/language.rs', 'src-tauri/voice/src/pack.rs') }}
-
-      - name: Extract version from tag
-        id: version
-        shell: bash
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Extracted version: $VERSION"
-
       - name: Update version in tauri.conf.json
         shell: pwsh
         run: |
           (Get-Content src-tauri/tauri.conf.json) `
-            -replace '"version": "[^"]*"', '"version": "${{ steps.version.outputs.version }}"' |
+            -replace '"version": "[^"]*"', "`"version`": `"$env:VERSION`"" |
             Set-Content src-tauri/tauri.conf.json
 
       - name: Install frontend dependencies
         run: npm ci
-
-      - name: Run tests
-        shell: bash
-        run: |
-          npm test
-          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri app
         run: npm run tauri build
@@ -93,17 +114,17 @@ jobs:
       - name: Build MSIX package
         shell: pwsh
         run: |
-          .\scripts\build-msix.ps1 -SkipBuild -Version "${{ steps.version.outputs.version }}"
+          .\scripts\build-msix.ps1 -SkipBuild -Version "$env:VERSION"
 
       - name: Stage artifacts
         shell: bash
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
           cp "src-tauri/target/release/bundle/nsis/EzReader_${VERSION}_x64-setup.exe" ezreader.exe
           cp "store/EzReader_${VERSION}.0_x64.msix" ezreader.msix
 
       - name: Attest build provenance
         id: attest
+        if: needs.preflight.outputs.publish == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -111,11 +132,13 @@ jobs:
             ezreader.msix
 
       - name: Stage provenance
+        if: needs.preflight.outputs.publish == 'true'
         shell: bash
         run: |
           cp "${{ steps.attest.outputs.bundle-path }}" windows.intoto.jsonl
 
       - name: Upload provenance
+        if: needs.preflight.outputs.publish == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-provenance-windows
@@ -123,23 +146,13 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Store package
+        if: needs.preflight.outputs.publish == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: store-msix-${{ steps.version.outputs.version }}
+          name: store-msix-${{ needs.preflight.outputs.version }}
           path: ezreader.msix
           retention-days: 90
           if-no-files-found: error
-
-      - name: Check pre-release
-        id: prerelease
-        shell: bash
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          if [[ "$VERSION" == *"-alpha"* ]] || [[ "$VERSION" == *"-beta"* ]] || [[ "$VERSION" == *"-rc"* ]]; then
-            echo "is_prerelease=true" >> $GITHUB_OUTPUT
-          else
-            echo "is_prerelease=false" >> $GITHUB_OUTPUT
-          fi
 
       - name: Upload packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,36 +164,47 @@ jobs:
           if-no-files-found: error
 
   install-test:
-    needs: build
+    needs: [preflight, build]
     uses: ./.github/workflows/install-test.yml
     with:
       artifact: release-packages
-      version: ${{ needs.build.outputs.version }}
+      version: ${{ needs.preflight.outputs.version }}
 
   linux:
-    needs: security
+    needs: preflight
     permissions:
       contents: write
       id-token: write
       attestations: write
     uses: ./.github/workflows/linux-appimage.yml
     with:
-      for_release: true
-      release_tag: ${{ github.ref_name }}
+      for_release: ${{ needs.preflight.outputs.publish == 'true' }}
+      release_tag: ${{ needs.preflight.outputs.version }}
 
   macos:
-    needs: security
+    needs: preflight
     permissions:
       contents: write
       id-token: write
       attestations: write
     uses: ./.github/workflows/macos-dmg.yml
     with:
-      for_release: true
-      release_tag: ${{ github.ref_name }}
+      for_release: ${{ needs.preflight.outputs.publish == 'true' }}
+      release_tag: ${{ needs.preflight.outputs.version }}
+
+  reports:
+    needs: [preflight, tests]
+    permissions:
+      contents: read
+      security-events: read
+      actions: read
+    uses: ./.github/workflows/release-reports.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
 
   draft:
-    needs: [build, install-test, linux]
+    needs: [preflight, build, install-test, linux, tests, reproducible, reports]
+    if: needs.preflight.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -216,35 +240,20 @@ jobs:
           name: ${{ github.ref_name }}
           draft: true
           generate_release_notes: true
-          prerelease: ${{ needs.build.outputs.is_prerelease == 'true' }}
+          prerelease: ${{ needs.preflight.outputs.is_prerelease == 'true' }}
           body_path: release-body.md
           fail_on_unmatched_files: true
           files: |
             ezreader.exe
             ezreader.msix
             ezreader.AppImage
+            ezreader-reports.zip
+            ezreader.cdx.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Let versions up to 1.8.1 find their update
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          published="$(gh api "repos/${GH_REPO}/releases/latest" --jq '.assets[].name')"
-          if grep -qx 'ezreader.exe' <<<"$published"; then
-            echo "The latest release already has the short names"
-            exit 0
-          fi
-          OLD_NAME="ezreader-${VERSION}-win-x64-setup.exe"
-          cp ezreader.exe "$OLD_NAME"
-          gh release upload "$TAG" --clobber "$OLD_NAME"
-
   macos-attach:
-    needs: [build, draft, macos]
+    needs: [draft, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -273,18 +282,8 @@ jobs:
           done > ezreader.intoto.jsonl
           gh release upload "$TAG" --clobber macos/ezreader.dmg ezreader.intoto.jsonl
 
-  reports:
-    needs: draft
-    permissions:
-      contents: write
-      security-events: read
-      actions: read
-    uses: ./.github/workflows/release-reports.yml
-    with:
-      tag: ${{ github.ref_name }}
-
   retry-macos:
-    needs: [macos, draft, reports]
+    needs: [macos, draft]
     if: ${{ always() && needs.draft.result == 'success' && needs.macos.result != 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -296,7 +295,7 @@ jobs:
         run: gh workflow run retry-macos.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   publish:
-    needs: [draft, macos-attach, reports]
+    needs: [draft, macos-attach]
     runs-on: ubuntu-latest
     permissions:
       contents: write

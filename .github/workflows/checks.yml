@@ -17,6 +17,16 @@ on:
         required: false
         default: 60
         type: number
+      optimized:
+        description: Test the real app on Windows with the optimizations of a release, and with its voices
+        required: false
+        default: false
+        type: boolean
+      endurance:
+        description: Run the speed tests longer
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -174,7 +184,7 @@ jobs:
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   e2e-windows:
-    name: Real app (Windows)
+    name: Real app (Windows${{ inputs.optimized && ', optimized' || '' }})
     if: ${{ contains(fromJSON(inputs.jobs), 'e2e-windows') }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -196,7 +206,7 @@ jobs:
             src-tauri
             src-tauri/shell-ext
             src-tauri/voice
-          key: e2e-windows
+          key: e2e-windows${{ inputs.optimized && '-optimized' || '' }}
 
       - name: Install tauri-driver
         run: cargo install tauri-driver --locked --version 2.1.0
@@ -216,11 +226,16 @@ jobs:
 
       - run: npm ci
 
-      - name: Build the app (debug)
-        run: npx tauri build --debug --no-bundle
+      - name: Build the app
+        run: npx tauri build --no-bundle ${{ !inputs.optimized && '--debug' || '' }}
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: ${{ inputs.optimized }}
 
       - name: Run the end-to-end tests
         run: npm run test:e2e
+        env:
+          EZREADER_APP: ${{ inputs.optimized && format('{0}\src-tauri\target\release\ezreader.exe', github.workspace) || '' }}
+          EZREADER_VOICES: ${{ inputs.optimized && 'yes' || '' }}
 
       - name: Upload screenshots of failed tests
         if: failure()
@@ -454,7 +469,7 @@ jobs:
       - name: Load test
         run: |
           node tests/perf/make-big-pdf.mjs "$RUNNER_TEMP/big.pdf" 1500
-          node tests/perf/stress.mjs "$RUNNER_TEMP/big.pdf" --rounds 3 --out perf-results.json
+          node tests/perf/stress.mjs "$RUNNER_TEMP/big.pdf" --rounds ${{ inputs.endurance && 8 || 3 }} --out perf-results.json
 
       - name: Keep the measurements
         if: always()
@@ -486,7 +501,7 @@ jobs:
         run: npm run build
 
       - name: Tabs test
-        run: node tests/perf/tabs.mjs --profile quick --dir "$RUNNER_TEMP/tabs" --out perf-tabs-results.json
+        run: node tests/perf/tabs.mjs --profile ${{ inputs.endurance && 'soak' || 'quick' }} --dir "$RUNNER_TEMP/tabs" --out perf-tabs-results.json
 
       - name: Keep the measurements
         if: always()

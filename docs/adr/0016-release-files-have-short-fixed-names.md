@@ -14,6 +14,6 @@ The Update button finds its file by this name. An installed EzReader keeps the n
 
 ## Consequences
 
-The first release with short names also holds the Windows installer under its old name, so that 1.8.1 and earlier versions find it. `release.yml` stops this by itself for the subsequent release. The `.deb` and the portable Linux program of 1.8.1 show the release page instead.
+The first release with short names also holds the Windows installer under its old name, so that 1.8.1 and earlier versions find it. That release is 2.0.0. Later releases hold only the short name. The `.deb` and the portable Linux program of 1.8.1 show the release page instead.
 
 On macOS, 1.8.1 and earlier versions look for updates in the `alxbdn/homebrew-ezreader` repository. It must publish the first release with short names, then it can be archived. It must not be deleted.
