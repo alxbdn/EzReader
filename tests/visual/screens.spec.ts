@@ -120,6 +120,24 @@ for (const scheme of ["light", "dark"] as const) {
       await page.mouse.up();
     });
 
+    test("sticky notes on a page", async ({ page }) => {
+      const note = { kind: "note", page: 1, x: 60, width: 170, height: 110, color: { r: 254, g: 240, b: 138 } };
+      await start(page, { doc: true, annotations: [
+        { ...note, y: 560, title: "To check", content: "Ask the bank for the date of the last payment." },
+        { ...note, y: 420, content: "Call Paul before noon", folded: true, color: { r: 187, g: 222, b: 251 } },
+        { ...note, y: 340, content: "Signed twice", bold: true, fontSize: 14, textColor: { r: 198, g: 40, b: 40 } },
+      ] });
+      await page.click("[data-mode=annotate]");
+      await page.locator(".sb-annotations .sb-mark").first().click();
+      await page.mouse.move(0, 0);
+      await expect(page).toHaveScreenshot(`sticky-note-${scheme}.png`);
+      const fold = (await page.locator(".note-fold").first().boundingBox())!;
+      await page.mouse.click(fold.x - 40, fold.y + fold.height / 2, { button: "right" });
+      await expect(page.locator(".sel-pill")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(page).toHaveScreenshot(`sticky-note-colors-${scheme}.png`);
+    });
+
     for (const [mode, group] of [["annotate", "note"], ["edit", "rotate"]]) {
       test(`${mode} tool icons`, async ({ page }) => {
         await start(page, { doc: true });

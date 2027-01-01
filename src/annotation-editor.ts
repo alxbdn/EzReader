@@ -20,6 +20,7 @@ import type { AppMode, ToolbarEvent } from "./toolbar";
 import type { ScopePages } from "./adjust-view";
 import { SIGNATURE_INK } from "./signature-ink";
 import { copyable } from "./annotation-clipboard";
+import { noteLook, setNoteLook } from "./sticky-note";
 import type { RedactPatternKind } from "./redact-patterns";
 import { ToolRow, type MarkAction, type MarkTools, type SignatureChip, type StampChip, type StampSizes } from "./tool-row";
 
@@ -207,6 +208,7 @@ export class AnnotationEditor {
     if (ann.kind === "note" || ann.kind === "stamp") {
       this.beginEdit(ann);
       ann.color = { ...(ann.kind === "note" ? style.noteColor : style.stampColor) };
+      if (ann.kind === "note") setNoteLook(ann, style.noteText);
       this.view.redraw(ann.page);
       this.session.edited();
     }
@@ -272,7 +274,7 @@ export class AnnotationWorkbench {
       showShape: (ann, panel) => this.row.showShapeStyles(ann, panel),
       showHighlight: (ann) => this.row.showHighlightStyles(ann),
       showSignature: (color) => this.row.showSignatureStyles(color),
-      showNote: (ann) => this.row.showNoteStyles(ann.color),
+      showNote: (ann) => this.row.showNoteStyles(ann.color, noteLook(ann)),
       showStamp: (ann) => this.row.showStampStyles(ann.color),
       hide: (panel) => {
         if (panel === "text") this.row.hideTextStyles();

@@ -6,7 +6,7 @@ use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 
 use super::models::{
     Annotation, CircleAnnotation, FontFamily, HighlightAnnotation, HighlightStyle, InkAnnotation, InkVector,
-    NoteAnnotation, RectAnnotation, RgbColor, SignatureAnnotation, StampAnnotation, StampMark, TextAlignment,
+    NoteAnnotation, PdfRect, RectAnnotation, RgbColor, SignatureAnnotation, StampAnnotation, StampMark, TextAlignment,
     TextAnnotation,
 };
 
@@ -306,37 +306,106 @@ pub fn write_highlight(buf: &mut Vec<u8>, ann: &HighlightAnnotation) -> Option<A
 }
 
 const NOTE_FONT_SIZE: f64 = 10.0;
-const NOTE_PADDING: f64 = 6.0;
+const NOTE_PADDING: f64 = 8.0;
+const NOTE_RADIUS: f64 = 5.0;
 
-pub fn write_note(buf: &mut Vec<u8>, ann: &NoteAnnotation) -> (&'static str, &'static str) {
-    let border = RgbColor {
-        r: (ann.color.r as f64 * 0.8) as u8,
-        g: (ann.color.g as f64 * 0.8) as u8,
-        b: (ann.color.b as f64 * 0.8) as u8,
-    };
-    let ops = format!(
-        "q\n{}{}0.75 w\n{:.4} {:.4} {:.4} {:.4} re\nB\n{:.4} {:.4} {:.4} {:.4} re\nW\nn\n",
-        rgb_fill(&ann.color),
-        rgb_stroke(&border),
-        ann.x,
-        ann.y,
-        ann.width,
-        ann.height,
-        ann.x,
-        ann.y,
-        ann.width,
-        ann.height,
+pub enum NoteFont {
+    Standard(&'static str, &'static str),
+    Embedded(String, ObjectId),
+}
+
+fn rounded_box(r: &PdfRect) -> String {
+    let c = NOTE_RADIUS.min(r.width / 2.0).min(r.height / 2.0);
+    let k = c * (1.0 - 0.5523);
+    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width, r.y + r.height);
+    format!(
+        concat!(
+            "{:.4} {:.4} m\n{:.4} {:.4} l\n{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
+            "{:.4} {:.4} l\n{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
+            "{:.4} {:.4} l\n{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\n",
+            "{:.4} {:.4} l\n{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} c\nh\n"
+        ),
+        x0 + c,
+        y0,
+        x1 - c,
+        y0,
+        x1 - k,
+        y0,
+        x1,
+        y0 + k,
+        x1,
+        y0 + c,
+        x1,
+        y1 - c,
+        x1,
+        y1 - k,
+        x1 - k,
+        y1,
+        x1 - c,
+        y1,
+        x0 + c,
+        y1,
+        x0 + k,
+        y1,
+        x0,
+        y1 - k,
+        x0,
+        y1 - c,
+        x0,
+        y0 + c,
+        x0,
+        y0 + k,
+        x0 + k,
+        y0,
+        x0 + c,
+        y0,
+    )
+}
+
+fn shade(c: &RgbColor, by: f64) -> RgbColor {
+    let part = |v: u8| (f64::from(v) * by) as u8;
+    RgbColor { r: part(c.r), g: part(c.g), b: part(c.b) }
+}
+
+pub fn write_note(
+    doc: &mut Document,
+    buf: &mut Vec<u8>,
+    ann: &NoteAnnotation,
+    fkey: &str,
+) -> Result<Vec<NoteFont>, String> {
+    let ink = RgbColor { r: 38, g: 38, b: 38 };
+    let shown = ann.shown();
+    let outline = rounded_box(&shown);
+    let bar = ann.bar_height();
+    let top = ann.y + ann.height;
+    let body = ann.height - bar;
+    let mut fonts = Vec::new();
+
+    buf.extend_from_slice(
+        format!(
+            "q\n{outline}W\nn\n{}{:.4} {:.4} {:.4} {:.4} re\nf\n{}{:.4} {:.4} {:.4} {bar:.4} re\nf\n",
+            rgb_fill(&ann.color),
+            shown.x,
+            shown.y,
+            shown.width,
+            shown.height,
+            rgb_fill(&shade(&ann.color, 0.92)),
+            ann.x,
+            top - bar,
+            ann.width,
+        )
+        .as_bytes(),
     );
-    buf.extend_from_slice(ops.as_bytes());
-    let text = TextAnnotation {
+
+    let mut text = TextAnnotation {
         page: ann.page,
         x: ann.x + NOTE_PADDING,
-        y: ann.y + ann.height - NOTE_PADDING - NOTE_FONT_SIZE,
-        width: (ann.width - 2.0 * NOTE_PADDING).max(1.0),
-        content: ann.content.clone(),
-        color: RgbColor { r: 38, g: 38, b: 38 },
+        y: top - bar / 2.0 - NOTE_FONT_SIZE * 0.35,
+        width: f64::MAX,
+        content: ann.heading().to_string(),
+        color: ink.clone(),
         font_size: NOTE_FONT_SIZE,
-        bold: false,
+        bold: true,
         italic: false,
         underline: false,
         alignment: TextAlignment::Left,
@@ -345,9 +414,38 @@ pub fn write_note(buf: &mut Vec<u8>, ann: &NoteAnnotation) -> (&'static str, &'s
         background_color: None,
         cover: None,
     };
-    let font = write_text(buf, &text);
-    buf.extend_from_slice(b"Q\n");
-    font
+    let clip = |left: f64, bottom: f64, width: f64, height: f64| {
+        format!("q\n{left:.4} {bottom:.4} {:.4} {:.4} re\nW\nn\n", width.max(0.0), height.max(0.0))
+    };
+    if !text.content.is_empty() {
+        buf.extend_from_slice(clip(ann.x, top - bar, ann.width - NOTE_PADDING, bar).as_bytes());
+        let (key, name) = write_text(buf, &text);
+        fonts.push(NoteFont::Standard(key, name));
+        buf.extend_from_slice(b"Q\n");
+    }
+    if !ann.folded && body > 0.0 && !ann.content.is_empty() {
+        text.content.clone_from(&ann.content);
+        text.color = ann.text_color.clone().unwrap_or(ink);
+        text.font_size = ann.font_size.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_FONT_SIZE);
+        text.y = top - bar - NOTE_PADDING - text.font_size;
+        text.width = (ann.width - 2.0 * NOTE_PADDING).max(1.0);
+        text.bold = ann.bold;
+        text.italic = ann.italic;
+        text.underline = ann.underline;
+        text.font_family = ann.font_family;
+        text.font_name.clone_from(&ann.font_name);
+        buf.extend_from_slice(clip(ann.x, ann.y, ann.width, body).as_bytes());
+        fonts.push(match write_text_in_its_font(doc, buf, &text, fkey)? {
+            Some(id) => NoteFont::Embedded(fkey.to_string(), id),
+            None => {
+                let (key, name) = write_text(buf, &text);
+                NoteFont::Standard(key, name)
+            }
+        });
+        buf.extend_from_slice(b"Q\n");
+    }
+    buf.extend_from_slice(format!("Q\nq\n{}0.75 w\n{outline}S\nQ\n", rgb_stroke(&shade(&ann.color, 0.82))).as_bytes());
+    Ok(fonts)
 }
 
 fn font_name(family: FontFamily, bold: bool, italic: bool) -> &'static str {
@@ -1015,8 +1113,15 @@ pub fn write_annotations_for_page(
             Annotation::Ink(i) => write_ink(&mut ops, i),
             Annotation::Highlight(h) => write_highlight(&mut ops, h),
             Annotation::Note(n) => {
-                let (fkey, fname) = write_note(&mut ops, n);
-                fonts_needed.insert(fkey, fname);
+                let fkey = format!("EzF{}_{}", page_id.0, embedded.len());
+                for font in write_note(doc, &mut ops, n, &fkey)? {
+                    match font {
+                        NoteFont::Standard(key, name) => {
+                            fonts_needed.insert(key, name);
+                        }
+                        NoteFont::Embedded(key, id) => embedded.push((key, id)),
+                    }
+                }
                 None
             }
             Annotation::Text(t) => {
@@ -1396,22 +1501,35 @@ mod tests {
     }
 
     #[test]
-    fn note_fills_its_square_and_writes_its_text() {
-        let ann = NoteAnnotation {
-            page: 1,
-            x: 10.0,
-            y: 10.0,
-            width: 120.0,
-            height: 80.0,
-            content: "Call back".into(),
-            color: red(),
+    fn note_fills_its_box_and_writes_its_title_and_text() {
+        let rect = PdfRect { x: 10.0, y: 10.0, width: 120.0, height: 80.0 };
+        let mut ann = NoteAnnotation::plain(1, rect, "Call back\nbefore noon".into(), red());
+        ann.font_family = FontFamily::Times;
+        ann.italic = true;
+        ann.font_size = Some(12.0);
+        let draw = |ann: &NoteAnnotation| {
+            let mut buf = Vec::new();
+            let fonts = write_note(&mut Document::with_version("1.7"), &mut buf, ann, "EzF").unwrap();
+            (String::from_utf8(buf).unwrap(), fonts.len())
         };
-        let mut buf = Vec::new();
-        let (fkey, _) = write_note(&mut buf, &ann);
-        let s = String::from_utf8(buf).unwrap();
-        assert!(s.contains("10.0000 10.0000 120.0000 80.0000 re\nB"), "{s}");
-        assert!(s.contains("(Call back) Tj"), "{s}");
-        assert!(s.contains(&format!("/{fkey} ")));
+
+        let (open, fonts) = draw(&ann);
+        assert_eq!(fonts, 1);
+        assert!(open.contains("10.0000 10.0000 120.0000 80.0000 re\nf"), "{open}");
+        assert!(open.contains("/TimesI 12.0000 Tf"), "{open}");
+        assert!(open.contains("(Call back) Tj") && open.contains("(before noon) Tj"), "{open}");
+
+        ann.title = Some("Bank".into());
+        let (titled, fonts) = draw(&ann);
+        assert_eq!(fonts, 2);
+        assert!(titled.contains("/HelvB ") && titled.contains("(Bank) Tj"), "{titled}");
+
+        ann.title = None;
+        ann.folded = true;
+        let (folded, fonts) = draw(&ann);
+        assert_eq!(fonts, 1);
+        assert!(folded.contains("10.0000 68.0000 120.0000 22.0000 re\nf"), "{folded}");
+        assert!(folded.contains("(Call back) Tj") && !folded.contains("before noon"), "{folded}");
     }
 
     #[test]

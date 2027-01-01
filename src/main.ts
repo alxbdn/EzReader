@@ -1022,6 +1022,10 @@ function applyLanguage(language: string): void {
     copyText: t.selCopyText ?? "Copy text",
     duplicate: `${t.menuDuplicate ?? "Duplicate"} (${isMac ? "⌘D" : "Ctrl+D"})`,
     delete: `${t.selDelete ?? "Delete"} (${isMac ? "⌫" : "Del"})`,
+    noteTitle: t.infoDocTitle ?? "Title",
+    noteWrite: t.noteWrite ?? "Write here",
+    noteFold: t.noteFold ?? "Fold",
+    noteUnfold: t.noteUnfold ?? "Unfold",
     colorName: (n) => colorName(t, n),
   });
   applyTranslationsToDOM(t);

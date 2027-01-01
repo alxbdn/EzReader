@@ -85,6 +85,25 @@ export interface NoteAnnotation extends BaseAnnotation {
   height: number;
   content: string;
   color: RgbColor;
+  title?: string;
+  folded?: boolean;
+  textColor?: RgbColor;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontFamily?: FontFamilyValue;
+  fontName?: string;
+}
+
+export interface TextLook {
+  color: RgbColor;
+  fontSize: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  fontFamily: FontFamilyValue;
+  fontName: string | null;
 }
 
 export type TextAlignmentValue = "left" | "center" | "right";
@@ -266,6 +285,7 @@ export interface ActiveToolState {
   highlightStyle: HighlightStyle;
   calligraphy: boolean;
   noteColor: RgbColor;
+  noteText: TextLook;
   redactShape: RedactShape;
   stampMark: StampMark;
   stampColor: RgbColor;
@@ -306,6 +326,10 @@ export const SIGNATURE_PRESETS: [string, string][] = [
   ["#18181b", "Black"], ["#1d4ed8", "Blue"], ["#dc2626", "Red"], ["#15803d", "Green"],
 ];
 
+export function defaultNoteLook(): TextLook {
+  return { color: { r: 38, g: 38, b: 38 }, fontSize: 10, bold: false, italic: false, underline: false, fontFamily: "helvetica", fontName: null };
+}
+
 export function defaultToolState(): ActiveToolState {
   return {
     tool: "select",
@@ -327,6 +351,7 @@ export function defaultToolState(): ActiveToolState {
     highlightStyle: "highlight",
     calligraphy: false,
     noteColor: { r: 253, g: 224, b: 71 },
+    noteText: defaultNoteLook(),
     redactShape: "rect",
     stampMark: "check",
     stampColor: { r: 0, g: 0, b: 0 },

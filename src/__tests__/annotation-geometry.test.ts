@@ -45,6 +45,8 @@ const text = (): TextAnnotation => ({
   kind: "text", page: 1, x: 100, y: 500, width: 80, content: "a", color, fontSize: 10,
   bold: false, italic: false, underline: false, alignment: "left",
 }) as TextAnnotation;
+const note = (folded: boolean): Annotation =>
+  ({ kind: "note", page: 1, x: 100, y: 200, width: 170, height: 110, content: "", color, folded });
 const highlight = (): HighlightAnnotation => ({
   kind: "highlight", page: 1, x: 0, y: 0, width: 300, height: 300, color, opacity: 0.4,
   rects: [{ x: 10, y: 700, width: 50, height: 10 }, { x: 10, y: 600, width: 50, height: 10 }],
@@ -54,6 +56,28 @@ const drag = (ann: Annotation, handle: ResizeHandle, dx: number, dy: number, vie
   const at = handlePosition(boundsOf(ann, view), handle);
   resizer(ann, handle, view.rotation)(...view.toPdf(at.x + dx, at.y + dy));
 };
+
+describe("sticky notes", () => {
+  it("take only the place of their bar when folded", () => {
+    expect(boundsOf(note(false), page())).toEqual({ left: 100, top: 490, right: 270, bottom: 600 });
+    expect(boundsOf(note(true), page())).toEqual({ left: 100, top: 490, right: 270, bottom: 512 });
+    expect(annotationAt([note(true)], 150, 560, page())).toBeNull();
+  });
+
+  it("grow from any point of an edge, and only sideways when folded", () => {
+    expect(handleAt(note(false), 150, 602, page())).toBe("s");
+    expect(handleAt(note(false), 272, 530, page())).toBe("e");
+    expect(handleAt(note(false), 180, 550, page())).toBeNull();
+    expect(handleAt(note(true), 272, 500, page())).toBe("e");
+    expect(handleAt(note(true), 150, 513, page())).toBeNull();
+  });
+
+  it("stay large enough to write in", () => {
+    const ann = note(false);
+    drag(ann, "se", -400, -400, page());
+    expect(ann).toMatchObject({ width: 80, height: 50 });
+  });
+});
 
 describe("bounds and hits", () => {
   it("measures boxes and text on the page as it is shown", () => {

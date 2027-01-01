@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { describeAnnotation } from "../annotation-label";
-import type { InkAnnotation, RectAnnotation, TextAnnotation } from "../models";
+import type { InkAnnotation, NoteAnnotation, RectAnnotation, TextAnnotation } from "../models";
 
 const black = { r: 0, g: 0, b: 0 };
 const rect: RectAnnotation = { page: 1, kind: "rect", x: 0, y: 0, width: 10, height: 10, color: black, strokeWidth: 1 };
@@ -12,6 +12,13 @@ const text = {
 } as TextAnnotation;
 
 describe("describeAnnotation", () => {
+  it("quotes the title of a note before its words", () => {
+    const note: NoteAnnotation = { page: 1, kind: "note", x: 0, y: 0, width: 170, height: 110, content: "Call Paul", color: black };
+    expect(describeAnnotation(note).quote).toBe("Call Paul");
+    expect(describeAnnotation({ ...note, title: "Bank" }).quote).toBe("Bank · Call Paul");
+    expect(describeAnnotation({ ...note, title: "Bank", content: "" }).quote).toBe("Bank");
+  });
+
   it("names each kind, and quotes the words of text and notes", () => {
     expect(describeAnnotation(text).fb).toBe("Text");
     expect(describeAnnotation(text).quote).toBe("Bonjour");

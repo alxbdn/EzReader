@@ -230,6 +230,18 @@ describe("ToolSelection and AnnotationEditor", () => {
     expect(note.color).toEqual({ r: 1, g: 2, b: 3 });
   });
 
+  it("gives a selected sticky note the font, the size and the color of the bar", () => {
+    const { session, tools, editor } = setup();
+    const note = makeNote();
+    session.add(note);
+    tools.select(note);
+    const style = defaultToolState();
+    editor.restyle({ ...style, noteText: { ...style.noteText, color: { r: 9, g: 8, b: 7 }, fontSize: 14, bold: true } });
+    expect(note).toMatchObject({ textColor: { r: 9, g: 8, b: 7 }, fontSize: 14, bold: true });
+    session.undo();
+    expect(session.forPage(1)[0]).not.toHaveProperty("fontSize");
+  });
+
   it("takes a whole drag back with one undo, and the next drag with another", () => {
     const { tools, session, editor } = setup();
     session.add(makeRect());
