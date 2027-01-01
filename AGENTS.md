@@ -12,6 +12,7 @@
 ## UI
 
 - Follow the `ez-design` skill for any UI change (CSS, dialogs, toolbars, panels, icons, welcome screen, UI copy).
+- Before you code a UI change, show Alex mockups of it in light and dark, every time.
 - For a new interaction (drag, resize, preview), agree on a mockup or a two-line spec before coding it.
 - Attach before/after screenshots, light and dark, to every PR that changes the UI.
 
