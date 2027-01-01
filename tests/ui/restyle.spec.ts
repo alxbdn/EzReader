@@ -2,8 +2,7 @@ import { expect, start, test } from "./fixture";
 import { pdfFile } from "./pdf-file";
 import { waitForStillPage } from "./helpers";
 
-test("a change on one page does not restyle the whole window", async ({ page, browser, browserName }) => {
-  test.skip(browserName !== "chromium", "Only Chromium reports the number of restyled elements");
+test("a change on one page does not restyle the whole window", async ({ page, browser }) => {
   const count = 60;
   const text = Array.from({ length: count }, (_, i) => [{ x: 60, y: 100, size: 24, text: `Page ${i + 1}` }]);
   await start(page, { stub: { startupFile: "/docs/long.pdf", pages: count }, files: { "long.pdf": pdfFile(text) } });
