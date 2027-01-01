@@ -40,8 +40,20 @@ async function menuEntry(page: Page, menu: number, name: RegExp) {
 }
 
 test.describe("windows and files", () => {
+  test("the bar at the bottom has a sharp version icon and an arrow that turns", async ({ page }) => {
+    await start(page);
+    const icon = page.locator(".update-badge-icon svg");
+    await expect(icon).toHaveCSS("width", "16px");
+    const arrow = page.locator(".lang-btn-chevron svg");
+    await expect(arrow).toHaveCSS("transform", "none");
+    await page.locator(".lang-btn").click();
+    await expect(arrow).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
+    await page.keyboard.press("Escape");
+    await expect(arrow).toHaveCSS("transform", "none");
+  });
+
   test("the opening screen leaves room for an A4 page beside the left panel", async ({ page }) => {
-    await page.setViewportSize({ width: 1098, height: 1260 });
+    await page.setViewportSize({ width: 1095, height: 1260 });
     await start(page);
     await page.addInitScript(() => {
       const w = window as unknown as { __EZ_SIZES__: unknown[]; __TAURI_INTERNALS__: { invoke: (cmd: string, args?: { value?: unknown }) => Promise<unknown> } };
@@ -64,7 +76,7 @@ test.describe("windows and files", () => {
       asked: JSON.parse(JSON.stringify((window as unknown as { __EZ_SIZES__: unknown[] }).__EZ_SIZES__)) as unknown[],
       bars: innerHeight - document.getElementById("welcome-screen")!.offsetHeight,
     }));
-    expect(Math.abs((1260 - bars) / Math.SQRT2 + 290 - 1098)).toBeLessThan(2);
+    expect(Math.abs((1260 - bars) / Math.SQRT2 + 290 - 1095)).toBeLessThan(2);
     expect(asked).toEqual([]);
   });
 
