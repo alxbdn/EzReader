@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnnotationList, readingOrder } from "../annotation-list";
 import { highlightedText } from "../highlight-text";
 import type { Annotation, HighlightAnnotation } from "../models";
@@ -104,23 +104,26 @@ describe("AnnotationList", () => {
 });
 
 describe("highlightedText", () => {
-  const page = (rotate: boolean) => ({
-    getViewport: () => ({ convertToViewportPoint: (x: number, y: number) => (rotate ? [y, x] : [x, 800 - y]) }),
-    getTextContent: async () => ({
-      items: [
-        { str: "The rent is due", transform: [10, 0, 0, 10, 100, 700], width: 150 },
-        { str: "on the fifth", transform: [10, 0, 0, 10, 100, 680], width: 120 },
-        { str: "elsewhere", transform: [10, 0, 0, 10, 100, 300], width: 90 },
-      ],
-    }),
-  }) as never;
+  beforeEach(() => { vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const pageWith = (...items: object[]) => ({ getTextContent: async () => ({ items }) }) as never;
 
   it("reads the words that the highlight covers, without drawing the page", async () => {
+    const page = pageWith(
+      { str: "The rent is due", transform: [10, 0, 0, 10, 100, 700], width: 150 },
+      { str: "on the fifth", transform: [10, 0, 0, 10, 100, 680], width: 120 },
+      { str: "elsewhere", transform: [10, 0, 0, 10, 100, 300], width: 90 },
+    );
     const rects = [{ x: 140, y: 697, width: 120, height: 12 }, { x: 100, y: 677, width: 60, height: 12 }];
-    expect(await highlightedText(page(false), rects)).toBe("rent is due\non the");
+    expect(await highlightedText(page, rects)).toBe("rent is due\non the");
   });
 
-  it("reads one line of a turned page", async () => {
-    expect((await highlightedText(page(true), [{ x: 100, y: 697, width: 80, height: 12 }])).replace(/\n/g, "")).toBe("The rent");
+  it.each([
+    ["up", [0, 10, -10, 0, 100, 300], { x: 91, y: 300, width: 12, height: 80 }, [0, 10, -10, 0, 120, 300], { x: 111, y: 300, width: 12, height: 60 }],
+    ["down", [0, -10, 10, 0, 100, 300], { x: 97, y: 220, width: 12, height: 80 }, [0, -10, 10, 0, 80, 300], { x: 77, y: 240, width: 12, height: 60 }],
+  ])("keeps the spaces and the lines of a text that goes %s", async (_, first, firstRect, second, secondRect) => {
+    const page = pageWith({ str: "The rent is due", transform: first, width: 150 }, { str: "on the fifth", transform: second, width: 120 });
+    expect(await highlightedText(page, [firstRect, secondRect])).toBe("The rent\non the");
   });
 });
