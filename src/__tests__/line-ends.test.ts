@@ -35,7 +35,7 @@ describe("lineEnds", () => {
   it("starts a new line after a wide gap, before an indent and for another size", () => {
     const first = "The keeper climbed the stairs at dusk every day";
     const second = "He counted the steps to stay awake and warm";
-    expect(copied([line(first, 700), line(second, 680)])).toBe(`${first}\n${second}`.replace("\n", " "));
+    expect(copied([line(first, 700), line(second, 680)])).toBe(`${first} ${second}`);
     expect(copied([line(first, 724), line(first, 712), line(second, 692)])).toBe(`${first} ${first}\n${second}`);
     expect(copied([line(first, 700), line(second, 688, 65)])).toBe(`${first}\n${second}`);
     expect(copied([line(first, 700), line(second, 688, 50, 14)])).toBe(`${first}\n${second}`);
