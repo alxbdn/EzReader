@@ -1,0 +1,30 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/checks.yml
+    with:
+      jobs: '["frontend","ui","rust","linux-unit","e2e-windows","e2e-linux","corpus","deps","fuzz","perf","perf-tabs","coverage"]'
+      codeql: '["javascript-typescript","rust","actions"]'
+
+  appimage:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/linux-appimage.yml

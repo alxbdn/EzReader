@@ -38,13 +38,13 @@ The frontend lives in `src/` (TypeScript, no framework) and the backend in `src-
 5. Sign off every commit (`git commit -s`), see [Developer Certificate of Origin](#developer-certificate-of-origin).
 6. Open the pull request with a short description of what changes for the user, and screenshots for anything visible.
 
-CI runs the tests on Windows, the security checks (npm audit, cargo deny, CodeQL, fuzzing) and a load test of the viewer. A pull request is merged once they all pass.
+CI runs the tests of the files that you changed, usually in 10 minutes. A pull request is merged once *CI required* is green. The slow checks run on `main` after the merge. See [the pipeline](../docs/pipeline.md).
 
 ## Test policy
 
-- **New functionality must come with tests** in the automated suites (Vitest, `cargo test`, or the end-to-end and visual tests for what only shows in the real app). A pull request that adds a feature without tests is not merged.
+- **New functionality must come with tests** in the automated suites (Vitest, `cargo test`, the browser tests in `tests/ui/`, or the end-to-end tests for what only shows in the real app). A pull request that adds a feature without tests is not merged.
 - **Every bug fix must come with a regression test** that fails before the fix and passes after it, unless the bug cannot be reproduced in an automated test (say why in the pull request).
-- Coverage is measured on every pull request (the *Coverage* job of the CI workflow): the Rust unit tests, and for the interface the Vitest unit tests merged with the browser flows in `tests/ui/` (`npm run test:ui`). The job fails when a part of the app falls below its floor in `coverage-floor.json`. When the job says that a floor can go up, raise it in the same pull request; never lower a floor to get a green check.
+- Coverage is measured on `main` after each merge (the *Coverage* job): the Rust unit tests, and for the interface the Vitest unit tests merged with the browser flows in `tests/ui/` (`npm run test:ui`). The job fails when a part of the app falls below its floor in `coverage-floor.json`. When the job says that a floor can go up, raise it in the next pull request; never lower a floor to get a green check.
 
 ## Coding standards
 

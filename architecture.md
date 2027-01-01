@@ -84,6 +84,8 @@ A separate program (`ezreader-voice`) that turns text into speech with [Pocket T
 
 ## Tests
 
+[docs/pipeline.md](docs/pipeline.md) tells when each test runs, and where to put the test of a new feature.
+
 | Layer | Where | Run with |
 |-------|-------|----------|
 | Interface unit tests | `src/__tests__/` | `npm test` (Vitest) |
@@ -93,7 +95,6 @@ A separate program (`ezreader-voice`) that turns text into speech with [Pocket T
 | Read aloud helper | `src-tauri/voice/` | `cargo test --manifest-path src-tauri/voice/Cargo.toml` |
 | Hostile input and PDF corpus | `src-tauri/src/hostile_input_tests.rs`, `corpus_tests.rs` | `cargo test` |
 | End-to-end on the real app | `tests/e2e/` | `npm run test:e2e` |
-| Visual regression | `tests/visual/` | `npm run test:visual` |
 | Load test | `tests/perf/` | `npm run test:perf` |
 | Voice stress test | `tests/perf/voice.mjs` | `npm run test:perf:voice` (Windows, after `npm run build:voice`) |
 | Fuzzing | `src-tauri/fuzz/` | `cargo fuzz run <target>` |

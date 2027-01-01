@@ -1,0 +1,136 @@
+{
+  "tests": ["frontend", "ui", "e2e-windows", "rust", "corpus", "linux-unit", "e2e-linux", "fuzz", "deps", "codeql:javascript-typescript", "codeql:rust"],
+  "zones": {
+    "documents": {
+      "paths": ["*.md", "docs/", "LICENSE", ".github/readme/", ".github/ISSUE_TEMPLATE/", ".github/FUNDING.yml"],
+      "jobs": []
+    },
+    "interface": {
+      "paths": ["src/", "index.html", "vite.config.ts", "tsconfig.json"],
+      "jobs": ["frontend", "ui", "e2e-windows", "codeql:javascript-typescript"]
+    },
+    "rust": {
+      "paths": ["src-tauri/src/", "src-tauri/tests/", "src-tauri/build.rs", "src-tauri/ocr-models/", "src-tauri/icons/", "src-tauri/rustfmt.toml"],
+      "jobs": ["frontend", "rust", "corpus", "e2e-windows"]
+    },
+    "sensitive": {
+      "paths": [
+        "src-tauri/capabilities/",
+        "src-tauri/src/fsutil.rs",
+        "src-tauri/src/grants.rs",
+        "src-tauri/src/recovery.rs",
+        "src-tauri/src/tempfiles.rs",
+        "src-tauri/src/commands/files.rs",
+        "src-tauri/src/commands/recovery.rs",
+        "src-tauri/src/commands/security.rs",
+        "src-tauri/src/commands/sign.rs",
+        "src-tauri/src/commands/update.rs",
+        "src-tauri/src/pdf/annotation_layer.rs",
+        "src-tauri/src/pdf/cert_store.rs",
+        "src-tauri/src/pdf/document.rs",
+        "src-tauri/src/pdf/erase_text.rs",
+        "src-tauri/src/pdf/hidden_copies.rs",
+        "src-tauri/src/pdf/pades.rs",
+        "src-tauri/src/pdf/redact.rs",
+        "src-tauri/src/pdf/redact_stream.rs",
+        "src-tauri/src/pdf/writer.rs",
+        "src/document-session.ts",
+        "src/password-modal.ts",
+        "src/protection.ts",
+        "src/recovery.ts",
+        "src/recovery-offer.ts",
+        "src/redact-finder.ts",
+        "src/redact-patterns.ts",
+        "src/sign-cert-modal.ts",
+        "src/signature-store.ts",
+        "src/tauri-bridge.ts",
+        "src/update-toast.ts"
+      ],
+      "jobs": ["tests"]
+    },
+    "explorer add-in": {
+      "paths": ["src-tauri/shell-ext/"],
+      "jobs": ["rust", "deps", "codeql:rust", "packages"]
+    },
+    "voice": {
+      "paths": ["src-tauri/voice/", "scripts/build-voice.mjs", "tests/perf/voice.mjs", "tests/perf/voice-thresholds.json"],
+      "jobs": ["frontend", "rust", "deps", "packages", "appimage"]
+    },
+    "packages": {
+      "paths": [
+        "src-tauri/AppxManifest.xml",
+        "src-tauri/windows/",
+        "src-tauri/tauri.conf.json",
+        "src-tauri/tauri.windows.conf.json",
+        "src-tauri/tauri.linux.conf.json",
+        "src-tauri/tauri.macos.conf.json",
+        "scripts/build-msix.ps1",
+        "scripts/install-test.ps1",
+        "flatpak/",
+        ".github/workflows/install-test.yml",
+        ".github/workflows/linux-appimage.yml"
+      ],
+      "jobs": ["frontend", "e2e-windows", "packages", "appimage"]
+    },
+    "npm packages": {
+      "paths": ["package.json", "package-lock.json"],
+      "jobs": ["frontend", "ui", "e2e-windows", "e2e-linux", "corpus", "deps", "perf", "perf-tabs", "codeql:javascript-typescript", "reproducible"]
+    },
+    "crates": {
+      "paths": ["src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/deny.toml", "src-tauri/osv-scanner.toml"],
+      "jobs": ["tests", "appimage", "reproducible"]
+    },
+    "fuzzing": {
+      "paths": ["src-tauri/fuzz/"],
+      "jobs": ["fuzz"]
+    },
+    "browser tests": {
+      "paths": ["tests/ui/"],
+      "jobs": ["frontend", "ui"]
+    },
+    "real app tests": {
+      "paths": ["tests/e2e/"],
+      "jobs": ["e2e-windows", "e2e-linux"]
+    },
+    "speed tests": {
+      "paths": ["tests/perf/"],
+      "jobs": ["perf", "perf-tabs"]
+    },
+    "scripts": {
+      "paths": [
+        "scripts/app-icons.mjs",
+        "scripts/app-icons.test.mjs",
+        "scripts/build-voice.test.mjs",
+        "scripts/ci-plan.test.mjs",
+        "scripts/corners.test.mjs",
+        "scripts/coverage-floor.test.mjs",
+        "scripts/settings-ui.test.mjs",
+        "scripts/ui-fonts.test.mjs",
+        "scripts/voices.test.mjs",
+        "scripts/get-store-msix.ps1",
+        "scripts/release-report.mjs"
+      ],
+      "jobs": ["frontend"]
+    },
+    "corpus check": {
+      "paths": ["scripts/corpus-check.mjs"],
+      "jobs": ["corpus"]
+    },
+    "coverage": {
+      "paths": ["scripts/coverage-floor.mjs", "coverage-floor.json"],
+      "jobs": ["frontend", "coverage"]
+    },
+    "workflows": {
+      "paths": [".github/workflows/"],
+      "jobs": ["frontend", "codeql:actions"]
+    },
+    "pipeline": {
+      "paths": [".github/ci-paths.json", "scripts/ci-plan.mjs", ".github/workflows/checks.yml", ".github/workflows/pull-request.yml", ".github/workflows/main.yml"],
+      "jobs": ["tests", "codeql:actions", "perf", "perf-tabs", "coverage"]
+    },
+    "reproducible build": {
+      "paths": [".github/workflows/reproducible.yml"],
+      "jobs": ["reproducible"]
+    }
+  }
+}

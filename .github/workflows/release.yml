@@ -17,7 +17,10 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: ./.github/workflows/security.yml
+    uses: ./.github/workflows/checks.yml
+    with:
+      jobs: '["deps","fuzz"]'
+      codeql: '["javascript-typescript","rust","actions"]'
 
   build:
     needs: security

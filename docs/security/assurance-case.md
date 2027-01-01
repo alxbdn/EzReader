@@ -63,16 +63,16 @@ flowchart LR
 
 | Weakness (CWE) | Counter | Evidence |
 |----------------|---------|----------|
-| Memory corruption (CWE-119, 787, 416) | Back end in Rust; `unsafe` only around OS calls. Fuzzing of the PDF and picture parsers with AddressSanitizer. | `src-tauri/fuzz/`, Security workflow |
+| Memory corruption (CWE-119, 787, 416) | Back end in Rust; `unsafe` only around OS calls. Fuzzing of the PDF and picture parsers with AddressSanitizer. | `src-tauri/fuzz/`, `checks.yml` |
 | Cross-site scripting (CWE-79) | Document text and file names go through `textContent`; CSP `script-src 'self'`. | `src-tauri/tauri.conf.json` |
 | Path traversal (CWE-22) | Grant allowlist on absolute, normalized paths. | `src-tauri/src/grants.rs` |
 | OS command injection (CWE-78) | External programs started with separate arguments, never a shell string. | `src-tauri/src/commands/shell.rs` |
 | Open redirect, dangerous URL schemes | Only `http`/`https` links with a host are opened. | `shell.rs` tests |
-| Uncontrolled resource use (CWE-400) | Fuzzing with memory and time limits (2 GB, 10 s per input); load test of a 1,500-page PDF on every pull request. | `tests/perf/`, fuzz settings |
+| Uncontrolled resource use (CWE-400) | Fuzzing with memory and time limits (2 GB, 10 s per input); load test of a 1,500-page PDF on `main` after each merge. | `tests/perf/`, fuzz settings |
 | Broken or weak crypto (CWE-327) | AES-256 (PDF revision 6) through lopdf; SHA-256 for updates; OS random generator. | `src-tauri/src/commands/security.rs` |
 | Hard-coded credentials (CWE-798) | None; CodeQL and GitHub secret scanning check it. | Security tab |
 | Insufficient verification of data authenticity (CWE-345) | Update digest check; signed SLSA provenance on every release. | [SECURITY.md](../../.github/SECURITY.md) |
-| Vulnerable dependencies (CWE-1395) | `npm audit`, `cargo deny`, Dependabot; a release is blocked if they fail. | Security workflow |
+| Vulnerable dependencies (CWE-1395) | `npm audit`, `cargo deny`, Dependabot; a release is blocked if they fail. | `checks.yml` |
 
 ## Residual risks
 

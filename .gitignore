@@ -39,11 +39,9 @@ archive/
 store/
 
 tests/e2e/results/
-tests/visual/results/
 tests/ui/results/
 tests/ui/raw/
 coverage-ts/
-tests/visual/report/
 
 perf-big.pdf
 perf-results.json

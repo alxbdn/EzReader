@@ -1,0 +1,76 @@
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Sort
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      codeql: ${{ steps.plan.outputs.codeql }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        name: Choose the tests for the changed files
+        run: git diff --name-only --no-renames HEAD^1 HEAD | node scripts/ci-plan.mjs
+
+  checks:
+    needs: plan
+    if: ${{ needs.plan.outputs.jobs != '[]' || needs.plan.outputs.codeql != '[]' }}
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/checks.yml
+    with:
+      jobs: ${{ needs.plan.outputs.jobs }}
+      codeql: ${{ needs.plan.outputs.codeql }}
+
+  appimage:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'appimage') }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/linux-appimage.yml
+
+  packages:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'packages') }}
+    uses: ./.github/workflows/install-test.yml
+
+  reproducible:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'reproducible') }}
+    uses: ./.github/workflows/reproducible.yml
+
+  ci-required:
+    name: CI required
+    needs: [plan, checks, appimage, packages, reproducible]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every chosen job
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          [[ "$PLAN" == success ]]
+          jq -e 'all(. == "success" or . == "skipped")' <<< "$RESULTS"

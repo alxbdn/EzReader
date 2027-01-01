@@ -5,26 +5,14 @@ on:
     inputs:
       artifact:
         description: Name of the artifact holding the setup .exe and the .msix
-        required: true
+        required: false
+        default: ''
         type: string
       version:
         description: Version of those packages
-        required: true
+        required: false
+        default: ''
         type: string
-  pull_request:
-    paths:
-      - scripts/build-msix.ps1
-      - scripts/install-test.ps1
-      - src-tauri/AppxManifest.xml
-      - src-tauri/tauri.conf.json
-      - src-tauri/tauri.windows.conf.json
-      - src-tauri/windows/**
-      - src-tauri/shell-ext/**
-      - src-tauri/voice/**
-      - scripts/build-voice.mjs
-      - tests/perf/voice*
-      - .github/workflows/install-test.yml
-      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:

@@ -63,7 +63,7 @@ async function measure({ name, screen, gpu, cpu }, origin) {
   const cpuTime = async () => (await system.send("SystemInfo.getProcessInfo")).processInfo.reduce((sum, p) => sum + p.cpuTime, 0) * 1000;
   const page = await browser.newPage({ ...screen, reducedMotion: "no-preference" });
   await page.addInitScript("window.__EZ_STUB__ = {};");
-  await page.addInitScript(readFileSync(join(here, "..", "visual", "tauri-stub.js"), "utf8"));
+  await page.addInitScript(readFileSync(join(here, "..", "ui", "tauri-stub.js"), "utf8"));
   await page.addInitScript(instrument);
   await page.goto(origin);
   await page.locator(".welcome-dots").waitFor({ state: "attached" });

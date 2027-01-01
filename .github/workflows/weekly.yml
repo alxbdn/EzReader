@@ -1,17 +1,23 @@
-name: Scorecard
+name: Weekly
 
 on:
-  push:
-    branches: [main]
-  branch_protection_rule:
   schedule:
     - cron: '27 5 * * 1'
+  branch_protection_rule:
   workflow_dispatch:
 
 permissions: read-all
 
 jobs:
-  analysis:
+  deps:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/checks.yml
+    with:
+      jobs: '["deps"]'
+
+  scorecard:
     name: Scorecard analysis
     runs-on: ubuntu-latest
     permissions:
