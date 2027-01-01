@@ -73,8 +73,14 @@ test.describe("Markdown files", () => {
     await expect(current(page)).toHaveText("Detail 4");
   });
 
-  test("copy a block of code with its button", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  test("copy a block of code with its button", async ({ page, context, browserName }) => {
+    const real = browserName === "chromium";
+    if (real) await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    else await page.addInitScript(() => {
+      let copied = "";
+      const clipboard = { writeText: async (text: string) => { copied = text; }, readText: async () => copied };
+      Object.defineProperty(navigator, "clipboard", { value: clipboard });
+    });
     await openNotes(page);
     const copy = frame(page).getByRole("button", { name: "Copy text" });
     await expect(copy).toHaveCount(1);
