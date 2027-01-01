@@ -110,6 +110,7 @@ export class PageGrid {
   }
 
   private pointerPressed(e: PointerEvent): void {
+    this.swallowClick = false;
     const target = e.target as Element;
     if (e.button !== 0 || this.dropped || !this.hooks.ready()) return;
     if (target.closest(".page-sidebar-mark, .page-sidebar-add")) return;
