@@ -56,7 +56,7 @@ test.describe("Export as MP3", () => {
   test("writes the whole document with the voice of its language", async ({ page }) => {
     await openPaper(page);
     await openExport(page);
-    await expect(summary(page)).toHaveText(/^1 MP3 file \(harbour\.mp3\), about .+ of listening\. Ready in about .+\.$/);
+    await expect(summary(page)).toHaveText(/^About .+ of listening\. Ready in about .+\.$/);
     await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("en");
     await expect(box(page).getByRole("radio", { name: "Violet" })).toBeChecked();
     await ok(page).click();
@@ -187,7 +187,7 @@ test.describe("Export as MP3", () => {
     const words = "The old lighthouse stood at the end.".split(" ").map((text, i) => ({ text, x: 0.1 + i * 0.09, y: 0.165, w: 0.08, h: 0.012 }));
     await openPaper(page, { recognized: { text: "", lines: [{ text: "", words }], language: "en-US" } }, garbledPaper(), 1);
     await openExport(page);
-    await expect(summary(page)).toHaveText("1 MP3 file (harbour.mp3) with the text of 1 page(s).");
+    await expect(ok(page)).toBeEnabled();
     await ok(page).click();
     await expect.poll(async () => (await jobs(page))[0]?.sentences.map((s) => s.text)).toEqual(["The old lighthouse stood at the end."]);
   });

@@ -20,8 +20,6 @@ export function docFileName(stem: string, format: DocFormat | "mp3"): string {
   return `${stem}.${format}`;
 }
 
-const DOC_KIND: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", rtf: "RTF", html: "HTML", txt: "Text", xml: "XML" };
-
 export type ExportRequest =
   | { kind: "pages"; format: Exclude<ExportFormat, "mp3">; pages: number[]; dpi: number; annotations: boolean }
   | { kind: "audio"; pages: number[]; choice: VoiceChoice }
@@ -42,7 +40,6 @@ export class ExportModal extends Modal {
   private format: ExportFormat = "png";
   private dpi = 300;
   private pageCount = 0;
-  private stem = "document";
   private handlers: ((r: ExportRequest) => void)[] = [];
 
   private book: { canConvert: boolean } | null = null;
@@ -157,21 +154,20 @@ export class ExportModal extends Modal {
 
   onExport(cb: (r: ExportRequest) => void): void { this.handlers.push(cb); }
 
-  open(pageCount: number, stem: string, audio: AudioSource | null = null): void {
+  open(pageCount: number, audio: AudioSource | null = null): void {
     this.book = null;
     if (!audio && this.format === "mp3") this.format = "png";
-    this.start(pageCount, stem, audio);
+    this.start(pageCount, audio);
   }
 
-  openBook(book: { pageCount: number; stem: string; canConvert: boolean }, audio: AudioSource): void {
+  openBook(book: { pageCount: number; canConvert: boolean }, audio: AudioSource): void {
     this.book = book;
     if (this.format !== "mp3") this.format = book.canConvert ? "pdf" : "mp3";
-    this.start(book.pageCount, book.stem, audio);
+    this.start(book.pageCount, audio);
   }
 
-  private start(pageCount: number, stem: string, audio: AudioSource | null): void {
+  private start(pageCount: number, audio: AudioSource | null): void {
     this.pageCount = pageCount;
-    this.stem = stem;
     this.pagesInput.value = "";
     this.audio.open(audio);
     this.refresh();
@@ -208,23 +204,22 @@ export class ExportModal extends Modal {
   private summarizeAudio(pages: number[]): void {
     this.audio.look(pages);
     const { choice, letters, busy } = this.audio;
-    const name = docFileName(this.stem, "mp3");
     const problem = busy
       ? this.tr("msgAudioBusy", "An MP3 file is already being made.")
       : choice ? null : this.tr("msgReadAloudLanguage", "Read aloud speaks these languages: {languages}.").replace("{languages}", spokenLanguages());
     this.okBtn.disabled = problem !== null;
-    this.summary.classList.toggle("error", problem !== null);
-    if (problem !== null || !choice) {
-      this.summary.textContent = problem;
-    } else if (letters) {
-      this.summary.textContent = this.tr("expAudioSummary", "1 MP3 file ({name}), about {time} of listening. Ready in about {wait}.")
-        .replace("{name}", name)
+    if (problem !== null) this.say(problem, true);
+    else if (choice && letters) {
+      this.say(this.tr("expAudioSummary", "About {time} of listening. Ready in about {wait}.")
         .replace("{time}", durationText(listeningSeconds(letters, choice.language, choice.speed)))
-        .replace("{wait}", durationText(makingSeconds(letters, choice.language)));
-    } else {
-      this.summary.textContent = this.tr("expDocSummary", "1 {kind} file ({name}) with the text of {n} page(s).")
-        .replace("{kind}", "MP3").replace("{name}", name).replace("{n}", String(pages.length));
+        .replace("{wait}", durationText(makingSeconds(letters, choice.language))));
     }
+  }
+
+  private say(text: string, error = false): void {
+    this.summary.textContent = text;
+    this.summary.hidden = !text && this.format !== "mp3";
+    this.summary.classList.toggle("error", error);
   }
 
   protected override refresh(): void {
@@ -247,43 +242,10 @@ export class ExportModal extends Modal {
     this.dpiSelect.value = String(this.dpi);
     this.pagesInput.placeholder = this.tr("expAllPages", "All ({n})").replace("{n}", String(this.pageCount));
 
-    this.summary.classList.remove("error");
-    if (wholeBook) {
-      this.okBtn.disabled = false;
-      this.summary.textContent = this.tr("expBookPdfSummary", "1 PDF file ({name}) with the whole book.").replace("{name}", `${this.stem}.pdf`);
-      return;
-    }
-    const pages = this.pages();
-    if (!pages) {
-      this.summary.textContent = this.tr("expBadPages", "Pages: type for example 1-3, 5 (the document has {n}).").replace("{n}", String(this.pageCount));
-      this.summary.classList.add("error");
-      this.okBtn.disabled = true;
-      return;
-    }
-    this.okBtn.disabled = false;
-    if (mp3) {
-      this.summarizeAudio(pages);
-      return;
-    }
-    if (isDocFormat(this.format)) {
-      const line = this.tr("expDocSummary", "1 {kind} file ({name}) with the text of {n} page(s).")
-        .replace("{kind}", this.format === "txt" ? this.tr("expTextLabel", "Text") : DOC_KIND[this.format])
-        .replace("{name}", docFileName(this.stem, this.format)).replace("{n}", String(pages.length));
-      this.summary.textContent = `${line} ${this.tr("expDocNote", "Text, titles and tables only: pictures and the exact layout are not kept.")}`;
-      return;
-    }
-    const ann = this.keep.checked ? this.tr("expWithAnn", "Annotations are included.") : this.tr("expWithoutAnn", "Without annotations.");
-    if (this.format === "pdf") {
-      this.summary.textContent = `${this.tr("expPdfSummary", "1 PDF file with {n} page(s).").replace("{n}", String(pages.length))} ${ann}`;
-      return;
-    }
-    const picture = this.format === "png" ? "png" : "jpeg";
-    const first = pageFileName(this.stem, pages[0], this.pageCount, picture);
-    const last = pageFileName(this.stem, pages[pages.length - 1], this.pageCount, picture);
-    const names = pages.length === 1 ? first : `${first} … ${last}`;
-    const kind = this.format === "png" ? "PNG" : "JPEG";
-    const line = (pages.length === 1 ? this.tr("expImgSummaryOne", "1 {kind} file ({names}) at {dpi} dpi.") : this.tr("expImgSummaryMany", "{n} {kind} files ({names}) at {dpi} dpi."))
-      .replace("{n}", String(pages.length)).replace("{kind}", kind).replace("{names}", names).replace("{dpi}", String(this.dpi));
-    this.summary.textContent = `${line} ${ann}`;
+    this.say("");
+    const pages = wholeBook ? [] : this.pages();
+    this.okBtn.disabled = !pages;
+    if (!pages) this.say(this.tr("expBadPages", "Pages: type for example 1-3, 5 (the document has {n}).").replace("{n}", String(this.pageCount)), true);
+    else if (mp3) this.summarizeAudio(pages);
   }
 }

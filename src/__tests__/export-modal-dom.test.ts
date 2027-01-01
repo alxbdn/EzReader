@@ -8,7 +8,7 @@ function open(): { modal: ExportModal; requests: ExportRequest[] } {
   const modal = new ExportModal();
   const requests: ExportRequest[] = [];
   modal.onExport((r) => requests.push(r));
-  modal.open(4, "report");
+  modal.open(4);
   return { modal, requests };
 }
 
@@ -31,9 +31,7 @@ describe("export dialog: convert", () => {
   it("converts the text of the chosen pages, without picture options", () => {
     const { modal, requests } = open();
     card(modal, "Word").click();
-    const summary = modal.box.querySelector(".ez-summary")!.textContent!;
-    expect(summary).toContain("report.docx");
-    expect(summary).toContain("4 page(s)");
+    expect(modal.box.querySelector<HTMLElement>(".ez-summary")!.hidden).toBe(true);
     const dpi = dpiField(modal);
     expect(dpi.hidden).toBe(true);
     expect(modal.box.querySelector<HTMLElement>(".ez-check")!.hidden).toBe(true);
@@ -51,6 +49,20 @@ describe("export dialog: convert", () => {
   });
 });
 
+describe("export dialog: message", () => {
+  it("stays empty until the pages are wrong", () => {
+    const { modal } = open();
+    const message = modal.box.querySelector<HTMLElement>(".ez-summary")!;
+    expect(message.hidden).toBe(true);
+    const pages = modal.box.querySelector<HTMLInputElement>("input.ez-input")!;
+    pages.value = "3-1";
+    pages.dispatchEvent(new Event("input"));
+    expect(message.hidden).toBe(false);
+    expect(message.classList.contains("error")).toBe(true);
+    expect(modal.okBtn.disabled).toBe(true);
+  });
+});
+
 describe("export dialog: MP3", () => {
   const settle = () => new Promise((done) => setTimeout(done, 0));
 
@@ -60,7 +72,7 @@ describe("export dialog: MP3", () => {
     const modal = new ExportModal();
     const requests: ExportRequest[] = [];
     modal.onExport((r) => requests.push(r));
-    modal.open(40, "report", source);
+    modal.open(40, source);
     card(modal, "MP3").click();
     const voice = (name: string) => [...modal.box.querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === name)!;
     return { modal, requests, source, voice, summary: () => modal.box.querySelector(".ez-summary")!.textContent };
@@ -75,9 +87,9 @@ describe("export dialog: MP3", () => {
 
   it("takes the language of the text and tells how long the file is", async () => {
     const { modal, requests, summary } = openAudio({ language: "fr", letters: 60_480 });
-    expect(summary()).toContain("report.mp3");
+    expect(summary()).toBe("");
     await settle();
-    expect(summary()).toBe("1 MP3 file (report.mp3), about 48 minutes of listening. Ready in about 7 minutes.");
+    expect(summary()).toBe("About 48 minutes of listening. Ready in about 7 minutes.");
     modal.okBtn.click();
     expect(requests).toEqual([{ kind: "audio", pages: Array.from({ length: 40 }, (_, i) => i + 1), choice: { language: "fr", voice: "victoire", speed: 1 } }]);
   });
@@ -121,7 +133,7 @@ describe("export dialog: a book", () => {
     const modal = new ExportModal();
     const requests: ExportRequest[] = [];
     modal.onExport((r) => requests.push(r));
-    modal.openBook({ pageCount: 3, stem: "Candide", canConvert }, source);
+    modal.openBook({ pageCount: 3, canConvert }, source);
     return { modal, requests, source, summary: () => modal.box.querySelector(".ez-summary")!.textContent };
   }
   const pages = (modal: ExportModal) => modal.box.querySelector<HTMLInputElement>("input[type=text]")!;
@@ -132,7 +144,8 @@ describe("export dialog: a book", () => {
     pages(modal).value = "9";
     card(modal, "PDF").click();
     expect(pages(modal).closest("[hidden]")).not.toBeNull();
-    expect(summary()).toBe("1 PDF file (Candide.pdf) with the whole book.");
+    expect(summary()).toBe("");
+    expect(modal.okBtn.disabled).toBe(false);
     modal.okBtn.click();
     expect(requests).toEqual([{ kind: "book" }]);
   });
@@ -146,16 +159,14 @@ describe("export dialog: a book", () => {
   });
 
   it("offers only the MP3 where books cannot become PDFs", () => {
-    const { modal, summary } = openBook(false);
+    const { modal } = openBook(false);
     expect(cards(modal)).toEqual(["MP3"]);
-    expect(summary()).toContain("Candide.mp3");
   });
 
   it("gives a document its own formats back", () => {
     const { modal } = openBook();
     modal.close();
-    modal.open(4, "report");
+    modal.open(4);
     expect(cards(modal)).toHaveLength(9);
-    expect(modal.box.querySelector(".ez-summary")!.textContent).toContain("1 PDF file with 4 page(s).");
   });
 });

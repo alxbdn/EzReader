@@ -34,7 +34,7 @@ test.describe("Export a book as MP3", () => {
     await openExport(page);
     await expect(box(page).locator(".ez-card:visible .ez-card-label")).toHaveText(["PDF", "MP3"]);
     await format(page, "PDF").click();
-    await expect(summary(page)).toHaveText("1 PDF file (Test Book.pdf) with the whole book.");
+    await expect(summary(page)).toBeHidden();
     await expect(pages(page)).toBeHidden();
     await ok(page).click();
     await expect.poll(() => calls(page, "export_book_pdf")).toBeGreaterThan(0);
@@ -57,7 +57,7 @@ test.describe("Export a book as MP3", () => {
     await openBook(page);
     await openExport(page);
     await format(page, "MP3").click();
-    await expect(summary(page)).toHaveText(/^1 MP3 file \(Test Book\.mp3\), about .+ of listening\. Ready in about .+\.$/);
+    await expect(summary(page)).toHaveText(/^About .+ of listening\. Ready in about .+\.$/);
     await expect(box(page).getByRole("combobox", { name: "Language" })).toHaveValue("en");
     await ok(page).click();
     await expect(toast(page)).toHaveText("Saved as Test Book.mp3", { timeout: 20_000 });
