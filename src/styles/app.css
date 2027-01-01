@@ -2368,7 +2368,7 @@ kbd,
 #status-bar { flex-shrink: 0; }
 
 .welcome-footer {
-  height: 30px;
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2379,15 +2379,15 @@ kbd,
   font-size: 12px;
 }
 .welcome-footer .welcome-default,
-.welcome-footer .update-badge { height: 24px; font-size: 12px; padding: 0 8px 0 6px; gap: 6px; }
-.welcome-footer .update-badge-icon svg { width: 14px; height: 14px; }
+.welcome-footer .update-badge { height: 26px; padding: 0 8px 0 6px; gap: 6px; }
+.welcome-footer .update-badge-icon svg { width: 16px; height: 16px; }
 .welcome-footer .lang-btn {
-  height: 24px;
-  padding: 0 4px 0 8px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  gap: 7px;
   border-color: transparent;
   background: transparent;
   box-shadow: none;
-  font-size: 12px;
   color: var(--muted-foreground);
 }
 .welcome-footer .lang-btn:hover,
@@ -2502,6 +2502,8 @@ kbd,
 .lang-btn:hover { background: var(--accent); }
 .lang-btn.open { border-color: var(--ring); }
 .lang-btn-chevron { display: flex; color: var(--muted-foreground); }
+.lang-btn-chevron svg { transition: transform 160ms ease-out; }
+.lang-btn.open .lang-btn-chevron svg { transform: rotate(180deg); }
 
 .lang-flag {
   display: inline-flex;
@@ -2518,7 +2520,7 @@ kbd,
   position: absolute;
   right: 0;
   bottom: calc(100% + 6px);
-  width: 220px;
+  width: 192px;
   max-height: min(360px, calc(100vh - 120px));
   overflow-y: auto;
   padding: 4px;
@@ -2536,7 +2538,7 @@ kbd,
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 32px;
+  height: 30px;
   padding: 0 8px;
   border: none;
   border-radius: var(--radius-sm);
@@ -2556,6 +2558,7 @@ kbd,
 
 @media (prefers-reduced-motion: reduce) {
   .lang-menu { animation: none; }
+  .lang-btn-chevron svg { transition: none; }
 }
 
 .modal-backdrop {

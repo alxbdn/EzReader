@@ -170,7 +170,7 @@ jobs:
 
       - name: Regenerate the baselines
         if: ${{ inputs.update_baselines }}
-        run: npx playwright test -c tests/visual/playwright.config.ts --update-snapshots
+        run: npx playwright test -c tests/visual/playwright.config.ts --update-snapshots=all
         env:
           HOME: /root
 
