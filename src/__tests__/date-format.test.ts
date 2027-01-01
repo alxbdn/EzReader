@@ -20,8 +20,8 @@ describe("date format", () => {
     expect(formatDate(day, "long", "fr")).toBe("5 janvier 2026");
   });
 
-  it("labels a pattern with today's example", () => {
-    expect(dateFormatLabel("DD/MM/YYYY", "en", day)).toBe("DD/MM/YYYY · 05/01/2026");
+  it("labels a numeric pattern without an example and spells out the long format", () => {
+    expect(dateFormatLabel("DD/MM/YYYY", "en", day)).toBe("DD/MM/YYYY");
     expect(dateFormatLabel("long", "fr", day)).toBe("5 janvier 2026");
   });
 

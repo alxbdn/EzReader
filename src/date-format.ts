@@ -19,6 +19,5 @@ export function formatDate(date: Date, format: DateFormat, language?: string): s
 }
 
 export function dateFormatLabel(format: DateFormat, language: string | undefined, today: Date = new Date()): string {
-  const example = formatDate(today, format, language);
-  return format === "long" ? example : `${format} · ${example}`;
+  return format === "long" ? formatDate(today, format, language) : format;
 }

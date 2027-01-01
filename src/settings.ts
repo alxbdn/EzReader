@@ -1,6 +1,6 @@
 import { tauriSettingsHost, type SettingsHost } from "./backend";
 import { getTranslations } from "./i18n";
-import { LANGUAGES, systemLanguage } from "./languages";
+import { systemLanguage } from "./languages";
 import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormatLabel, isDateFormat, type DateFormat } from "./date-format";
 import { syncWebviewBackground } from "./webview-background";
 
@@ -84,7 +84,6 @@ export class SettingsModal {
     applySpellcheck(this.settings.spellcheck);
     darkQuery.addEventListener("change", () => applyTheme(this.settings.theme));
     this.backdrop = document.getElementById("settings-modal")!;
-    this.populateLangSelect();
     this.bind();
   }
 
@@ -101,35 +100,25 @@ export class SettingsModal {
     this.populateDateSelect();
     const opening = document.getElementById("settings-opening") as HTMLSelectElement | null;
     if (opening) opening.value = loadSettings().openingMode;
-    void this.refreshDefaultBtn();
     void this.refreshQuickLook();
   }
   close(): void { this.backdrop.classList.add("hidden"); }
 
   setLanguage(code: string): void {
-    const sel = document.getElementById("settings-lang") as HTMLSelectElement | null;
-    if (sel) sel.value = code;
-    if (code !== this.settings.language) this.set("language", code);
+    if (code !== this.settings.language) {
+      this.set("language", code);
+      this.populateDateSelect();
+    }
   }
 
   setTheme(theme: ThemePref): void {
-    const sel = document.getElementById("settings-theme") as HTMLSelectElement | null;
-    if (sel) sel.value = theme;
     applyTheme(theme);
     if (theme !== this.settings.theme) this.set("theme", theme);
   }
 
   setPageBrightness(pct: number): void {
-    this.showBrightness(pct);
-    if (pct !== this.settings.pageBrightness) this.set("pageBrightness", pct);
-  }
-
-  private showBrightness(pct: number): void {
-    const input = document.getElementById("settings-brightness") as HTMLInputElement | null;
-    const label = document.getElementById("settings-brightness-val");
-    if (input) input.value = String(pct);
-    if (label) label.textContent = `${pct} %`;
     applyPageBrightness(pct);
+    if (pct !== this.settings.pageBrightness) this.set("pageBrightness", pct);
   }
 
   setOpeningMode(mode: OpeningMode): void {
@@ -156,36 +145,6 @@ export class SettingsModal {
       return opt;
     }));
     sel.value = this.settings.dateFormat;
-  }
-
-  private populateLangSelect(): void {
-    const sel = document.getElementById("settings-lang") as HTMLSelectElement;
-    for (const lang of LANGUAGES) {
-      const opt = document.createElement("option");
-      opt.value = lang.code;
-      opt.textContent = lang.native === lang.label ? lang.native : `${lang.native} — ${lang.label}`;
-      sel.appendChild(opt);
-    }
-  }
-
-  private async refreshDefaultBtn(): Promise<void> {
-    const btn = document.getElementById("settings-default-btn") as HTMLButtonElement;
-    if (!btn) return;
-    try {
-      const isSet = await this.host.checkPdfAssociation();
-      const t = this.getSettings();
-      const lang = t.language;
-      const translations = getTranslations(lang);
-      if (isSet) {
-        btn.textContent = translations.settingsRemoveDefault ?? "Remove as default";
-        btn.dataset["state"] = "remove";
-      } else {
-        btn.textContent = translations.settingsSetDefault ?? "Set as default PDF viewer";
-        btn.dataset["state"] = "set";
-      }
-    } catch {
-      btn.style.display = "none";
-    }
   }
 
   private async refreshQuickLook(): Promise<void> {
@@ -225,21 +184,6 @@ export class SettingsModal {
       if (e.target === this.backdrop) this.close();
     });
 
-    const langSelect = document.getElementById("settings-lang") as HTMLSelectElement;
-    langSelect.value = this.settings.language;
-    langSelect.addEventListener("change", () => {
-      this.set("language", langSelect.value);
-      this.populateDateSelect();
-    });
-
-    const themeSelect = document.getElementById("settings-theme") as HTMLSelectElement;
-    themeSelect.value = this.settings.theme;
-    themeSelect.addEventListener("change", () => {
-      const theme = themeSelect.value as ThemePref;
-      applyTheme(theme);
-      this.set("theme", theme);
-    });
-
     const zoomSelect = document.getElementById("settings-zoom") as HTMLSelectElement;
     zoomSelect.value = (ZOOM_CHOICES as readonly string[]).includes(this.settings.defaultZoom)
       ? this.settings.defaultZoom : DEFAULTS.defaultZoom;
@@ -272,13 +216,6 @@ export class SettingsModal {
     ppiInput.addEventListener("input", () => drawCard(parseFloat(ppiInput.value)));
     ppiInput.addEventListener("change", () => this.set("pxPerInch", parseFloat(ppiInput.value)));
 
-    const brightInput = document.getElementById("settings-brightness") as HTMLInputElement | null;
-    if (brightInput) {
-      this.showBrightness(this.settings.pageBrightness);
-      brightInput.addEventListener("input", () => this.showBrightness(Number(brightInput.value)));
-      brightInput.addEventListener("change", () => this.set("pageBrightness", Number(brightInput.value)));
-    }
-
     const outlineBox = document.getElementById("settings-outline-expanded") as HTMLInputElement | null;
     if (outlineBox) {
       outlineBox.checked = this.settings.outlineExpanded;
@@ -296,26 +233,5 @@ export class SettingsModal {
 
     const quickLook = document.getElementById("settings-quick-look") as HTMLInputElement | null;
     quickLook?.addEventListener("change", () => void this.handleQuickLook(quickLook));
-
-    const defaultBtn = document.getElementById("settings-default-btn") as HTMLButtonElement;
-    defaultBtn?.addEventListener("click", () => void this.handleDefaultBtn());
-  }
-
-  private async handleDefaultBtn(): Promise<void> {
-    const btn = document.getElementById("settings-default-btn") as HTMLButtonElement;
-    btn.disabled = true;
-    try {
-      if (btn.dataset["state"] === "set") {
-        await this.host.registerPdfHandler();
-        await this.host.registerPrintVerb();
-        void this.host.openDefaultAppsSettings();
-      } else {
-        await this.host.unregisterPdfHandler();
-      }
-      await this.refreshDefaultBtn();
-    } catch {
-    } finally {
-      btn.disabled = false;
-    }
   }
 }
