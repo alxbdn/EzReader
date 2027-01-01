@@ -84,4 +84,15 @@ describe("PageSidebar drag out", () => {
     expect(tab).not.toHaveBeenCalled();
     expect(zone).not.toHaveBeenCalled();
   });
+
+  it("takes a click that comes right after a drag", () => {
+    const { drag } = setUp();
+    drag(1, { x: 150, y: 300 });
+    const label = root.querySelector<HTMLElement>('[data-page="3"] .page-sidebar-label')!;
+    label.click();
+    expect(root.querySelector('[data-page="3"]')!.classList.contains("selected")).toBe(false);
+    label.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    label.click();
+    expect(root.querySelector('[data-page="3"]')!.classList.contains("selected")).toBe(true);
+  });
 });
