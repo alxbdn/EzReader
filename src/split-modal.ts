@@ -1,5 +1,6 @@
 import { ICON_PAGES_2 } from "./icons";
 import { Modal, type Key } from "./modal";
+import { limitToMax, limitToPages, pageExample } from "./page-field";
 import { parsePageSpans } from "./page-range";
 import type { SplitRange } from "./tauri-bridge";
 
@@ -34,12 +35,13 @@ export class SplitModal extends Modal {
     this.everyInput.type = "number";
     this.everyInput.min = "1";
     this.everyInput.value = "2";
+    limitToMax(this.everyInput);
     this.title(this.everyInput, "splitGroups", "Groups of pages");
 
     this.customInput = this.el("input", "ez-input split-ranges");
     this.customInput.id = "split-custom-input";
     this.customInput.type = "text";
-    this.customInput.placeholder = "1-3, 5, 7-9";
+    limitToPages(this.customInput, () => this.pageCount);
     this.title(this.customInput, "splitCustomRanges", "Ranges of pages");
 
     const list = this.el("div", "ez-list");
@@ -58,6 +60,9 @@ export class SplitModal extends Modal {
   open(pageCount: number): void {
     this.pageCount = pageCount;
     this.everyInput.max = String(Math.max(1, pageCount));
+    if (Number(this.everyInput.value) > pageCount) this.everyInput.value = this.everyInput.max;
+    this.customInput.placeholder = pageExample(pageCount);
+    if (!this.rangesOf("custom")) this.customInput.value = "";
     this.refresh();
     this.show();
   }
@@ -116,7 +121,7 @@ export class SplitModal extends Modal {
       if (ranges?.length) sub.textContent = this.files(ranges.length);
       else if (ranges) sub.textContent = this.tr("splitRangesHint", "One file for each range");
       else if (mode === "every") sub.textContent = this.tr("splitInvalidN", "Enter a positive number of pages.");
-      else sub.textContent = this.tr("splitInvalidCustom", "Invalid ranges. Use e.g. \"1-3, 5, 7-9\".");
+      else sub.textContent = this.tr("splitInvalidCustom", "Invalid ranges. Use e.g. \"{example}\".").replace("{example}", pageExample(this.pageCount));
     }
     this.okBtn.disabled = !this.rangesOf(this.mode)?.length;
   }

@@ -1,6 +1,7 @@
 import type { AudioSource } from "./audio-export";
 import { AudioOptions } from "./audio-options";
 import { Modal } from "./modal";
+import { limitToPages, pageExample } from "./page-field";
 import { parsePageRange } from "./page-range";
 import { ICON_EXPORT } from "./icons";
 import type { Key } from "./modal";
@@ -101,6 +102,7 @@ export class ExportModal extends Modal {
     pagesField.append(this.el("span", "ez-label", "expPages", "Pages"));
     this.pagesInput = this.el("input", "ez-input");
     this.pagesInput.type = "text";
+    limitToPages(this.pagesInput, () => this.pageCount);
     this.pagesInput.addEventListener("input", () => this.refresh());
     this.pagesInput.addEventListener("keydown", (e) => { if (e.key === "Enter") this.confirm(); });
     pagesField.append(this.pagesInput);
@@ -245,7 +247,8 @@ export class ExportModal extends Modal {
     this.say("");
     const pages = wholeBook ? [] : this.pages();
     this.okBtn.disabled = !pages;
-    if (!pages) this.say(this.tr("expBadPages", "Pages: type for example 1-3, 5 (the document has {n}).").replace("{n}", String(this.pageCount)), true);
+    if (!pages) this.say(this.tr("expBadPages", "Pages: type for example {example} (the document has {n}).")
+      .replace("{example}", pageExample(this.pageCount)).replace("{n}", String(this.pageCount)), true);
     else if (mp3) this.summarizeAudio(pages);
   }
 }

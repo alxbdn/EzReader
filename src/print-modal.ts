@@ -1,5 +1,7 @@
 import type { Translations } from "./i18n";
 import { isMicrosoftPrintToPdf } from "./document-session";
+import { limitToPages, pageExample } from "./page-field";
+import { parsePageRange } from "./page-range";
 import { A4_SHEET, ACTUAL_SIZE_PERCENT, MAX_SCALE_PERCENT, MIN_SCALE_PERCENT, type Sheet } from "./print-layout";
 import { PrintPreview } from "./print-preview";
 import type { PrintSource } from "./print-source";
@@ -88,6 +90,7 @@ export class PrintModal {
     this.copiesInput.value = "1";
     (this.backdrop.querySelector("input[name='print-range'][value='all']") as HTMLInputElement).checked = true;
     this.rangeCustomInput.value = "";
+    this.rangeCustomInput.placeholder = pageExample(this._pageCount);
     this.rangeCustomInput.hidden = true;
     this.scaleSelect.value = "fit";
     this.scaleInput.value = String(ACTUAL_SIZE_PERCENT);
@@ -101,11 +104,9 @@ export class PrintModal {
       if (printers.length === 0) {
         this.noPrintersMsg.classList.remove("hidden");
         this.printerSelect.style.display = "none";
-        this.printBtn.disabled = true;
       } else {
         this.noPrintersMsg.classList.add("hidden");
         this.printerSelect.style.display = "";
-        this.printBtn.disabled = false;
         for (const name of printers) {
           const opt = document.createElement("option");
           opt.value = name;
@@ -115,9 +116,9 @@ export class PrintModal {
         }
       }
     } catch {
+      this.printerSelect.innerHTML = "";
       this.noPrintersMsg.classList.remove("hidden");
       this.printerSelect.style.display = "none";
-      this.printBtn.disabled = true;
     }
     if (this.source !== source) return;
     this.preview.open(source, currentPage);
@@ -186,9 +187,12 @@ export class PrintModal {
   }
 
   private syncPreview(): void {
-    if (!this.source) return;
+    const pages = this.pages();
+    this.rangeCustomInput.classList.toggle("invalid", !pages);
+    this.printBtn.disabled = !pages || !this.printerSelect.value;
+    if (!this.source || !pages) return;
     this.preview.update({
-      pages: this.parsePageRange(),
+      pages,
       sheet: this.keepsPages ? "page" : this.sheet,
       scalePercent: this.scalePercent(),
     });
@@ -200,33 +204,10 @@ export class PrintModal {
     return parseScalePercent(this.scaleInput.value);
   }
 
-  private parsePageRange(): number[] {
-    const rangeType = (this.backdrop.querySelector("input[name='print-range']:checked") as HTMLInputElement).value;
-    if (rangeType === "all") {
-      return Array.from({ length: this._pageCount }, (_, i) => i + 1);
-    }
-    if (rangeType === "current") {
-      return [this._currentPage];
-    }
-    const input = this.rangeCustomInput.value.trim();
-    if (!input) return Array.from({ length: this._pageCount }, (_, i) => i + 1);
-
-    const pages = new Set<number>();
-    for (const token of input.split(",")) {
-      const trimmed = token.trim();
-      const rangeMatch = trimmed.match(/^(\d+)\s*-\s*(\d+)$/);
-      if (rangeMatch) {
-        const start = Math.max(1, parseInt(rangeMatch[1], 10));
-        const end = Math.min(this._pageCount, parseInt(rangeMatch[2], 10));
-        for (let i = start; i <= end; i++) pages.add(i);
-      } else if (/^\d+$/.test(trimmed)) {
-        const n = parseInt(trimmed, 10);
-        if (n >= 1 && n <= this._pageCount) pages.add(n);
-      }
-    }
-    return pages.size > 0
-      ? Array.from(pages).sort((a, b) => a - b)
-      : Array.from({ length: this._pageCount }, (_, i) => i + 1);
+  private pages(): number[] | null {
+    const range = this.backdrop.querySelector<HTMLInputElement>("input[name='print-range']:checked")!.value;
+    if (range === "current") return [this._currentPage];
+    return parsePageRange(range === "all" ? "" : this.rangeCustomInput.value, this._pageCount);
   }
 
   private bind(): void {
@@ -251,6 +232,7 @@ export class PrintModal {
       });
     });
 
+    limitToPages(this.rangeCustomInput, () => this._pageCount);
     this.rangeCustomInput.addEventListener("input", () => this.syncPreview());
 
     this.backdrop.querySelectorAll<HTMLInputElement>("input[name='print-orient']").forEach((radio) => {
@@ -271,9 +253,11 @@ export class PrintModal {
     });
 
     this.printBtn.addEventListener("click", () => {
+      const pageRange = this.pages();
+      if (!pageRange) return;
       const settings: PrintSettings = {
         printerName: this.printerSelect.value,
-        pageRange: this.parsePageRange(),
+        pageRange,
         copies: Math.max(1, parseInt(this.copiesInput.value, 10) || 1),
         orientation: this.orientation,
         scalePercent: this.scalePercent(),
