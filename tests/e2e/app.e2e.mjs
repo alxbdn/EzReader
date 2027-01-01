@@ -1467,7 +1467,7 @@ describe("tour: pages", () => {
     const turns = (path) => readPdf(path, (page) => page.rotate);
     await menuEntry("edit", /select all pages/);
     await waitFor("three selected pages", () => document.querySelectorAll(".page-sidebar-thumb.selected").length === 3);
-    await click(".sb-pill");
+    await click(".sb-select-all");
     await waitFor("no selected page", () => document.querySelectorAll(".page-sidebar-thumb.selected").length === 0);
     await selectPage(2);
     await selectPage(3);

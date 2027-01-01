@@ -53,9 +53,7 @@ function toolBoxes(mode: "annotate" | "edit"): (Box | null)[] {
 }
 
 function pagesBox(): Box | null {
-  const head = boxOf("#page-sidebar .page-sidebar-header", -3);
-  const list = boxOf("#page-sidebar .page-sidebar-list", -3);
-  return head && list ? { ...head, bottom: list.bottom } : head;
+  return boxOf("#page-sidebar .sb-pages", -3);
 }
 
 function chaptersBox(): Box | null {

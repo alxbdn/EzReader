@@ -1,6 +1,8 @@
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
 import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "./bookmarks";
 import { slideIn } from "./motion";
+import { FoldingSection } from "./panel-section";
+import { buildRenameField } from "./rename-field";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Translations } from "./i18n";
 import { fmt } from "./i18n";
@@ -88,8 +90,12 @@ export class PageSidebar {
   private selectionHandlers: ((pages: number[]) => void)[] = [];
   private bookmarkRemoveHandlers: ((page: number) => void)[] = [];
   private bookmarkToggleHandlers: ((page: number) => void)[] = [];
+  private bookmarkRenameHandlers: ((page: number, name: string) => void)[] = [];
   private bookmarkedPages: number[] = [];
-  private marksTitle!: HTMLElement;
+  private bookmarkNames: ReadonlyMap<number, string> = new Map();
+  private markRename: { page: number; input: HTMLInputElement } | null = null;
+  private marks = new FoldingSection("bookmarks");
+  private pages = new FoldingSection("pages", () => this.showCurrentThumb());
   private marksList!: HTMLElement;
   private marksEmpty!: HTMLElement;
   private outlineBody!: HTMLElement;
@@ -97,7 +103,6 @@ export class PageSidebar {
   private pageInput!: HTMLInputElement;
   private pageTotal!: HTMLElement;
   private selectAllBtn!: HTMLButtonElement;
-  private selectAllLabel!: HTMLElement;
   private deleteBtn!: HTMLButtonElement;
   private outlineBtn!: HTMLButtonElement;
   private outlineList!: HTMLElement;
@@ -115,23 +120,15 @@ export class PageSidebar {
     this.root = root;
     this.root.classList.add("page-sidebar");
 
-    const header = document.createElement("div");
-    header.className = "page-sidebar-header";
-    const titleRow = document.createElement("div");
-    titleRow.className = "page-sidebar-title-row";
-    const title = document.createElement("span");
-    title.className = "page-sidebar-title";
-    this.text(title, "sbTitle", "Pages");
-    titleRow.append(title, this.buildPageNav());
+    this.text(this.pages.label, "sbTitle", "Pages");
 
     const pills = document.createElement("div");
     pills.className = "page-sidebar-pills";
     this.selectAllBtn = document.createElement("button");
-    this.selectAllBtn.className = "sb-pill";
+    this.selectAllBtn.className = "sb-pill sb-icon-pill sb-select-all";
     const check = document.createElement("span");
     check.className = "sb-check";
-    this.selectAllLabel = document.createElement("span");
-    this.selectAllBtn.append(check, this.selectAllLabel);
+    this.selectAllBtn.append(check);
     this.selectAllBtn.addEventListener("click", () => {
       if (this.allSelected()) this.clearSelection();
       else this.selectAll();
@@ -148,8 +145,7 @@ export class PageSidebar {
     this.title(this.outlineBtn, "sbOutlineHint", "Document structure");
     this.outlineBtn.addEventListener("click", () => this.setOutlineMode(!this.outlineMode));
 
-    pills.append(this.selectAllBtn, this.deleteBtn, this.outlineBtn);
-    header.append(titleRow, pills);
+    pills.append(this.outlineBtn, this.buildPageNav(), this.selectAllBtn, this.deleteBtn);
 
     this.list = document.createElement("div");
     this.list.className = "page-sidebar-list";
@@ -178,11 +174,23 @@ export class PageSidebar {
     this.outlineList = document.createElement("div");
     this.outlineList.className = "page-sidebar-outline";
     this.outlineList.hidden = true;
-    this.marksTitle = document.createElement("div");
-    this.marksTitle.className = "sb-marks-title";
     this.marksList = document.createElement("nav");
     this.marksList.className = "sb-marks";
     this.marksList.hidden = true;
+    this.marksList.addEventListener("mousedown", (e) => {
+      if ((e.target as Element).closest(".epub-mark-remove")) e.preventDefault();
+    });
+    const markPage = (e: Event): number => {
+      const target = e.target as HTMLElement;
+      return target.closest(".epub-mark-remove") ? 0 : Number(target.closest<HTMLElement>("[data-mark]")?.dataset["mark"] ?? 0);
+    };
+    this.marksList.addEventListener("dblclick", (e) => this.startMarkRename(markPage(e)));
+    this.marksList.addEventListener("keydown", (e) => {
+      if (e.key !== "F2") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.startMarkRename(markPage(e));
+    });
     this.marksEmpty = document.createElement("div");
     this.marksEmpty.className = "sb-marks-empty";
     this.text(this.marksEmpty, "sbBookmarksEmpty", "Click the top right corner of a page to bookmark it.");
@@ -192,6 +200,7 @@ export class PageSidebar {
       if (!row) return;
       const page = Number(row.dataset["mark"]);
       if (target.closest(".epub-mark-remove")) {
+        this.endMarkRename(false, false);
         for (const cb of this.bookmarkRemoveHandlers) cb(page);
       } else {
         for (const cb of this.goToHandlers) cb(page, false);
@@ -200,11 +209,9 @@ export class PageSidebar {
     this.outlineBody = document.createElement("div");
     this.outlineBody.className = "sb-outline-body";
     this.outlineList.append(this.outlineBody);
-    const marks = document.createElement("section");
-    marks.className = "sb-bookmarks";
-    marks.append(this.marksTitle, this.marksList, this.marksEmpty);
-
-    this.root.append(header, marks, this.list, hint, this.outlineList);
+    this.marks.el.append(this.marksList, this.marksEmpty);
+    this.pages.el.append(pills, this.list, hint, this.outlineList);
+    this.root.append(this.marks.el, this.pages.el);
 
     this.observer = new IntersectionObserver((entries) => this.onIntersect(entries), {
       root: this.list,
@@ -235,8 +242,11 @@ export class PageSidebar {
   onBookmarkRemove(cb: (page: number) => void): void { this.bookmarkRemoveHandlers.push(cb); }
   onBookmarkToggle(cb: (page: number) => void): void { this.bookmarkToggleHandlers.push(cb); }
 
-  setBookmarks(pages: number[]): void {
+  onBookmarkRename(cb: (page: number, name: string) => void): void { this.bookmarkRenameHandlers.push(cb); }
+
+  setBookmarks(pages: number[], names: ReadonlyMap<number, string> = new Map()): void {
     this.bookmarkedPages = [...pages].sort((a, b) => a - b);
+    this.bookmarkNames = names;
     this.syncBookmarksUI();
   }
 
@@ -299,10 +309,7 @@ export class PageSidebar {
     this.root.classList.toggle("collapsed", !visible);
     if (opening) slideIn(this.root);
     this.writeVisible(visible);
-    if (visible) {
-      this.scrollToCurrent();
-      this.pumpThumbs();
-    }
+    if (visible) this.showCurrentThumb();
     for (const cb of this.visibilityHandlers) cb(visible);
   }
 
@@ -314,6 +321,7 @@ export class PageSidebar {
 
   focus(): void {
     if (!this._visible) this.setVisible(true);
+    this.pages.setFolded(false);
     this.list.focus({ preventScroll: true });
   }
 
@@ -356,6 +364,7 @@ export class PageSidebar {
     this.thumbs = [];
     this.list.replaceChildren();
     this.outlineBody.replaceChildren();
+    this.markRename = null;
     this.bookmarkedPages = [];
     this.syncBookmarksUI();
     this.outlineLoadedFor = null;
@@ -382,7 +391,9 @@ export class PageSidebar {
     if (!this.holdInterval && !this.holdTimer) this.navTarget = page;
     this.updatePageInput();
     const t = this.thumbs[page - 1];
-    this.syncBookmarksUI();
+    for (const row of this.marksList.querySelectorAll<HTMLElement>("[data-mark]")) {
+      row.classList.toggle("current", row.dataset["mark"] === String(page));
+    }
     if (!t) return;
     t.card.classList.add("current");
     if (reveal && this._visible && !this.drag) {
@@ -511,8 +522,7 @@ export class PageSidebar {
     this.updatePageInput();
     const all = this.allSelected();
     this.selectAllBtn.classList.toggle("on", all);
-    this.selectAllLabel.textContent = all ? this.t("sbDeselectAll", "Deselect all") : this.t("sbSelectAll", "Select all");
-    this.selectAllBtn.title = this.selectAllLabel.textContent;
+    this.selectAllBtn.title = all ? this.t("sbDeselectAll", "Deselect all") : this.t("sbSelectAll", "Select all");
     this.selectAllBtn.disabled = this.busy || this.thumbs.length === 0;
     const n = this.selected.size;
     this.deleteBtn.title = n > 0
@@ -531,12 +541,17 @@ export class PageSidebar {
     this.list.hidden = on;
     this.hintEl.hidden = on;
     this.outlineList.hidden = !on;
-    if (on) {
-      void this.ensureOutline();
-    } else {
-      this.scrollToCurrent();
-      this.pumpThumbs();
-    }
+    if (on) void this.ensureOutline();
+    else this.showCurrentThumb();
+  }
+
+  get pagesFolded(): boolean { return this.pages.folded; }
+
+  setPagesFolded(folded: boolean): void { this.pages.setFolded(folded); }
+
+  private showCurrentThumb(): void {
+    this.scrollToCurrent();
+    this.pumpThumbs();
   }
 
   setOutlineExpanded(on: boolean): void {
@@ -553,18 +568,64 @@ export class PageSidebar {
       const frame = thumb.card.querySelector<HTMLElement>(".page-sidebar-frame");
       if (frame) syncBookmarkCorner(frame, marked.has(thumb.page), labels);
     }
-    this.marksTitle.textContent = this.t("epubBookmarks", "Bookmarks");
-    const entries = this.bookmarkedPages.map((page) => ({
-      id: page,
-      label: fmt(this.t("epubPageN", "Page {n}"), { n: page }),
-      pageText: String(page),
-      active: page === this.current,
-    }));
+    this.marks.label.textContent = this.t("epubBookmarks", "Bookmarks");
+    if (this.markRename) return;
+    const hint = this.t("tabsRenameHint", "Double-click to rename (F2)");
+    const entries = this.bookmarkedPages.map((page) => {
+      const name = this.bookmarkNames.get(page);
+      return {
+        id: page,
+        label: name ?? this.pageLabel(page),
+        pageText: name ? String(page) : undefined,
+        hint,
+        active: page === this.current,
+      };
+    });
     const scrollTop = this.marksList.scrollTop;
-    renderBookmarkRows(this.marksList, this.marksTitle, entries, labels.remove);
+    renderBookmarkRows(this.marksList, this.marks.label, entries, labels.remove, "sb-mark");
     this.marksList.scrollTop = scrollTop;
-    this.marksTitle.hidden = false;
+    this.marks.label.hidden = false;
     this.marksEmpty.hidden = entries.length > 0;
+  }
+
+  private pageLabel(page: number): string {
+    return fmt(this.t("epubPageN", "Page {n}"), { n: page });
+  }
+
+  private startMarkRename(page: number): void {
+    const row = this.marksList.querySelector<HTMLElement>(`[data-mark="${page}"]`);
+    if (!row || this.markRename) return;
+    const { field, input } = buildRenameField(
+      this.bookmarkNames.get(page) ?? this.pageLabel(page),
+      this.t("tabsRenameHint", "Double-click to rename (F2)"),
+      (commit, byKey) => this.endMarkRename(commit, byKey),
+    );
+    input.maxLength = 120;
+    const badge = document.createElement("span");
+    badge.className = "epub-mark-page";
+    badge.textContent = String(page);
+    const editing = document.createElement("div");
+    editing.className = `${row.className} renaming`;
+    editing.dataset["mark"] = String(page);
+    editing.append(row.querySelector(".epub-mark-icon")!, field, badge, row.querySelector(".epub-mark-remove")!);
+    row.replaceWith(editing);
+    this.markRename = { page, input };
+    input.focus();
+    input.select();
+  }
+
+  private endMarkRename(commit: boolean, byKey: boolean): void {
+    const rename = this.markRename;
+    if (!rename) return;
+    this.markRename = null;
+    const { page } = rename;
+    const typed = rename.input.value.trim();
+    const name = typed === this.pageLabel(page) ? "" : typed;
+    this.syncBookmarksUI();
+    if (commit && name !== (this.bookmarkNames.get(page) ?? "")) {
+      for (const cb of this.bookmarkRenameHandlers) cb(page, name);
+    }
+    if (byKey) this.marksList.querySelector<HTMLElement>(`[data-mark="${page}"]`)?.focus();
   }
 
   private async ensureOutline(): Promise<void> {
@@ -954,6 +1015,7 @@ export class PageSidebar {
   }
 
   selectAll(): void {
+    this.pages.setFolded(false);
     for (const t of this.thumbs) this.selected.add(t.page);
     this.updateSelectionClasses();
   }

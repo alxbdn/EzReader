@@ -1,11 +1,12 @@
-import { ICON_BOOKMARK, ICON_CLOSE } from "./icons";
+import { ICON_BOOKMARK, ICON_TRASH } from "./icons";
 import type { Translations } from "./i18n";
 import type { PageSlot } from "./tauri-bridge";
 
 export interface BookmarkEntry {
   id: number;
   label: string;
-  pageText: string;
+  pageText?: string;
+  hint?: string;
   active: boolean;
 }
 
@@ -14,13 +15,14 @@ export function renderBookmarkRows(
   titleEl: HTMLElement,
   entries: readonly BookmarkEntry[],
   removeLabel: string,
+  rowClass = "epub-toc-entry epub-mark-row",
 ): void {
   listEl.replaceChildren();
   titleEl.hidden = listEl.hidden = entries.length === 0;
   for (const entry of entries) {
     const row = document.createElement("button");
     row.type = "button";
-    row.className = "epub-toc-entry epub-mark-row";
+    row.className = rowClass;
     if (entry.active) row.classList.add("current");
     row.dataset["mark"] = String(entry.id);
     const icon = document.createElement("span");
@@ -29,15 +31,19 @@ export function renderBookmarkRows(
     const label = document.createElement("span");
     label.className = "epub-mark-label";
     label.textContent = entry.label;
-    const num = document.createElement("span");
-    num.className = "epub-mark-page";
-    num.textContent = entry.pageText;
     const remove = document.createElement("span");
     remove.className = "epub-mark-remove";
-    remove.innerHTML = ICON_CLOSE;
+    remove.innerHTML = ICON_TRASH;
     remove.title = removeLabel;
-    row.title = entry.label;
-    row.append(icon, label, num, remove);
+    row.title = entry.hint ? `${entry.label}\n${entry.hint}` : entry.label;
+    row.append(icon, label);
+    if (entry.pageText) {
+      const num = document.createElement("span");
+      num.className = "epub-mark-page";
+      num.textContent = entry.pageText;
+      row.append(num);
+    }
+    row.append(remove);
     listEl.append(row);
   }
 }
@@ -74,6 +80,7 @@ export interface BookmarkSnapshot {
   order: readonly number[];
   savedOrder: readonly number[];
   marks: readonly number[];
+  names?: readonly (readonly [number, string])[];
 }
 
 const sameOrder = (a: readonly number[], b: readonly number[]): boolean =>
@@ -84,6 +91,7 @@ export class PageBookmarkStore {
   private order: readonly number[] = [];
   private savedOrder: readonly number[] = [];
   private marks = new Set<number>();
+  private names = new Map<number, string>();
 
   constructor(private readonly prefix = "ezreader.pdf.marks:") {}
 
@@ -95,9 +103,11 @@ export class PageBookmarkStore {
     try {
       const raw = JSON.parse(localStorage.getItem(this.prefix + docKey) ?? "[]") as unknown;
       if (Array.isArray(raw)) {
-        for (const item of raw) {
-          const page = Number(item);
-          if (Number.isInteger(page) && page >= 1 && page <= pageCount) this.marks.add(page);
+        for (const item of raw as unknown[]) {
+          const { page, name } = (typeof item === "object" && item ? item : { page: item }) as { page?: unknown; name?: unknown };
+          if (typeof page !== "number" || !Number.isInteger(page) || page < 1 || page > pageCount) continue;
+          this.marks.add(page);
+          if (typeof name === "string" && name) this.names.set(page, name);
         }
       }
     } catch {}
@@ -108,10 +118,11 @@ export class PageBookmarkStore {
     this.docKey = "";
     this.order = this.savedOrder = [];
     this.marks.clear();
+    this.names.clear();
   }
 
   snapshot(): BookmarkSnapshot {
-    return { docKey: this.docKey, order: this.order, savedOrder: this.savedOrder, marks: [...this.marks] };
+    return { docKey: this.docKey, order: this.order, savedOrder: this.savedOrder, marks: [...this.marks], names: [...this.names] };
   }
 
   restore(s: BookmarkSnapshot): void {
@@ -119,6 +130,7 @@ export class PageBookmarkStore {
     this.order = s.order;
     this.savedOrder = s.savedOrder;
     this.marks = new Set(s.marks);
+    this.names = new Map(s.names);
   }
 
   get pageOrder(): readonly number[] { return this.order; }
@@ -167,6 +179,21 @@ export class PageBookmarkStore {
     if (this.has(page)) this.toggle(page);
   }
 
+  rename(page: number, name: string): void {
+    const id = this.order[page - 1];
+    if (id === undefined || !this.marks.has(id)) return;
+    if (name) this.names.set(id, name);
+    else this.names.delete(id);
+    this.save();
+  }
+
+  pageNames(): Map<number, string> {
+    return new Map(this.pages().flatMap((page) => {
+      const name = this.names.get(this.order[page - 1]!);
+      return name ? [[page, name] as const] : [];
+    }));
+  }
+
   pages(): number[] {
     return this.order.flatMap((id, i) => (this.marks.has(id) ? [i + 1] : []));
   }
@@ -174,7 +201,8 @@ export class PageBookmarkStore {
   private save(): void {
     if (!this.docKey || !sameOrder(this.order, this.savedOrder)) return;
     try {
-      const list = this.pages();
+      const names = this.pageNames();
+      const list = this.pages().map((page) => (names.has(page) ? { page, name: names.get(page) } : page));
       if (list.length === 0) localStorage.removeItem(this.prefix + this.docKey);
       else localStorage.setItem(this.prefix + this.docKey, JSON.stringify(list));
     } catch {}

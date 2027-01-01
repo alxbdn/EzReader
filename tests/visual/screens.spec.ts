@@ -57,9 +57,18 @@ for (const scheme of ["light", "dark"] as const) {
     test("bookmark from the corner of a page", async ({ page }) => {
       await start(page, { doc: true });
       await page.locator("#viewer-scroll .page-mark").first().click();
-      await expect(page.locator(".sb-marks [data-mark]")).toHaveCount(1);
+      const row = page.locator(".sb-marks [data-mark]");
+      await expect(row).toHaveCount(1);
+      await row.dblclick();
+      const name = page.locator(".sb-marks input");
+      await name.fill("My results");
+      await name.blur();
+      await expect(row.locator(".epub-mark-label")).toHaveText("My results");
       await page.locator(".page-sidebar-mark").nth(1).hover();
       await expect(page).toHaveScreenshot(`bookmarks-${scheme}.png`);
+      await row.hover();
+      await row.locator(".epub-mark-remove").hover();
+      await expect(page.locator(".sb-bookmarks")).toHaveScreenshot(`bookmark-trash-${scheme}.png`);
     });
 
     test("read aloud button and player", async ({ page }) => {

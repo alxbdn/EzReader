@@ -340,7 +340,7 @@ export interface DocumentViewPort {
   setSidebarBusy(busy: boolean): void;
   onDirtyChange(dirty: boolean, displayName: string | null): void;
   onSourceChange(path: string | null): void;
-  showBookmarks(pages: number[]): void;
+  showBookmarks(pages: number[], names: ReadonlyMap<number, string>): void;
   confirmBreakingSignatures(): Promise<boolean>;
 }
 
@@ -469,8 +469,13 @@ export class ActiveDocument {
     this.showBookmarks();
   }
 
+  renameBookmark(page: number, name: string): void {
+    this.bookmarks.rename(page, name);
+    this.showBookmarks();
+  }
+
   private showBookmarks(): void {
-    this.view.showBookmarks(this.bookmarks.pages());
+    this.view.showBookmarks(this.bookmarks.pages(), this.bookmarks.pageNames());
   }
 
   private sourceOpened(path: string): void {

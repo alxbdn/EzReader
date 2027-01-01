@@ -283,9 +283,9 @@ const activeDoc = new ActiveDocument(
       void registerCloseGuard();
     },
     onSourceChange: (path) => void signatureBanner.follow(path, inspectPdfSignatures),
-    showBookmarks: (pages) => {
+    showBookmarks: (pages, names) => {
       viewer.setBookmarks(pages);
-      pageSidebar.setBookmarks(pages);
+      pageSidebar.setBookmarks(pages, names);
       workbench.setBookmarked(pages.includes(viewer.currentPage));
     },
     confirmBreakingSignatures: async () => {
@@ -979,7 +979,7 @@ function applyLanguage(language: string): void {
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
   adjustView.applyTranslations(t);
-  sideTabs.applyTranslations({ close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
+  sideTabs.applyTranslations({ title: t.sbDocuments, close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
   setSelectionPillLabels({
     color: t.selColor ?? "Color",
     customColor: t.optCustomColor ?? "Custom color",
@@ -1244,7 +1244,7 @@ function layOutPages(columns: number | null, even: boolean, scroll: "vertical" |
 const TOUR_ROOM_FOR_VOICES = 900;
 
 const tourStage = {
-  before: null as { mode: AppMode; columns: number | null; even: boolean; scroll: "vertical" | "horizontal"; page: number; panel: boolean; outline: boolean } | null,
+  before: null as { mode: AppMode; columns: number | null; even: boolean; scroll: "vertical" | "horizontal"; page: number; panel: boolean; folded: boolean; outline: boolean } | null,
 
   enter(): void {
     if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
@@ -1257,6 +1257,7 @@ const tourStage = {
       scroll: viewer.scrollMode,
       page: viewer.currentPage,
       panel: pageSidebar.visible,
+      folded: pageSidebar.pagesFolded,
       outline: pageSidebar.outlineShown,
     };
     layOutPages(1, false, "vertical");
@@ -1265,7 +1266,7 @@ const tourStage = {
 
   show(step: TourStep): void {
     if (!this.before) return;
-    const { mode, panel, outline } = this.before;
+    const { mode, panel, folded, outline } = this.before;
     toolbar.setBlocker(null);
     toolbar.setMode(step === "annotate" || step === "edit" ? step : mode);
     toolbar.setBlocker(() => tour.nudge());
@@ -1275,6 +1276,7 @@ const tourStage = {
     const wantsOutline = panelStep ? step === "chapters" : outline;
     pageSidebar.setOutlineExpanded(step === "chapters" || settingsModal.getSettings().outlineExpanded);
     if (pageSidebar.visible !== wantsPanel) pageSidebar.setVisible(wantsPanel);
+    pageSidebar.setPagesFolded(!panelStep && folded);
     if (pageSidebar.outlineShown !== wantsOutline) pageSidebar.setOutlineMode(wantsOutline);
   },
 
@@ -1495,6 +1497,7 @@ pageSidebar.onGoTo((page, instant) => viewer.goToPage(page, instant ? "instant" 
 pageSidebar.onDestination((dest) => void viewer.goToDestination(dest));
 pageSidebar.onBookmarkRemove((page) => activeDoc.removeBookmark(page));
 pageSidebar.onBookmarkToggle(togglePdfBookmark);
+pageSidebar.onBookmarkRename((page, name) => activeDoc.renameBookmark(page, name));
 viewer.onBookmarkToggle(togglePdfBookmark);
 
 pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
