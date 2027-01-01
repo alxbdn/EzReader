@@ -9,13 +9,14 @@ import { SearchPill } from "./search-pill";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 import { isDarkTheme, ThemeSwitch, ZoomControl } from "./view-controls";
 import { wheelFactor } from "./view-zoom";
+import FONTS_CSS_URL from "./styles/fonts.css?url";
 
 const ZOOM_KEY = "ezreader.web.zoom";
 const TOC_KEY = "ezreader.web.toc";
 const HEADING_REACH = 48;
 
 const UNSTYLED_CSS = `
-body { box-sizing: border-box; max-width: 48rem; margin: 0 auto; padding: 2rem 1.5rem; font: 1rem/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
+body { box-sizing: border-box; max-width: 48rem; margin: 0 auto; padding: 2rem 1.5rem; font: 1rem/1.6 "Inter", system-ui, sans-serif; overflow-wrap: break-word; }
 img, table { max-width: 100%; }
 img { height: auto; }
 `;
@@ -152,6 +153,10 @@ export class WebPageReader implements BookReader {
     if (opening !== this.opened || !doc) return;
 
     const root = doc.importNode(page.body.ownerDocument.documentElement, true);
+    const fonts = doc.createElement("link");
+    fonts.rel = "stylesheet";
+    fonts.href = /^https?:|^tauri:/.test(document.baseURI) ? new URL(FONTS_CSS_URL, document.baseURI).href : FONTS_CSS_URL;
+    root.querySelector("head")?.append(fonts);
     for (const css of [...(page.styles.length > 0 ? page.styles : [UNSTYLED_CSS]), MATCH_CSS]) {
       const style = doc.createElement("style");
       style.textContent = css;

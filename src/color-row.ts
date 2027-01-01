@@ -303,7 +303,7 @@ export function rgbToHsv({ r, g, b }: RgbColor): [number, number, number] {
   return [h, max === 0 ? 0 : d / max, max];
 }
 
-class HsvPicker {
+export class HsvPicker {
   readonly el: HTMLElement;
   dragging = false;
   private sv: HTMLElement;

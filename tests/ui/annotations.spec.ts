@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { drag, pageBox, settle } from "./helpers";
-import { harbourPaper, PAGE } from "./pdf-file";
+import { harbourPaper, PAGE, pdfFile } from "./pdf-file";
 
 type Saved = { kind: string; page: number; color?: { r: number; g: number; b: number }; opacity?: number; strokeWidth?: number; content?: string; bold?: boolean; fontFamily?: string; points?: [number, number][]; x: number; y: number; width?: number; height?: number };
 
@@ -80,6 +80,80 @@ test.describe("annotation editing", () => {
     await page.click("[data-group=highlight]");
     await selectWords(page, 0, 2);
     await expect(rows(page)).toHaveCount(0);
+  });
+
+  test("a highlight covers the tails of the letters and leaves the ink dark", async ({ page }) => {
+    const baseline = 100, size = 48;
+    await start(page, { stub: { startupFile: "/docs/tails.pdf", pages: 1 }, files: { "tails.pdf": pdfFile([[{ x: 60, y: baseline, size, text: "Happy gym" }]]) } });
+    await page.click("[data-mode=annotate]");
+    await panelOpen(page);
+    await page.click("[data-group=highlight]");
+    await selectWords(page, 0, 0);
+    await expect(rows(page)).toHaveCount(1);
+
+    const mark = (await saved(page))[0]!;
+    const below = PAGE.height - baseline - mark.y;
+    expect(below).toBeGreaterThan(0.2 * size);
+    expect(mark.height! - below).toBeGreaterThan(0.75 * size);
+
+    const colors = await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>(".page-highlight-canvas")!;
+      const px = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let ink = 0, paper = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3]! < 255) continue;
+        if (px[i]! < 10 && px[i + 1]! < 10 && px[i + 2]! < 10) ink++;
+        if (px[i]! > 240 && px[i + 2]! < 200) paper++;
+      }
+      return { ink, paper, blend: getComputedStyle(canvas).mixBlendMode };
+    });
+    expect(colors.ink).toBeGreaterThan(500);
+    expect(colors.paper).toBeGreaterThan(colors.ink);
+    expect(colors.blend).toBe("normal");
+  });
+
+  test("a right-click on a highlight gives any color, and one undo takes a whole drag back", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    await panelOpen(page);
+    await page.click("[data-group=highlight]");
+    await selectWords(page, 0, 2);
+    await expect(rows(page)).toHaveCount(1);
+    const before = (await saved(page))[0]!.color;
+    await page.keyboard.press("Escape");
+    await panelOpen(page);
+
+    const span = (await page.locator("#viewer-scroll .page-wrapper").first().locator(".page-text-layer span").first().boundingBox())!;
+    await page.mouse.click(span.x + 5, span.y + span.height / 2, { button: "right" });
+    const menu = page.locator(".ctx-menu");
+    await expect(page.locator(".sel-pill")).toBeVisible();
+    await expect(menu).toHaveClass(/hidden/);
+    const sheet = await pageBox(page);
+    await page.mouse.click(sheet.x + 20, sheet.y + sheet.height / 2, { button: "right" });
+    await expect(menu).not.toHaveClass(/hidden/);
+    await page.mouse.click(span.x + 5, span.y + span.height / 2, { button: "right" });
+    await expect(menu).toHaveClass(/hidden/);
+    const custom = page.locator(".sel-pill-swatch.custom");
+    const field = page.locator(".sel-pill .cp-sv");
+    await page.click(".sel-pill-color");
+    await custom.click();
+    await expect(field).toBeVisible();
+    await page.locator(".sel-pill .cp-hue").fill("200");
+    const hued = (await saved(page))[0]!.color!;
+    expect(hued.b).toBeGreaterThan(hued.r);
+
+    const box = (await field.boundingBox())!;
+    await drag(page, [box.x + 20, box.y + 60], [box.x + box.width - 2, box.y + 2]);
+    await expect(field).toBeVisible();
+    await expect(custom).toHaveClass(/active/);
+    const vivid = (await saved(page))[0]!.color!;
+    expect(vivid.b).toBeGreaterThan(240);
+    expect(vivid.r).toBeLessThan(20);
+
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.color).toEqual(hued);
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.color).toEqual(before);
   });
 
   test("restyle a selected shape and text box from the panel", async ({ page }) => {
@@ -241,6 +315,7 @@ test.describe("annotation editing", () => {
   test("make a text box longer on a turned page", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=annotate]");
+    await settle(page, 500);
     await page.locator("#viewer-scroll .page-wrapper").nth(2).evaluate((el) => el.scrollIntoView({ block: "start" }));
     await settle(page, 500);
     const box = await pageBox(page, 2);

@@ -25,7 +25,25 @@ export async function tryClick(target: Locator, opts: { button?: "left" | "right
   }
 }
 
+export async function waitForStillPage(page: Page) {
+  await page.evaluate(() => new Promise<void>((done) => {
+    const look = () => [...document.querySelectorAll("#viewer-scroll .page-wrapper")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height, el.querySelectorAll("canvas").length].join();
+    }).join(";");
+    let last = look(), since = performance.now(), frames = 0;
+    const frame = () => {
+      const now = look();
+      if (now !== last) { last = now; since = performance.now(); frames = 0; }
+      if (++frames > 20 && performance.now() - since >= 400) done();
+      else requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }));
+}
+
 export async function pageBox(page: Page, n = 0) {
+  await waitForStillPage(page);
   const box = await page.locator("#viewer-scroll .page-wrapper").nth(n).boundingBox({ timeout: 2000 });
   if (!box) throw new Error("page not visible");
   return box;

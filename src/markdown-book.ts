@@ -17,7 +17,7 @@ const MARKDOWN_CSS = `
   --code-comment: #a1a1aa; --code-keyword: #c4b5fd; --code-string: #86efac; --code-number: #fcd34d; --code-title: #93c5fd;
 }
 html { background: var(--page); }
-body { box-sizing: border-box; max-width: 50rem; margin: 0 auto; padding: 2.25rem 2rem 4rem; background: var(--page); color: var(--text); font: 1rem/1.65 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
+body { box-sizing: border-box; max-width: 50rem; margin: 0 auto; padding: 2.25rem 2rem 4rem; background: var(--page); color: var(--text); font: 1rem/1.65 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
 body > :first-child { margin-top: 0; }
 p, ul, ol, dl, pre, table, blockquote, details { margin: 0 0 1rem; }
 h1, h2, h3, h4, h5, h6 { margin: 1.75rem 0 0.75rem; font-weight: 600; line-height: 1.3; scroll-margin-top: 1rem; }

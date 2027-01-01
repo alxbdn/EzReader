@@ -1,4 +1,4 @@
-import { ICON_CHECK, ICON_MODE_ANNOTATE, ICON_MODE_EDIT, ICON_READ_ALOUD, ICON_SIDEBAR, ICON_TOC, ICON_TOUR_SETTINGS } from "./icons";
+import { ICON_CHECK, ICON_MODE_ANNOTATE, ICON_MODE_EDIT, ICON_READ_ALOUD, ICON_SETTINGS, ICON_SIDEBAR, ICON_TOC } from "./icons";
 import type { Translations } from "./i18n";
 import { TABS_PICTURE, WINDOWS_PICTURE } from "./opening-choice";
 import type { OpeningMode } from "./settings";
@@ -32,7 +32,7 @@ const GAP = 18;
 const EDGE = 16;
 
 const ICONS: Record<Exclude<TourStep, "end">, string> = {
-  start: ICON_TOUR_SETTINGS,
+  start: ICON_SETTINGS,
   listen: ICON_READ_ALOUD,
   annotate: ICON_MODE_ANNOTATE,
   edit: ICON_MODE_EDIT,

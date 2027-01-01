@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { FormFieldValue } from "../../src/models";
 import { expect, start, test } from "./fixture";
-import { garbledForm } from "./pdf-file";
+import { garbledForm, harbourPaper, repeatPage } from "./pdf-file";
 
 const flat = (page: Page, label: string) => page.locator(`.page-form-layer .flat[aria-label="${label}"]`);
 
@@ -62,6 +62,31 @@ test("fill in the scan of a form", async ({ page }) => {
   expect(fields).toHaveLength(9);
   const value = (label: string) => fields.find((f) => f.name === label)?.value;
   expect([value("Surname"), value("Eight"), value("Coach"), value("Town")]).toEqual(["LOVELACE", "Yes", "Grace Hopper", ""]);
+});
+
+test("a long scan gets its fields when the person asks for them", async ({ page }) => {
+  const recognized = JSON.parse(readFileSync(join(import.meta.dirname, "scanned-form-words.json"), "utf8")) as unknown;
+  const scan = readFileSync(join(import.meta.dirname, "..", "..", "src-tauri", "tests", "corpus", "scanned-form.pdf"));
+  await start(page, {
+    stub: { startupFile: "/docs/long-scan.pdf", pages: 6, recognized },
+    files: { "long-scan.pdf": repeatPage(scan, 4, 7, 6) },
+  });
+  const first = page.locator(".page-wrapper[data-page='1']");
+  await expect(page.locator("#viewer-scroll .page-wrapper")).toHaveCount(6);
+  await expect(first.locator(".has-ocr")).toBeAttached();
+  await page.waitForTimeout(1500);
+  await expect(page.locator(".page-form-layer .flat")).toHaveCount(0);
+
+  await page.click("[data-action=find-fields]");
+  await expect(first.locator(".flat")).toHaveCount(9);
+  await expect(first.locator(".flat:focus")).toHaveCount(1);
+});
+
+test("a document without places to fill in says so", async ({ page }) => {
+  await start(page, { stub: { startupFile: "/docs/paper.pdf", pages: 2 }, files: { "paper.pdf": harbourPaper() } });
+  await expect(page.locator(".page-wrapper[data-page='1'] .page-form-layer")).toHaveAttribute("style", /width/);
+  await page.click("[data-action=find-fields]");
+  await expect(page.locator("#toast")).toHaveText("No fields to fill in on the pages shown");
 });
 
 test("a form with its own fields keeps them, and nothing is added", async ({ page }) => {

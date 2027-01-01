@@ -357,6 +357,7 @@ export class AnnotationWorkbench {
   setActiveSignature(id: string | null): void { this.row.setActiveSignature(id); }
   setStamps(list: StampChip[]): void { this.row.setStamps(list); }
   useStamp(id: string): void { this.row.useStamp(id); }
+  setBookmarked(on: boolean): void { this.row.setBookmarked(on); }
   setRotateSource(pages: () => ScopePages | null): void { this.row.setRotateSource(pages); }
   refreshRotate(): void { this.row.refreshRotate(); }
 

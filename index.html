@@ -93,7 +93,7 @@
               <div class="welcome-art" data-art="straighten" aria-hidden="true"></div>
               <div class="welcome-feature-text">
                 <span class="welcome-feature-title" data-i18n="welcomeCardStraighten">Straighten scans</span>
-                <span class="welcome-feature-desc" data-i18n="welcomeCardStraightenDesc">Make crooked pages straight, white and sharp.</span>
+                <span class="welcome-feature-desc" data-i18n="welcomeCardStraightenDesc">Make crooked pages straight and sharp.</span>
               </div>
             </div>
             <div class="welcome-feature">
@@ -225,83 +225,98 @@
   <div id="settings-modal" class="modal-backdrop hidden">
     <div class="modal-box settings-box">
       <div class="modal-header">
-        <span data-i18n="settingsTitle">Settings</span>
-        <button id="settings-close-btn" class="icon-btn" title="Close" data-i18n-title="settingsClose">✕</button>
+        <span class="ez-modal-title">
+          <span class="ez-modal-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" fill-rule="evenodd" d="M9.21 4.69Q10.05 4.35 10.1 3.45L10.15 2.45Q10.21 1.55 11.11 1.55L12.89 1.55Q13.79 1.55 13.85 2.45L13.9 3.45Q13.95 4.35 14.79 4.69L15.2 4.86Q16.03 5.21 16.7 4.61L17.45 3.94Q18.12 3.34 18.76 3.98L20.02 5.24Q20.66 5.88 20.06 6.55L19.39 7.3Q18.79 7.97 19.14 8.8L19.31 9.21Q19.65 10.05 20.55 10.1L21.55 10.15Q22.45 10.21 22.45 11.11L22.45 12.89Q22.45 13.79 21.55 13.85L20.55 13.9Q19.65 13.95 19.31 14.79L19.14 15.2Q18.79 16.03 19.39 16.7L20.06 17.45Q20.66 18.12 20.02 18.76L18.76 20.02Q18.12 20.66 17.45 20.06L16.7 19.39Q16.03 18.79 15.2 19.14L14.79 19.31Q13.95 19.65 13.9 20.55L13.85 21.55Q13.79 22.45 12.89 22.45L11.11 22.45Q10.21 22.45 10.15 21.55L10.1 20.55Q10.05 19.65 9.21 19.31L8.8 19.14Q7.97 18.79 7.3 19.39L6.55 20.06Q5.88 20.66 5.24 20.02L3.98 18.76Q3.34 18.12 3.94 17.45L4.61 16.7Q5.21 16.03 4.86 15.2L4.69 14.79Q4.35 13.95 3.45 13.9L2.45 13.85Q1.55 13.79 1.55 12.89L1.55 11.11Q1.55 10.21 2.45 10.15L3.45 10.1Q4.35 10.05 4.69 9.21L4.86 8.8Q5.21 7.97 4.61 7.3L3.94 6.55Q3.34 5.88 3.98 5.24L5.24 3.98Q5.88 3.34 6.55 3.94L7.3 4.61Q7.97 5.21 8.8 4.86ZM12 8.7A3.3 3.3 0 1 0 12 15.3A3.3 3.3 0 1 0 12 8.7Z"/></svg></span>
+          <span data-i18n="settingsTitle">Settings</span>
+        </span>
+        <button id="settings-close-btn" class="icon-btn" title="Close" data-i18n-title="settingsClose"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M6.99 5.01 12 10.02 17.01 5.01Q17.21 4.81 17.46 4.71Q17.72 4.6 18 4.6Q18.28 4.6 18.54 4.71Q18.79 4.81 18.99 5.01Q19.19 5.21 19.29 5.46Q19.4 5.72 19.4 6Q19.4 6.28 19.29 6.54Q19.19 6.79 18.99 6.99L13.98 12L18.99 17.01Q19.19 17.21 19.29 17.46Q19.4 17.72 19.4 18Q19.4 18.28 19.29 18.54Q19.19 18.79 18.99 18.99Q18.79 19.19 18.54 19.29Q18.28 19.4 18 19.4Q17.72 19.4 17.46 19.29Q17.21 19.19 17.01 18.99L12 13.98L6.99 18.99Q6.79 19.19 6.54 19.29Q6.28 19.4 6 19.4Q5.72 19.4 5.46 19.29Q5.21 19.19 5.01 18.99Q4.81 18.79 4.71 18.54Q4.6 18.28 4.6 18Q4.6 17.72 4.71 17.46Q4.81 17.21 5.01 17.01L10.02 12L5.01 6.99Q4.81 6.79 4.71 6.54Q4.6 6.28 4.6 6Q4.6 5.72 4.71 5.46Q4.81 5.21 5.01 5.01Q5.21 4.81 5.46 4.71Q5.72 4.6 6 4.6Q6.28 4.6 6.54 4.71Q6.79 4.81 6.99 5.01Z"/></svg></button>
       </div>
       <div class="settings-section">
         <h3 class="settings-section-title" data-i18n="settingsInterface">Interface</h3>
-        <div class="settings-row">
-          <label for="settings-lang" class="settings-label" data-i18n="settingsLanguage">Language</label>
-          <select id="settings-lang" class="settings-select"></select>
-        </div>
-        <div class="settings-row">
-          <label for="settings-theme" class="settings-label" data-i18n="settingsTheme">Theme</label>
-          <select id="settings-theme" class="settings-select">
-            <option value="system" data-i18n="settingsThemeSystem">System</option>
-            <option value="light" data-i18n="settingsThemeLight">Light</option>
-            <option value="dark" data-i18n="settingsThemeDark">Dark</option>
-          </select>
-        </div>
-        <div class="settings-row">
-          <label for="settings-zoom" class="settings-label" data-i18n="settingsDefaultZoom">Default zoom</label>
-          <select id="settings-zoom" class="settings-select">
-            <option value="fit-width" data-i18n="settingsZoomFitWidth">Fit width</option>
-            <option value="fit-page" data-i18n="settingsZoomFitPage">Fit page</option>
-            <option value="50">50 %</option>
-            <option value="75">75 %</option>
-            <option value="100">100 %</option>
-            <option value="125">125 %</option>
-            <option value="150">150 %</option>
-            <option value="200">200 %</option>
-          </select>
-        </div>
-        <div class="settings-row">
-          <label for="settings-date-format" class="settings-label" data-i18n="settingsDateFormat">Date format</label>
-          <select id="settings-date-format" class="settings-select"></select>
-        </div>
-        <div class="settings-row">
-          <label for="settings-opening" class="settings-label" data-i18n="settingsOpening">Open files in</label>
-          <select id="settings-opening" class="settings-select">
-            <option value="tabs" data-i18n="settingsOpeningTabs">Tabs in the current window</option>
-            <option value="windows" data-i18n="settingsOpeningWindows">Separate windows</option>
-          </select>
-        </div>
-        <div class="settings-row">
-          <label for="settings-brightness" class="settings-label" data-i18n="settingsBrightness">Page brightness</label>
-          <div class="settings-brightness">
-            <input type="range" id="settings-brightness" class="settings-range" min="40" max="100" step="1" />
-            <span id="settings-brightness-val" class="settings-hint">100 %</span>
+        <div class="settings-group">
+          <div class="settings-row">
+            <label for="settings-lang" class="settings-label" data-i18n="settingsLanguage">Language</label>
+            <select id="settings-lang" class="settings-select"></select>
           </div>
-        </div>
-        <label class="settings-row" for="settings-outline-expanded">
-          <span class="settings-label" data-i18n="settingsOutlineExpanded">Expand chapters in document structure</span>
-          <input type="checkbox" id="settings-outline-expanded" />
-        </label>
-        <label class="settings-row" for="settings-spellcheck">
-          <span class="settings-label" data-i18n="settingsSpellcheck">Check spelling as you type</span>
-          <input type="checkbox" id="settings-spellcheck" />
-        </label>
-        <p class="settings-hint" data-i18n="settingsSpellcheckHint">Underlines typos in notes, text boxes and forms with your computer's own dictionaries. Right-click a word for suggestions.</p>
-        <div class="settings-calib">
-          <div class="settings-label" data-i18n="settingsRealSize">Actual size calibration</div>
-          <p class="settings-hint" data-i18n="settingsRealSizeHint">Drag the slider until the card on screen is the size of a real bank card.</p>
-          <div class="calib-card-wrap"><div class="calib-card" id="settings-calib-card"><span>85,6 × 54 mm</span></div></div>
-          <input type="range" id="settings-ppi" class="settings-range" min="70" max="140" step="0.5" />
+          <div class="settings-row">
+            <label for="settings-theme" class="settings-label" data-i18n="settingsTheme">Theme</label>
+            <select id="settings-theme" class="settings-select">
+              <option value="system" data-i18n="settingsThemeSystem">System</option>
+              <option value="light" data-i18n="settingsThemeLight">Light</option>
+              <option value="dark" data-i18n="settingsThemeDark">Dark</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-zoom" class="settings-label" data-i18n="settingsDefaultZoom">Default zoom</label>
+            <select id="settings-zoom" class="settings-select">
+              <option value="fit-width" data-i18n="settingsZoomFitWidth">Fit width</option>
+              <option value="fit-page" data-i18n="settingsZoomFitPage">Fit page</option>
+              <option value="50">50 %</option>
+              <option value="75">75 %</option>
+              <option value="100">100 %</option>
+              <option value="125">125 %</option>
+              <option value="150">150 %</option>
+              <option value="200">200 %</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-date-format" class="settings-label" data-i18n="settingsDateFormat">Date format</label>
+            <select id="settings-date-format" class="settings-select"></select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-opening" class="settings-label" data-i18n="settingsOpening">Open files in</label>
+            <select id="settings-opening" class="settings-select">
+              <option value="tabs" data-i18n="settingsOpeningTabs">Tabs in the current window</option>
+              <option value="windows" data-i18n="settingsOpeningWindows">Separate windows</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <label for="settings-brightness" class="settings-label" data-i18n="settingsBrightness">Page brightness</label>
+            <div class="settings-brightness">
+              <input type="range" id="settings-brightness" class="settings-range" min="40" max="100" step="1" />
+              <span id="settings-brightness-val" class="settings-val">100 %</span>
+            </div>
+          </div>
+          <label class="settings-row" for="settings-outline-expanded">
+            <span class="settings-label" data-i18n="settingsOutlineExpanded">Expand chapters in document structure</span>
+            <input type="checkbox" id="settings-outline-expanded" class="settings-switch" />
+          </label>
+          <label class="settings-row" for="settings-spellcheck">
+            <span class="settings-row-text">
+              <span class="settings-label" data-i18n="settingsSpellcheck">Check spelling as you type</span>
+              <span class="settings-hint" data-i18n="settingsSpellcheckHint">Underlines typos in notes, text boxes and forms with your computer's own dictionaries. Right-click a word for suggestions.</span>
+            </span>
+            <input type="checkbox" id="settings-spellcheck" class="settings-switch" />
+          </label>
+          <div class="settings-calib">
+            <div class="settings-row-text">
+              <div class="settings-label" data-i18n="settingsRealSize">Actual size calibration</div>
+              <p class="settings-hint" data-i18n="settingsRealSizeHint">Drag the slider until the card on screen is the size of a real bank card.</p>
+            </div>
+            <div class="calib-card-wrap"><div class="calib-card" id="settings-calib-card"><span>85,6 × 54 mm</span></div></div>
+            <input type="range" id="settings-ppi" class="settings-range" min="70" max="140" step="0.5" />
+          </div>
         </div>
       </div>
       <div class="settings-section" id="settings-default-app-section">
         <h3 class="settings-section-title" data-i18n="settingsDefaultApp">Default App</h3>
-        <div class="settings-row">
-          <button id="settings-default-btn" class="settings-btn" data-i18n="settingsSetDefault">Set as default PDF viewer</button>
+        <div class="settings-group">
+          <div class="settings-row">
+            <button id="settings-default-btn" class="settings-btn" data-i18n="settingsSetDefault">Set as default PDF viewer</button>
+          </div>
         </div>
       </div>
       <div class="settings-section hidden" id="settings-quick-look-section">
         <h3 class="settings-section-title" data-i18n="settingsExplorer">File Explorer</h3>
-        <label class="settings-row" for="settings-quick-look">
-          <span class="settings-label" data-i18n="settingsQuickLook">Quick look with Space</span>
-          <input type="checkbox" id="settings-quick-look" />
-        </label>
-        <p class="settings-hint" id="settings-quick-look-hint" data-i18n="settingsQuickLookHint">Select a PDF in File Explorer and press Space to preview it. A small helper starts with Windows.</p>
+        <div class="settings-group">
+          <label class="settings-row" for="settings-quick-look">
+            <span class="settings-row-text">
+              <span class="settings-label" data-i18n="settingsQuickLook">Quick look with Space</span>
+              <span class="settings-hint" id="settings-quick-look-hint" data-i18n="settingsQuickLookHint">Select a PDF in File Explorer and press Space to preview it. A small helper starts with Windows.</span>
+            </span>
+            <input type="checkbox" id="settings-quick-look" class="settings-switch" />
+          </label>
+        </div>
       </div>
     </div>
   </div>

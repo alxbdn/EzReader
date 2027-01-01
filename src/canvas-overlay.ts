@@ -34,6 +34,7 @@ import {
 } from "./models";
 import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_COPY, ICON_TRASH } from "./icons";
 import { textUnder, type Box } from "./highlight-text";
+import { HsvPicker, pickScreenColor } from "./color-row";
 import { copyable } from "./annotation-clipboard";
 import { leavesTextEditor } from "./shortcuts";
 import { drawVector } from "./signature-ink";
@@ -86,6 +87,8 @@ export class OverlayHost {
 }
 
 export interface SelectionPillLabels {
+  customColor: string;
+  eyedropper: string;
   color: string;
   copyText: string;
   duplicate: string;
@@ -94,7 +97,7 @@ export interface SelectionPillLabels {
 }
 
 let pillLabels: SelectionPillLabels = {
-  color: "Color", copyText: "Copy text", duplicate: "Duplicate (Ctrl+D)", delete: "Delete (Del)",
+  color: "Color", customColor: "Custom color", eyedropper: "Pick a color from the screen", copyText: "Copy text", duplicate: "Duplicate (Ctrl+D)", delete: "Delete (Del)",
   colorName: (n) => n,
 };
 let pillLabelsVersion = 0;
@@ -120,6 +123,7 @@ export function annotationColor(ann: Annotation): RgbColor | null {
   return "color" in ann ? ann.color : null;
 }
 
+const PICKER_H = 190;
 const NOTE_W = 150;
 const NOTE_H = 100;
 const COPY_NUDGE_PT = 12;
@@ -224,6 +228,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   private pill: HTMLElement | null = null;
   private pillFor: Annotation | null = null;
   private pillKey = "";
+  private recoloring = false;
+  private paintPill: (hex: string) => void = () => {};
   private pillLang = -1;
   private containerDownPos: { x: number; y: number } | null = null;
 
@@ -261,6 +267,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     container.addEventListener("mousemove", this.onContainerMouseMove);
     container.addEventListener("mousedown", this.onContainerMouseDown);
     container.addEventListener("mouseup",   this.onContainerMouseUp);
+    container.addEventListener("contextmenu", this.onContainerContextMenu);
     container.addEventListener("wheel", this.onWheel, { passive: false });
 
     this.applyPointerEvents(this.activeTool);
@@ -405,6 +412,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     if (this.hctx && this.highlightCanvas) {
       this.hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       this.hctx.clearRect(0, 0, this.highlightCanvas.width / dpr, this.highlightCanvas.height / dpr);
+      this.copyPageUnderHighlights(this.hctx, dpr);
     }
     for (const ann of this.committed) {
       if (ann === this.editingAnn) {
@@ -417,6 +425,24 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       this.drawSelectionBox(this.selected);
     }
     this.syncSelectionPill();
+  }
+
+  private copyPageUnderHighlights(ctx: CanvasRenderingContext2D, dpr: number): void {
+    const rects = this.committed.flatMap((ann) =>
+      ann.kind === "highlight" && (ann.style ?? "highlight") === "highlight" ? ann.rects : []);
+    if (rects.length === 0) return;
+    const page = this.container.querySelector<HTMLCanvasElement>(".page-canvas");
+    if (!page?.width || !page.height) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (const r of rects) {
+      const b = rectBounds(r, this);
+      const left = Math.max(0, Math.floor(b.left * dpr)), top = Math.max(0, Math.floor(b.top * dpr));
+      const width = Math.min(page.width, Math.ceil(b.right * dpr)) - left;
+      const height = Math.min(page.height, Math.ceil(b.bottom * dpr)) - top;
+      if (width > 0 && height > 0) ctx.drawImage(page, left, top, width, height, left, top, width, height);
+    }
+    ctx.restore();
   }
 
   private drawSelectionBox(ann: Annotation): void {
@@ -465,11 +491,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
     const color = annotationColor(ann);
     const key = color ? rgbToHex(color).toLowerCase() : "";
-    if (!this.pill || this.pillFor !== ann || this.pillKey !== key || this.pillLang !== pillLabelsVersion) {
+    if (!this.pill || this.pillFor !== ann || !this.pillKey !== !key || this.pillLang !== pillLabelsVersion) {
       this.buildPill(ann, color);
       this.pillFor = ann;
       this.pillKey = key;
       this.pillLang = pillLabelsVersion;
+    } else if (this.pillKey !== key) {
+      this.paintPill(key);
+      this.pillKey = key;
     }
     this.placePill(ann);
   }
@@ -482,6 +511,9 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       for (const type of ["mousedown", "mouseup", "click", "dblclick", "contextmenu"] as const) {
         pop.addEventListener(type, (ev) => { ev.stopPropagation(); if (type === "contextmenu") ev.preventDefault(); });
       }
+      for (const type of ["pointerup", "pointercancel", "change", "keyup"] as const) {
+        pop.addEventListener(type, () => { this.recoloring = false; });
+      }
       this.pill = pop;
       this.container.appendChild(pop);
     }
@@ -489,6 +521,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     const wasOpen = this.pillFor === ann && pop.classList.contains("swatches-open");
     pop.replaceChildren();
     pop.classList.toggle("swatches-open", wasOpen);
+    this.paintPill = () => {};
+    this.recoloring = false;
 
     const button = (cls: string, icon: string, label: string, run: (btn: HTMLButtonElement) => void): HTMLButtonElement => {
       const btn = document.createElement("button");
@@ -510,27 +544,66 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       colorBtn.setAttribute("aria-label", pillLabels.color);
       const dot = document.createElement("span");
       dot.className = "sel-pill-dot";
-      dot.style.background = rgbToCss(color);
       const chev = document.createElement("span");
       chev.className = "sel-pill-chev";
       chev.innerHTML = ICON_CHEVRON_DOWN;
       colorBtn.append(dot, chev);
-      colorBtn.addEventListener("click", () => pop.classList.toggle("swatches-open"));
+      colorBtn.addEventListener("click", () => {
+        if (!pop.classList.toggle("swatches-open")) showPicker(false);
+        this.placePill(ann);
+      });
 
       const swatches = document.createElement("div");
       swatches.className = "sel-pill-swatches";
-      const activeHex = rgbToHex(color).toLowerCase();
+      const presetButtons = new Map<string, HTMLButtonElement>();
       for (const [hex, name] of presets) {
         const sw = document.createElement("button");
         sw.type = "button";
-        sw.className = `sel-pill-swatch${hex.toLowerCase() === activeHex ? " active" : ""}`;
+        sw.className = "sel-pill-swatch";
         sw.style.background = hex;
         sw.title = pillLabels.colorName(name);
         sw.setAttribute("aria-label", sw.title);
-        sw.addEventListener("click", () => this.recolor(ann, hexToRgb(hex)));
+        sw.addEventListener("click", () => { showPicker(false); this.recolor(ann, hexToRgb(hex)); });
+        presetButtons.set(hex.toLowerCase(), sw);
         swatches.appendChild(sw);
       }
-      pop.append(colorBtn, swatches);
+
+      const picker = new HsvPicker(
+        (c) => {
+          const sameEdit = this.recoloring;
+          this.recoloring = true;
+          this.recolor(ann, c, sameEdit);
+        },
+        async (dropper) => {
+          const hex = await pickScreenColor(dropper);
+          if (hex && this.pillFor === ann) this.recolor(ann, hexToRgb(hex));
+        },
+      );
+      picker.setLabel(pillLabels.customColor, pillLabels.eyedropper);
+      const custom = document.createElement("button");
+      custom.type = "button";
+      custom.className = "sel-pill-swatch custom";
+      custom.title = pillLabels.customColor;
+      custom.setAttribute("aria-label", custom.title);
+      custom.setAttribute("aria-expanded", "false");
+      const showPicker = (show: boolean): void => {
+        picker.el.hidden = !show;
+        custom.setAttribute("aria-expanded", String(show));
+        if (show) picker.setHex(this.pillKey);
+      };
+      custom.addEventListener("click", () => showPicker(!!picker.el.hidden));
+      swatches.appendChild(custom);
+
+      this.paintPill = (hex) => {
+        dot.style.background = hex;
+        for (const [preset, sw] of presetButtons) sw.classList.toggle("active", preset === hex);
+        const isCustom = !presetButtons.has(hex);
+        custom.classList.toggle("active", isCustom);
+        custom.style.setProperty("--custom", isCustom ? hex : "transparent");
+        if (!this.recoloring && !picker.dragging) picker.setHex(hex);
+      };
+      this.paintPill(rgbToHex(color).toLowerCase());
+      pop.append(colorBtn, swatches, picker.el);
     }
 
     if (ann.kind === "highlight") {
@@ -562,12 +635,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     const right = Math.max(4, Math.min(pageW - pillW - 4, pageW - b.right - pad));
     pop.style.top = `${Math.round(top)}px`;
     pop.style.right = `${Math.round(right)}px`;
+    const under = pageH - top - 36;
+    pop.classList.toggle("picker-up", under < PICKER_H && top > under);
   }
 
-  private recolor(ann: Annotation, color: RgbColor): void {
+  private recolor(ann: Annotation, color: RgbColor, sameEdit = false): void {
     if (ann.kind === "highlight") {
       this.style.highlightColor = { ...color };
-      this.session.beginEdit(ann);
+      if (!sameEdit) this.session.beginEdit(ann);
       ann.color = { ...color };
       this.redrawCommitted();
       this.session.edited();
@@ -575,7 +650,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       return;
     }
     if (!("color" in ann)) return;
-    this.session.beginEdit(ann);
+    if (!sameEdit) this.session.beginEdit(ann);
     ann.color = { ...color };
     this.redrawCommitted();
     this.session.edited();
@@ -1731,9 +1806,20 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
-    if (this.activeTool !== "select") { e.stopPropagation(); return; }
-    const hit = annotationAt(this.committed, e.offsetX, e.offsetY, this) ?? highlightAt(this.committed, e.offsetX, e.offsetY, this);
+    if (this.activeTool !== "select") e.stopPropagation();
+  };
+
+  private onContainerContextMenu = (e: MouseEvent): void => {
+    if ((e.target as HTMLElement | null)?.closest(".sel-pill, input, textarea, select, [contenteditable='true']")) return;
+    if (this.activeTool !== "select" && this.activeTool !== "highlight") return;
+    const rect = this.canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    const textSelected = !!window.getSelection()?.toString().trim();
+    const hit = (this.activeTool === "select" ? annotationAt(this.committed, cx, cy, this) : null)
+      ?? (textSelected ? null : highlightAt(this.committed, cx, cy, this));
     if (!hit) return;
+    e.preventDefault();
     e.stopPropagation();
     if (hit !== this.selected) this.select(hit);
   };
