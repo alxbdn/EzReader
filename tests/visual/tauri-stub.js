@@ -8,7 +8,7 @@
     get_page_count: () => opts.pages ?? 1,
     can_print_html_to_pdf: () => opts.canPrintHtml ?? false,
     list_system_fonts: () => opts.fonts ?? [],
-    open_for_display: () => ({ annotations: [], workingCopy: false }),
+    open_for_display: () => ({ annotations: opts.annotations ?? [], workingCopy: false }),
     strip_annotation_streams: () => false,
     temp_tag: () => "visual",
     is_default_pdf_reader: () => opts.defaultReader ?? true,

@@ -7,10 +7,10 @@ const root = join(import.meta.dirname, "..", "..");
 const stub = readFileSync(join(import.meta.dirname, "tauri-stub.js"), "utf8");
 const DOC = "pdf14-mixed-sizes-rotated.pdf";
 
-async function start(page: Page, { doc = false, readAloud = false, extra = "" } = {}) {
+async function start(page: Page, { doc = false, readAloud = false, extra = "", annotations = [] as object[] } = {}) {
   await page.route("**/__fixtures__/*", (route) =>
     route.fulfill({ body: readFileSync(join(root, "src-tauri", "tests", "corpus", DOC)), contentType: "application/pdf" }));
-  await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4, readAloud } : { readAloud })};`);
+  await page.addInitScript(`window.__EZ_STUB__ = ${JSON.stringify(doc ? { startupFile: `/docs/${DOC}`, pages: 4, readAloud, annotations } : { readAloud })};`);
   await page.addInitScript(stub);
   if (extra) await page.addInitScript(extra);
   await page.goto("/");
@@ -69,6 +69,14 @@ for (const scheme of ["light", "dark"] as const) {
       await row.hover();
       await row.locator(".epub-mark-remove").hover();
       await expect(page.locator(".sb-bookmarks")).toHaveScreenshot(`bookmark-trash-${scheme}.png`);
+    });
+
+    test("annotations in the left panel", async ({ page }) => {
+      const color = { r: 254, g: 240, b: 138 };
+      const annotations = ["Check the date", "Ask for a copy"].map((content, i) => ({ kind: "note", page: i + 1, x: 300, y: 300, width: 90, height: 60, content, color }));
+      await start(page, { doc: true, annotations });
+      await page.locator(".sb-annotations .sb-mark").first().hover();
+      await expect(page.locator(".sb-annotations")).toHaveScreenshot(`annotations-${scheme}.png`);
     });
 
     test("read aloud button and player", async ({ page }) => {

@@ -225,6 +225,8 @@ export class PageSidebar {
     this.updateHeader();
   }
 
+  addSection(el: HTMLElement): void { this.pages.el.before(el); }
+
   onGoTo(cb: (page: number, instant: boolean) => void): void { this.goToHandlers.push(cb); }
   onDestination(cb: (dest: unknown) => void): void { this.destHandlers.push(cb); }
   onDelete(cb: PagesHandler): void { this.deleteHandlers.push(cb); }

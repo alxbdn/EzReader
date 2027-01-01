@@ -1,3 +1,6 @@
+import type { PDFPageProxy } from "pdfjs-dist";
+import type { HighlightAnnotation } from "./models";
+
 export interface Box {
   left: number;
   top: number;
@@ -58,4 +61,62 @@ export function textUnder(layer: HTMLElement, boxes: Box[]): string {
     glyphs.push(...glyphsOf(span));
   }
   return joinGlyphs(glyphs, boxes);
+}
+
+const DESCENT = 0.2;
+
+type Measure = (text: string) => number;
+
+function textMeasure(): Measure {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return (text) => text.length;
+  ctx.font = "100px sans-serif";
+  return (text) => ctx.measureText(text).width;
+}
+
+const around = (points: [number, number][]): Box => ({
+  left: Math.min(...points.map((p) => p[0])),
+  right: Math.max(...points.map((p) => p[0])),
+  top: Math.min(...points.map((p) => p[1])),
+  bottom: Math.max(...points.map((p) => p[1])),
+});
+
+interface Run { ux: number; uy: number; boxes: Box[]; glyphs: Glyph[] }
+
+export async function highlightedText(page: PDFPageProxy, rects: HighlightAnnotation["rects"]): Promise<string> {
+  const measure = textMeasure();
+  const runs: Run[] = [];
+  const along = (ux: number, uy: number): Run => {
+    const last = runs[runs.length - 1];
+    if (last && Math.hypot(last.ux - ux, last.uy - uy) < 0.01) return last;
+    const turned = (x: number, y: number): [number, number] => [x * ux + y * uy, x * uy - y * ux];
+    const boxes = rects.map((r) => around([
+      turned(r.x, r.y), turned(r.x + r.width, r.y), turned(r.x, r.y + r.height), turned(r.x + r.width, r.y + r.height),
+    ]));
+    const run = { ux, uy, boxes, glyphs: [] };
+    runs.push(run);
+    return run;
+  };
+  for (const item of (await page.getTextContent()).items) {
+    if (!("str" in item) || !item.str) continue;
+    const [a, b, , , x, y] = item.transform as [number, number, number, number, number, number];
+    const size = Math.hypot(a, b);
+    if (!size) continue;
+    const run = along(a / size, b / size);
+    const start = x * run.ux + y * run.uy;
+    const baseline = x * run.uy - y * run.ux;
+    const part = (from: number, to: number): Box => ({
+      left: start + from, right: start + to, top: baseline - (1 - DESCENT) * size, bottom: baseline + DESCENT * size,
+    });
+    const whole = part(0, item.width);
+    if (!run.boxes.some((box) => overlaps(whole, box))) continue;
+    const scale = item.width / (measure(item.str) || 1);
+    let from = 0;
+    for (let i = 0; i < item.str.length; i++) {
+      const to = measure(item.str.slice(0, i + 1)) * scale;
+      run.glyphs.push({ text: item.str[i]!, box: part(from, to) });
+      from = to;
+    }
+  }
+  return runs.map((run) => joinGlyphs(run.glyphs, run.boxes)).filter(Boolean).join("\n");
 }

@@ -59,7 +59,7 @@ import {
 import { StampStore } from "./stamp-store";
 import { pictureKind, StampMakerModal } from "./stamp-maker-modal";
 import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
-import { setSelectionPillLabels, type PageTextItem } from "./canvas-overlay";
+import { setSelectionPillLabels, type CanvasOverlay, type PageTextItem } from "./canvas-overlay";
 import { colorName } from "./tool-row";
 import {
   collectDocumentRedactions,
@@ -130,6 +130,8 @@ import {
 import { AnnotationClipboard, copyable } from "./annotation-clipboard";
 import { isLinux, isMac, macShortcuts } from "./platform";
 import { SideTabs } from "./side-tabs";
+import { AnnotationList } from "./annotation-list";
+import { highlightedText } from "./highlight-text";
 import { ContextMenu, type ContextItem } from "./context-menu";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
@@ -378,6 +380,21 @@ const signaturePlacement = new SignaturePlacement({
 const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
 document.getElementById("page-sidebar")!.prepend(sideTabs.el);
+const annotationList     = new AnnotationList({
+  list: () => activeDoc.annotations.all(),
+  selected: () => tools.selected,
+  locked: () => activeDoc.isProtected,
+  pick: (ann) => pickAnnotation(ann),
+  remove: (ann) => workbench.removeAnnotation(ann),
+  textUnder: async (ann) => {
+    const page = await viewer.document?.getPage(ann.page);
+    return (page && await highlightedText(page, ann.rects))
+      || (viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay?.highlightText(ann) ?? "");
+  },
+});
+pageSidebar.addSection(annotationList.el);
+activeDoc.annotations.onContentChange(() => annotationList.refresh());
+tools.onSelect((ann) => annotationList.setSelected(ann));
 const docSearch          = new DocSearch();
 const pdfSearch          = new PdfSearch(docSearch, {
   currentPage: () => viewer.currentPage,
@@ -436,6 +453,15 @@ void listSystemFonts().then((names) => {
   workbench.setSystemFonts(installedFonts);
 }).catch(() => {});
 
+function revealAnnotation(overlay: CanvasOverlay, ann: Annotation): void {
+  const area = viewerScroll.getBoundingClientRect();
+  const origin = overlay.screenRect.top;
+  const height = "height" in ann ? ann.height ?? 0 : 0;
+  const edges = [ann.y, ann.y + height].map((y) => origin + overlay.toCanvas(ann.x, y)[1]);
+  const [top, bottom] = [Math.min(...edges), Math.max(...edges)];
+  if (top < area.top || bottom > area.bottom) viewerScroll.scrollBy({ top: (top + bottom - area.top - area.bottom) / 2, behavior: "instant" });
+}
+
 function pickAnnotation(ann: Annotation): void {
   if (!activeDoc.annotations.has(ann)) return;
   if (toolState.tool !== "select") workbench.clearActiveTool();
@@ -445,7 +471,10 @@ function pickAnnotation(ann: Annotation): void {
     const pv = viewer.pageViews.find((p) => p.pageNum === ann.page);
     if (pv?.rendered) {
       pv.overlay.select(ann);
-      if (tools.selected === ann) return;
+      if (tools.selected === ann) {
+        revealAnnotation(pv.overlay, ann);
+        return;
+      }
     }
     if (--tries > 0) requestAnimationFrame(attempt);
   };
@@ -976,6 +1005,7 @@ function applyLanguage(language: string): void {
   signatureBanner.applyTranslations(t);
   viewer.applyTranslations(t);
   pageSidebar.applyTranslations(t);
+  annotationList.applyTranslations(t);
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
   adjustView.applyTranslations(t);
@@ -1163,6 +1193,7 @@ function syncAllPageOverlays(): void {
 function showThumbnails(reload = false): void {
   if (!viewer.document) return;
   pageSidebar.load(viewer.document, viewer.pageDimensions);
+  annotationList.documentLoaded();
   pageSidebar.setCurrentPage(viewer.currentPage, !reload);
   void pdfSearch.load(viewer.document, toolbar.search.query);
 }
