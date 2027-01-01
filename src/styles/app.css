@@ -17,6 +17,7 @@
   --border: #e4e4e7;
   --input: #e4e4e7;
   --chip: #ffffff;
+  --icon-off: #848485;
   --scroll-thumb: #e4e4e7;
   --scroll-thumb-strong: #c4c4cc;
   --ring: #a1a1aa;
@@ -57,6 +58,7 @@
   --border: #27272a;
   --input: #3f3f46;
   --chip: #323238;
+  --icon-off: #fafafa;
   --scroll-thumb: #2e2e33;
   --scroll-thumb-strong: #52525b;
   --ring: #71717a;
@@ -94,6 +96,7 @@
     --border: #27272a;
     --input: #3f3f46;
     --chip: #323238;
+    --icon-off: #fafafa;
     --scroll-thumb: #2e2e33;
     --scroll-thumb-strong: #52525b;
     --ring: #71717a;
@@ -1390,6 +1393,7 @@ button.sb-title:focus-visible { outline-offset: -2px; }
 }
 
 .sb-delete svg, .sb-outline svg, .sb-rotate svg { width: 14px; height: 14px; }
+:is(.sb-delete, .sb-rotate, .sb-select-all) { color: var(--icon-off); }
 :is(.sb-delete, .sb-rotate):not(:disabled), .sb-select-all.on { color: var(--sidebar-select); }
 :is(.sb-delete, .sb-rotate):not(:disabled):hover { background: var(--destructive-muted); }
 
