@@ -1,6 +1,6 @@
 import { statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { builtApp, checkThresholds, cliOptions, cpuPercent, openApp, percentile, readJson, seededRandom, serveApp, summarize, treeUsage } from "./harness.mjs";
+import { builtApp, checkThresholds, cliOptions, cpuPercent, idleCpuPercent, openApp, percentile, readJson, seededRandom, serveApp, summarize, treeUsage } from "./harness.mjs";
 
 const { opt, positional } = cliOptions();
 const pdfPath = resolve(positional[0] ?? "big.pdf");
@@ -119,9 +119,7 @@ await gc();
 const end = await sample("end");
 if (process.env.PERF_VERBOSE) treeUsage(true);
 const workerHeapMb = await pdfWorkerHeapMb();
-const idleA = treeUsage();
-await page.waitForTimeout(5000);
-const idleB = treeUsage();
+const idlePercent = await idleCpuPercent(page);
 
 const unknown = await page.evaluate(() => [...window.__perfUnknown]);
 const ocrPages = await page.evaluate(() => window.__perfOcr);
@@ -151,7 +149,7 @@ const results = {
   canvas_end_mb: end.canvasMb,
   dom_nodes_end: end.nodes,
   cpu_busy_percent: cpuPercent(busyStart, busyEnd),
-  cpu_idle_percent: cpuPercent(idleA, idleB),
+  cpu_idle_percent: idlePercent,
   page_errors: errors.length,
   ocr_pages_read: ocrPages,
   test_seconds: (busyEnd.at - busyStart.at) / 1000,

@@ -66,6 +66,12 @@ describe("rules of the pipeline", () => {
     expect(names.filter((name) => /^ {4}branches: \[main\]/m.test(events(name))).sort()).toEqual(["main.yml", "pull-request.yml"]);
   });
 
+  test("the fuzzing uses the libraries of the app", () => {
+    const fuzz = read("checks.yml").split("\n  fuzz:\n")[1].split("\n  perf:\n")[0];
+    expect(fuzz.indexOf("cp src-tauri/Cargo.lock src-tauri/fuzz/Cargo.lock")).toBeGreaterThan(0);
+    expect(fuzz.indexOf("cp src-tauri/Cargo.lock")).toBeLessThan(fuzz.indexOf("rust-cache"));
+  });
+
   test("a release waits for every other job before the draft", () => {
     const release = read("release.yml");
     const needs = /\n {2}draft:\n {4}needs: \[(.*)\]/.exec(release)[1].split(", ");

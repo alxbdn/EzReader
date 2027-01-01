@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { builtApp, checkThresholds, cliOptions, cpuPercent, here, openApp, percentile, readJson, seededRandom, serveApp, summarize, treeUsage } from "./harness.mjs";
+import { builtApp, checkThresholds, cliOptions, cpuPercent, here, idleCpuPercent, openApp, percentile, readJson, seededRandom, serveApp, summarize, treeUsage } from "./harness.mjs";
 
 const { opt } = cliOptions();
 const profileName = opt("--profile", "quick");
@@ -111,8 +111,6 @@ const tauriStub = ({ origin, specs }) => {
     },
   };
 };
-
-const QUIET_BEFORE_IDLE_MS = 20000;
 
 const specs = Object.fromEntries(docs.filter((d) => d.annotationsPerPage > 0).map((d) => [d.path, { pages: d.pages, annotationsPerPage: d.annotationsPerPage, inkHeavy: !!d.inkHeavy }]));
 const app = await openApp(tauriStub, { origin, specs });
@@ -297,10 +295,7 @@ const drawn = [...added.values()].reduce((a, b) => a + b, 0);
 await gc();
 const end = await sample("end");
 const workerHeapMb = await pdfWorkerHeapMb();
-await page.waitForTimeout(QUIET_BEFORE_IDLE_MS);
-const idleA = treeUsage();
-await page.waitForTimeout(5000);
-const idleB = treeUsage();
+const idlePercent = await idleCpuPercent(page);
 const unknown = await page.evaluate(() => [...window.__perfUnknown]);
 await app.close();
 server.close();
@@ -329,7 +324,7 @@ const results = {
   pdf_worker_heap_end_mb: workerHeapMb,
   canvas_peak_mb: Math.max(...samples.map((s) => s.canvasMb)),
   cpu_busy_percent: cpuPercent(busyStart, busyEnd),
-  cpu_idle_percent: cpuPercent(idleA, idleB),
+  cpu_idle_percent: idlePercent,
   annotations_drawn: drawn,
   annotations_lost: lost,
   dirty_tabs_lost: lostDirty.length,

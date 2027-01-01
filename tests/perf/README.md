@@ -67,7 +67,7 @@ annotations are handed to the app as if read from the file.
 
 Limits are in `tabs-thresholds.json`.
 
-Idle CPU is measured 20 s after the last save. V8 runs two "reduce memory" collections
+Both tests measure idle CPU 20 s after the last action. V8 runs two "reduce memory" collections
 over the whole heap once the work stops. They take 0.2 to 0.6 s of CPU once and are not
 work the app keeps doing. They came 8 to 13 s after the last save in 12 runs on GitHub,
 then the app stayed quiet until 27 s. A window that starts earlier can catch them and read 5 to
