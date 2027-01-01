@@ -816,7 +816,7 @@ viewer.overlayEvents.onPick((ann, ov) => {
 });
 
 viewer.onLayoutChanged((pageViews) => {
-  toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+  toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
   for (const pv of pageViews) {
     pv.builtOverlay?.setTool(tools.tool);
     pv.builtOverlay?.refreshStyle();
@@ -870,7 +870,7 @@ const readerDeps = (kind: OpenReader): BookReaderDeps => ({
     if (title) toolbar.updateLayout(...spreadLayout(kind === "book" ? epubReader.spreadState : "1"));
     else {
       if (bookInfoOpen) { infoPanel.close(); bookInfoOpen = false; }
-      toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+      toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
     }
     if (title) {
       toolbar.setDocTitle(title, false);
@@ -920,9 +920,8 @@ const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
 
 let bookInfoOpen = false;
 
-function spreadLayout(spread: Spread): [number, "vertical", number, boolean] {
-  const n = spread === "1" ? 1 : 2;
-  return [n, "vertical", n, spread === "2-even"];
+function spreadLayout(spread: Spread): [number, "vertical", boolean] {
+  return [spread === "1" ? 1 : 2, "vertical", spread === "2-even"];
 }
 
 function toggleBookInfo(): void {
@@ -1279,7 +1278,7 @@ const openingChoice = new OpeningChoice({
 function layOutPages(columns: number | null, even: boolean, scroll: "vertical" | "horizontal"): void {
   if (columns !== viewer.forcedColumns || even !== viewer.evenSpread) viewer.setColumns(columns, even);
   if (scroll !== viewer.scrollMode) viewer.setScrollMode(scroll);
-  toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+  toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
 }
 
 const TOUR_ROOM_FOR_VOICES = 900;
@@ -1757,12 +1756,12 @@ toolbar.on(async (e) => {
       if (epubReader.isOpen) { epubReader.setSpread(e.n === 1 ? "1" : e.even ? "2-even" : "2-odd"); break; }
       viewer.setColumns(e.n, e.even ?? false);
       if (e.n != null && viewer.scrollMode === "horizontal") viewer.setScrollMode("vertical");
-      toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+      toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
       break;
 
     case "scroll-mode":
       viewer.setScrollMode(e.mode);
-      toolbar.updateLayout(viewer.forcedColumns, viewer.scrollMode, viewer.columnCount, viewer.evenSpread);
+      toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
       break;
 
     case "info":
