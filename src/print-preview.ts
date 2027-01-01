@@ -1,5 +1,6 @@
 import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT } from "./icons";
 import type { Translations } from "./i18n";
+import { limitToPages } from "./page-field";
 import { A4_SHEET, isCropped, paperLabel, partOnPaper, placePage, sheetOfPage, type Sheet } from "./print-layout";
 import type { PrintSource } from "./print-source";
 
@@ -53,6 +54,7 @@ export class PrintPreview {
     this.input.inputMode = "numeric";
     this.input.autocomplete = "off";
     this.input.addEventListener("focus", () => this.input.select());
+    limitToPages(this.input, () => this.source?.pageCount ?? 1);
     this.input.addEventListener("input", () => {
       this.input.value = this.input.value.replace(/[^0-9]/g, "").slice(0, 6);
     });

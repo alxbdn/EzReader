@@ -54,6 +54,16 @@ describe("split dialog", () => {
     expect(requests[0].ranges).toHaveLength(4);
   });
 
+  it("forgets the pages that the next document does not have", () => {
+    const { modal } = open(12);
+    const groups = write("split-every-n", "10");
+    const ranges = write("split-custom-input", "1-10");
+    expect(ranges.placeholder).toBe("1-3, 5");
+    modal.close();
+    modal.open(4);
+    expect([groups.value, ranges.value, ranges.placeholder]).toEqual(["4", "", "1-2, 4"]);
+  });
+
   it("marks the choice with the outline of its card only", () => {
     const { modal } = open(4);
     expect(modal.box.querySelectorAll(".ez-radio-card > .ez-radio-input")).toHaveLength(3);

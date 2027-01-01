@@ -118,6 +118,29 @@ describe("pages of the print dialog", () => {
   });
 });
 
+describe("wrong pages in the print dialog", () => {
+  it("does not print the whole document for a range that goes backwards", async () => {
+    const { sent } = await open();
+    const button = field<HTMLButtonElement>("print-confirm-btn");
+    pick("print-range", "custom");
+    choose("print-range-input", "3-1", "input");
+    expect(field("print-range-input").classList.contains("invalid")).toBe(true);
+    expect(button.disabled).toBe(true);
+    print();
+    expect(sent).toHaveLength(0);
+    choose("print-range-input", "3-", "input");
+    expect(button.disabled).toBe(false);
+    print();
+    expect(sent[0]!.pageRange).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+
+  it("keeps Print off without a printer", async () => {
+    await open({ printers: [] });
+    pick("print-range", "current");
+    expect(field<HTMLButtonElement>("print-confirm-btn").disabled).toBe(true);
+  });
+});
+
 describe("print preview", () => {
   it("opens on the page being read", async () => {
     const { drawn } = await open({ current: 3 });

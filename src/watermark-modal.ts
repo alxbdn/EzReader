@@ -1,5 +1,6 @@
 import { Modal } from "./modal";
 import { ICON_COPY, ICON_LOCK, ICON_WATERMARK } from "./icons";
+import { limitToPages, pageExample } from "./page-field";
 import { parsePageRange } from "./page-range";
 import { newCopyCode, prepareWatermark, watermarkPhrase, WATERMARK_MAX_CHARS, type PreparedWatermark, type WatermarkOptions, type WatermarkSeed } from "./watermark";
 
@@ -104,7 +105,7 @@ export class WatermarkModal extends Modal {
       pageSeg.append(b);
     }
     this.pageInput = this.el("input", "ez-input wm-page-input");
-    this.pageInput.placeholder = "1-3, 5";
+    limitToPages(this.pageInput, () => this.total);
     this.pageInput.addEventListener("input", () => this.changed());
     this.pageField.append(this.el("span", "settings-label", "wmPages", "Pages"), pageSeg, this.pageInput);
 
@@ -264,6 +265,7 @@ export class WatermarkModal extends Modal {
     this.total = pages.total;
     this.choice = "all";
     this.pageInput.value = "";
+    this.pageInput.placeholder = pageExample(this.total);
     this.shownPage = 0;
     this.date = today;
     this.code = this.ownCode = newCopyCode();

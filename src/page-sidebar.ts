@@ -1,6 +1,7 @@
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_PLUS, ICON_TOC, ICON_TRASH, ICON_TURN_LEFT } from "./icons";
 import { bookmarkLabels, buildBookmarkCorner, renderBookmarkRows, syncBookmarkCorner } from "./bookmarks";
 import { slideIn } from "./motion";
+import { limitToPages } from "./page-field";
 import { PageGrid, type DragZone } from "./page-grid";
 import { FoldingSection } from "./panel-section";
 import { buildRenameField } from "./rename-field";
@@ -412,6 +413,7 @@ export class PageSidebar {
     this.pageInput.spellcheck = false;
     this.title(this.pageInput, "ttPageInput", "Type a page number, then Enter");
     this.pageInput.addEventListener("focus", () => this.pageInput.select());
+    limitToPages(this.pageInput, () => this.thumbs.length);
     this.pageInput.addEventListener("input", () => {
       this.pageInput.value = this.pageInput.value.replace(/[^0-9]/g, "").slice(0, 6);
       this.sizePageInput();

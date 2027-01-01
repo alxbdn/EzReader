@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DOC, expect, start, test } from "./fixture";
 import { calls, drag, emit, pageBox, settle } from "./helpers";
 
@@ -404,6 +404,39 @@ test.describe("windows and files", () => {
     const fill = await dialog.locator(".btn-primary").evaluate((b) => getComputedStyle(b).backgroundColor);
     await expect(dialog.locator(".ez-card.active")).toHaveCSS("background-color", fill);
     await expect(dialog.locator(".ez-card.active")).toHaveText(/^JPEG/);
+  });
+
+  test("no field takes a page that the document does not have", async ({ page }) => {
+    await start(page, { doc: true });
+    const count = await page.locator("#page-sidebar [data-page]").count();
+    const missing = String(count + 1);
+    const refuses = async (field: Locator) => {
+      await field.fill("");
+      await field.pressSequentially(`1, ${missing}`);
+      await expect(field).toHaveValue(`1, ${missing.slice(0, -1)}`);
+      await field.evaluate((e: HTMLInputElement, text) => { e.value = text; e.select(); }, missing);
+      await field.press("Control+x");
+      await expect(field).toHaveValue("");
+      await field.press("Control+v");
+      await expect(field).toHaveValue("");
+      await field.pressSequentially(String(count));
+      await expect(field).toHaveValue(String(count));
+    };
+
+    await menuEntry(page, 0, /Export/);
+    await refuses(page.locator(".export-box input[type=text]").first());
+    await page.keyboard.press("Escape");
+    await menuEntry(page, 1, /Split/);
+    await refuses(page.locator("#split-custom-input"));
+    const groups = page.locator("#split-every-n");
+    await groups.press("Control+a");
+    await groups.pressSequentially(missing);
+    await expect(groups).toHaveValue(missing.slice(0, -1));
+    await page.keyboard.press("Escape");
+    await settle(page, 200);
+    await page.keyboard.press("Control+p");
+    await page.locator(".print-box label:has(input[value=custom])").click();
+    await refuses(page.locator("#print-range-input"));
   });
 
   test("export the text to Word", async ({ page }) => {
