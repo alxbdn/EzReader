@@ -3,7 +3,7 @@ import type { ToolbarEvent } from "./toolbar";
 const BLOCKED = new Set<ToolbarEvent["type"]>([
   "save", "save-as", "export", "compress", "watermark", "rotate", "rename", "split",
   "insert-blank", "insert-pdf", "insert-image", "insert-image-page", "extract-pages", "adjust", "image-browse", "stamp-create",
-  "find-fields", "signature", "signature-use", "draft-apply", "style-change", "redact-all",
+  "find-fields", "signature", "signature-use", "style-change", "redact-all",
   "undo", "redo", "duplicate",
 ]);
 

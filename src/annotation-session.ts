@@ -1,30 +1,25 @@
 import type { Annotation } from "./models";
 
-function redactionsOf(anns: Annotation[]): string {
-  return JSON.stringify(anns.filter((a) => a.kind === "redact"));
-}
-
 interface State {
   refs: Annotation[];
   pinned: Map<Annotation, string>;
 }
 
-export interface Snapshot {
-  annotations: State;
-  redactions: string;
-  dirty: boolean;
+interface Step {
+  before: State;
+  undo: State[];
+  redo: State[];
 }
 
-export interface AnnotationSessionOptions {
-  gateEnabled?: () => boolean;
-  isDirty?: () => boolean;
+export interface Gesture {
+  update(fn: () => void): void;
+  end(): void;
 }
 
 export interface AnnotationSnapshot {
   pages: Map<number, Annotation[]>;
   undo: State[];
   redo: State[];
-  draft: Snapshot | null;
 }
 
 export class AnnotationSession {
@@ -33,15 +28,10 @@ export class AnnotationSession {
   private pages = new Map<number, Annotation[]>();
   private undoStack: State[] = [];
   private redoStack: State[] = [];
-  private draft: Snapshot | null = null;
-  private candidate: Snapshot | null = null;
-  private depth = 0;
+  private changing = false;
 
   private changeHandlers: (() => void)[] = [];
-  private pendingHandlers: ((pending: boolean) => void)[] = [];
   private contentHandlers: (() => void)[] = [];
-
-  constructor(private readonly opts: AnnotationSessionOptions = {}) {}
 
   forPage(page: number): readonly Annotation[] {
     return this.pages.get(page) ?? [];
@@ -61,26 +51,30 @@ export class AnnotationSession {
     return this.pages.size === 0;
   }
 
-  get pending(): boolean {
-    return this.draft !== null;
-  }
-
   get canUndo(): boolean { return this.undoStack.length > 0; }
   get canRedo(): boolean { return this.redoStack.length > 0; }
 
   onChange(h: () => void): void { this.changeHandlers.push(h); }
-  onPendingChange(h: (pending: boolean) => void): void { this.pendingHandlers.push(h); }
   onContentChange(h: () => void): void { this.contentHandlers.push(h); }
 
-  change(fn: () => void): void {
-    if (this.depth === 0) this.begin([]);
-    this.depth++;
-    try {
-      fn();
-    } finally {
-      this.depth--;
-    }
-    if (this.depth === 0) this.finish();
+  change(fn: () => void): void { this.run([], fn); }
+
+  edit(ann: Annotation, fn: () => void): void { this.run([ann], fn); }
+
+  gesture(ann: Annotation, { live = false }: { live?: boolean } = {}): Gesture {
+    let step: Step | null = null;
+    const isLast = (s: Step): boolean => this.undoStack.at(-1) === s.before;
+    return {
+      update: (fn) => {
+        if (step && isLast(step)) this.mutate(fn);
+        else step = this.record([ann], fn);
+        if (step && live) this.emitChange();
+      },
+      end: () => {
+        if (step && isLast(step) && !this.takeBackIfSame(step) && !live) this.emitChange();
+        step = null;
+      },
+    };
   }
 
   add(ann: Annotation): void {
@@ -102,35 +96,19 @@ export class AnnotationSession {
     return true;
   }
 
-  beginEdit(...changing: Annotation[]): void {
-    this.begin(changing.length > 0 ? changing : null);
-  }
-
   relocate(ann: Annotation, page: number): void {
     if (ann.page === page) return;
     const from = this.pages.get(ann.page);
     const idx = from?.indexOf(ann) ?? -1;
     if (!from || idx === -1) return;
-    from.splice(idx, 1);
-    if (from.length === 0) this.pages.delete(ann.page);
-    this.pin([ann]);
-    ann.page = page;
-    let to = this.pages.get(page);
-    if (!to) this.pages.set(page, (to = []));
-    to.push(ann);
-  }
-
-  settle(): void {
-    if (!this.candidate || this.draft) return;
-    if (redactionsOf(this.all()) === this.candidate.redactions) return;
-    this.draft = this.candidate;
-    this.candidate = null;
-    this.emitPending(true);
-  }
-
-  edited(): void {
-    this.settle();
-    this.emitChange();
+    this.edit(ann, () => {
+      from.splice(idx, 1);
+      if (from.length === 0) this.pages.delete(ann.page);
+      ann.page = page;
+      let to = this.pages.get(page);
+      if (!to) this.pages.set(page, (to = []));
+      to.push(ann);
+    });
   }
 
   undo(): boolean {
@@ -141,39 +119,16 @@ export class AnnotationSession {
     return this.step(this.redoStack, this.undoStack);
   }
 
-  apply(): void {
-    if (!this.draft) return;
-    this.draft = null;
-    this.emitPending(false);
-  }
-
-  discard(): boolean | null {
-    const draft = this.draft;
-    if (!draft) return null;
-    this.pushUndo();
-    this.redoStack = [];
-    this.restore(draft.annotations);
-    this.draft = null;
-    this.candidate = null;
-    this.emitPending(false);
-    return draft.dirty;
-  }
-
   load(anns: Annotation[]): void {
     this.setAll(anns);
     this.undoStack = [];
     this.redoStack = [];
-    this.candidate = null;
-    if (this.draft) {
-      this.draft = null;
-      this.emitPending(false);
-    }
   }
 
   snapshot(): AnnotationSnapshot {
     const pages = new Map<number, Annotation[]>();
     for (const [n, list] of this.pages) pages.set(n, [...list]);
-    return { pages, undo: [...this.undoStack], redo: [...this.redoStack], draft: this.draft };
+    return { pages, undo: [...this.undoStack], redo: [...this.redoStack] };
   }
 
   restoreParked(s: AnnotationSnapshot): void {
@@ -181,54 +136,59 @@ export class AnnotationSession {
     this.emitContent();
     this.undoStack = [...s.undo];
     this.redoStack = [...s.redo];
-    this.candidate = null;
-    this.depth = 0;
-    const was = this.draft !== null;
-    this.draft = s.draft;
-    if (was !== (s.draft !== null)) this.emitPending(s.draft !== null);
   }
 
   clear(): void {
     this.load([]);
   }
 
-  private begin(changing: readonly Annotation[] | null): void {
-    const before = this.capture();
-    this.pushUndo(before);
-    this.redoStack = [];
-    this.candidate = null;
-    if (!this.draft && this.opts.gateEnabled?.() !== false) {
-      this.candidate = {
-        annotations: before,
-        redactions: redactionsOf(this.all()),
-        dirty: this.opts.isDirty?.() ?? false,
-      };
+  private run(edited: readonly Annotation[], fn: () => void): void {
+    if (this.changing) {
+      this.pin(edited);
+      fn();
+    } else if (this.record(edited, fn)) {
+      this.emitChange();
     }
-    if (changing) this.pin(changing);
-    else this.pinAll();
   }
 
-  private finish(): void {
-    this.settle();
-    this.emitChange();
+  private record(edited: readonly Annotation[], fn: () => void): Step | null {
+    const step: Step = { before: this.capture(), undo: this.undoStack, redo: this.redoStack };
+    this.undoStack = [...step.undo, step.before].slice(-AnnotationSession.MAX_HISTORY);
+    this.pin(edited);
+    this.mutate(fn);
+    if (this.takeBackIfSame(step)) return null;
+    this.redoStack = [];
+    return step;
+  }
+
+  private mutate(fn: () => void): void {
+    this.changing = true;
+    try {
+      fn();
+    } finally {
+      this.changing = false;
+    }
+  }
+
+  private takeBackIfSame({ before, undo, redo }: Step): boolean {
+    const now = this.all();
+    const same = now.length === before.refs.length
+      && before.refs.every((ann, i) => ann === now[i])
+      && [...before.pinned].every(([ann, json]) => JSON.stringify(ann) === json);
+    if (!same) return false;
+    this.undoStack = undo;
+    this.redoStack = redo;
+    return true;
   }
 
   private capture(): State {
     return { refs: this.all(), pinned: new Map() };
   }
 
-  private heldStates(): Set<State> {
-    const held = new Set([...this.undoStack, ...this.redoStack]);
-    if (this.candidate) held.add(this.candidate.annotations);
-    if (this.draft) held.add(this.draft.annotations);
-    return held;
-  }
-
-  private pin(changing: readonly Annotation[]): void {
-    const held = this.heldStates();
-    for (const ann of changing) {
+  private pin(edited: readonly Annotation[]): void {
+    for (const ann of edited) {
       let json: string | null = null;
-      for (const state of held) {
+      for (const state of [...this.undoStack, ...this.redoStack]) {
         if (state.pinned.has(ann) || !state.refs.includes(ann)) continue;
         json ??= JSON.stringify(ann);
         state.pinned.set(ann, json);
@@ -236,30 +196,11 @@ export class AnnotationSession {
     }
   }
 
-  private pinAll(): void {
-    const json = new Map<Annotation, string>();
-    for (const state of this.heldStates()) {
-      for (const ann of state.refs) {
-        if (state.pinned.has(ann)) continue;
-        let text = json.get(ann);
-        if (text === undefined) json.set(ann, (text = JSON.stringify(ann)));
-        state.pinned.set(ann, text);
-      }
-    }
-  }
-
-  private pushUndo(state = this.capture()): void {
-    this.undoStack.push(state);
-    if (this.undoStack.length > AnnotationSession.MAX_HISTORY) this.undoStack.shift();
-  }
-
   private step(from: State[], to: State[]): boolean {
     const state = from.pop();
     if (state === undefined) return false;
     to.push(this.capture());
     this.restore(state);
-    this.candidate = null;
-    if (this.draft && redactionsOf(this.all()) === this.draft.redactions) this.apply();
     return true;
   }
 
@@ -282,5 +223,4 @@ export class AnnotationSession {
 
   private emitChange(): void { this.changeHandlers.forEach((h) => h()); this.emitContent(); }
   private emitContent(): void { this.contentHandlers.forEach((h) => h()); }
-  private emitPending(p: boolean): void { this.pendingHandlers.forEach((h) => h(p)); }
 }

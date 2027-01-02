@@ -362,10 +362,7 @@ export class ActiveDocument {
     private readonly host: DocumentHost,
     private readonly view: DocumentViewPort,
   ) {
-    this.annotations = new AnnotationSession({
-      gateEnabled: () => false,
-      isDirty: () => this.session.isDirty,
-    });
+    this.annotations = new AnnotationSession();
     this.session = new DocumentSession(
       {
         annotations: () => this.annotations.all(),
@@ -538,7 +535,6 @@ export class ActiveDocument {
   async openRecovered(copy: RecoveredDocument): Promise<boolean> {
     const { filePath, savePath, sourceUnchanged, state } = copy;
     this.placeReady = false;
-    this.annotations.apply();
     try {
       const workingCopy = await this.showInViewer(filePath, false, state);
       this.pageEditor.clear();
@@ -595,7 +591,6 @@ export class ActiveDocument {
     this.rememberPlace();
     this.placeReady = false;
     this.session.forgetName();
-    this.annotations.apply();
     if (password) {
       await this.openProtected(path, password);
       if (this.session.isOpen) opened();
@@ -668,7 +663,6 @@ export class ActiveDocument {
 
   async toTransfer(): Promise<{ args: StartupArgs; name: string | null }> {
     const page = this.view.currentPage();
-    this.annotations.apply();
     const base = { shouldPrint: false, page };
     if (this.session.isProtected) {
       return { args: { ...base, filePath: this.session.sourcePath, password: this.session.filePassword }, name: null };
@@ -790,14 +784,6 @@ export class ActiveDocument {
     await this.pageEditor.step(redo);
   }
 
-  discardDraft(): void {
-    const dirty = this.annotations.discard();
-    if (dirty === null) return;
-    this.view.dropSelection();
-    this.view.syncOverlays();
-    this.setDirty(dirty || this.session.pendingName !== null);
-  }
-
   deletePages(pages: readonly number[]): Promise<"done" | "cannot-delete-all" | "skipped"> {
     return this.pageEditor.deletePages(pages);
   }
@@ -828,7 +814,6 @@ export class ActiveDocument {
 
   park(): ParkedDocument | null {
     if (!this.shownPath || !this.view.isLoaded()) return null;
-    this.annotations.apply();
     this.rememberPlace();
     this.placeReady = false;
     void this.recovery.flush();
