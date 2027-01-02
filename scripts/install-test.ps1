@@ -57,8 +57,7 @@ function Get-InstalledExe($install) {
     $dir = $install.InstallLocation
     if (-not $dir) { $dir = Split-Path ($install.UninstallString -replace '"', '') }
     $dir = $dir.Trim('"')
-    Get-ChildItem $dir -Filter *.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notmatch '^uninstall' } | Select-Object -First 1
+    Get-Item (Join-Path $dir "ezreader.exe") -ErrorAction SilentlyContinue
 }
 
 function Install-Nsis($path) {
@@ -71,7 +70,7 @@ function Test-Launch($start, $name) {
     & $start
     Start-Sleep -Seconds 8
     $proc = Get-Process -ErrorAction SilentlyContinue |
-        Where-Object { $before -notcontains $_.Id -and ($_.ProcessName -match 'ezreader') }
+        Where-Object { $before -notcontains $_.Id -and ($_.ProcessName -eq 'ezreader') }
     Check ($null -ne $proc) "$name starts and keeps running"
     $proc | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
@@ -171,7 +170,8 @@ Check ((Get-Default "$pdfShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}") -eq $p
 Check ((Get-Default "HKCU:\Software\Classes\CLSID\$thumbClsid\InprocServer32") -eq $shellDll) "the thumbnail class points to the add-in"
 $folderMenu = "HKCU:\Software\Classes\Directory\shell\EzReader"
 if ($exe) {
-    Check ((Get-Default "$folderMenu\command") -eq "`"$($exe.FullName)`" `"%1`"") "the menu of a folder starts the installed EzReader"
+    $command = Get-Default "$folderMenu\command"
+    Check ($command -eq "`"$($exe.FullName)`" `"%1`"") "the menu of a folder starts the installed EzReader (found $command)"
     $verb = (New-Object -ComObject Shell.Application).NameSpace($work).ParseName("A folder").Verbs() |
         Where-Object { $_.Name -replace '&', '' -eq "Open with EzReader" }
     Check ($null -ne $verb) "File Explorer shows EzReader in the menu of a folder"
