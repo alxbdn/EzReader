@@ -92,21 +92,53 @@ async function answerRecovery(label) {
 }
 
 afterEach(async (t) => {
-  if (driver && (t.passed === false || process.exitCode)) {
-    try {
-      writeFileSync(join(SHOTS, `${t.name.replace(/[^\w-]+/g, "_")}.png`), await driver.takeScreenshot(), "base64");
-    } catch {}
-    if (process.platform === "win32") {
-      try {
-        const lines = execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'ezreader*' } | ForEach-Object { $_.CommandLine }"], { encoding: "utf8" });
-        writeFileSync(join(SHOTS, `${t.name.replace(/[^\w-]+/g, "_")}.cmdline.txt`), lines);
-      } catch {}
-    }
-  }
+  if (driver && (t.passed === false || process.exitCode)) await recordFailure(join(SHOTS, t.name.replace(/[^\w-]+/g, "_")));
   await driver?.quit().catch(() => {});
   driver = undefined;
   await stopDriver();
 });
+
+async function recordFailure(file) {
+  const orError = (answer) => answer.catch((e) => ({ error: String(e) }));
+  if (process.platform === "win32") {
+    try {
+      execFileSync("powershell", ["-NoProfile", "-Command", `
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -Name Screen -Namespace App -MemberDefinition '
+          [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] edges);'
+        [void][App.Screen]::SetProcessDPIAware()
+        $window = (Get-Process ezreader | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
+        $edges = New-Object int[] 4
+        if (-not [App.Screen]::GetWindowRect($window, $edges)) { exit 1 }
+        $size = New-Object System.Drawing.Size ($edges[2] - $edges[0]), ($edges[3] - $edges[1])
+        $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+        [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($edges[0], $edges[1], 0, 0, $size)
+        $picture.Save($env:SCREEN_FILE)`], { env: { ...process.env, SCREEN_FILE: `${file}.screen.png` }, stdio: "ignore" });
+    } catch {}
+    try {
+      const lines = execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'ezreader*' } | ForEach-Object { $_.CommandLine }"], { encoding: "utf8" });
+      writeFileSync(`${file}.cmdline.txt`, lines);
+    } catch {}
+  }
+  try {
+    writeFileSync(`${file}.png`, await driver.takeScreenshot(), "base64");
+  } catch {}
+  const state = {
+    windows: await orError(driver.getAllWindowHandles()),
+    attachedTo: await orError(driver.getWindowHandle()),
+    page: await orError(driver.executeScript(() => ({
+      url: location.href,
+      readyState: document.readyState,
+      visibility: document.visibilityState,
+      focused: document.hasFocus(),
+      ageMs: Math.round(performance.now()),
+      files: performance.getEntriesByType("resource").map((r) => ({ name: r.name, startMs: Math.round(r.startTime), tookMs: Math.round(r.duration), status: r.responseStatus })),
+      html: document.documentElement.outerHTML.slice(0, 20000),
+    }))),
+  };
+  writeFileSync(`${file}.state.json`, JSON.stringify(state, null, 2));
+}
 
 async function stopDriver() {
   if (!driverProc) return;
