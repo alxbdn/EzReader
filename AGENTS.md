@@ -5,7 +5,7 @@
 - Omit code comments in every language; use clear names, and put rationale in PR descriptions or `docs/`. Keep only tool-required directives (`// @vitest-environment`, `/// # Safety` on public `unsafe fn`, pinned action labels `@<sha> # v1.2.3`, shebangs).
 - Add every new UI string to all 20 locales in `src/i18n.ts`.
 - Keep EzReader local and offline (only the GitHub release check touches the network).
-- Check every file path in a Tauri command with `crate::grants::check` or `crate::grants::check_all`.
+- Take every file path in a Tauri command as a `crate::grants::RequestedPath`, and turn it into a granted path with `.file()?` (read and write), `.reading()?` (read only) or `.folder()?`. Functions that open or write a file for a command take `&GrantedFile`, `&ReadOnlyFile` or `&GrantedFolder`, not a `&str` or a `&Path`. Add a test that the command refuses a path that was not granted.
 - Build Tauri windows off the UI thread (`#[tauri::command(async)]`, `async fn`, or `spawn_blocking`) so Windows WebView2 stays responsive.
 - Never install a global keyboard hook (`WH_KEYBOARD_LL`) in Windows helpers such as Quick Look; antivirus tools flag it as a keylogger. Track focus with `SetWinEventHook` and claim keys with `RegisterHotKey` only while they are needed. Give every shipped `.exe` version info and the app icon.
 

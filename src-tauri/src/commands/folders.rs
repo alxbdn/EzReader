@@ -1,8 +1,9 @@
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::error::{CmdResult, ErrorCode, PdfError};
+use crate::error::CmdResult;
 use crate::folders::{Entry, Folders, SavedFolder};
+use crate::grants::RequestedPath;
 
 pub fn store_for(app: &AppHandle) -> tauri::Result<Folders> {
     let chosen = std::env::var_os("EZREADER_FOLDERS_FILE").filter(|_| cfg!(debug_assertions));
@@ -37,12 +38,13 @@ pub fn pick_folder(app: AppHandle) -> CmdResult<Option<SavedFolder>> {
     add(&app, &path.to_string_lossy())
 }
 
+fn opened_folder(path: &RequestedPath) -> CmdResult<String> {
+    Ok(path.opened()?.to_string_lossy().into_owned())
+}
+
 #[tauri::command(async)]
-pub fn save_folder(app: AppHandle, path: String) -> CmdResult<Option<SavedFolder>> {
-    if !crate::grants::is_granted_file(&path) {
-        return Err(PdfError::new(ErrorCode::NotAllowed, format!("not a folder you opened: {path}")));
-    }
-    add(&app, &path)
+pub fn save_folder(app: AppHandle, path: RequestedPath) -> CmdResult<Option<SavedFolder>> {
+    add(&app, &opened_folder(&path)?)
 }
 
 #[tauri::command(async)]
@@ -66,4 +68,18 @@ pub fn open_folder_file(app: AppHandle, path: String) -> CmdResult<()> {
         crate::allow_reading(&app, &path);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{assert_refused, not_granted, requested};
+
+    #[test]
+    fn only_a_folder_that_was_opened_can_be_saved() {
+        let folder = not_granted("opened-folder");
+        assert_refused("save a folder", opened_folder(&requested(&folder)));
+        crate::grants::allow_file(&folder.to_string_lossy());
+        assert_eq!(opened_folder(&requested(&folder)).unwrap(), folder.to_string_lossy());
+    }
 }

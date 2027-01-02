@@ -4,7 +4,7 @@ use crate::commands::compress::{compress_to_bytes, Job};
 use crate::commands::files::{load_picture, picture_from_bytes};
 use crate::error::ErrorCode;
 use crate::pdf::document::page_count;
-use crate::test_util::{fixture, tmp};
+use crate::test_util::{fixture, granted_tmp, requested, tmp};
 
 fn damaged(base: Vec<u8>) -> impl Strategy<Value = Vec<u8>> {
     let len = base.len();
@@ -60,7 +60,7 @@ proptest! {
 #[test]
 fn a_file_that_is_not_a_pdf_is_an_error() {
     for (name, bytes) in [("empty.pdf", &b""[..]), ("text.pdf", b"hello"), ("png.pdf", &read("ocr-hello.png"))] {
-        let path = tmp(name);
+        let path = granted_tmp(name);
         std::fs::write(&path, bytes).unwrap();
         assert!(page_count(&path).is_err(), "{name}");
         let _ = std::fs::remove_file(path);
@@ -71,7 +71,7 @@ fn a_file_that_is_not_a_pdf_is_an_error() {
 fn an_oversized_picture_is_refused_before_reading() {
     let path = tmp("huge.png");
     std::fs::File::create(&path).unwrap().set_len(65 * 1024 * 1024).unwrap();
-    assert_eq!(load_picture(path.clone()).unwrap_err().code, ErrorCode::TooLarge);
+    assert_eq!(load_picture(requested(&path)).unwrap_err().code, ErrorCode::TooLarge);
     let _ = std::fs::remove_file(path);
 }
 
@@ -79,6 +79,6 @@ fn an_oversized_picture_is_refused_before_reading() {
 fn a_picture_named_like_another_file_is_refused() {
     let path = tmp("script.bat");
     std::fs::write(&path, read("ocr-hello.png")).unwrap();
-    assert_eq!(load_picture(path.clone()).unwrap_err().code, ErrorCode::NotAnImage);
+    assert_eq!(load_picture(requested(&path)).unwrap_err().code, ErrorCode::NotAnImage);
     let _ = std::fs::remove_file(path);
 }

@@ -1,14 +1,15 @@
 use crate::convert::{convert, Format, TextDoc};
 use crate::error::{CmdResult, ErrorCode, PdfError};
+use crate::grants::RequestedPath;
 use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[tauri::command]
-pub async fn convert_text(doc: TextDoc, format: String, output: String) -> CmdResult<()> {
+pub async fn convert_text(doc: TextDoc, format: String, output: RequestedPath) -> CmdResult<()> {
     let format =
         Format::parse(&format).ok_or_else(|| PdfError::new(ErrorCode::Other, format!("unknown format: {format}")))?;
-    crate::grants::check(&output)?;
-    let ext = std::path::Path::new(&output).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    let output = output.file()?;
+    let ext = output.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if ext.as_deref() != Some(format.extension()) {
         return Err(PdfError::new(
             ErrorCode::InvalidName,
@@ -55,20 +56,18 @@ pub fn save_as_dialog(app: AppHandle, suggested: String, format: String) -> CmdR
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{assert_refused, not_granted, requested, tmp};
 
-    fn out(name: &str) -> String {
-        std::env::temp_dir()
-            .join(format!("ezreader-convert-{}-{name}", std::process::id()))
-            .to_string_lossy()
-            .into_owned()
+    fn convert_sample(format: &str, output: impl AsRef<std::path::Path>) -> CmdResult<()> {
+        let sample = crate::convert::tests::sample();
+        tauri::async_runtime::block_on(convert_text(sample, format.into(), requested(output)))
     }
 
     #[test]
     fn writes_each_format_to_a_matching_file() {
         for (format, name) in [("txt", "a.txt"), ("html", "a.html"), ("docx", "a.docx"), ("xlsx", "a.xlsx")] {
-            let path = out(name);
-            tauri::async_runtime::block_on(convert_text(crate::convert::tests::sample(), format.into(), path.clone()))
-                .unwrap();
+            let path = tmp(&format!("convert-{name}"));
+            convert_sample(format, &path).unwrap();
             assert!(std::fs::metadata(&path).unwrap().len() > 0, "{format}");
             let _ = std::fs::remove_file(path);
         }
@@ -76,13 +75,14 @@ mod tests {
 
     #[test]
     fn refuses_an_unknown_format_or_a_wrong_extension() {
-        let bad =
-            tauri::async_runtime::block_on(convert_text(crate::convert::tests::sample(), "pdf".into(), out("a.pdf")));
-        assert_eq!(bad.unwrap_err().code, ErrorCode::Other);
-        let path = out("a.doc");
-        let wrong =
-            tauri::async_runtime::block_on(convert_text(crate::convert::tests::sample(), "docx".into(), path.clone()));
-        assert_eq!(wrong.unwrap_err().code, ErrorCode::InvalidName);
+        assert_eq!(convert_sample("pdf", tmp("convert-a.pdf")).unwrap_err().code, ErrorCode::Other);
+        let path = tmp("convert-a.doc");
+        assert_eq!(convert_sample("docx", &path).unwrap_err().code, ErrorCode::InvalidName);
         assert!(!std::path::Path::new(&path).exists());
+    }
+
+    #[test]
+    fn refuses_an_output_that_was_not_granted() {
+        assert_refused("convert", convert_sample("txt", not_granted("a.txt")));
     }
 }

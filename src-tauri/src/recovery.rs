@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil::write_atomic;
+use crate::grants::GrantedFile;
 
 const LOCK: &str = "lock";
 
@@ -43,10 +44,10 @@ struct Session {
     _lock: File,
 }
 
-pub struct NewCopy<'a> {
-    pub base: Option<&'a Path>,
+pub struct NewCopy {
+    pub base: Option<GrantedFile>,
     pub name: String,
-    pub save_path: Option<String>,
+    pub save_path: Option<GrantedFile>,
     pub state: Value,
 }
 
@@ -157,9 +158,10 @@ impl RecoveryStore {
             *own = Some(self.start_session()?);
         }
         let session = own.as_mut().ok_or("no recovery folder")?;
+        let save_path = copy.save_path.map(|path| path.to_string_lossy().into_owned());
         let before = session.entries.get(key);
         let revision = before.map_or(0, |e| e.revision) + u32::from(copy.base.is_some());
-        let pdf = match (copy.base, before) {
+        let pdf = match (&copy.base, before) {
             (Some(base), _) => {
                 let pdf = format!("{key}-{revision}.pdf");
                 copy_contents(base, &session.dir.join(&pdf))?;
@@ -169,21 +171,19 @@ impl RecoveryStore {
             (None, None) => return Err("this document has no recovery copy yet".into()),
         };
         let stamp = match before {
-            Some(entry) if entry.save_path == copy.save_path => entry.stamp.clone(),
-            _ => copy.save_path.as_deref().and_then(stamp_of),
+            Some(entry) if entry.save_path == save_path => entry.stamp.clone(),
+            _ => save_path.as_deref().and_then(stamp_of),
         };
         let manifest = Manifest {
             name: copy.name,
             pdf: pdf.clone(),
-            save_path: copy.save_path.clone(),
+            save_path: save_path.clone(),
             stamp: stamp.clone(),
             saved_at: millis(SystemTime::now()),
             state: copy.state,
         };
         write_manifest(&session.dir.join(format!("{key}.json")), &manifest)?;
-        let old = session
-            .entries
-            .insert(key.to_string(), Entry { pdf: pdf.clone(), revision, save_path: copy.save_path, stamp });
+        let old = session.entries.insert(key.to_string(), Entry { pdf: pdf.clone(), revision, save_path, stamp });
         if let Some(old) = old.filter(|o| o.pdf != pdf) {
             let _ = std::fs::remove_file(session.dir.join(old.pdf));
         }
@@ -314,8 +314,9 @@ mod tests {
         }
     }
 
-    fn copy<'a>(base: Option<&'a Path>, source: &Path, state: Value) -> NewCopy<'a> {
-        NewCopy { base, name: "report.pdf".into(), save_path: Some(source.to_string_lossy().into_owned()), state }
+    fn copy(base: Option<&Path>, source: &Path, state: Value) -> NewCopy {
+        let save_path = Some(GrantedFile::for_tests(source));
+        NewCopy { base: base.map(GrantedFile::for_tests), name: "report.pdf".into(), save_path, state }
     }
 
     #[test]

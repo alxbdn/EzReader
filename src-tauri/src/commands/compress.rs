@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::Emitter;
 
 use crate::fsutil;
+use crate::grants::{GrantedFile, RequestedPath};
 use crate::pdf::compress::{self, ImageSettings, BALANCED, LADDER, MAXIMUM};
 
 #[derive(Debug, Serialize)]
@@ -89,8 +90,8 @@ pub(crate) fn compress_to_bytes(
 }
 
 pub fn compress_file(
-    input_path: &str,
-    output_path: &str,
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
     level: &str,
     target_bytes: Option<u64>,
     job: &Job,
@@ -135,7 +136,7 @@ pub fn compress_file(
     Ok(CompressResult { original_bytes, compressed_bytes: bytes.len() as u64, reached_target })
 }
 
-pub fn estimate_file(input_path: &str) -> CmdResult<CompressEstimate> {
+pub fn estimate_file(input_path: &GrantedFile) -> CmdResult<CompressEstimate> {
     let original_bytes = std::fs::metadata(input_path).map_err(|e| e.to_string())?.len();
     let doc = Document::load(input_path).map_err(|e| e.to_string())?;
     let job = Job::silent();
@@ -153,18 +154,15 @@ pub struct CompressCancel(pub Arc<AtomicBool>);
 
 pub const PROGRESS_EVENT: &str = "compress-progress";
 
-#[tauri::command]
-pub async fn compress_pdf(
-    app: tauri::AppHandle,
-    cancel: tauri::State<'_, CompressCancel>,
-    input_path: String,
-    output_path: String,
+async fn compress_in_background(
+    cancel: Arc<AtomicBool>,
+    notify: impl Fn(f64) + Send + 'static,
+    (input_path, output_path): (RequestedPath, RequestedPath),
     level: String,
     target_bytes: Option<u64>,
 ) -> CmdResult<CompressResult> {
-    crate::grants::check_all([&input_path, &output_path])?;
-    let flag = cancel.0.clone();
-    flag.store(false, Ordering::Relaxed);
+    let (input, output) = (input_path.file()?, output_path.file()?);
+    cancel.store(false, Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let last = std::sync::Mutex::new(-1i64);
         let progress = |share: f64| {
@@ -172,14 +170,29 @@ pub async fn compress_pdf(
             let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
             if pct != *last {
                 *last = pct;
-                let _ = app.emit(PROGRESS_EVENT, share);
+                notify(share);
             }
         };
-        let job = Job { cancel: &flag, progress: &progress };
-        compress_file(&input_path, &output_path, &level, target_bytes, &job)
+        let job = Job { cancel: &cancel, progress: &progress };
+        compress_file(&input, &output, &level, target_bytes, &job)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn compress_pdf(
+    app: tauri::AppHandle,
+    cancel: tauri::State<'_, CompressCancel>,
+    input_path: RequestedPath,
+    output_path: RequestedPath,
+    level: String,
+    target_bytes: Option<u64>,
+) -> CmdResult<CompressResult> {
+    let notify = move |share: f64| {
+        let _ = app.emit(PROGRESS_EVENT, share);
+    };
+    compress_in_background(cancel.0.clone(), notify, (input_path, output_path), level, target_bytes).await
 }
 
 #[tauri::command]
@@ -188,16 +201,19 @@ pub fn cancel_compression(cancel: tauri::State<'_, CompressCancel>) {
 }
 
 #[tauri::command]
-pub async fn estimate_compression(input_path: String) -> CmdResult<CompressEstimate> {
-    crate::grants::check(&input_path)?;
-    tauri::async_runtime::spawn_blocking(move || estimate_file(&input_path)).await.map_err(|e| e.to_string())?
+pub async fn estimate_compression(input_path: RequestedPath) -> CmdResult<CompressEstimate> {
+    let input = input_path.file()?;
+    tauri::async_runtime::spawn_blocking(move || estimate_file(&input)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    use crate::test_util::{assert_lengths_consistent, fixture, tmp};
+    use crate::test_util::{
+        assert_lengths_consistent, assert_refused, granted_fixture as fixture, granted_tmp as tmp, not_granted,
+        requested,
+    };
 
     #[test]
     fn compress_keeps_pages_and_stream_lengths_on_object_stream_pdf() {
@@ -294,7 +310,7 @@ mod tests {
         let err =
             compress_file(&input, &stopped, "target", Some(1), &Job { cancel: &flag, progress: &|_| {} }).unwrap_err();
         assert_eq!(err.code, ErrorCode::Cancelled);
-        assert!(!std::path::Path::new(&stopped).exists());
+        assert!(!stopped.exists());
 
         for p in [input, out, target, watched] {
             std::fs::remove_file(p).ok();
@@ -361,9 +377,24 @@ mod tests {
     #[test]
     fn estimate_command_matches_the_estimate() {
         let input = fixture("objstm-indirect-length.pdf");
-        crate::grants::allow_file(&input);
+        crate::grants::allow_file(&input.to_string_lossy());
         let direct = estimate_file(&input).unwrap();
-        let via_command = tauri::async_runtime::block_on(estimate_compression(input)).unwrap();
+        let via_command = tauri::async_runtime::block_on(estimate_compression(requested(&input))).unwrap();
         assert_eq!(serde_json::to_value(direct).unwrap(), serde_json::to_value(via_command).unwrap());
+    }
+
+    #[test]
+    fn compression_refuses_each_path_that_was_not_granted() {
+        let estimate = estimate_compression(requested(not_granted("secret.pdf")));
+        assert_refused("estimate", tauri::async_runtime::block_on(estimate));
+
+        let (granted, other) = (tmp("compress-refusal.pdf"), not_granted("other.pdf"));
+        for (input, output) in [(&*granted, &*other), (&*other, &*granted)] {
+            let cancel = Arc::new(AtomicBool::new(true));
+            let paths = (requested(input), requested(output));
+            let job = compress_in_background(cancel.clone(), |_| {}, paths, "lossless".into(), None);
+            assert_refused("compress", tauri::async_runtime::block_on(job));
+            assert!(cancel.load(Ordering::Relaxed), "a refused job does not restart one that is stopping");
+        }
     }
 }

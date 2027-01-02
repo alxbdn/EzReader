@@ -4,11 +4,12 @@ use std::time::Instant;
 use lopdf::{dictionary, Document, Object, Stream};
 
 use crate::commands::security::decrypt_pdf;
+use crate::grants::GrantedFile;
 use crate::pdf::document::{page_count, read_annotations, save_annotated, strip_annotation_streams};
 use crate::pdf::forms::{FlatPlace, PlaceKind};
 use crate::pdf::models::Annotation;
 use crate::pdf::writer::FormFieldValue;
-use crate::test_util::assert_lengths_consistent;
+use crate::test_util::{assert_lengths_consistent, requested};
 
 fn password() -> String {
     std::fs::read_to_string(corpus_dir().join("password.txt")).unwrap().trim().to_string()
@@ -52,8 +53,8 @@ fn out_dir(test: &str) -> PathBuf {
     dir
 }
 
-fn s(p: &Path) -> String {
-    p.to_string_lossy().into_owned()
+fn granted(path: &Path) -> GrantedFile {
+    GrantedFile::for_tests(path)
 }
 
 fn annotations(page: u32) -> Vec<Annotation> {
@@ -79,9 +80,10 @@ fn working_copy(src: &Path, out: &Path, name: &str) -> PathBuf {
     }
     assert!(raw.windows(8).any(|w| w == b"/Encrypt"), "{name} should be encrypted");
     let plain = out.join(format!("unlocked-{name}"));
-    crate::grants::allow_file(&s(src));
-    crate::grants::allow_file(&s(&plain));
-    decrypt_pdf(s(src), s(&plain), password()).unwrap_or_else(|e| panic!("{name}: cannot unlock: {e:?}"));
+    crate::grants::allow_file(&src.to_string_lossy());
+    crate::grants::allow_file(&plain.to_string_lossy());
+    decrypt_pdf(requested(src), requested(&plain), password())
+        .unwrap_or_else(|e| panic!("{name}: cannot unlock: {e:?}"));
     plain
 }
 
@@ -90,17 +92,17 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
     let input = working_copy(src, out, name);
 
     assert_eq!(
-        page_count(&s(&input)).unwrap_or_else(|e| panic!("{name}: cannot open: {e:?}")),
+        page_count(&granted(&input)).unwrap_or_else(|e| panic!("{name}: cannot open: {e:?}")),
         pages,
         "{name}: page count"
     );
     if name == "foreign-annotations.pdf" {
-        assert!(!read_annotations(&s(&input)).unwrap().is_empty(), "{name}: imports foreign ISO annotations");
+        assert!(!read_annotations(&granted(&input)).unwrap().is_empty(), "{name}: imports foreign ISO annotations");
     } else {
-        assert!(read_annotations(&s(&input)).unwrap().is_empty(), "{name}: no EzReader annotations yet");
+        assert!(read_annotations(&granted(&input)).unwrap().is_empty(), "{name}: no EzReader annotations yet");
     }
     let display = out.join(format!("{stem}.display.pdf"));
-    strip_annotation_streams(&s(&input), &s(&display)).unwrap();
+    strip_annotation_streams(&granted(&input), &granted(&display)).unwrap();
 
     let mut anns = annotations(1);
     if pages > 1 {
@@ -116,13 +118,13 @@ fn round_trip(name: &str, src: &Path, pages: u32, out: &Path) {
         vec![]
     };
     let saved = out.join(format!("{stem}.saved.pdf"));
-    save_annotated(&s(&input), &s(&saved), anns.clone(), fields)
+    save_annotated(&granted(&input), &granted(&saved), anns.clone(), fields)
         .unwrap_or_else(|e| panic!("{name}: save failed: {e:?}"));
     check_saved(name, &input, &saved, pages, anns.len());
 
     let resaved = out.join(format!("{stem}.resaved.pdf"));
     let fewer = annotations(1);
-    save_annotated(&s(&saved), &s(&resaved), fewer.clone(), vec![])
+    save_annotated(&granted(&saved), &granted(&resaved), fewer.clone(), vec![])
         .unwrap_or_else(|e| panic!("{name}: second save failed: {e:?}"));
     check_saved(name, &saved, &resaved, pages, fewer.len());
     std::fs::remove_file(display).ok();
@@ -133,8 +135,8 @@ fn check_saved(name: &str, before: &Path, after: &Path, pages: u32, annotation_c
     let new = Document::load(after).unwrap_or_else(|e| panic!("{name}: saved file does not open: {e}"));
     assert_eq!(new.get_pages().len() as u32, pages, "{name}: saved page count");
     assert_eq!(new.xref_recovery, None, "{name}: the saved file's cross-reference table needed repair");
-    assert_eq!(read_annotations(&s(after)).unwrap().len(), annotation_count, "{name}: annotations read back");
-    assert_lengths_consistent(&s(after));
+    assert_eq!(read_annotations(&granted(after)).unwrap().len(), annotation_count, "{name}: annotations read back");
+    assert_lengths_consistent(after);
     for ((n, a), (_, b)) in old.get_pages().into_iter().zip(new.get_pages()) {
         let size = |d: &Document, id| d.get_dictionary(id).ok().and_then(|p| p.get(b"MediaBox").ok().cloned());
         assert_eq!(format!("{:?}", size(&old, a)), format!("{:?}", size(&new, b)), "{name}: page {n} size");
@@ -313,8 +315,8 @@ fn a_flat_form_gets_real_fields_once() {
             flat(2, PlaceKind::Comb, [83.3, 120.0, 99.3, 168.5], 4, "A12"),
         ]
     };
-    save_annotated(&s(&input), &s(&first), annotations(1), fields("LEFÈVRE", "Yes")).unwrap();
-    assert_lengths_consistent(&s(&first));
+    save_annotated(&granted(&input), &granted(&first), annotations(1), fields("LEFÈVRE", "Yes")).unwrap();
+    assert_lengths_consistent(&first);
 
     let doc = Document::load(&first).unwrap();
     let saved = widgets(&doc);
@@ -336,7 +338,7 @@ fn a_flat_form_gets_real_fields_once() {
     let on_page = |n: u32| doc.get_dictionary(pages[&n]).unwrap().get(b"Annots").unwrap().as_array().unwrap().len();
     assert!(on_page(1) >= 3 && on_page(2) == 1);
 
-    save_annotated(&s(&first), &s(&again), annotations(1), fields("MARTIN", "false")).unwrap();
+    save_annotated(&granted(&first), &granted(&again), annotations(1), fields("MARTIN", "false")).unwrap();
     let doc = Document::load(&again).unwrap();
     let saved = widgets(&doc);
     assert_eq!(saved.len(), 4, "a second save changes the same fields");
@@ -351,7 +353,8 @@ fn new_fields_join_the_form_a_document_already_has() {
     let saved = out.join("joined.pdf");
     let filled = FormFieldValue { name: "nom".into(), value: "Martin".into(), place: None };
     let added = flat(1, PlaceKind::Text, [72.0, 400.0, 200.0, 416.0], 0, "Liège");
-    save_annotated(&s(&corpus_dir().join("form-acroform.pdf")), &s(&saved), vec![], vec![filled, added]).unwrap();
+    let input = granted(&corpus_dir().join("form-acroform.pdf"));
+    save_annotated(&input, &granted(&saved), vec![], vec![filled, added]).unwrap();
     let doc = Document::load(&saved).unwrap();
     let all = widgets(&doc);
     let value =
@@ -367,7 +370,8 @@ fn a_field_on_a_missing_page_is_refused() {
     let out = out_dir("missing-page");
     let target = out.join("never.pdf");
     let field = flat(9, PlaceKind::Text, [0.0, 0.0, 10.0, 10.0], 0, "x");
-    assert!(save_annotated(&s(&corpus_dir().join("flat-form.pdf")), &s(&target), vec![], vec![field]).is_err());
+    let input = granted(&corpus_dir().join("flat-form.pdf"));
+    assert!(save_annotated(&input, &granted(&target), vec![], vec![field]).is_err());
     assert!(!target.exists());
     std::fs::remove_dir_all(&out).ok();
 }
@@ -383,8 +387,8 @@ fn filled_form_reads_back_with_its_appearances() {
         FormFieldValue { name: "civilite".into(), value: "mme".into(), place: None },
         FormFieldValue { name: "pays".into(), value: "Belgique".into(), place: None },
     ];
-    save_annotated(&s(&input), &s(&saved), vec![], fields).unwrap();
-    assert_lengths_consistent(&s(&saved));
+    save_annotated(&granted(&input), &granted(&saved), vec![], fields).unwrap();
+    assert_lengths_consistent(&saved);
 
     let doc = Document::load(&saved).unwrap();
     let cat = doc.catalog().unwrap();
@@ -458,7 +462,7 @@ fn redacting_a_whole_page_leaves_nothing_behind_or_asks_for_a_picture() {
             text: None,
         };
         let saved = out.join(format!("redacted-{name}"));
-        let fallback = redact_pages(&s(&input), &s(&saved), &[], &[mark], &[])
+        let fallback = redact_pages(&granted(&input), &granted(&saved), &[], &[mark], &[])
             .unwrap_or_else(|e| panic!("{name}: redaction failed: {e:?}"));
         if !fallback.is_empty() {
             assert_eq!(fallback, vec![1], "{name}");

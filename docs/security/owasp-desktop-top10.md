@@ -50,7 +50,7 @@ EzReader has no account, no login, no server and no session. Opening a password-
 ## DA5. Improper authorization
 
 - The webview can only call the commands the app registers, and the Tauri capabilities (`src-tauri/capabilities/default.json`) only allow window commands and a confirmation dialog: no file-system, shell or HTTP plugin is exposed.
-- Every file command checks its path against the grants (`src-tauri/src/grants.rs`): only files the user picked (dialogs, drag and drop, command line), files directly inside a folder the user picked, and the app's own temp files. Anything else is refused with `NotAllowed`, so even script running in the webview could not read or write elsewhere.
+- Every file command checks its path against the grants (`src-tauri/src/grants.rs`): only files the user picked (dialogs, drag and drop, command line), files directly inside a folder the user picked, and the app's own temp files. Anything else is refused with `NotAllowed`, so even script running in the webview could not read or write elsewhere. The engines accept only the path types that `grants.rs` makes, so a command that forgets the check does not compile.
 - EzReader itself never runs with elevated rights.
 
 ## DA6. Security misconfiguration 🟡

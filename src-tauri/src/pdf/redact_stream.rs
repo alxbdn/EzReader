@@ -1213,8 +1213,8 @@ mod tests {
     }
 
     fn redact_and_save(doc: &mut Document, name: &str, marks: &[RedactMark]) -> (Vec<u32>, Document) {
-        let input = crate::test_util::tmp(&format!("{name}-in.pdf"));
-        let output = crate::test_util::tmp(&format!("{name}-out.pdf"));
+        let input = crate::test_util::granted_tmp(&format!("{name}-in.pdf"));
+        let output = crate::test_util::granted_tmp(&format!("{name}-out.pdf"));
         crate::fsutil::save_document(doc, &input).unwrap();
         let fallback =
             crate::pdf::document::redact_pages(&input, &output, &[], marks, &[]).map_err(|_| "redact").unwrap();

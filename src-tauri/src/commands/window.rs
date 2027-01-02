@@ -1,4 +1,5 @@
 use crate::error::{CmdResult, PdfError};
+use crate::grants::{GrantedFile, ReadOnlyFile, RequestedPath};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use std::sync::Mutex;
@@ -21,54 +22,62 @@ pub(crate) fn safe_file_name(name: &str) -> String {
     }
 }
 
-async fn extract_to_temp(app: &AppHandle, input_path: String, pages: Vec<u32>, name: &str) -> CmdResult<String> {
-    crate::grants::check(&input_path)?;
+fn window_file(name: &str) -> CmdResult<GrantedFile> {
     let n = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("ezreader-window-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let out = dir.join(safe_file_name(name));
-    let out_str = out.to_string_lossy().to_string();
-    let extract = {
-        let out_str = out_str.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let keep: std::collections::HashSet<u32> = pages.into_iter().collect();
-            crate::pdf::document::extract_pages(&input_path, &out_str, &keep)
-        })
-    };
-    extract.await.map_err(|e| e.to_string())??;
-    crate::allow_viewing(app, &out_str);
-    Ok(out_str)
+    crate::grants::file(dir.join(safe_file_name(name)))
+}
+
+fn viewable(app: &AppHandle, file: &GrantedFile) -> String {
+    let path = file.to_string_lossy().into_owned();
+    crate::allow_viewing(app, &path);
+    path
+}
+
+async fn extract_to_temp(input_path: RequestedPath, pages: Vec<u32>, name: &str) -> CmdResult<GrantedFile> {
+    let input = input_path.file()?;
+    let out = window_file(name)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let keep: std::collections::HashSet<u32> = pages.into_iter().collect();
+        crate::pdf::document::extract_pages(&input, &out, &keep).map(|()| out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn open_pages_in_new_window(
     app: AppHandle,
-    input_path: String,
+    input_path: RequestedPath,
     pages: Vec<u32>,
     name: String,
     unlocked: bool,
     x: Option<f64>,
     y: Option<f64>,
 ) -> CmdResult<()> {
-    let out_str = extract_to_temp(&app, input_path, pages, &name).await?;
-    let args = StartupArgs { file_path: Some(out_str), unsaved: true, unlocked, ..Default::default() };
+    let out = extract_to_temp(input_path, pages, &name).await?;
+    let args = StartupArgs { file_path: Some(viewable(&app, &out)), unsaved: true, unlocked, ..Default::default() };
     open_window(&app, args, x.zip(y).map(|(x, y)| (x - 160.0, y - 16.0)))
 }
 
 #[tauri::command]
 pub async fn extract_pages_to_temp(
     app: AppHandle,
-    input_path: String,
+    input_path: RequestedPath,
     pages: Vec<u32>,
     name: String,
 ) -> CmdResult<String> {
-    extract_to_temp(&app, input_path, pages, &name).await
+    Ok(viewable(&app, &extract_to_temp(input_path, pages, &name).await?))
+}
+
+fn args_to_open(path: &RequestedPath) -> CmdResult<StartupArgs> {
+    Ok(StartupArgs { file_path: Some(path.reading()?.to_string()), ..Default::default() })
 }
 
 #[tauri::command(async)]
-pub fn open_file_in_new_window(app: AppHandle, path: String) -> CmdResult<()> {
-    crate::grants::check_reading(&path)?;
-    open_window(&app, StartupArgs { file_path: Some(path), ..Default::default() }, None)
+pub fn open_file_in_new_window(app: AppHandle, path: RequestedPath) -> CmdResult<()> {
+    open_window(&app, args_to_open(&path)?, None)
 }
 
 pub(crate) fn open_window(app: &AppHandle, args: StartupArgs, position: Option<(f64, f64)>) -> CmdResult<()> {
@@ -157,6 +166,14 @@ pub fn tab_drag_end(app: AppHandle) {
     set_hover(&app, None);
 }
 
+fn file_of_tab(tab: &StartupArgs) -> CmdResult<ReadOnlyFile> {
+    let file = crate::grants::reading(tab.file_path.as_ref().ok_or("No file")?)?;
+    if let Some(save) = &tab.save_path {
+        crate::grants::file(save)?;
+    }
+    Ok(file)
+}
+
 #[tauri::command]
 pub async fn move_tab(
     app: AppHandle,
@@ -167,11 +184,7 @@ pub async fn move_tab(
     name: Option<String>,
     allow_new: bool,
 ) -> CmdResult<String> {
-    let Some(file) = tab.file_path.clone() else { return Err(PdfError::from("No file".to_string())) };
-    crate::grants::check_reading(&file)?;
-    if let Some(save) = &tab.save_path {
-        crate::grants::check(save)?;
-    }
+    let file = file_of_tab(&tab)?;
     tab.should_print = false;
     let target = window_at(&app, window.label(), x, y);
     set_hover(&app, None);
@@ -179,14 +192,9 @@ pub async fn move_tab(
         return Ok("stayed".into());
     }
     if let Some(name) = name {
-        let n = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("ezreader-window-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let out = dir.join(safe_file_name(&name));
-        std::fs::copy(&file, &out).map_err(|e| e.to_string())?;
-        let out = out.to_string_lossy().into_owned();
-        crate::allow_viewing(&app, &out);
-        tab.file_path = Some(out);
+        let out = window_file(&name)?;
+        file.copy_to(&out).map_err(|e| e.to_string())?;
+        tab.file_path = Some(viewable(&app, &out));
     }
     match target.and_then(|l| app.get_webview_window(&l)) {
         Some(w) => {
@@ -208,22 +216,60 @@ pub(crate) fn new_document_dir() -> CmdResult<std::path::PathBuf> {
     Ok(dir)
 }
 
-#[tauri::command]
-pub async fn pictures_to_new_pdf(app: AppHandle, image_paths: Vec<String>, name: String) -> CmdResult<String> {
-    crate::grants::check_all(image_paths.iter())?;
-    let out = new_document_dir()?.join(safe_file_name(&name));
-    let out_str = out.to_string_lossy().to_string();
-    let target = out_str.clone();
-    tauri::async_runtime::spawn_blocking(move || crate::pdf::document::images_to_pdf(&image_paths, &target))
+async fn pictures_to_temp(image_paths: Vec<RequestedPath>, name: &str) -> CmdResult<GrantedFile> {
+    let images = image_paths.iter().map(RequestedPath::file).collect::<CmdResult<Vec<_>>>()?;
+    let out = crate::grants::file(new_document_dir()?.join(safe_file_name(name)))?;
+    tauri::async_runtime::spawn_blocking(move || crate::pdf::document::images_to_pdf(&images, &out).map(|()| out))
         .await
-        .map_err(|e| e.to_string())??;
-    crate::allow_viewing(&app, &out_str);
-    Ok(out_str)
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn pictures_to_new_pdf(app: AppHandle, image_paths: Vec<RequestedPath>, name: String) -> CmdResult<String> {
+    Ok(viewable(&app, &pictures_to_temp(image_paths, &name).await?))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{contains, new_document_dir, safe_file_name};
+    use super::*;
+    use crate::test_util::{assert_refused, not_granted, requested, tmp};
+    use tauri::async_runtime::block_on;
+
+    #[test]
+    fn commands_that_open_a_window_refuse_paths_that_were_not_granted() {
+        let secret = || requested(not_granted("secret.pdf"));
+        assert_refused("extract pages", block_on(extract_to_temp(secret(), vec![1], "Pages.pdf")));
+        assert_refused("open a file", args_to_open(&secret()));
+        let pictures = vec![requested(tmp("window-picture.png")), requested(not_granted("secret.png"))];
+        assert_refused("pictures", block_on(pictures_to_temp(pictures, "Pictures.pdf")));
+    }
+
+    #[test]
+    fn a_tab_moves_only_with_granted_paths() {
+        let tab = |file: &std::path::Path, save: Option<&std::path::Path>| StartupArgs {
+            file_path: Some(file.to_string_lossy().into_owned()),
+            save_path: save.map(|path| path.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let (secret, granted) = (not_granted("secret.pdf"), std::path::PathBuf::from(tmp("tab.pdf")));
+        assert_refused("the file of a tab", file_of_tab(&tab(&secret, None)));
+        assert_refused("the path to save to", file_of_tab(&tab(&granted, Some(&secret))));
+        assert!(file_of_tab(&tab(&granted, Some(&granted))).is_ok());
+        assert_eq!(file_of_tab(&StartupArgs::default()).unwrap_err().detail, "No file");
+
+        let note = not_granted("tab-of-a-workspace.md");
+        crate::grants::allow_reading(&note.to_string_lossy());
+        assert!(file_of_tab(&tab(&note, None)).is_ok());
+        assert_refused("save to a file open to read", file_of_tab(&tab(&note, Some(&note))));
+    }
+
+    #[test]
+    fn a_window_gets_its_own_granted_file() {
+        let file = window_file("a/b.pdf").unwrap();
+        assert!(file.ends_with("a_b.pdf"));
+        assert!(file.parent().unwrap().is_dir());
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn a_point_is_in_a_window_up_to_its_edge() {

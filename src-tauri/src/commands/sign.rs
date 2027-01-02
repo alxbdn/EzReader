@@ -3,6 +3,8 @@ use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use crate::error::CmdResult;
+use crate::fsutil;
+use crate::grants::RequestedPath;
 use crate::pdf::cert_store::{self, CertificateSummary};
 use crate::pdf::pades::{self, PdfSignatureInfo, SigningMeta, VisibleStamp};
 
@@ -10,7 +12,7 @@ use crate::pdf::pades::{self, PdfSignatureInfo, SigningMeta, VisibleStamp};
 #[serde(rename_all = "camelCase")]
 pub struct SignPdfRequest {
     pub thumbprint: Option<String>,
-    pub p12_path: Option<String>,
+    pub p12_path: Option<RequestedPath>,
     pub password: Option<String>,
     pub reason: Option<String>,
     pub location: Option<String>,
@@ -36,24 +38,21 @@ pub fn open_certificate_dialog(app: AppHandle) -> CmdResult<Option<String>> {
 }
 
 #[tauri::command(async)]
-pub fn inspect_pdf_signatures(file_path: String) -> CmdResult<Vec<PdfSignatureInfo>> {
-    crate::grants::check(&file_path)?;
-    let bytes = std::fs::read(&file_path).map_err(|e| format!("could not read PDF: {e}"))?;
+pub fn inspect_pdf_signatures(file_path: RequestedPath) -> CmdResult<Vec<PdfSignatureInfo>> {
+    let bytes = std::fs::read(file_path.file()?).map_err(|e| format!("could not read PDF: {e}"))?;
     pades::inspect_pdf_signatures(&bytes).map_err(Into::into)
 }
 
 #[tauri::command(async)]
 pub fn sign_pdf_with_certificate(
-    input_path: String,
-    output_path: String,
+    input_path: RequestedPath,
+    output_path: RequestedPath,
     request: SignPdfRequest,
 ) -> CmdResult<PdfSignatureInfo> {
-    crate::grants::check_all([&input_path, &output_path])?;
-    if let Some(p12) = request.p12_path.as_deref().filter(|s| !s.is_empty()) {
-        crate::grants::check(p12)?;
-    }
+    let (input, output) = (input_path.file()?, output_path.file()?);
+    let p12 = request.p12_path.filter(|path| !path.is_empty()).map(|path| path.file()).transpose()?;
 
-    let identity = if let Some(p12) = request.p12_path.as_deref().filter(|s| !s.is_empty()) {
+    let identity = if let Some(p12) = p12 {
         let p12_bytes = std::fs::read(p12).map_err(|e| format!("could not read certificate file: {e}"))?;
         cert_store::load_p12_identity(&p12_bytes, request.password.as_deref())?
     } else if let Some(thumb) = request.thumbprint.as_deref().filter(|s| !s.is_empty()) {
@@ -62,7 +61,7 @@ pub fn sign_pdf_with_certificate(
         return Err("select a certificate or a .p12/.pfx file first".into());
     };
 
-    let original = std::fs::read(&input_path).map_err(|e| format!("could not read PDF: {e}"))?;
+    let original = std::fs::read(&input).map_err(|e| format!("could not read PDF: {e}"))?;
     let (utc_timestamp, pdf_date) = pades::now_timestamps();
     let meta = SigningMeta {
         reason: request.reason,
@@ -81,61 +80,58 @@ pub fn sign_pdf_with_certificate(
         &|digest| identity.sign(digest),
     )?;
 
-    let tmp_path = format!("{output_path}.tmp-{}", std::process::id());
-    std::fs::write(&tmp_path, &signed).map_err(|e| format!("could not write signed PDF: {e}"))?;
-    if let Err(e) = std::fs::rename(&tmp_path, &output_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("could not finalize signed PDF: {e}").into());
-    }
+    fsutil::write_atomic(&output, |tmp| std::fs::write(tmp, &signed).map_err(|e| e.to_string()))
+        .map_err(|e| format!("could not write signed PDF: {e}"))?;
     Ok(info)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ErrorCode;
+    use crate::test_util::{assert_refused, fixture, not_granted, requested, tmp};
+
+    fn with_p12(path: impl AsRef<std::path::Path>, password: Option<String>) -> SignPdfRequest {
+        let request = serde_json::json!({ "p12Path": path.as_ref().to_string_lossy(), "password": password });
+        serde_json::from_value(request).unwrap()
+    }
 
     #[test]
     fn signing_commands_refuse_ungranted_paths() {
-        let dir = std::env::temp_dir().join(format!("ungranted-sign-{}", std::process::id()));
-        let secret = dir.join("secret.pdf").to_string_lossy().into_owned();
-        let out = dir.join("signed.pdf").to_string_lossy().into_owned();
-        let p12 = dir.join("id.p12").to_string_lossy().into_owned();
+        let secret = || requested(not_granted("secret.pdf"));
+        let granted = || requested(tmp("sign-refusal.pdf"));
+        let request = || with_p12(tmp("sign-refusal.p12"), None);
 
-        assert_eq!(inspect_pdf_signatures(secret.clone()).unwrap_err().code, ErrorCode::NotAllowed);
-        assert_eq!(
-            sign_pdf_with_certificate(
-                secret,
-                out,
-                SignPdfRequest {
-                    thumbprint: Some("ABC".into()),
-                    p12_path: None,
-                    password: None,
-                    reason: None,
-                    location: None,
-                    visible: None,
-                },
-            )
-            .unwrap_err()
-            .code,
-            ErrorCode::NotAllowed
-        );
-        assert_eq!(
-            sign_pdf_with_certificate(
-                crate::test_util::tmp("granted-sign-in.pdf"),
-                crate::test_util::tmp("granted-sign-out.pdf"),
-                SignPdfRequest {
-                    thumbprint: None,
-                    p12_path: Some(p12),
-                    password: None,
-                    reason: None,
-                    location: None,
-                    visible: None,
-                },
-            )
-            .unwrap_err()
-            .code,
-            ErrorCode::NotAllowed
-        );
+        assert_refused("inspect", inspect_pdf_signatures(secret()));
+        assert_refused("the input", sign_pdf_with_certificate(secret(), granted(), request()));
+        assert_refused("the output", sign_pdf_with_certificate(granted(), secret(), request()));
+        let certificate = with_p12(not_granted("id.p12"), None);
+        assert_refused("the certificate", sign_pdf_with_certificate(granted(), granted(), certificate));
+    }
+
+    #[test]
+    fn an_empty_certificate_path_counts_as_no_certificate() {
+        let granted = || requested(tmp("sign-nothing.pdf"));
+        let refused = sign_pdf_with_certificate(granted(), granted(), with_p12("", None)).unwrap_err();
+        assert!(refused.detail.contains("select a certificate"), "{refused}");
+    }
+
+    #[test]
+    fn a_signed_copy_is_complete_and_leaves_no_other_file() {
+        let folder = std::path::PathBuf::from(tmp("sign-output"));
+        std::fs::create_dir_all(&folder).unwrap();
+        crate::grants::allow_dir(&folder.to_string_lossy());
+        let (input, certificate, output) = (folder.join("in.pdf"), folder.join("id.p12"), folder.join("out.pdf"));
+        std::fs::write(&input, pades::tests::minimal_pdf_bytes()).unwrap();
+        std::fs::copy(fixture("sign-rsa.p12"), &certificate).unwrap();
+        std::fs::write(&output, b"an older file").unwrap();
+        let password = std::fs::read_to_string(fixture("sign-password.txt")).unwrap().trim().to_string();
+
+        let request = with_p12(&certificate, Some(password));
+        sign_pdf_with_certificate(requested(&input), requested(&output), request).unwrap();
+
+        let signatures = inspect_pdf_signatures(requested(&output)).unwrap();
+        assert_eq!(signatures.len(), 1);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3, "a temporary file was left");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

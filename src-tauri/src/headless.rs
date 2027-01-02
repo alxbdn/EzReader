@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::grants::{self, GrantedFile};
 use crate::webview_print::{self, NoPrinter, PagePrinter, PrintLayout, WebviewPrintConfig, WebviewPrinter};
 
 pub(crate) const USAGE: &str = "Usage: ezreader --headless --print-to-pdf[=<output.pdf>] <input>...
@@ -19,6 +20,8 @@ const TEXT_EXTENSIONS: [&str; 4] = ["txt", "md", "csv", "log"];
 pub(crate) const EXIT_OK: i32 = 0;
 pub(crate) const EXIT_FAILED: i32 = 1;
 pub(crate) const EXIT_USAGE: i32 = 2;
+
+pub struct CommandLine(());
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Input {
@@ -149,7 +152,8 @@ pub(crate) fn text_page(text: &str) -> String {
 }
 
 struct Parts {
-    files: Vec<PathBuf>,
+    command_line: CommandLine,
+    files: Vec<GrantedFile>,
     temps: Vec<PathBuf>,
 }
 
@@ -158,6 +162,15 @@ impl Parts {
         let path = webview_print::temp_path(&format!("headless-{}.{ext}", self.temps.len()));
         self.temps.push(path.clone());
         path
+    }
+
+    fn granted(&self, path: &Path) -> GrantedFile {
+        grants::from_command_line(&self.command_line, path)
+    }
+
+    fn add(&mut self, path: &Path) {
+        let file = self.granted(path);
+        self.files.push(file);
     }
 }
 
@@ -174,8 +187,8 @@ fn flush_pictures(pictures: &mut Vec<(String, Vec<u8>)>, parts: &mut Parts) -> R
         return Ok(());
     }
     let out = parts.temp("pdf");
-    crate::pdf::document::image_bytes_to_pdf(pictures, &out.to_string_lossy())?;
-    parts.files.push(out);
+    crate::pdf::document::image_bytes_to_pdf(pictures, &parts.granted(&out))?;
+    parts.add(&out);
     pictures.clear();
     Ok(())
 }
@@ -188,35 +201,35 @@ fn print_text(path: &Path, out: &Path, printer: &mut dyn PagePrinter, parts: &mu
     printer.print(&link, out)
 }
 
-pub(crate) fn render(request: &HeadlessRequest, printer: &mut dyn PagePrinter) -> Result<(), String> {
-    let mut parts = Parts { files: Vec::new(), temps: Vec::new() };
+fn render(request: &HeadlessRequest, printer: &mut dyn PagePrinter) -> Result<(), String> {
+    let mut parts = Parts { command_line: CommandLine(()), files: Vec::new(), temps: Vec::new() };
     let mut pictures: Vec<(String, Vec<u8>)> = Vec::new();
     for input in &request.inputs {
         if let Input::Picture(path) = input {
             let name = path.display().to_string();
-            let bytes = crate::commands::files::read_image_bytes(&path.to_string_lossy())
-                .map_err(|e| format!("{name}: {e}"))?;
+            let bytes =
+                crate::commands::files::read_image_bytes(&parts.granted(path)).map_err(|e| format!("{name}: {e}"))?;
             pictures.push((name, bytes));
             continue;
         }
         flush_pictures(&mut pictures, &mut parts)?;
         match input {
-            Input::Pdf(path) => parts.files.push(path.clone()),
+            Input::Pdf(path) => parts.add(path),
             Input::Text(path) => {
                 let out = parts.temp("pdf");
                 print_text(path, &out, printer, &mut parts)?;
-                parts.files.push(out);
+                parts.add(&out);
             }
             Input::Page(link) => {
                 let out = parts.temp("pdf");
                 printer.print(link, &out).map_err(|e| format!("{link}: {e}"))?;
-                parts.files.push(out);
+                parts.add(&out);
             }
             Input::Picture(_) => {}
         }
     }
     flush_pictures(&mut pictures, &mut parts)?;
-    crate::pdf::document::join_pdfs(&parts.files, &request.output)
+    crate::pdf::document::join_pdfs(&parts.files, &parts.granted(&request.output))
 }
 
 fn report(message: &str) {
@@ -319,7 +332,7 @@ mod tests {
     impl PagePrinter for FakePrinter {
         fn print(&mut self, page: &url::Url, out: &Path) -> Result<(), String> {
             self.printed.push(page.clone());
-            crate::pdf::document::image_bytes_to_pdf(&[("page".into(), png())], &out.to_string_lossy())
+            crate::pdf::document::image_bytes_to_pdf(&[("page".into(), png())], &GrantedFile::for_tests(out))
         }
     }
 
@@ -412,7 +425,7 @@ mod tests {
         let existing = PathBuf::from(tmp("cli-existing.pdf"));
         crate::pdf::document::image_bytes_to_pdf(
             &[("a".into(), png()), ("b".into(), png()), ("c".into(), png())],
-            &existing.to_string_lossy(),
+            &GrantedFile::for_tests(&existing),
         )
         .unwrap();
         let text = touch("cli-mixed.txt", b"a < b & c");
