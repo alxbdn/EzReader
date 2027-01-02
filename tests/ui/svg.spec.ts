@@ -42,7 +42,7 @@ test.describe("SVG pictures", () => {
     await openPlan(page, PLAN, { "ezreader.web.zoom": "1.5" });
     await expect(zoom(page)).toHaveText("100 %");
     const frame = (await page.locator("#web-page-reader .web-page-frame").boundingBox())!;
-    const at = { x: 900, y: 500 };
+    const at = { x: 600, y: 120 };
     const under = async () => {
       const b = await box(page);
       return { x: (at.x - b.left) / b.width, y: (at.y - b.top) / b.height };

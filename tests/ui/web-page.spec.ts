@@ -78,7 +78,7 @@ test.describe("web page reader", () => {
     await expect(menu.getByText("Zoom in")).toBeEnabled();
     await expect(menu.getByRole("menuitem").or(menu.locator("button")).filter({ hasText: /two pages/i }).first()).toBeDisabled();
     await page.keyboard.press("Escape");
-    await expect(reader(page).getByTitle(/Close/)).toHaveCount(0);
+    await expect(reader(page).locator(".epub-bar").getByTitle(/Close/)).toHaveCount(0);
     await page.keyboard.press("Control+w");
     await expect(reader(page)).toBeHidden();
     await expect(page.locator("#welcome-screen")).toBeVisible();

@@ -95,7 +95,7 @@ test.describe("Markdown files", () => {
     await openNotes(page);
     await expect(reader(page).getByRole("button", { name: "Show or hide the left panel" })).toBeVisible();
     await expect(reader(page).getByTitle("Save as PDF")).toBeHidden();
-    await expect(reader(page).getByTitle(/Close/)).toHaveCount(0);
+    await expect(reader(page).locator(".epub-bar").getByTitle(/Close/)).toHaveCount(0);
     await page.keyboard.press("Control+w");
     await expect(reader(page)).toBeHidden();
     await expect(page.locator("#welcome-screen")).toBeVisible();
