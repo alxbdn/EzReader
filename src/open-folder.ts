@@ -17,7 +17,7 @@ export interface TreeRow {
   readonly expanded: boolean;
 }
 
-const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 function sorted(entries: readonly FolderEntry[]): FolderEntry[] {
   return [...entries].sort((a, b) => Number(b.folder) - Number(a.folder) || byName.compare(a.name, b.name));
