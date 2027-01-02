@@ -9,6 +9,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    embed_resource::compile_for_everything(resources.join("menu.rc"), embed_resource::NONE)
+        .manifest_required()
+        .unwrap();
     let version = app_version(&tauri_conf).unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap());
     let script =
         quick_look_resources(&version, &manifest_dir.join("../icons/icon.ico"), &resources.join("quicklook.manifest"));

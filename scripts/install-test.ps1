@@ -72,10 +72,50 @@ function Test-Launch($start, $name) {
     Start-Sleep -Seconds 8
     $proc = Get-Process -ErrorAction SilentlyContinue |
         Where-Object { $before -notcontains $_.Id -and ($_.ProcessName -match 'ezreader') }
-    Check ($null -ne $proc) "$name starts and keeps running on a PDF"
+    Check ($null -ne $proc) "$name starts and keeps running"
     $proc | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
+
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+[ComImport, Guid("a08ce4d0-fa25-44ab-b57c-c7b1c323e0b9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IExplorerCommand {
+    void GetTitle([MarshalAs(UnmanagedType.IUnknown)] object items, [MarshalAs(UnmanagedType.LPWStr)] out string title);
+    void GetIcon([MarshalAs(UnmanagedType.IUnknown)] object items, [MarshalAs(UnmanagedType.LPWStr)] out string icon);
+    void GetToolTip([MarshalAs(UnmanagedType.IUnknown)] object items, [MarshalAs(UnmanagedType.LPWStr)] out string tip);
+    void GetCanonicalName(out Guid name);
+    void GetState([MarshalAs(UnmanagedType.IUnknown)] object items, bool mayBeSlow, out uint state);
+    void Invoke([MarshalAs(UnmanagedType.IUnknown)] object items, [MarshalAs(UnmanagedType.IUnknown)] object context);
+}
+
+public static class FolderMenu {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object item);
+    [DllImport("shell32.dll", PreserveSig = false)]
+    static extern void SHCreateShellItemArrayFromShellItem([MarshalAs(UnmanagedType.IUnknown)] object item, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object items);
+
+    static IExplorerCommand Command(string clsid) {
+        return (IExplorerCommand)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(clsid), true));
+    }
+
+    public static string Title(string clsid) {
+        string title;
+        Command(clsid).GetTitle(null, out title);
+        return title;
+    }
+
+    public static void Open(string clsid, string folder) {
+        Guid itemId = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), arrayId = new Guid("b63ea76d-1f85-456f-a19c-48159efa858b");
+        object item, items;
+        SHCreateItemFromParsingName(folder, IntPtr.Zero, ref itemId, out item);
+        SHCreateShellItemArrayFromShellItem(item, ref arrayId, out items);
+        Command(clsid).Invoke(items, null);
+    }
+}
+"@
 
 function Test-InPackage($family, $program, $arguments) {
     $report = Join-Path $work "in-package.txt"
@@ -110,6 +150,9 @@ $dupes = @(Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue | Where
 Check ($dupes.Count -eq 1) "a single EzReader entry after the upgrade (found $($dupes.Count))"
 if ($exe) { Test-Launch { Start-Process $exe.FullName -ArgumentList "`"$Pdf`"" } "installed EzReader" }
 
+$folder = Join-Path $work "A folder"
+New-Item -ItemType Directory -Force $folder | Out-Null
+"# Notes" | Set-Content (Join-Path $folder "README.md")
 $shellDll = Join-Path ($install.InstallLocation -replace '"', '') "ezreader_shell.dll"
 $thumbClsid = "{5AE37068-61BA-478F-9D24-EA58E7C1EBF6}"
 $previewClsid = "{202348CF-BD0B-4EB3-91B2-C87E74F2FD32}"
@@ -126,6 +169,14 @@ if (Test-Path $voice) {
 Check ((Get-Default "$pdfShellEx\{e357fccd-a995-4576-b01f-234630154e96}") -eq $thumbClsid) "PDF thumbnails are registered"
 Check ((Get-Default "$pdfShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}") -eq $previewClsid) "the PDF preview handler is registered"
 Check ((Get-Default "HKCU:\Software\Classes\CLSID\$thumbClsid\InprocServer32") -eq $shellDll) "the thumbnail class points to the add-in"
+$folderMenu = "HKCU:\Software\Classes\Directory\shell\EzReader"
+if ($exe) {
+    Check ((Get-Default "$folderMenu\command") -eq "`"$($exe.FullName)`" `"%1`"") "the menu of a folder starts the installed EzReader"
+    $verb = (New-Object -ComObject Shell.Application).NameSpace($work).ParseName("A folder").Verbs() |
+        Where-Object { $_.Name -replace '&', '' -eq "Open with EzReader" }
+    Check ($null -ne $verb) "File Explorer shows EzReader in the menu of a folder"
+    if ($verb) { Test-Launch { $verb.DoIt() } "EzReader opened from the menu of a folder" }
+}
 
 Step "NSIS: uninstall"
 $uninstaller = ($install.UninstallString -replace '"', '')
@@ -139,6 +190,7 @@ if ($exe) {
 }
 Check (-not (Test-Path "$pdfShellEx\{e357fccd-a995-4576-b01f-234630154e96}")) "PDF thumbnails are unregistered"
 Check (-not (Test-Path "HKCU:\Software\Classes\CLSID\$previewClsid")) "the PDF preview handler is unregistered"
+Check (-not (Test-Path $folderMenu)) "the menu of a folder is unregistered"
 
 Step "MSIX: signing with a test certificate"
 $manifest = [xml](Get-Content src-tauri/AppxManifest.xml)
@@ -181,6 +233,10 @@ if ($pkg) {
     $family = $pkg.PackageFamilyName
     Check (Test-InPackage $family $voice "--check") "every read aloud voice of the package speaks"
     Test-Launch { Start-Process "explorer.exe" "shell:AppsFolder\$family!App" } "the Store app"
+    $menuClsid = "81B38CC2-2BD6-4B40-ACB2-C6CDAE29F767"
+    $title = try { [FolderMenu]::Title($menuClsid) } catch { "$_" }
+    Check ($title -eq "Open with EzReader") "the package has EzReader in the menu of a folder (found '$title')"
+    Test-Launch { [FolderMenu]::Open($menuClsid, $folder) } "the Store app opened from the menu of a folder"
 }
 
 Step "MSIX: uninstall"
