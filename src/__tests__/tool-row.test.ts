@@ -56,9 +56,9 @@ describe("samples of strokes", () => {
   it("shows the style of the selected annotation", () => {
     const { row, panel } = setup("annotate", "shapes");
     const red = { r: 255, g: 0, b: 0 };
-    row.showShapeStyles({ kind: "circle", color: red, strokeWidth: 2, look: "sketch" });
+    row.showStyle("shape", { shapeColor: red, strokeWidth: 2, look: "sketch" }, "circle");
     expect(panel().querySelector(".sample-item.active")?.textContent).toBe("Sketch");
-    row.showShapeStyles({ kind: "ink", color: red, strokeWidth: 2, brush: "pencil" }, "pencil");
+    row.showStyle("shape", { shapeColor: red, strokeWidth: 2, brush: "pencil" }, "ink");
     expect(row.getStyle().brush).toBe("pencil");
   });
 });

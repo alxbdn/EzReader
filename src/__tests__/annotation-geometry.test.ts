@@ -3,36 +3,20 @@ import {
   annotationAt,
   boundsOf,
   handleAt,
-  handlePosition,
   handlesFor,
   highlightAt,
-  outlineOf,
   resizer,
   selectionBox,
-  setOutline,
+  selectionPad,
   shiftInside,
   shiftWithinReach,
   vertexAt,
-  type PageView,
-  type ResizeHandle,
 } from "../annotation-geometry";
+import { handlePosition } from "../annotations/box";
+import type { ResizeHandle } from "../annotations/kind";
+import { outlineOf, setOutline } from "../annotations/redact";
 import type { Annotation, HighlightAnnotation, RedactAnnotation, SignatureAnnotation, TextAnnotation } from "../models";
-
-const W = 600, H = 800;
-
-function page(rotation = 0, scale = 1): PageView & { toPdf(x: number, y: number): [number, number] } {
-  const to: Record<number, (x: number, y: number) => [number, number]> = {
-    0: (x, y) => [x, H - y], 90: (x, y) => [y, x], 180: (x, y) => [W - x, y], 270: (x, y) => [H - y, W - x],
-  };
-  const back: Record<number, (x: number, y: number) => [number, number]> = {
-    0: (x, y) => [x, H - y], 90: (x, y) => [y, x], 180: (x, y) => [W - x, y], 270: (x, y) => [W - y, H - x],
-  };
-  return {
-    scale, rotation, textLineCount: () => 2,
-    toCanvas: (x, y) => { const [a, b] = to[rotation](x, y); return [a * scale, b * scale]; },
-    toPdf: (x, y) => back[rotation](x / scale, y / scale),
-  };
-}
+import { PAGE_H as H, PAGE_W as W, turnedPage as page } from "./turned-page";
 
 const color = { r: 0, g: 0, b: 0 };
 const rect = (x: number, y: number, width: number, height: number): Annotation =>
@@ -70,6 +54,10 @@ describe("sticky notes", () => {
     expect(handleAt(note(false), 180, 550, page())).toBeNull();
     expect(handleAt(note(true), 272, 500, page())).toBe("e");
     expect(handleAt(note(true), 150, 513, page())).toBeNull();
+  });
+
+  it("keep the same distance to their menu as the other annotations", () => {
+    expect(selectionPad(note(false))).toBe(selectionPad(rect(0, 0, 10, 10)));
   });
 
   it("stay large enough to write in", () => {

@@ -20,7 +20,8 @@ import {
 } from "./models";
 import type { Translations } from "./i18n";
 import type { AppMode, ToolbarEvent } from "./toolbar";
-import { MIN_MARK_MM } from "./annotation-geometry";
+import type { StrokeShape, StylePanel } from "./annotations/kind";
+import { MIN_MARK_MM } from "./annotations/stamp";
 import { ColorRow, SliderRow } from "./color-row";
 import { Popover } from "./popover";
 import { brushSample, lookSample } from "./strokes";
@@ -135,6 +136,15 @@ export interface StampChip { id: string; name: string; dataUrl: string; ratio: n
 export type MarkAction = "copy" | "delete";
 export interface MarkTools { copies: "mark" | "words" | null }
 export type StampSizes = Readonly<Record<string, number>>;
+
+const GROUPS_OF: Record<StylePanel, readonly ToolGroup[]> = {
+  text: ["text", "etext"],
+  shape: ["pencil", "shapes"],
+  highlight: ["highlight"],
+  signature: ["sign"],
+  note: ["note"],
+  stamp: ["stamp"],
+};
 
 const FOLDS = ["fold-notes", "fold-labels", "fold-sliders", "fold-tight"];
 const SEARCH_PAUSE_MS = 250;
@@ -377,94 +387,29 @@ export class ToolRow {
     this.emit({ type: "tool-change", tool: "select" });
   }
 
-  showTextStyles(
-    st: Pick<ActiveToolState, "color" | "fontSize" | "bold" | "italic" | "underline"> & {
-      strikethrough?: boolean;
-      fontFamily?: FontFamilyValue;
-      fontName?: string | null;
-      backgroundColor?: RgbColor | null;
-      alignment?: ActiveToolState["alignment"];
-    },
-  ): void {
-    this.state.color = { ...st.color };
-    this.state.fontFamily = st.fontFamily ?? "helvetica";
-    this.state.fontName = st.fontName ?? null;
-    this.state.fontSize = st.fontSize;
-    this.state.bold = st.bold;
-    this.state.italic = st.italic;
-    this.state.underline = st.underline;
-    this.state.strikethrough = st.strikethrough ?? false;
-    if (st.alignment !== undefined) this.state.alignment = st.alignment;
-    if (st.backgroundColor !== undefined) this.state.textBackground = st.backgroundColor ? { ...st.backgroundColor } : null;
-    this.selectionPanel = this.mode === "edit" ? "etext" : "text";
-    this.panel = this.selectionPanel;
+  showStyle(panel: StylePanel, style: Partial<ActiveToolState>, shape: StrokeShape = "rect"): void {
+    Object.assign(this.state, style);
+    const group = this.groupFor(panel, shape);
+    if (group === "pencil" || group === "shapes") {
+      this.editingInk = shape === "ink" || shape === "arrow";
+      this.editingArrow = shape === "arrow";
+      this.editingKind = shape === "ink" ? "rect" : shape;
+      if (this.state.strokeWidth > 0) this.widths[group] = this.state.strokeWidth;
+    }
+    this.selectionPanel = group;
+    this.panel = group;
     this.syncAll();
   }
 
-  hideTextStyles(): void {
-    this.hideSelectionPanel("text");
-    this.hideSelectionPanel("etext");
+  hideStyle(panel: StylePanel): void {
+    for (const group of GROUPS_OF[panel]) this.hideSelectionPanel(group);
   }
 
-  showShapeStyles(st: { kind?: string; arrow?: boolean; look?: ShapeLook; brush?: BrushKind; color: RgbColor; strokeWidth: number; fillColor?: RgbColor | null; opacity?: number }, panel: "pencil" | "shapes" = "shapes"): void {
-    this.editingInk = st.kind === "ink";
-    this.editingArrow = !!st.arrow;
-    this.editingKind = st.arrow ? "arrow" : st.kind === "circle" ? "circle" : "rect";
-    if (panel === "pencil") this.state.brush = st.brush ?? "pen";
-    else this.state.look = st.look ?? "clean";
-    this.state.shapeColor = { ...st.color };
-    this.state.strokeWidth = st.strokeWidth;
-    if (st.strokeWidth > 0) this.widths[panel] = st.strokeWidth;
-    this.state.fillColor = st.fillColor ? { ...st.fillColor } : null;
-    this.state.opacity = st.opacity ?? 1;
-    this.selectionPanel = panel;
-    this.panel = panel;
-    this.syncAll();
+  private groupFor(panel: StylePanel, shape: StrokeShape): ToolGroup {
+    if (panel === "text") return this.mode === "edit" ? "etext" : "text";
+    if (panel === "shape") return shape === "ink" ? "pencil" : "shapes";
+    return GROUPS_OF[panel][0];
   }
-
-  hideShapeStyles(): void {
-    this.hideSelectionPanel("pencil");
-    this.hideSelectionPanel("shapes");
-  }
-
-  showSignatureStyles(color: RgbColor): void {
-    this.state.signatureColor = { ...color };
-    this.selectionPanel = "sign";
-    this.panel = "sign";
-    this.syncAll();
-  }
-
-  hideSignatureStyles(): void { this.hideSelectionPanel("sign"); }
-
-  showHighlightStyles(st: { color: RgbColor; opacity: number; style?: HighlightStyle }): void {
-    this.state.highlightColor = { ...st.color };
-    this.state.highlightOpacity = st.opacity;
-    this.state.highlightStyle = st.style ?? "highlight";
-    this.selectionPanel = "highlight";
-    this.panel = "highlight";
-    this.syncAll();
-  }
-
-  hideHighlightStyles(): void { this.hideSelectionPanel("highlight"); }
-
-  showNoteStyles(color: RgbColor, look: TextLook): void {
-    this.state.noteColor = { ...color };
-    this.state.noteText = { ...look, color: { ...look.color } };
-    this.selectionPanel = "note";
-    this.panel = "note";
-    this.syncAll();
-  }
-
-  hideNoteStyles(): void { this.hideSelectionPanel("note"); }
-
-  showStampStyles(color: RgbColor): void {
-    this.state.stampColor = { ...color };
-    this.selectionPanel = "stamp";
-    this.panel = "stamp";
-    this.syncAll();
-  }
-
-  hideStampStyles(): void { this.hideSelectionPanel("stamp"); }
 
   setMarkTools(tools: MarkTools | null): void {
     this.markTools = tools;
