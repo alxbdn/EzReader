@@ -85,7 +85,9 @@ describe("welcome tour", () => {
     expect(document.body.dataset["tour"]).toBe("start");
     for (let i = 0; i < 10; i++) click(".tour-next");
     expect(steps).toEqual(["start", ...ORDER]);
-    expect(title()).toBe("Press Space in File Explorer");
+    expect(title()).toBe("All set");
+    expect(text()).toContain("You can replay this tour from the Tools menu.");
+    expect($(".tour-tip")!.textContent).toContain("Preview without opening");
     expect($(".tour-skip")).toBeNull();
     expect($(".tour-next")!.textContent).toBe("Start reading");
     click(".tour-next");
@@ -131,7 +133,7 @@ describe("welcome tour", () => {
   it("gives each step one title and one line", async () => {
     build({}, "tabs");
     await tour.start();
-    for (const step of ORDER) {
+    for (const step of ORDER.slice(0, -1)) {
       click(".tour-next");
       expect(steps.at(-1)).toBe(step);
       expect(document.querySelectorAll(".tour-card :is(h2, p)")).toHaveLength(2);
@@ -153,8 +155,9 @@ describe("welcome tour", () => {
     build({ isDefaultReader: async () => true, quickLookAvailable: async () => { throw new Error("mac"); } }, "tabs");
     await tour.start();
     expect($(".tour-default")).toBeNull();
-    for (let i = 0; i < 9; i++) click(".tour-next");
-    expect(steps.at(-1)).toBe("pages");
+    for (let i = 0; i < 10; i++) click(".tour-next");
+    expect(steps.at(-1)).toBe("end");
+    expect($(".tour-tip")).toBeNull();
     expect($(".tour-next")!.textContent).toBe("Start reading");
   });
 

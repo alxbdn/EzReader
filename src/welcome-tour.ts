@@ -1,4 +1,5 @@
 import type { Translations } from "./i18n";
+import { ICON_CHECK } from "./icons";
 import { TABS_PICTURE, WINDOWS_PICTURE } from "./opening-choice";
 import type { OpeningMode } from "./settings";
 
@@ -169,6 +170,7 @@ export class WelcomeTour {
   private starting = false;
   private makeDefault = false;
   private asksDefault = false;
+  private showsQuickLook = false;
   private frame = 0;
   private drawn = "";
   private previousFocus: HTMLElement | null = null;
@@ -202,9 +204,10 @@ export class WelcomeTour {
     ]);
     this.starting = false;
     this.asksDefault = !isDefault;
+    this.showsQuickLook = quickLook;
     this.makeDefault = false;
     const canEdit = this.d.canEdit();
-    this.steps = [first, ...STEPS.filter((s) => s === "listen" ? readsAloud : s === "end" ? quickLook : canEdit || !CHANGES_THE_FILE.has(s))];
+    this.steps = [first, ...STEPS.filter((s) => s === "listen" ? readsAloud : canEdit || !CHANGES_THE_FILE.has(s))];
     this.index = 0;
     this.whenClosed = new Promise((resolve) => { this.announceClosed = resolve; });
     this.previousFocus = document.activeElement as HTMLElement | null;
@@ -251,7 +254,7 @@ export class WelcomeTour {
     document.body.dataset["tour"] = step;
     this.d.stage.show(step);
     this.card.className = `tour-card tour-${step}`;
-    this.card.replaceChildren(this.progress(), ...this.content(step), this.footer());
+    this.card.replaceChildren(this.progress(), ...(step === "end" ? this.endCard() : [...this.content(step), this.footer(step)]));
     this.card.style.animation = "none";
     void this.card.offsetWidth;
     this.card.style.animation = "";
@@ -268,9 +271,9 @@ export class WelcomeTour {
     return bar;
   }
 
-  private content(step: TourStep): HTMLElement[] {
+  private content(step: Exclude<TourStep, "end">): HTMLElement[] {
     const t = this.d.texts();
-    const texts: Record<TourStep, readonly [string, string]> = {
+    const texts: Record<Exclude<TourStep, "end">, readonly [string, string]> = {
       start: [t.tourFilesTitle, ""],
       news: [t.tourNewsTitle, t.tourNewsText],
       open: [t.tourOpenTitle, t.tourOpenText],
@@ -282,24 +285,34 @@ export class WelcomeTour {
       marks: [t.tourMarksTitle, t.tourMarksText],
       edit: [t.tourEditTitle, t.tourEditText],
       pages: [t.tourPagesTitle, t.tourPagesText],
-      end: [t.tourPeekTitle, t.tourPeekText],
     };
     const [title, line] = texts[step];
     const heading = make("h2", "", title);
     heading.id = "tour-title";
     const parts: HTMLElement[] = [heading];
-    if (step === "end") {
-      const key = make("div", "tour-key");
-      key.append(make("kbd", "", t.tourSpace));
-      parts.unshift(key);
-    }
     if (line) parts.push(make("p", "tour-text", line));
     if (step === "start") parts.push(...this.startBody(t));
-    if (this.isLast && this.makeDefault && this.d.confirmsDefaultReader) parts.push(make("p", "choice-note", t.tourDefaultConfirm));
     return parts;
   }
 
-  private get isLast(): boolean { return this.index === this.steps.length - 1; }
+  private endCard(): HTMLElement[] {
+    const t = this.d.texts();
+    const badge = make("div", "tour-badge");
+    badge.innerHTML = ICON_CHECK;
+    const title = make("h2", "", t.tourDoneTitle);
+    title.id = "tour-title";
+    const parts: HTMLElement[] = [badge, title, make("p", "tour-text", t.tourDoneText.replace("{menu}", t.menuTools ?? "Tools"))];
+    if (this.showsQuickLook) {
+      const tip = make("div", "tour-tip");
+      const text = make("span");
+      text.append(make("b", "", t.tourPreviewTitle), make("small", "", t.tourPreviewText));
+      tip.append(make("kbd", "", t.tourSpace), text, make("small", "tour-startup", t.tourPreviewStartup));
+      parts.push(tip);
+    }
+    if (this.makeDefault && this.d.confirmsDefaultReader) parts.push(make("p", "choice-note", t.tourDefaultConfirm));
+    parts.push(this.button("btn btn-destructive tour-next", t.tourStart, () => this.close()));
+    return parts;
+  }
 
   private startBody(t: Translations): HTMLElement[] {
     const chosen = this.d.openingMode();
@@ -346,13 +359,12 @@ export class WelcomeTour {
     return b;
   }
 
-  private footer(): HTMLElement {
+  private footer(step: Exclude<TourStep, "end">): HTMLElement {
     const t = this.d.texts();
     const foot = make("div", "tour-foot");
-    const { step, isLast } = this;
-    const next = this.button("btn btn-destructive tour-next", isLast ? t.tourStart : step === "news" ? t.tourShow : t.tourNext, () => isLast ? this.close() : this.go(this.index + 1));
+    const next = this.button("btn btn-destructive tour-next", step === "news" ? t.tourShow : t.tourNext, () => this.go(this.index + 1));
     if (step === "start" && !this.d.openingMode()) next.setAttribute("aria-disabled", "true");
-    if (step !== "start" && !isLast) foot.append(this.button("btn btn-ghost tour-skip", t.tourSkip, () => this.close()));
+    if (step !== "start") foot.append(this.button("btn btn-ghost tour-skip", t.tourSkip, () => this.close()));
     if (this.index > 0) foot.append(this.button("btn tour-back", t.tourBack, () => this.go(this.index - 1)));
     foot.append(next);
     return foot;

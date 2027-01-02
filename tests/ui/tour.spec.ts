@@ -122,7 +122,7 @@ test.describe("welcome tour", () => {
       await shot("10-pages");
 
       await next.click();
-      await expect(card).toContainText("Press Space in File Explorer");
+      await expect(card).toContainText("Preview without opening");
       await shot("11-end");
       await next.click();
       await expect(card).toHaveCount(0);
