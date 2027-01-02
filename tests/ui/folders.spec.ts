@@ -76,6 +76,7 @@ test.describe("folders", () => {
     await open(page);
     await drop(page, "/work/notes.md");
     const add = reader(page).locator(".folder-add");
+    await expect(add).toBeVisible();
     const bar = (await reader(page).locator(".epub-bar").boundingBox())!;
     await emit(page, "tauri://drag-enter", { paths: [ROOT], position: { x: bar.x + 300, y: bar.y + 20 } });
     await expect(add).toHaveText("Add this folder");
