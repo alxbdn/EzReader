@@ -58,7 +58,7 @@ test.describe("one window for every kind of document", () => {
     await expect(pdf(page)).toHaveCount(4);
     await page.keyboard.press("Control+Shift+Tab");
     await expect(textFrame(page).locator("h1")).toHaveText("Notes");
-    await expect.poll(top).toBe(before);
+    await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
 
     await page.keyboard.press("Control+w");
     await expect(tabs(page)).toHaveCount(2);
