@@ -1,5 +1,6 @@
+import type { SpokenDocument } from "./audio-export";
 import type { Book, Chapter } from "./epub-book";
-import type { BookReader, Place, SpokenReaderDeps } from "./books";
+import type { BookExport, BookReader, Place, SpokenReaderDeps } from "./books";
 import type { Translations } from "./i18n";
 import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT } from "./icons";
 import { FoldingSection } from "./panel-section";
@@ -8,16 +9,15 @@ import { renderBookmarkRows } from "./bookmarks";
 import { EpubSpeech } from "./epub-speech";
 import type { ReadAloudPlayer } from "./read-aloud-player";
 import { ReadingFrame } from "./reading-frame";
+import type { InfoRows, PageLayout } from "./screen-document";
 import type { MatchCount } from "./text-matches";
+import type { ReaderTool } from "./toolbar";
 import type { Spread } from "./view-controls";
+import { wheelFactor } from "./view-zoom";
 import {
   A4, MAX_ZOOM, MIN_ZOOM, PaginatedBook, decodePosition, encodePosition, fitScale, parseSpread, parseZoom, stepZoom,
   type ReadingPosition, type Zoom,
 } from "./epub-pages";
-
-export interface EpubReaderDeps extends SpokenReaderDeps {
-  spreadChanged(spread: Spread): void;
-}
 
 const ZOOM_KEY = "ezreader.epub.zoom";
 const SPREAD_KEY = "ezreader.epub.spread";
@@ -67,8 +67,7 @@ export class EpubReader implements BookReader {
   private wheelDelta = 0;
   private wheelLock = 0;
   private t: Translations | null = null;
-  private canConvert = false;
-  private voices = false;
+  private readonly exportsTo = new Set<BookExport>();
 
   readonly tools = document.createElement("div");
   private readonly prevBtn: HTMLButtonElement;
@@ -89,13 +88,13 @@ export class EpubReader implements BookReader {
   private readonly ribbons: HTMLElement;
   private readonly frame: ReadingFrame;
 
-  constructor(root: HTMLElement, private readonly deps: EpubReaderDeps) {
+  constructor(root: HTMLElement, private readonly deps: SpokenReaderDeps) {
     this.frame = new ReadingFrame("epub-frame", root, deps, {
       controls: CONTROLS,
       title: () => this.title,
       room: () => this.stage,
       speech: () => this.textOnScreen(),
-      canSearch: () => this.canSearch,
+      canSearch: () => this.can.has("search"),
       find: (query) => this.showMatch(this.paginated.search(query)),
       step: (dir) => this.showMatch(this.paginated.stepMatch(dir)),
       zoomStep: (dir) => this.zoomStep(dir),
@@ -178,25 +177,28 @@ export class EpubReader implements BookReader {
   get current(): Book | null { return this.book; }
   get file(): string { return this.path; }
   get title(): string { return this.book?.info.title || this.path.split(/[\\/]/).pop() || ""; }
-  get spreadState(): Spread { return this.spread; }
-  get pageCount(): number { return this.paginated.pageCount; }
+  get audioPages(): number | null { return this.hasText ? this.paginated.pageCount : null; }
+  get layout(): PageLayout { return { columns: this.spread === "1" ? 1 : 2, scroll: "vertical", even: this.spread === "2-even" }; }
 
-  get hasText(): boolean { return this.chapters.some((chapter) => !chapter.picture); }
-  readonly canBeHeard = true;
-  readonly canSearch = true;
-  get canExport(): boolean { return this.canConvert || (this.voices && this.hasText); }
+  get can(): ReadonlySet<ReaderTool> {
+    const can = new Set<ReaderTool>(["zoom", "read-aloud", "search", "export-menu", "brightness", "pages", "info", "panel"]);
+    if (this.exportsTo.has("pdf") || (this.exportsTo.has("audio") && this.hasText)) can.add("export");
+    return can;
+  }
 
-  setCanConvert(can: boolean): void {
-    this.canConvert = can;
+  private get hasText(): boolean { return this.chapters.some((chapter) => !chapter.picture); }
+
+  allowExport(to: BookExport): void {
+    this.exportsTo.add(to);
     this.deps.toolsChanged();
   }
 
-  setVoices(available: boolean): void {
-    this.voices = available;
-    this.deps.toolsChanged();
+  spoken(): SpokenDocument | null {
+    const onScreen = this.textOnScreen();
+    return onScreen && { onScreen, read: (use) => use(onScreen), quiet: () => this.readAloud.quiet() };
   }
 
-  textOnScreen(): EpubSpeech | null {
+  private textOnScreen(): EpubSpeech | null {
     const doc = this.frame.document;
     if (!this.book || !doc || !this.paginated.isMounted) return null;
     return new EpubSpeech(doc, this.paginated, this.book.info.language || null, () => this.afterNavigation());
@@ -217,7 +219,11 @@ export class EpubReader implements BookReader {
     this.renderMarks();
   }
 
-  infoRows(t: Translations | null, lang: string): [string, string | null][] {
+  describe(panel: InfoRows, t: Translations, language: string): void {
+    panel.showRows(t.infoTitle ?? "Document info", this.infoRows(t, language));
+  }
+
+  private infoRows(t: Translations | null, lang: string): [string, string | null][] {
     const info = this.book?.info;
     if (!info) return [];
     let language: string | null = info.language || null;
@@ -275,7 +281,7 @@ export class EpubReader implements BookReader {
     this.applyScale();
   }
 
-  zoomBy(factor: number): void { this.setZoom(this.scale * factor); }
+  zoomWheel(px: number): void { this.setZoom(this.scale * wheelFactor(px)); }
 
   setZoom(scale: number): void {
     this.zoomMode = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
@@ -283,11 +289,14 @@ export class EpubReader implements BookReader {
     this.applyScale();
   }
 
-  setSpread(spread: Spread): void {
+  setColumns(n: number | null, even: boolean): void {
+    this.setSpread(n === 1 ? "1" : even ? "2-even" : "2-odd");
+  }
+
+  private setSpread(spread: Spread): void {
     if (spread === this.spread) return;
     this.spread = spread;
     store(SPREAD_KEY, spread);
-    this.deps.spreadChanged(spread);
     this.syncFrameDimensions();
     this.paginated.relayout(spread);
     this.applyScale();
@@ -306,6 +315,8 @@ export class EpubReader implements BookReader {
   }
 
   handleKey(e: KeyboardEvent): boolean { return this.frame.handleKey(e); }
+  search(query: string): void { this.frame.search(query); }
+  searchStep(dir: 1 | -1): void { this.frame.searchStep(dir); }
 
   private handleCtrlKey(key: string): boolean {
     if (key !== "b") return false;

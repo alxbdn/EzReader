@@ -7,7 +7,7 @@ import {
 } from "./models";
 import { getTranslations, type Translations } from "./i18n";
 import { isMac } from "./platform";
-import { MacMenu, type OpenReader } from "./mac-menu";
+import { MacMenu } from "./mac-menu";
 import { matchesShortcut, type KeyPress } from "./shortcuts";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import {
@@ -128,7 +128,7 @@ export type ToolbarEvent =
 
 type EventHandler = (e: ToolbarEvent) => void;
 
-export type ReaderTool = "read-aloud" | "zoom" | "search" | "export" | "brightness" | "pages" | "info";
+export type ReaderTool = "read-aloud" | "zoom" | "search" | "export" | "export-menu" | "brightness" | "pages" | "info" | "panel";
 
 const NO_TOOLS: ReadonlySet<ReaderTool> = new Set();
 
@@ -141,7 +141,7 @@ interface MenuItemDef {
   command: ToolbarEvent;
   action: () => void;
   requiresDoc?: boolean;
-  readers?: readonly OpenReader[];
+  tool?: ReaderTool;
   mark?: { id: string; kind: "radio" | "check" };
 }
 
@@ -166,10 +166,9 @@ export class Toolbar {
   private activeMenuId: string | null = null;
   private dropdowns = new Map<string, HTMLElement>();
   private menuButtons = new Map<string, HTMLButtonElement>();
-  private docMenuEntries: [HTMLButtonElement, readonly OpenReader[]][] = [];
+  private docMenuEntries: [HTMLButtonElement, ReaderTool | null][] = [];
   private voiceEntries: HTMLElement[] = [];
   private docLoaded = false;
-  private reader: OpenReader | null = null;
   private readerTools = NO_TOOLS;
   private markEntries = new Map<string, HTMLButtonElement>();
   private shortcutEls: [HTMLElement, string][] = [];
@@ -358,25 +357,28 @@ export class Toolbar {
     for (const entry of this.voiceEntries) entry.hidden = !available;
   }
 
-  setReader(reader: OpenReader | null, tools = NO_TOOLS): void {
-    this.reader = reader;
+  setReaderTools(tools = NO_TOOLS): void {
     this.readerTools = tools;
     this.syncTools();
     this.syncDocMenu();
-    this.macMenu?.setReader(reader);
+    this.macMenu?.setReaderTools(tools);
+  }
+
+  private usable(tool: ReaderTool | null): boolean {
+    return this.docLoaded || (tool !== null && this.readerTools.has(tool));
   }
 
   private syncTools(): void {
     const speaker: [HTMLElement, ReaderTool][] = this.speaker ? [[this.speaker, "read-aloud"]] : [];
     for (const [el, tool] of [...this.parts, ...speaker]) {
-      el.inert = !this.docLoaded && !(tool !== null && this.readerTools.has(tool));
+      el.inert = !this.usable(tool);
     }
   }
 
   setConverting(on: boolean): void { this.exportBtn.disabled = on; }
 
   private syncDocMenu(): void {
-    for (const [btn, readers] of this.docMenuEntries) btn.disabled = !(this.docLoaded || (this.reader !== null && readers.includes(this.reader)));
+    for (const [btn, tool] of this.docMenuEntries) btn.disabled = !this.usable(tool);
   }
 
   setSaving(on: boolean): void {
@@ -424,7 +426,7 @@ export class Toolbar {
           { label: "btnSave", icon: ICON_SAVE, shortcut: "Ctrl+S", command: { type: "save" }, requiresDoc: true },
           { label: "menuSaveAs", icon: ICON_COPY, shortcut: "Ctrl+Shift+S", command: { type: "save-as" }, requiresDoc: true },
           null,
-          { label: "menuExport", icon: ICON_EXPORT, command: { type: "export" }, requiresDoc: true, readers: isMac ? [] : ["book"] },
+          { label: "menuExport", icon: ICON_EXPORT, command: { type: "export" }, requiresDoc: true, tool: isMac ? undefined : "export-menu" },
           { label: "menuPrintDialog", icon: ICON_PRINT, shortcut: "Ctrl+P", command: { type: "print" }, requiresDoc: true },
           null,
           { label: "menuSettingsDialog", icon: ICON_SETTINGS, shortcut: "Ctrl+,", command: { type: "settings" }, appMenu: true },
@@ -457,21 +459,21 @@ export class Toolbar {
         id: "view",
         label: "menuView",
         items: [
-          { label: "menuZoomIn", icon: ICON_PLUS, shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, readers: ["book", "web page", "Markdown file"] },
-          { label: "menuZoomOut", icon: ICON_MINUS, shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, readers: ["book", "web page", "Markdown file"] },
-          { label: "menuActualSize", icon: ICON_ACTUAL_SIZE, shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, readers: ["book", "web page", "Markdown file"] },
+          { label: "menuZoomIn", icon: ICON_PLUS, shortcut: "Ctrl++", command: { type: "zoom-in" }, requiresDoc: true, tool: "zoom" },
+          { label: "menuZoomOut", icon: ICON_MINUS, shortcut: "Ctrl+-", command: { type: "zoom-out" }, requiresDoc: true, tool: "zoom" },
+          { label: "menuActualSize", icon: ICON_ACTUAL_SIZE, shortcut: "Ctrl+0", command: { type: "zoom-reset" }, requiresDoc: true, tool: "zoom" },
           null,
           { label: "menuFitWidth", icon: ICON_FIT_WIDTH, command: { type: "fit-width" }, requiresDoc: true },
           { label: "menuFitHeight", icon: ICON_FIT_HEIGHT, command: { type: "fit-height" }, requiresDoc: true },
           null,
-          { label: "ttPages1", icon: ICON_PAGES_1, command: { type: "columns", n: 1, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-1", kind: "radio" } },
-          { label: "ttPages2", icon: ICON_PAGES_2, command: { type: "columns", n: 2, even: false }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2", kind: "radio" } },
-          { label: "ttPages2Even", icon: ICON_PAGES_2_EVEN, command: { type: "columns", n: 2, even: true }, requiresDoc: true, readers: ["book"], mark: { id: "cols-2-even", kind: "radio" } },
+          { label: "ttPages1", icon: ICON_PAGES_1, command: { type: "columns", n: 1, even: false }, requiresDoc: true, tool: "pages", mark: { id: "cols-1", kind: "radio" } },
+          { label: "ttPages2", icon: ICON_PAGES_2, command: { type: "columns", n: 2, even: false }, requiresDoc: true, tool: "pages", mark: { id: "cols-2", kind: "radio" } },
+          { label: "ttPages2Even", icon: ICON_PAGES_2_EVEN, command: { type: "columns", n: 2, even: true }, requiresDoc: true, tool: "pages", mark: { id: "cols-2-even", kind: "radio" } },
           null,
           { label: "ttScrollVertical", icon: ICON_SCROLL_VERTICAL, command: { type: "scroll-mode", mode: "vertical" }, requiresDoc: true, mark: { id: "scroll-vertical", kind: "radio" } },
           { label: "menuScrollHorizontal", icon: ICON_SCROLL_HORIZONTAL, command: { type: "scroll-mode", mode: "horizontal" }, requiresDoc: true, mark: { id: "scroll-horizontal", kind: "radio" } },
           null,
-          { label: "menuPageSidebar", icon: ICON_SIDEBAR, command: { type: "toggle-sidebar" }, requiresDoc: true, readers: ["book", "web page", "Markdown file"], mark: { id: "sidebar", kind: "check" } },
+          { label: "menuPageSidebar", icon: ICON_SIDEBAR, command: { type: "toggle-sidebar" }, requiresDoc: true, tool: "panel", mark: { id: "sidebar", kind: "check" } },
           null,
           { label: "menuPresent", icon: ICON_PRESENT, shortcut: "F5", command: { type: "present" }, requiresDoc: true },
           { label: "menuFullscreen", icon: ICON_FULLSCREEN, shortcut: "F11", command: { type: "fullscreen" } },
@@ -489,7 +491,7 @@ export class Toolbar {
           { label: "menuIdentify", icon: ICON_IDENTIFY, command: { type: "identify-copy" }, requiresDoc: true },
           null,
           { label: "menuOcr", icon: ICON_OCR, command: { type: "ocr" } },
-          { label: "ttReadAloud", icon: ICON_READ_ALOUD, shortcut: "Ctrl+Shift+U", command: { type: "read-aloud" }, requiresDoc: true, readers: ["book", "Markdown file"], voices: true },
+          { label: "ttReadAloud", icon: ICON_READ_ALOUD, shortcut: "Ctrl+Shift+U", command: { type: "read-aloud" }, requiresDoc: true, tool: "read-aloud", voices: true },
           null,
           { label: "tourMenu", icon: ICON_TOUR, command: { type: "tour" }, requiresDoc: true },
         ],
@@ -576,7 +578,7 @@ export class Toolbar {
 
         if (item.requiresDoc) {
           entry.disabled = true;
-          this.docMenuEntries.push([entry, item.readers ?? []]);
+          this.docMenuEntries.push([entry, item.tool ?? null]);
         }
 
         dropdown.append(entry);

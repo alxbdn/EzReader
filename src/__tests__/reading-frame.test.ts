@@ -95,6 +95,8 @@ describe("ReadingFrame", () => {
     layout = makeLayout(() => frame.el);
     frame = new ReadingFrame("book-frame", root, deps, layout);
     frame.mount(document.createElement("aside"), frame.el);
+    search.onSearch((query) => frame.search(query));
+    search.onStep((dir) => frame.searchStep(dir));
   });
 
   afterEach(() => { vi.restoreAllMocks(); });
