@@ -26,7 +26,7 @@ test.describe("Code files", () => {
     const numbers = await frame(page).locator("pre").evaluate((el) => getComputedStyle(el, "::before").content);
     expect(numbers).toContain("306");
     await expect(reader(page).locator(".epub-actions")).toBeHidden();
-    await expect(reader(page).getByTitle("Contents")).toBeHidden();
+    await expect(reader(page).locator(".sb-contents")).toBeHidden();
 
     const copy = frame(page).getByRole("button", { name: "Copy text" });
     await page.keyboard.press("End");

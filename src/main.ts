@@ -146,7 +146,8 @@ import { WebPageReader } from "./web-page-reader";
 import { openBook, type BookReader, type BookReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
 import { codeLanguage } from "./code-files";
-import { EpubError } from "./epub-book";
+import { EpubError, type Book } from "./epub-book";
+import { SharedDocument, type ParkedTab } from "./shared-document";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf, audioHost, voiceHost } from "./tauri-bridge";
 import { bookToPdf } from "./epub-pdf";
@@ -250,7 +251,7 @@ const activeDoc = new ActiveDocument(
       await viewer.close();
       toolbar.setLoaded(false);
       workbench.setLoaded(false);
-      setWelcomeVisible(true);
+      setWelcomeVisible(docs.count === 0);
     },
     dropSelection: () => workbench.dropSelection(),
     cancelPlacement: () => { signaturePlacement.cancel(); },
@@ -278,7 +279,7 @@ const activeDoc = new ActiveDocument(
     setSidebarBusy: (busy) => pageSidebar.setBusy(busy),
     showProtected: (on) => workbench.setProtected(on),
     onDirtyChange: (dirty, displayName) => {
-      toolbar.setDocTitle(displayName, dirty);
+      if (!openReader()) toolbar.setDocTitle(displayName, dirty);
       docs.sync();
       void registerCloseGuard();
     },
@@ -295,7 +296,19 @@ const activeDoc = new ActiveDocument(
   },
 );
 
-const docs = new DocWorkspace<ParkedDocument>(activeDoc.asWorkspaceSource(), {
+const shownDocument = new SharedDocument<ParkedDocument>(activeDoc.asWorkspaceSource(), {
+  current: () => openReader(),
+  readerFor: (book) => (book.scrolls ? webPageReader : epubReader),
+  load: readBook,
+  failed: (path, err) => showToast(bookFailure(path, err), true),
+  canLeave: () => {
+    if (!audioExport.needsDocument) return true;
+    showToast(msg("msgAudioBusy"), true);
+    return false;
+  },
+});
+
+const docs = new DocWorkspace<ParkedTab<ParkedDocument>>(shownDocument, {
   render: (tabs, activeId) => sideTabs.render(tabs, activeId),
   dirtyChanged: () => activeDoc.setDirty(activeDoc.isDirty),
 }, samePath);
@@ -379,7 +392,13 @@ const signaturePlacement = new SignaturePlacement({
 });
 const splitModal         = new SplitModal();
 const pageSidebar        = new PageSidebar(document.getElementById("page-sidebar")!);
-document.getElementById("page-sidebar")!.prepend(sideTabs.el);
+const sidebarEl          = document.getElementById("page-sidebar")!;
+sidebarEl.prepend(sideTabs.el);
+
+function placeSideTabs(): void {
+  const panel = openReader()?.panel.el ?? sidebarEl;
+  if (sideTabs.el.parentElement !== panel) panel.prepend(sideTabs.el);
+}
 const annotationList     = new AnnotationList({
   list: () => activeDoc.annotations.all(),
   selected: () => tools.selected,
@@ -867,6 +886,7 @@ const readerDeps = (kind: OpenReader): BookReaderDeps => ({
   openUrl: (url) => void openExternalUrl(url).catch(() => {}),
   titleChanged: (title) => {
     sideTabs.setRenamable(!title);
+    placeSideTabs();
     toolbar.setReader(title === null ? null : kind);
     if (title) toolbar.updateLayout(...spreadLayout(kind === "book" ? epubReader.spreadState : "1"));
     else {
@@ -874,13 +894,14 @@ const readerDeps = (kind: OpenReader): BookReaderDeps => ({
       toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
     }
     if (title) {
+      if (docs.count > 1) openReader()?.panel.setOpen(pageSidebar.visible);
       toolbar.setDocTitle(title, false);
-      document.title = `${title} – EzReader`;
+      docs.sync();
     } else {
       activeDoc.setDirty(activeDoc.isDirty);
     }
   },
-  closeRequested: () => closeEpub(),
+  closeRequested: () => void closeActiveTab(),
   convertRequested: () => openExport(),
   forwardKey: (e) => {
     document.dispatchEvent(new KeyboardEvent("keydown", {
@@ -888,6 +909,7 @@ const readerDeps = (kind: OpenReader): BookReaderDeps => ({
     }));
   },
   themeToggled: (dark) => settingsModal.setTheme(dark ? "dark" : "light"),
+  panelToggled: (open) => { if (docs.count > 1) pageSidebar.setVisible(open); },
 });
 const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
   ...readerDeps("book"),
@@ -968,9 +990,9 @@ async function convertEpubToPdf(): Promise<void> {
   }
 }
 
-function closeEpub(): void {
-  openReader()?.close();
-  if (!activeDoc.isOpen) setWelcomeVisible(true);
+async function closeActiveTab(): Promise<void> {
+  const tab = docs.active;
+  if (tab && toolbar.allowed()) await docs.close(tab.id);
 }
 
 function bookFailure(path: string, err: unknown): string {
@@ -995,17 +1017,17 @@ async function opensInReader(path: string): Promise<boolean> {
   return kind === "epub" || (kind === null && !await startsLikePdf(path));
 }
 
-async function openEpub(path: string): Promise<void> {
+async function readBook(path: string): Promise<Book> {
+  const res = await fetch(convertFileSrc(path));
+  if (!res.ok) throw new Error(res.statusText || String(res.status));
+  return openBook(path, new Uint8Array(await res.arrayBuffer()));
+}
+
+async function openReading(path: string): Promise<void> {
   try {
-    const res = await fetch(convertFileSrc(path));
-    if (!res.ok) throw new Error(res.statusText || String(res.status));
-    const book = await openBook(path, new Uint8Array(await res.arrayBuffer()));
-    if (activeDoc.isOpen || docs.count > 0 || openReader()) {
-      await openInNewWindow(path);
-      return;
-    }
-    await (book.scrolls ? webPageReader : epubReader).open(path, book);
-    setWelcomeVisible(false);
+    const book = await readBook(path);
+    await docs.inNewTab(() => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
+    if (openReader()) setWelcomeVisible(false);
   } catch (err) {
     showToast(bookFailure(path, err), true);
   }
@@ -1146,7 +1168,7 @@ async function openStartupFile(startup: StartupArgs): Promise<void> {
   } else if (openKind(file) === "pictures") {
     await openPictures([file]);
   } else if (!startup.unsaved && !startup.dirty && !startup.savePath && await opensInReader(file)) {
-    await openEpub(file);
+    await openReading(file);
   } else {
     await openTransferred(startup);
   }
@@ -1266,11 +1288,6 @@ async function openInTabs(paths: string[]): Promise<void> {
 }
 
 async function openPath(path: string): Promise<void> {
-  if (await opensInReader(path)) { await openEpub(path); return; }
-  if (openReader()) {
-    try { await openInNewWindow(path); } catch (err) { showToast(msg("msgOpenFailed", { err: errText(err) }), true); }
-    return;
-  }
   if (openKind(path) === "pictures") { await openPictures([path]); return; }
   const open = docs.showing(path);
   if (open) { await docs.switchTo(open.id); return; }
@@ -1280,8 +1297,10 @@ async function openPath(path: string): Promise<void> {
     const byId = docs.showingIdentity(identity);
     if (byId) { await docs.switchTo(byId.id); return; }
   }
-  await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
-  if (identity && docs.active) docs.setIdentity(docs.active.id, identity);
+  if (await opensInReader(path)) await openReading(path);
+  else await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
+  const opened = docs.showing(path);
+  if (identity && opened) docs.setIdentity(opened.id, identity);
 }
 
 const openingChoice = new OpeningChoice({
@@ -1291,7 +1310,7 @@ const openingChoice = new OpeningChoice({
     return openingChosen ? openingMode : null;
   },
   remember: (mode) => settingsModal.setOpeningMode(mode),
-  hasChoice: (path) => (activeDoc.isOpen || docs.count > 0) && !openReader() && openKind(path) !== "epub" && !docs.showing(path),
+  hasChoice: (path) => docs.count > 0 && !docs.showing(path),
 });
 
 function layOutPages(columns: number | null, even: boolean, scroll: "vertical" | "horizontal"): void {
@@ -1412,13 +1431,14 @@ function samePath(a: string, b: string): boolean {
 async function detachTab(id: number, x: number, y: number): Promise<void> {
   await docs.settled();
   const tab = docs.active;
-  if (!tab || tab.id !== id || !activeDoc.isOpen || activeDoc.busy || !toolbar.allowed()) {
+  if (!tab || tab.id !== id || !shownDocument.isOpen() || !shownDocument.canLeave() || !toolbar.allowed()) {
     void tabDragEnd().catch(() => {});
     return;
   }
   let result: "merged" | "window" | "stayed";
   try {
-    const { args, name } = await activeDoc.toTransfer();
+    const reading = openReader()?.file;
+    const { args, name } = reading ? { args: { filePath: reading, shouldPrint: false }, name: null } : await activeDoc.toTransfer();
     result = await moveTab(x, y, args, name, docs.count > 1);
   } catch (err) {
     void tabDragEnd().catch(() => {});
@@ -1426,7 +1446,7 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
     return;
   }
   if (result === "stayed") return;
-  activeDoc.markClean();
+  if (!openReader()) activeDoc.markClean();
   tab.dirty = false;
   if (docs.count > 1 || audioExport.busy) {
     await docs.dropActive();
@@ -1443,6 +1463,7 @@ async function openTransferred(t: StartupArgs): Promise<void> {
   if (!t.unsaved && !t.dirty && !t.savePath) {
     const open = docs.showing(file);
     if (open) { await docs.switchTo(open.id); return; }
+    if (await opensInReader(file)) { await openReading(file); return; }
   }
   await docs.inNewTab(() => activeDoc.openTransferred(t), fileNameOf(t.savePath ?? file));
 }
@@ -2087,8 +2108,7 @@ document.addEventListener("keydown", async (e) => {
   }
   if (ctrl && !shift && e.key.toLowerCase() === "w") {
     e.preventDefault();
-    const tab = docs.active;
-    if (tab && toolbar.allowed()) await docs.close(tab.id);
+    await closeActiveTab();
     return;
   }
   if (ctrl && (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp")) {
@@ -2499,8 +2519,7 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   const images = paths.filter(isImagePath);
   const books = paths.filter((p) => openKind(p) === "epub" || openKind(p) === null);
   if (books.length > 0) {
-    for (const book of books) await openEpub(book);
-    for (const pdf of pdfs) await openPath(pdf);
+    for (const path of [...books, ...pdfs]) await openPath(path);
     return;
   }
   if (pdfs.length === 0 && images.length === 0) return;

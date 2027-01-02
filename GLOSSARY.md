@@ -27,7 +27,7 @@ A file or folder the person opened or picked, and therefore the only kind EzRead
 _Avoid_: Allowed file, permission
 
 **Tab**:
-One **Document** in a window. A tab that is not shown is parked and keeps its unsaved changes.
+One **Document**, book or page in a window. A tab that is not shown is parked and keeps its unsaved changes.
 
 ### Marks on a page
 

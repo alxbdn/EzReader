@@ -175,10 +175,10 @@ test.describe("Read aloud in a book", () => {
     await expect(progress).toHaveText(/^1 \/ \d+/);
   });
 
-  test("has a square button beside the contents button that pulses with the voice, and nothing over the page while it is silent", async ({ page }) => {
+  test("has a square button beside the panel button that pulses with the voice, and nothing over the page while it is silent", async ({ page }) => {
     await openBook(page, { voiceLevel: 0.3 });
     await expect(player(page)).toBeHidden();
-    const [contents, box] = [await reader(page).getByRole("button", { name: "Contents" }).first().boundingBox(), await speaker(page).boundingBox()];
+    const [contents, box] = [await reader(page).getByRole("button", { name: "Show or hide the left panel" }).boundingBox(), await speaker(page).boundingBox()];
     expect(box!.x - contents!.x - contents!.width).toBeLessThan(10);
     expect(box!.width).toBe(box!.height);
     expect(await speaker(page).evaluate((el) => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThan(box!.width / 3);
@@ -201,7 +201,7 @@ test.describe("Read aloud in a book", () => {
 
   test("starts with Space on its focused button and gives the focus back", async ({ page }) => {
     await openBook(page);
-    await reader(page).getByRole("button", { name: "Contents" }).first().focus();
+    await reader(page).getByRole("button", { name: "Show or hide the left panel" }).focus();
     await page.keyboard.press("Tab");
     await expect(speaker(page)).toBeFocused();
     await page.keyboard.press("Space");

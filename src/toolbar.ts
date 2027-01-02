@@ -666,7 +666,7 @@ export class Toolbar {
     main.className = "tb-row tb-main";
     this.contextEl.append(main);
 
-    this.sidebarBtn = this.btn(ICON_SIDEBAR, "Show or hide the page thumbnails", "icon-btn panel-toggle");
+    this.sidebarBtn = this.btn(ICON_SIDEBAR, "Show or hide the left panel", "icon-btn panel-toggle");
     this.reg(this.sidebarBtn, undefined, "ttPageSidebar");
     this.sidebarBtn.addEventListener("click", () => this.emit({ type: "toggle-sidebar" }));
 

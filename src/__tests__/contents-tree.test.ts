@@ -52,6 +52,12 @@ describe("contents tree", () => {
     expect(current()).toBe("Book");
   });
 
+  it("hides when there are no headings", () => {
+    expect(tree.el.hidden).toBe(false);
+    tree.show([]);
+    expect(tree.el.hidden).toBe(true);
+  });
+
   it("reports the picked heading", () => {
     rows()[3]!.querySelector<HTMLButtonElement>(".contents-entry")!.click();
     expect(picked).toHaveBeenCalledWith(ENTRIES[3]);

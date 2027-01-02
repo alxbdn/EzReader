@@ -892,6 +892,7 @@ export class ActiveDocument {
     return {
       isOpen: () => this.session.isOpen,
       title: () => this.session.displayName,
+      kind: () => "pdf",
       isDirty: () => this.session.isDirty,
       canLeave: () => !this.pageEditor.busy && this.view.toolbar.allowed(),
       canOpen: () => this.view.toolbar.allowed(),

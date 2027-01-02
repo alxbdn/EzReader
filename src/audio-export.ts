@@ -95,6 +95,7 @@ async function firstSentences(source: SpokenPages, pages: readonly number[], let
 export class AudioExport implements AudioSource {
   private readonly reading: ReadAloud;
   private stopJob: (() => void) | null = null;
+  private collecting = false;
   private listener: (state: ReadingState) => void = () => {};
   private asked = 0;
 
@@ -108,6 +109,8 @@ export class AudioExport implements AudioSource {
   }
 
   get busy(): boolean { return this.stopJob !== null; }
+
+  get needsDocument(): boolean { return this.collecting; }
 
   async survey(pages: number[]): Promise<Survey> {
     const source = this.d.document()?.onScreen;
@@ -150,7 +153,8 @@ export class AudioExport implements AudioSource {
       if (!out) return;
       const name = fileNameOf(out);
       card = new AudioCard(name, this.d.language, () => this.stop());
-      const sentences = await this.gather(document, pages, card, () => stopped);
+      this.collecting = true;
+      const sentences = await this.gather(document, pages, card, () => stopped).finally(() => { this.collecting = false; });
       if (stopped) return;
       if (sentences.length === 0) return ui.notify(msg("msgReadAloudNoText"), true);
       this.stopJob = () => {
