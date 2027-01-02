@@ -42,7 +42,11 @@ test.describe("SVG pictures", () => {
     await openPlan(page, PLAN, { "ezreader.web.zoom": "1.5" });
     await expect(zoom(page)).toHaveText("100 %");
     const frame = (await page.locator("#web-page-reader .web-page-frame").boundingBox())!;
-    const at = { x: 600, y: 120 };
+    for (const percent of ["110 %", "125 %"]) {
+      await page.keyboard.press("Control+=");
+      await expect(zoom(page)).toHaveText(percent);
+    }
+    const at = { x: 600, y: 300 };
     const under = async () => {
       const b = await box(page);
       return { x: (at.x - b.left) / b.width, y: (at.y - b.top) / b.height };
@@ -50,7 +54,7 @@ test.describe("SVG pictures", () => {
     const before = await under();
     await page.mouse.move(frame.x + at.x, frame.y + at.y);
     await page.keyboard.down("Control");
-    for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100);
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
     await page.keyboard.up("Control");
     await expect(zoom(page)).toHaveText("200 %");
     const after = await under();
