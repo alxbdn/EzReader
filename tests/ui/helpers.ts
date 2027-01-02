@@ -82,3 +82,27 @@ export async function overflowing(page: Page, items: string): Promise<string[]> 
   }
   return cut;
 }
+
+export async function textUnderMark(page: Page, frame: string, mark: "sentence" | "word"): Promise<string | null> {
+  return page.evaluate(({ frame, mark }) => {
+    const doc = document.querySelector<HTMLIFrameElement>(frame)!.contentDocument!;
+    const marks = [...doc.querySelectorAll(mark === "word" ? "ez-spoken > .word" : "ez-spoken > :not(.word)")].map((el) => el.getBoundingClientRect());
+    if (marks.length === 0) return null;
+    const under = (r: DOMRect) => marks.some((m) => r.width > 0 && (r.left + r.right) / 2 > m.left && (r.left + r.right) / 2 < m.right && (r.top + r.bottom) / 2 > m.top && (r.top + r.bottom) / 2 < m.bottom);
+    const crosses = (r: DOMRect) => marks.some((m) => r.left < m.right && r.right > m.left && r.top < m.bottom && r.bottom > m.top);
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const range = doc.createRange();
+    let found = "";
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      range.selectNodeContents(node);
+      if (!node.data.trim()) found += " ";
+      if (![...range.getClientRects()].some(crosses)) continue;
+      for (let i = 0; i < node.length; i++) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        if (/\s/.test(node.data[i]!) || under(range.getBoundingClientRect())) found += node.data[i];
+      }
+    }
+    return found.replace(/\s+/g, " ").trim();
+  }, { frame, mark });
+}

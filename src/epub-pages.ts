@@ -1,6 +1,6 @@
 import type { BookInfo, Chapter, TocEntry } from "./epub-book";
 import type { Spread } from "./view-controls";
-import { READ_ALOUD_CSS } from "./dom-sentences";
+import { READ_ALOUD_CSS } from "./spoken-marks";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 
 export const A4 = { width: 794, height: 1123 } as const;

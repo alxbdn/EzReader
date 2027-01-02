@@ -55,7 +55,9 @@ describe("PdfSpokenView", () => {
   it("marks the lines in percent of the page and draws them again", () => {
     view.mark([box(1, 0.5), box(2, 0.1)]);
     expect(papers.map((paper) => paper.children.length)).toEqual([1, 1]);
-    expect((papers[0]!.firstElementChild as HTMLElement).style.top).toBe("50%");
+    const { top, height } = (papers[0]!.firstElementChild as HTMLElement).style;
+    expect(parseFloat(top) + parseFloat(height) / 2).toBeCloseTo(51);
+    expect(parseFloat(height)).toBeGreaterThan(2);
     papers[0]!.replaceChildren();
     view.redraw();
     expect(papers.map((paper) => paper.children.length)).toEqual([1, 1]);

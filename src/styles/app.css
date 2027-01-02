@@ -4177,12 +4177,13 @@ body.touring #menubar-row > :not(.window-controls) { pointer-events: none; }
 .spoken-mark {
   position: absolute;
   z-index: 0;
-  border-radius: 2px;
-  background: rgba(229, 57, 53, 0.07);
+  border-radius: calc(var(--round) * 0.6);
+  background: rgba(229, 57, 53, 0.09);
   mix-blend-mode: multiply;
   pointer-events: none;
 }
-.spoken-word { border-radius: 3px; background: rgba(229, 57, 53, 0.3); box-shadow: 0 0 0 1.5px rgba(229, 57, 53, 0.3); }
+.spoken-word { background: rgba(229, 57, 53, 0.32); }
+@supports (corner-shape: squircle) { .spoken-mark { border-radius: var(--round); corner-shape: squircle; } }
 .read-aloud-opener[hidden] { display: none; }
 #app.adjusting .read-aloud-opener { opacity: 0.38; pointer-events: none; }
 .icon-btn.read-aloud-opener.active { background: var(--accent); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--input); }

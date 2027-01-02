@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
+import { textUnderMark } from "./helpers";
 
 interface Spoken { language: string; text: string }
 
@@ -8,11 +9,7 @@ const frame = (page: Page) => page.frameLocator("#web-page-reader .web-page-fram
 const player = (page: Page) => reader(page).getByRole("region", { name: "Read aloud" });
 const speaker = (page: Page) => reader(page).locator(".epub-bar").getByRole("button", { name: "Read aloud" });
 const spoken = async (page: Page) => (await page.evaluate(() => (window as unknown as { __EZ_SPOKEN__: Spoken[] }).__EZ_SPOKEN__)).map((s) => `${s.language} ${s.text}`);
-const marked = (page: Page) => page.evaluate(() => {
-  const view = document.querySelector<HTMLIFrameElement>("#web-page-reader .web-page-frame")!.contentWindow as Window & typeof globalThis;
-  const highlight = view.CSS.highlights.get("ez-read-aloud");
-  return highlight ? String([...highlight][0]).trim() : null;
-});
+const marked = (page: Page) => textUnderMark(page, "#web-page-reader .web-page-frame", "sentence");
 
 const NOTES = `# Notes de la semaine
 
@@ -72,6 +69,18 @@ test.describe("Read aloud in a Markdown file", () => {
     expect(await marked(page)).toBeNull();
     await page.keyboard.press("Control+Shift+U");
     await expect(player(page)).toBeVisible();
+  });
+
+  test("keeps the mark on the text when the page is zoomed or the window is narrower", async ({ page }) => {
+    await open(page, "notes.md", NOTES);
+    await speaker(page).click();
+    await player(page).getByRole("button", { name: "Next sentence" }).click();
+    const sentence = "Il faut lancer le programme dans le dossier.";
+    await expect.poll(() => marked(page)).toBe(sentence);
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Control+=");
+    await expect.poll(() => marked(page)).toBe(sentence);
+    await page.setViewportSize({ width: 760, height: 700 });
+    await expect.poll(() => marked(page)).toBe(sentence);
   });
 
   test("has no button for a file of code", async ({ page }) => {
