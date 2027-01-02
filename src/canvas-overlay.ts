@@ -1,4 +1,3 @@
-import { STAMP_OUTLINES } from "./stamp-marks";
 import {
   canvasToPdf,
   fontCss,
@@ -26,12 +25,6 @@ import {
   type ToolKind,
   type FontFamilyValue,
   DRAW_TOOLS,
-  HIGHLIGHT_PRESETS,
-  INK_PRESETS,
-  NOTE_PRESETS,
-  SIGNATURE_PRESETS,
-  STAMP_PRESETS,
-  type TextCover,
 } from "./models";
 import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_COPY, ICON_TRASH } from "./icons";
 import { textUnder, type Box } from "./highlight-text";
@@ -39,35 +32,32 @@ import { HsvPicker, pickScreenColor } from "./color-row";
 import { copyable } from "./annotation-clipboard";
 import { leavesTextEditor } from "./shortcuts";
 import {
-  bodyRect, foldRect, lookFont, NOTE_H, NOTE_LINE, NOTE_MIN_H, NOTE_MIN_W, NOTE_PAD, NOTE_W, noteHeading, noteLook, noteMaxScroll,
-  notePartAt, paintNote, setNoteLook, titleRect, wrapLines, type NotePart, type NoteRect,
+  bodyRect, foldRect, lookFont, NOTE_H, NOTE_LINE, NOTE_MIN_H, NOTE_MIN_W, NOTE_PAD, NOTE_W, noteHeading, noteLook,
+  notePartAt, setNoteLook, titleRect, type NotePaint, type NotePart, type NoteRect,
 } from "./sticky-note";
-import { drawVector } from "./signature-ink";
+import { handlePosition, rectBounds, SELECTION_COLOR } from "./annotations/box";
+import type { PageCanvas, PageView, ResizeHandle } from "./annotations/kind";
+import { annotationColor, kindOf } from "./annotations/kinds";
+import { noteScrollRoom } from "./annotations/note";
+import { outlineOf, setOutline } from "./annotations/redact";
+import { countTextLines, drawCover } from "./annotations/text";
 import {
   annotationAt,
   boundsOf,
   handleAt,
-  handlePosition,
   handlesFor,
   highlightAt,
-  outlineOf,
-  rectBounds,
   resizer,
   selectionBox,
   selectionPad,
-  setOutline,
   shiftInside,
   shiftWithinReach,
   vertexAt,
-  type PageView,
-  type ResizeHandle,
 } from "./annotation-geometry";
-import { buildRibbonPolygon, strokeHitSegment } from "./ink-geometry";
-import { drawingOf, isDrawn, smoothArrow, type Drawn, type DrawnAnnotation } from "./strokes";
+import { strokeHitSegment } from "./ink-geometry";
+import { smoothArrow } from "./strokes";
 import type { AnnotationSession, Gesture } from "./annotation-session";
-import type { SelectionOwner, ShapeAnnotation, ToolSelection } from "./annotation-editor";
-
-export type { ShapeAnnotation };
+import type { SelectionOwner, ToolSelection } from "./annotation-editor";
 
 export class OverlayHost {
   private readonly pickHandlers: ((ann: Annotation, overlay: CanvasOverlay) => void)[] = [];
@@ -118,34 +108,11 @@ export function setSelectionPillLabels(labels: SelectionPillLabels): void {
   pillLabelsVersion++;
 }
 
-const palettes: Partial<Record<Annotation["kind"], [string, string][]>> = {
-  highlight: HIGHLIGHT_PRESETS,
-  rect: INK_PRESETS,
-  circle: INK_PRESETS,
-  ink: INK_PRESETS,
-  text: INK_PRESETS,
-  note: NOTE_PRESETS,
-  stamp: STAMP_PRESETS,
-  signature: SIGNATURE_PRESETS,
-};
-
-export function annotationColor(ann: Annotation): RgbColor | null {
-  if (ann.kind === "signature") return ann.vector && ann.color ? ann.color : null;
-  return "color" in ann ? ann.color : null;
-}
-
 const PICKER_H = 190;
 const COPY_NUDGE_PT = 12;
 const FOLD_MS = 160;
 const CLICK_SLOP = 3;
 const noteScroll = new WeakMap<NoteAnnotation, number>();
-const noteTextHeight = new WeakMap<NoteAnnotation, number>();
-
-const pictures = new Map<string, HTMLImageElement>();
-
-export function pictureSrc(b64: string): string {
-  return `data:image/${b64.startsWith("/9j/") ? "jpeg" : "png"};base64,${b64}`;
-}
 
 export interface PageTextItem {
   text: string;
@@ -166,7 +133,6 @@ interface PdfViewport {
 }
 
 const HANDLE_R = 4;
-const SELECT = "#E53935";
 const HANDLE_CURSORS: Record<ResizeHandle, string> = {
   nw: "nw-resize", n: "n-resize",  ne: "ne-resize",
   e:  "e-resize",  se: "se-resize", s:  "s-resize",
@@ -183,40 +149,6 @@ function placeFoldButtons(): void {
   const changes = [...awaitingFoldButtons].flatMap((overlay) => overlay.foldButtonChanges());
   awaitingFoldButtons.clear();
   for (const change of changes) change();
-}
-
-const strokePaths = new WeakMap<Drawn, Path2D>();
-
-function strokePath(part: Drawn): Path2D {
-  let path = strokePaths.get(part);
-  if (!path) {
-    path = new Path2D();
-    for (const line of part.lines) {
-      line.forEach(([x, y], i) => (i === 0 ? path!.moveTo(x, y) : path!.lineTo(x, y)));
-      if (part.closed) path.closePath();
-    }
-    strokePaths.set(part, path);
-  }
-  return path;
-}
-
-function paintStrokes(ctx: CanvasRenderingContext2D, drawing: Drawn[], alpha: number): void {
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  for (const part of drawing) {
-    ctx.globalAlpha = alpha * (part.opacity ?? 1);
-    const path = strokePath(part);
-    if (part.fill) {
-      ctx.fillStyle = rgbToCss(part.fill);
-      ctx.fill(path);
-    }
-    if (part.stroke) {
-      ctx.strokeStyle = rgbToCss(part.stroke);
-      ctx.lineWidth = part.width ?? 1;
-      ctx.setLineDash(part.dash ?? []);
-      ctx.stroke(path);
-    }
-  }
 }
 
 export class CanvasOverlay implements SelectionOwner, PageView {
@@ -462,10 +394,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     this.applyPointerEvents(this.activeTool);
   }
 
-  private drawCover(cover: TextCover): void {
-    const c = this.boxOf(cover);
-    this.ctx.fillStyle = rgbToCss(cover.color);
-    this.ctx.fillRect(c.l, c.t, c.w, c.h);
+  private get paper(): PageCanvas {
+    return {
+      ctx: this.ctx, underText: this.hctx, scale: this.scale, rotation: this.rotation,
+      toCanvas: (pdfX, pdfY) => this.toCanvas(pdfX, pdfY),
+      textLineCount: (ann) => this.textLineCount(ann),
+      redraw: () => this.redrawCommitted(),
+      notePaint: (ann) => this.notePaint(ann),
+    };
   }
 
   redrawCommitted(): void {
@@ -479,12 +415,12 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
     for (const ann of this.committed) {
       if (ann === this.editingAnn) {
-        if (ann.kind === "text" && ann.cover) this.drawCover(ann.cover);
+        if (ann.kind === "text" && ann.cover) drawCover(ann.cover, this.paper);
         continue;
       }
       this.drawAnnotation(ann);
     }
-    if (this.selected && this.selected.kind !== "note" && this.committed.includes(this.selected)) {
+    if (this.selected && this.committed.includes(this.selected)) {
       this.drawSelectionBox(this.selected);
     }
     this.syncFoldButtons();
@@ -511,19 +447,22 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   private drawSelectionBox(ann: Annotation): void {
+    const kind = kindOf(ann);
+    if (!kind.frame) return;
     const box = selectionBox(ann, this);
 
-    this.ctx.strokeStyle = ann.kind === "highlight" ? "#4f46e5" : SELECT;
+    this.ctx.strokeStyle = kind.frame.color;
     this.ctx.lineWidth   = 1.5;
-    this.ctx.setLineDash(ann.kind === "highlight" ? [] : [5, 3]);
+    this.ctx.setLineDash(kind.frame.dash);
     this.ctx.strokeRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
     this.ctx.setLineDash([]);
 
-    if (ann.kind === "redact" && ann.shape === "poly") {
+    const points = kind.points(ann);
+    if (points.length > 0) {
       this.ctx.fillStyle = "#fff";
-      this.ctx.strokeStyle = SELECT;
+      this.ctx.strokeStyle = SELECTION_COLOR;
       this.ctx.lineWidth = 1.5;
-      for (const [px, py] of outlineOf(ann)) {
+      for (const [px, py] of points) {
         const [x, y] = this.toCanvas(px, py);
         this.ctx.beginPath();
         this.ctx.arc(x, y, HANDLE_R + 1, 0, Math.PI * 2);
@@ -533,7 +472,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
 
     this.ctx.fillStyle   = "#fff";
-    this.ctx.strokeStyle = SELECT;
+    this.ctx.strokeStyle = SELECTION_COLOR;
     this.ctx.lineWidth   = 1;
     for (const h of handlesFor(ann, this.rotation)) {
       const { x, y } = handlePosition(box, h);
@@ -602,7 +541,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       return btn;
     };
 
-    const presets = palettes[ann.kind];
+    const presets = kindOf(ann).style?.presets;
     if (color && presets) {
       const colorBtn = document.createElement("button");
       colorBtn.type = "button";
@@ -773,286 +712,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   }
 
   textLineCount(ann: TextAnnotation): number {
-    const { scale } = this;
-    const saved = this.ctx.font;
-    this.ctx.font = `${ann.italic ? "italic" : "normal"} ${ann.bold ? "bold" : "300"} ${ann.fontSize * scale}px ${fontCss(ann.fontFamily, ann.fontName)}`;
-    const count = wrapLines(this.ctx, ann.content, ann.width * scale).length;
-    this.ctx.font = saved;
-    return count;
+    return countTextLines(this.ctx, ann, this.scale);
   }
 
   private drawAnnotation(ann: Annotation): void {
     if (this.erasedDuringDrag.has(ann)) return;
-    const ctx = this.ctx;
-    ctx.save();
-    if ((ann.kind === "rect" || ann.kind === "circle" || ann.kind === "ink") && ann.opacity != null) {
-      ctx.globalAlpha = Math.max(0, Math.min(1, ann.opacity));
-    }
-    this.drawAnnotationBody(ann);
-    ctx.restore();
-  }
-
-  private drawAnnotationBody(ann: Annotation): void {
-    const ctx = this.ctx;
-    const { scale } = this;
-    const drawing = isDrawn(ann) ? drawingOf(ann) : null;
-    if (drawing && isDrawn(ann)) {
-      this.drawStrokes(ann, drawing);
-      return;
-    }
-
-    if (ann.kind === "rect") {
-      const [x1, y1] = this.toCanvas(ann.x, ann.y + ann.height);
-      const [x2, y2] = this.toCanvas(ann.x + ann.width, ann.y);
-      const l = Math.min(x1, x2), t = Math.min(y1, y2), w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
-      if (ann.fillColor) { ctx.fillStyle = rgbToCss(ann.fillColor); ctx.fillRect(l, t, w, h); }
-      if (ann.strokeWidth > 0) {
-        ctx.strokeStyle = rgbToCss(ann.color);
-        ctx.lineWidth   = ann.strokeWidth * scale;
-        ctx.strokeRect(l, t, w, h);
-      }
-
-    } else if (ann.kind === "circle") {
-      const [x1, y1] = this.toCanvas(ann.x, ann.y + ann.height);
-      const [x2, y2] = this.toCanvas(ann.x + ann.width, ann.y);
-      const cx = (x1 + x2) / 2;
-      const cy = (y1 + y2) / 2;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2, 0, 0, Math.PI * 2);
-      if (ann.fillColor) { ctx.fillStyle = rgbToCss(ann.fillColor); ctx.fill(); }
-      if (ann.strokeWidth > 0) {
-        ctx.strokeStyle = rgbToCss(ann.color);
-        ctx.lineWidth   = ann.strokeWidth * scale;
-        ctx.stroke();
-      }
-
-    } else if (ann.kind === "ink") {
-      this.strokeInk(ann.points.map(([u, v]) => this.toCanvas(ann.x + u * ann.width, ann.y + v * ann.height)),
-        ann.color, ann.strokeWidth, ann.fillColor ?? null, ann.pressures, !!ann.calligraphy);
-
-    } else if (ann.kind === "highlight") {
-      if (ann.style === "underline" || ann.style === "strikeout") {
-        ctx.save();
-        ctx.globalAlpha = ann.opacity;
-        ctx.strokeStyle = rgbToCss(ann.color);
-        ctx.lineCap = "round";
-        for (const r of ann.rects) {
-          const [x1, y1] = this.toCanvas(r.x, r.y + r.height);
-          const [x2, y2] = this.toCanvas(r.x + r.width, r.y);
-          const l = Math.min(x1, x2), right = Math.max(x1, x2);
-          const t = Math.min(y1, y2), bottom = Math.max(y1, y2);
-          const h = bottom - t;
-          const ly = ann.style === "underline" ? bottom - Math.max(1, h * 0.12) : t + h * 0.52;
-          ctx.lineWidth = Math.max(1.25, Math.min(3 * scale, h * 0.1));
-          ctx.beginPath();
-          ctx.moveTo(l, ly);
-          ctx.lineTo(right, ly);
-          ctx.stroke();
-        }
-        ctx.restore();
-      } else {
-        const hc = this.hctx ?? ctx;
-        hc.save();
-        hc.globalAlpha = ann.opacity;
-        hc.globalCompositeOperation = "multiply";
-        hc.fillStyle = rgbToCss(ann.color);
-        for (const r of ann.rects) {
-          const [x1, y1] = this.toCanvas(r.x, r.y + r.height);
-          const [x2, y2] = this.toCanvas(r.x + r.width, r.y);
-          hc.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-        }
-        hc.restore();
-      }
-
-    } else if (ann.kind === "note") {
-      this.drawNote(ann);
-
-    } else if (ann.kind === "text") {
-      if (ann.cover) this.drawCover(ann.cover);
-      const [x, y] = this.toCanvas(ann.x, ann.y);
-      const rotRad = (this.rotation * Math.PI) / 180;
-      ctx.save();
-      ctx.translate(x, y);
-      if (rotRad !== 0) ctx.rotate(rotRad);
-      ctx.font      = `${ann.italic ? "italic" : "normal"} ${ann.bold ? "bold" : "300"} ${ann.fontSize * scale}px ${fontCss(ann.fontFamily, ann.fontName)}`;
-      const lineH   = ann.fontSize * scale * 1.2;
-      const maxW    = ann.width * scale;
-      const lines   = wrapLines(ctx, ann.content, maxW);
-      if (ann.backgroundColor) {
-        const fs = ann.fontSize * scale;
-        const top = -(fs * 0.95 + 2 * scale);
-        const bottom = (lines.length - 1) * lineH + fs * 0.3 + 2 * scale;
-        ctx.fillStyle = rgbToCss(ann.backgroundColor);
-        ctx.fillRect(-3 * scale, top, maxW + 6 * scale, bottom - top);
-      }
-      ctx.fillStyle = rgbToCss(ann.color);
-      ctx.textAlign = ann.alignment as CanvasTextAlign;
-      const tx      = ann.alignment === "left" ? 0 : ann.alignment === "right" ? maxW : maxW / 2;
-      lines.forEach((line, i) => {
-        const ly = i * lineH;
-        ctx.fillText(line, tx, ly);
-        for (const above of [...(ann.underline ? [-0.12] : []), ...(ann.strikethrough ? [0.3] : [])]) {
-          const w      = ctx.measureText(line).width;
-          const ruleY  = ly - ann.fontSize * scale * above;
-          const startX = ann.alignment === "left" ? 0 : ann.alignment === "right" ? tx - w : tx - w / 2;
-          ctx.strokeStyle = rgbToCss(ann.color);
-          ctx.lineWidth   = Math.max(1, ann.fontSize * scale * 0.05);
-          ctx.beginPath();
-          ctx.moveTo(startX, ruleY);
-          ctx.lineTo(startX + w, ruleY);
-          ctx.stroke();
-        }
-      });
-      ctx.restore();
-
-    } else if (ann.kind === "redact") {
-      this.redactPath(ann);
-      ctx.fillStyle = "#000";
-      ctx.fill();
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth   = 1.5;
-      ctx.stroke();
-
-    } else if (ann.kind === "signature" || ann.kind === "image") {
-      this.drawPicture(ann);
-
-    } else if (ann.kind === "stamp") {
-      this.drawStamp(ann);
-    }
-  }
-
-  private redactPath(ann: RedactAnnotation): void {
-    const ctx = this.ctx;
-    const b = this.boxOf(ann);
-    ctx.beginPath();
-    if (ann.shape === "ellipse") {
-      ctx.ellipse(b.l + b.w / 2, b.t + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
-    } else if ((ann.shape === "lasso" || ann.shape === "poly") && ann.points && ann.points.length > 2) {
-      outlineOf(ann).forEach(([px, py], i) => {
-        const [x, y] = this.toCanvas(px, py);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.closePath();
-    } else {
-      ctx.rect(b.l, b.t, b.w, b.h);
-    }
-  }
-
-  private drawPicture(ann: SignatureAnnotation | ImageAnnotation): void {
-    if (ann.kind === "signature" && ann.vector && ann.vector.w > 0 && ann.vector.h > 0) {
-      const v = ann.vector;
-      const [x, y] = this.toCanvas(ann.x, ann.y + ann.height);
-      const rotRad = (this.rotation * Math.PI) / 180;
-      this.ctx.save();
-      this.ctx.translate(x, y);
-      if (rotRad !== 0) this.ctx.rotate(rotRad);
-      this.ctx.scale((ann.width * this.scale) / v.w, (ann.height * this.scale) / v.h);
-      drawVector(this.ctx, v, ann.color);
-      this.ctx.restore();
-      return;
-    }
-    let img = pictures.get(ann.imageData);
-    if (!img) {
-      img = new Image();
-      img.onload = () => this.redrawCommitted();
-      img.src = pictureSrc(ann.imageData);
-      pictures.set(ann.imageData, img);
-    }
-    if (!img.complete || img.naturalWidth === 0) return;
-    const [x, y] = this.toCanvas(ann.x, ann.y + ann.height);
-    const rotRad = (this.rotation * Math.PI) / 180;
     this.ctx.save();
-    this.ctx.translate(x, y);
-    if (rotRad !== 0) this.ctx.rotate(rotRad);
-    this.ctx.drawImage(img, 0, 0, ann.width * this.scale, ann.height * this.scale);
+    kindOf(ann).draw(ann, this.paper);
     this.ctx.restore();
-  }
-
-  private drawStamp(ann: StampAnnotation): void {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.fillStyle = rgbToCss(ann.color);
-    ctx.beginPath();
-    for (const outline of STAMP_OUTLINES[ann.mark]) {
-      outline.forEach(([u, v], i) => {
-        const [x, y] = this.toCanvas(ann.x + u * ann.width, ann.y + v * ann.height);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.closePath();
-    }
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private drawStrokes(ann: DrawnAnnotation, drawing: Drawn[]): void {
-    const top = ann.y + ann.height;
-    const [ox, oy] = this.toCanvas(ann.x, top);
-    const [rx, ry] = this.toCanvas(ann.x + 1, top);
-    const [dx, dy] = this.toCanvas(ann.x, top - 1);
-    const place = (ctx: CanvasRenderingContext2D): void => ctx.transform(rx - ox, ry - oy, dx - ox, dy - oy, ox, oy);
-    const ctx = this.ctx;
-    const shared = ctx.globalAlpha;
-    if (shared >= 1 || (drawing.length === 1 && !(drawing[0].fill && drawing[0].stroke))) {
-      ctx.save();
-      place(ctx);
-      paintStrokes(ctx, drawing, shared);
-      ctx.restore();
-      return;
-    }
-    const layer = document.createElement("canvas");
-    layer.width = this.canvas.width;
-    layer.height = this.canvas.height;
-    const on = layer.getContext("2d");
-    if (!on) return;
-    on.setTransform(ctx.getTransform());
-    place(on);
-    paintStrokes(on, drawing, 1);
-    ctx.save();
-    ctx.resetTransform();
-    ctx.drawImage(layer, 0, 0);
-    ctx.restore();
-  }
-
-  private strokeInk(
-    pts: [number, number][],
-    color: RgbColor,
-    strokeWidth: number,
-    fill: RgbColor | null,
-    pressures?: number[],
-    calligraphy = false,
-  ): void {
-    if (pts.length < 2) return;
-    const ctx = this.ctx;
-    const lw = Math.max(0.5, strokeWidth * this.scale);
-    if (calligraphy || (pressures && pressures.length === pts.length)) {
-      const poly = buildRibbonPolygon(pts, lw, pressures, calligraphy);
-      if (poly.length >= 3) {
-        ctx.save();
-        ctx.fillStyle = rgbToCss(color);
-        ctx.beginPath();
-        ctx.moveTo(poly[0][0], poly[0][1]);
-        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-        return;
-      }
-    }
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = lw;
-    ctx.strokeStyle = rgbToCss(color);
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
-    if (fill) {
-      ctx.closePath();
-      ctx.fillStyle = rgbToCss(fill);
-      ctx.fill();
-    }
-    if (strokeWidth > 0) ctx.stroke();
-    ctx.restore();
   }
 
   private boxOf(rect: { x: number; y: number; width: number; height: number }): { l: number; t: number; w: number; h: number } {
@@ -1060,22 +727,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     return { l: b.left, t: b.top, w: b.right - b.left, h: b.bottom - b.top };
   }
 
-  private drawNote(ann: NoteAnnotation): void {
-    const { ctx, scale } = this;
-    const [x, y] = this.toCanvas(ann.x, ann.y + ann.height);
-    ctx.save();
-    ctx.translate(x, y);
-    if (this.rotation) ctx.rotate((this.rotation * Math.PI) / 180);
-    const textHeight = paintNote(ctx, ann, {
-      scale,
+  private notePaint(ann: NoteAnnotation): Omit<NotePaint, "scale"> {
+    return {
       open: this.unfolding.get(ann) ?? (ann.folded ? 0 : 1),
       lifted: ann === this.selected,
       scroll: noteScroll.get(ann) ?? 0,
       hides: this.noteEditor?.ann === ann ? this.noteEditor.part : null,
       placeholder: pillLabels.noteTitle,
-    });
-    if (textHeight) noteTextHeight.set(ann, textHeight);
-    ctx.restore();
+    };
   }
 
   private toggleFold(ann: NoteAnnotation): void {
@@ -2145,7 +1804,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     const [cx, cy] = this.canvasPoint(e);
     const hit = annotationAt(this.committed, cx, cy, this);
     if (hit?.kind !== "note" || hit === this.noteEditor?.ann) return;
-    const max = noteMaxScroll(hit, noteTextHeight.get(hit) ?? 0);
+    const max = noteScrollRoom(hit);
     if (max <= 0) return;
     const px = e.deltaMode === 1 ? e.deltaY * noteLook(hit).fontSize * NOTE_LINE * this.scale : e.deltaMode === 2 ? e.deltaY * hit.height * this.scale : e.deltaY;
     const cur = Math.min(noteScroll.get(hit) ?? 0, max);

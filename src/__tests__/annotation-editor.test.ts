@@ -102,12 +102,7 @@ function setup() {
       fitTextWidth: (ann) => ann.fontSize * 10,
     },
     {
-      showText: () => log.push("show text"),
-      showShape: (_a, panel) => log.push(`show shape ${panel}`),
-      showHighlight: () => log.push("show highlight"),
-      showSignature: () => log.push("show signature"),
-      showNote: () => log.push("show note"),
-      showStamp: () => log.push("show stamp"),
+      show: (panel, _style, shape) => log.push(shape ? `show ${panel} ${shape}` : `show ${panel}`),
       hide: (p) => log.push(`hide ${p}`),
     },
   );
@@ -154,7 +149,7 @@ describe("ToolSelection and AnnotationEditor", () => {
 
     log.length = 0;
     tools.select(pencil);
-    expect(log).toEqual(["hide text", "show shape pencil"]);
+    expect(log).toEqual(["hide text", "show shape ink"]);
     expect(editor.editing).toBe(pencil);
 
     log.length = 0;

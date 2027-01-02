@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { annotationColor } from "../canvas-overlay";
+import { annotationColor } from "../annotations/kinds";
 import { colorName } from "../tool-row";
 import type { Annotation } from "../models";
 

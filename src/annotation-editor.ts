@@ -2,15 +2,8 @@ import {
   defaultToolState,
   type ActiveToolState,
   type Annotation,
-  type CircleAnnotation,
   type FontFamilyValue,
   type HighlightAnnotation,
-  type InkAnnotation,
-  type NoteAnnotation,
-  type RectAnnotation,
-  type RgbColor,
-  type SignatureAnnotation,
-  type StampAnnotation,
   type TextAnnotation,
   type ToolKind,
 } from "./models";
@@ -18,13 +11,11 @@ import type { AnnotationSession, Gesture } from "./annotation-session";
 import type { Translations } from "./i18n";
 import type { AppMode, ToolbarEvent } from "./toolbar";
 import type { ScopePages } from "./adjust-view";
-import { SIGNATURE_INK } from "./signature-ink";
-import { copyable } from "./annotation-clipboard";
-import { noteLook, setNoteLook } from "./sticky-note";
+import type { StrokeShape, StylePanel } from "./annotations/kind";
+import { kindOf } from "./annotations/kinds";
+import { readTextStyle } from "./annotations/text";
 import type { RedactPatternKind } from "./redact-patterns";
 import { ToolRow, type MarkAction, type MarkTools, type SignatureChip, type StampChip, type StampSizes } from "./tool-row";
-
-export type ShapeAnnotation = RectAnnotation | CircleAnnotation | InkAnnotation;
 
 export interface SelectionOwner {
   selectionLost(): void;
@@ -70,17 +61,10 @@ export class ToolSelection {
   }
 }
 
-export type StylePanel = "text" | "shape" | "highlight" | "signature" | "note" | "stamp";
-
 const ALL_PANELS: readonly StylePanel[] = ["text", "shape", "highlight", "signature", "note", "stamp"];
 
 export interface StylePanels {
-  showText(ann: TextAnnotation): void;
-  showShape(ann: ShapeAnnotation, panel: "pencil" | "shapes"): void;
-  showHighlight(ann: HighlightAnnotation): void;
-  showSignature(color: RgbColor): void;
-  showNote(ann: NoteAnnotation): void;
-  showStamp(ann: StampAnnotation): void;
+  show(panel: StylePanel, style: Partial<ActiveToolState>, shape?: StrokeShape): void;
   hide(panel: StylePanel): void;
 }
 
@@ -89,18 +73,8 @@ export interface EditorView {
   fitTextWidth?(ann: TextAnnotation): number;
 }
 
-function isShape(ann: Annotation): ann is ShapeAnnotation {
-  return ann.kind === "rect" || ann.kind === "circle" || ann.kind === "ink";
-}
-
 function panelOf(ann: Annotation | null): StylePanel | null {
-  if (!ann) return null;
-  if (ann.kind === "text") return "text";
-  if (isShape(ann)) return "shape";
-  if (ann.kind === "highlight") return "highlight";
-  if (ann.kind === "signature" && ann.vector) return "signature";
-  if (ann.kind === "note" || ann.kind === "stamp") return ann.kind;
-  return null;
+  return ann ? kindOf(ann).style?.panel(ann) ?? null : null;
 }
 
 export class AnnotationEditor {
@@ -161,75 +135,15 @@ export class AnnotationEditor {
     const ann = this.target;
     if (!ann || !this.session.has(ann)) return;
 
-    if (ann.kind === "text") {
-      this.edit(ann, () => {
-        ann.color = { ...style.color };
-        ann.backgroundColor = style.textBackground ? { ...style.textBackground } : null;
-        ann.fontFamily = style.fontFamily;
-        if (style.fontName) ann.fontName = style.fontName;
-        else delete ann.fontName;
-        ann.fontSize = style.fontSize;
-        ann.bold = style.bold;
-        ann.italic = style.italic;
-        ann.underline = style.underline;
-        if (style.strikethrough) ann.strikethrough = true;
-        else delete ann.strikethrough;
-        ann.alignment = style.alignment;
-        if (ann.cover && this.view.fitTextWidth) {
-          ann.width = Math.max(1, this.view.fitTextWidth(ann));
-        }
-      });
-      return;
-    }
-
-    if (isShape(ann)) {
-      this.edit(ann, () => {
-        ann.color = { ...style.shapeColor };
-        ann.strokeWidth = ann.kind === "ink" ? Math.max(1, style.strokeWidth) : style.strokeWidth;
-        ann.fillColor = style.fillColor ? { ...style.fillColor } : null;
-        ann.opacity = style.opacity;
-        if (ann.kind === "ink" && !ann.arrow) {
-          if (style.brush === "pen") delete ann.brush;
-          else ann.brush = style.brush;
-        } else if (style.look === "clean") {
-          delete ann.look;
-        } else {
-          ann.look = style.look;
-        }
-      });
-      return;
-    }
-
-    if (ann.kind === "highlight") {
-      this.edit(ann, () => {
-        ann.color = { ...style.highlightColor };
-        ann.opacity = style.highlightOpacity;
-        if (style.highlightStyle === "highlight") delete ann.style;
-        else ann.style = style.highlightStyle;
-      });
-      return;
-    }
-
-    if (ann.kind === "signature" && ann.vector) {
-      const c = style.signatureColor;
-      if (ann.color && ann.color.r === c.r && ann.color.g === c.g && ann.color.b === c.b) return;
-      this.edit(ann, () => {
-        ann.color = { ...c };
-      });
-      return;
-    }
-
-    if (ann.kind === "note" || ann.kind === "stamp") {
-      this.edit(ann, () => {
-        ann.color = { ...(ann.kind === "note" ? style.noteColor : style.stampColor) };
-        if (ann.kind === "note") setNoteLook(ann, style.noteText);
-      });
-    }
+    const options = kindOf(ann).style;
+    if (!options || !options.panel(ann) || options.alreadyHas?.(ann, style)) return;
+    this.edit(ann, () => options.write(ann, style, this.view));
   }
 
   private sync(ann: Annotation | null): void {
     const next = panelOf(ann);
-    if (!ann || !next) {
+    const options = ann ? kindOf(ann).style : null;
+    if (!ann || !next || !options) {
       this.target = null;
       if (this.shownPanel) {
         this.panels.hide(this.shownPanel);
@@ -242,19 +156,7 @@ export class AnnotationEditor {
       this.panels.hide(this.shownPanel);
     }
     this.shownPanel = next;
-    if (ann.kind === "text") {
-      this.panels.showText(ann);
-    } else if (isShape(ann)) {
-      this.panels.showShape(ann, ann.kind === "ink" && !ann.arrow ? "pencil" : "shapes");
-    } else if (ann.kind === "highlight") {
-      this.panels.showHighlight(ann);
-    } else if (ann.kind === "signature") {
-      this.panels.showSignature((ann as SignatureAnnotation).color ?? SIGNATURE_INK);
-    } else if (ann.kind === "note") {
-      this.panels.showNote(ann);
-    } else if (ann.kind === "stamp") {
-      this.panels.showStamp(ann);
-    }
+    this.panels.show(next, options.read(ann), options.shape?.(ann));
   }
 }
 
@@ -282,20 +184,8 @@ export class AnnotationWorkbench {
       this.tools.state,
     );
     this.editor = new AnnotationEditor(this.tools, this.session, this.deps, {
-      showText: (ann) => this.row.showTextStyles(ann),
-      showShape: (ann, panel) => this.row.showShapeStyles(ann, panel),
-      showHighlight: (ann) => this.row.showHighlightStyles(ann),
-      showSignature: (color) => this.row.showSignatureStyles(color),
-      showNote: (ann) => this.row.showNoteStyles(ann.color, noteLook(ann)),
-      showStamp: (ann) => this.row.showStampStyles(ann.color),
-      hide: (panel) => {
-        if (panel === "text") this.row.hideTextStyles();
-        else if (panel === "shape") this.row.hideShapeStyles();
-        else if (panel === "highlight") this.row.hideHighlightStyles();
-        else if (panel === "signature") this.row.hideSignatureStyles();
-        else if (panel === "note") this.row.hideNoteStyles();
-        else this.row.hideStampStyles();
-      },
+      show: (panel, style, shape) => this.row.showStyle(panel, style, shape),
+      hide: (panel) => this.row.hideStyle(panel),
     });
     if (this.deps.moveBar) this.row.moveBar = this.deps.moveBar;
     this.row.onAction = (action) => this.runAction(action);
@@ -356,7 +246,7 @@ export class AnnotationWorkbench {
   private markTools(): MarkTools | null {
     const ann = this.tools.selected;
     if (!ann || !this.session.has(ann) || (this.tools.tool !== "select" && ann.kind !== "highlight")) return null;
-    return { copies: ann.kind === "highlight" ? "words" : copyable(ann) ? "mark" : null };
+    return { copies: kindOf(ann).copies(ann) };
   }
 
   private async runAction(action: MarkAction): Promise<boolean> {
@@ -383,7 +273,7 @@ export class AnnotationWorkbench {
       alignment?: ActiveToolState["alignment"];
     },
   ): void {
-    this.row.showTextStyles({ ...style, backgroundColor: null });
+    this.row.showStyle("text", readTextStyle({ ...style, backgroundColor: null }));
   }
 
   applyTranslations(t: Translations): void {

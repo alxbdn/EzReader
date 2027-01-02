@@ -1,8 +1,8 @@
+import { kindOf } from "./annotations/kinds";
 import type { Annotation } from "./models";
 
 export function copyable(ann: Annotation): boolean {
-  if (ann.kind === "highlight" || ann.kind === "redact") return false;
-  return !(ann.kind === "text" && ann.cover);
+  return kindOf(ann).copies(ann) === "mark";
 }
 
 export function clipboardText(ann: Annotation): string {
