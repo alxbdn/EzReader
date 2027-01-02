@@ -235,12 +235,12 @@ fn print_pages_linux(
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let temp_path = std::env::temp_dir().join(format!("ezreader-{}-print-{nanos}.pdf", crate::tempfiles::tag()));
     let _cleanup = TempCleanup(temp_path.clone());
-    let temp_path_str = temp_path.to_string_lossy().into_owned();
+    let output = crate::grants::file(&temp_path).map_err(|e| e.to_string())?;
 
     let sheet = cups_sheet(printer_name, orientation);
-    crate::pdf::document::placed_images_to_pdf(&images, (sheet.width, sheet.height), &temp_path_str)?;
+    crate::pdf::document::placed_images_to_pdf(&images, (sheet.width, sheet.height), &output)?;
 
-    let args = lp_args(&temp_path_str, printer_name, copies, orientation);
+    let args = lp_args(&output.to_string_lossy(), printer_name, copies, orientation);
 
     let out = std::process::Command::new("lp").args(&args).output().map_err(|e| format!("failed to run lp: {e}"))?;
     drop(_cleanup);

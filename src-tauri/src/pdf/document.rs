@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, StringFormat};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CmdResult, ErrorCode, PdfError};
 use crate::fsutil;
+use crate::grants::{GrantedFile, GrantedFolder, RequestedPath};
 use crate::pdf::writer::FormFieldValue;
 use crate::pdf::{
     annotation_layer, erase_text, flatten, fonts, hidden_copies, iso_annots, models::Annotation, ocr_layer, page,
@@ -33,11 +33,22 @@ pub struct PageAdjust {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub enum PageSlot {
+pub enum PageSlot<File = GrantedFile> {
     Original { page: u32, rotation: i64 },
     Blank { width: f64, height: f64, rotation: i64 },
-    Imported { path: String, page: u32, rotation: i64 },
+    Imported { path: File, page: u32, rotation: i64 },
     Image { data: String, rotation: i64 },
+}
+
+impl PageSlot<RequestedPath> {
+    pub fn granted(self) -> CmdResult<PageSlot> {
+        Ok(match self {
+            Self::Original { page, rotation } => PageSlot::Original { page, rotation },
+            Self::Blank { width, height, rotation } => PageSlot::Blank { width, height, rotation },
+            Self::Imported { path, page, rotation } => PageSlot::Imported { path: path.file()?, page, rotation },
+            Self::Image { data, rotation } => PageSlot::Image { data, rotation },
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
@@ -64,14 +75,14 @@ pub struct BookTocEntry {
     pub depth: u32,
 }
 
-pub fn page_count(file_path: &str) -> CmdResult<u32> {
+pub fn page_count(file_path: &GrantedFile) -> CmdResult<u32> {
     let doc = Document::load(file_path).map_err(|e| e.to_string())?;
     Ok(doc.get_pages().len() as u32)
 }
 
 pub fn save_annotated(
-    input_path: &str,
-    output_path: &str,
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
     annotations: Vec<Annotation>,
     form_fields: Vec<FormFieldValue>,
 ) -> CmdResult<()> {
@@ -169,7 +180,7 @@ pub fn save_annotated(
     Ok(())
 }
 
-pub fn strip_annotation_streams(input_path: &str, output_path: &str) -> CmdResult<bool> {
+pub fn strip_annotation_streams(input_path: &GrantedFile, output_path: &GrantedFile) -> CmdResult<bool> {
     let stripped = match load_stored(input_path) {
         Ok(Some(stored)) => write_without_layer(stored, output_path)?,
         _ => false,
@@ -180,7 +191,7 @@ pub fn strip_annotation_streams(input_path: &str, output_path: &str) -> CmdResul
     Ok(stripped)
 }
 
-pub fn open_for_display(file_path: &str, working_path: &str) -> CmdResult<DisplayCopy> {
+pub fn open_for_display(file_path: &GrantedFile, working_path: &GrantedFile) -> CmdResult<DisplayCopy> {
     let Some(mut stored) = load_stored(file_path)? else {
         return Ok(DisplayCopy { annotations: Vec::new(), working_copy: false });
     };
@@ -190,7 +201,7 @@ pub fn open_for_display(file_path: &str, working_path: &str) -> CmdResult<Displa
     Ok(DisplayCopy { annotations, working_copy })
 }
 
-pub fn read_annotations(file_path: &str) -> CmdResult<Vec<Annotation>> {
+pub fn read_annotations(file_path: &GrantedFile) -> CmdResult<Vec<Annotation>> {
     let Some(mut stored) = load_stored(file_path)? else {
         return Ok(Vec::new());
     };
@@ -200,8 +211,8 @@ pub fn read_annotations(file_path: &str) -> CmdResult<Vec<Annotation>> {
 }
 
 fn transform_preserving_page_count(
-    input_path: &str,
-    output_path: &str,
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
     action: &str,
     transform: impl FnOnce(&mut Document) -> Result<(), String>,
 ) -> CmdResult<()> {
@@ -215,8 +226,8 @@ fn transform_preserving_page_count(
 }
 
 pub fn redact_pages(
-    input_path: &str,
-    output_path: &str,
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
     pages: &[page_picture::PagePicture],
     marks: &[redact_stream::RedactMark],
     terms: &[String],
@@ -268,21 +279,33 @@ pub fn redact_pages(
     Ok(Vec::new())
 }
 
-pub fn watermark_pages(input_path: &str, output_path: &str, pages: &[page_picture::PagePicture]) -> CmdResult<()> {
+pub fn watermark_pages(
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
+    pages: &[page_picture::PagePicture],
+) -> CmdResult<()> {
     transform_preserving_page_count(input_path, output_path, "Watermark", |doc| redact::watermark_pages(doc, pages))
 }
 
-pub fn straighten_pages(input_path: &str, output_path: &str, pages: &[straighten::StraightenedPage]) -> CmdResult<()> {
+pub fn straighten_pages(
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
+    pages: &[straighten::StraightenedPage],
+) -> CmdResult<()> {
     transform_preserving_page_count(input_path, output_path, "Straighten", |doc| {
         straighten::straighten_pages(doc, pages)
     })
 }
 
-pub fn embed_ocr_text(input_path: &str, output_path: &str, layers: &[ocr_layer::OcrPageLayer]) -> CmdResult<()> {
+pub fn embed_ocr_text(
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
+    layers: &[ocr_layer::OcrPageLayer],
+) -> CmdResult<()> {
     transform_preserving_page_count(input_path, output_path, "OCR", |doc| ocr_layer::add_ocr_text_layers(doc, layers))
 }
 
-pub fn adjust_pages(input_path: &str, output_path: &str, pages: &[PageAdjust]) -> CmdResult<()> {
+pub fn adjust_pages(input_path: &GrantedFile, output_path: &GrantedFile, pages: &[PageAdjust]) -> CmdResult<()> {
     let mut inc = fsutil::load_incremental(input_path)?;
     let prev_pages = inc.get_prev_documents().get_pages();
     let meta = writer::load_meta(inc.get_prev_documents());
@@ -345,7 +368,7 @@ pub fn adjust_pages(input_path: &str, output_path: &str, pages: &[PageAdjust]) -
     fsutil::save_incremental(&mut inc, output_path).map_err(PdfError::from)
 }
 
-pub fn image_bytes_to_pdf(images: &[(String, Vec<u8>)], output_path: &str) -> Result<(), String> {
+pub fn image_bytes_to_pdf(images: &[(String, Vec<u8>)], output_path: &GrantedFile) -> Result<(), String> {
     if images.is_empty() {
         return Err("No pictures given".into());
     }
@@ -364,7 +387,11 @@ pub struct PlacedImage {
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
-pub fn placed_images_to_pdf(images: &[PlacedImage], sheet: (f64, f64), output_path: &str) -> Result<(), String> {
+pub fn placed_images_to_pdf(
+    images: &[PlacedImage],
+    sheet: (f64, f64),
+    output_path: &GrantedFile,
+) -> Result<(), String> {
     pages_to_pdf(images, output_path, |doc, image| {
         let from_bottom = sheet.1 - image.y - image.height;
         image_page_on_sheet(doc, &image.bytes, sheet, [image.x, from_bottom, image.width, image.height])
@@ -373,7 +400,7 @@ pub fn placed_images_to_pdf(images: &[PlacedImage], sheet: (f64, f64), output_pa
 
 fn pages_to_pdf<T>(
     images: &[T],
-    output_path: &str,
+    output_path: &GrantedFile,
     add_page: impl Fn(&mut Document, &T) -> Result<ObjectId, String>,
 ) -> Result<(), String> {
     let mut doc = Document::with_version("1.7");
@@ -400,30 +427,34 @@ fn pages_to_pdf<T>(
     fsutil::save_document(&mut doc, output_path)
 }
 
-pub fn images_to_pdf(image_paths: &[String], output_path: &str) -> CmdResult<()> {
+pub fn images_to_pdf(image_paths: &[GrantedFile], output_path: &GrantedFile) -> CmdResult<()> {
     if image_paths.is_empty() {
         return Err("No pictures given".into());
     }
     let mut images = Vec::with_capacity(image_paths.len());
     for path in image_paths {
-        images.push((path.clone(), crate::commands::files::read_image_bytes(path)?));
+        images.push((path.display().to_string(), crate::commands::files::read_image_bytes(path)?));
     }
     image_bytes_to_pdf(&images, output_path).map_err(PdfError::from)
 }
 
-pub fn rearrange_pages(input_path: &str, output_path: &str, slots: &[PageSlot]) -> CmdResult<()> {
+pub fn rearrange_pages(input_path: &GrantedFile, output_path: &GrantedFile, slots: &[PageSlot]) -> CmdResult<()> {
     let mut inc = fsutil::load_incremental(input_path)?;
     rewrite_pages(&mut inc, slots)?;
     fsutil::save_compacted(&mut inc, output_path)?;
     Ok(())
 }
 
-pub fn extract_pages(input_path: &str, output_path: &str, keep: &HashSet<u32>) -> CmdResult<()> {
+pub fn extract_pages(input_path: &GrantedFile, output_path: &GrantedFile, keep: &HashSet<u32>) -> CmdResult<()> {
     let mut inc = fsutil::load_incremental(input_path)?;
     extract_from_incremental(&mut inc, input_path, output_path, keep)
 }
 
-pub fn export_flattened_pages(input_path: &str, output_path: &str, keep: &HashSet<u32>) -> CmdResult<()> {
+pub fn export_flattened_pages(
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
+    keep: &HashSet<u32>,
+) -> CmdResult<()> {
     let mut inc = fsutil::load_incremental(input_path)?;
     let total = inc.get_prev_documents().get_pages().len() as u32;
     let slots = kept_slots(keep, total);
@@ -436,7 +467,12 @@ pub fn export_flattened_pages(input_path: &str, output_path: &str, keep: &HashSe
     fsutil::save_document(&mut doc, output_path).map_err(PdfError::from)
 }
 
-pub fn split_pdf(input_path: &str, output_dir: &str, base_name: &str, ranges: &[SplitRange]) -> CmdResult<Vec<String>> {
+pub fn split_pdf(
+    input_path: &GrantedFile,
+    output_dir: &GrantedFolder,
+    base_name: &str,
+    ranges: &[SplitRange],
+) -> CmdResult<Vec<String>> {
     if ranges.is_empty() {
         return Err(PdfError::new(ErrorCode::InvalidPages, "No ranges to split"));
     }
@@ -444,9 +480,8 @@ pub fn split_pdf(input_path: &str, output_dir: &str, base_name: &str, ranges: &[
     let doc = Document::load_mem(&bytes).map_err(|e| e.to_string())?;
     let total = doc.get_pages().len() as u32;
 
-    let out_dir = std::path::PathBuf::from(output_dir);
-    if !out_dir.is_dir() {
-        return Err(PdfError::from(format!("Output directory not found: {output_dir}")));
+    if !output_dir.is_dir() {
+        return Err(PdfError::from(format!("Output directory not found: {}", output_dir.display())));
     }
 
     let safe_base = sanitize_filename(base_name);
@@ -470,17 +505,17 @@ pub fn split_pdf(input_path: &str, output_dir: &str, base_name: &str, ranges: &[
         } else {
             format!("{safe_base}-pages-{}-{}", range.start, range.end)
         };
-        let target = unique_path(&out_dir, &stem, "pdf");
+        let target = unique_file(output_dir, &stem, "pdf")?;
         let keep: HashSet<u32> = (range.start..=range.end).collect();
         let mut inc = fsutil::incremental_from(bytes.clone(), doc.clone())?;
-        extract_from_incremental(&mut inc, input_path, target.to_string_lossy().as_ref(), &keep)?;
+        extract_from_incremental(&mut inc, input_path, &target, &keep)?;
         created.push(target.to_string_lossy().into_owned());
     }
 
     Ok(created)
 }
 
-pub fn list_fonts(file_path: &str, password: Option<&str>) -> CmdResult<Vec<String>> {
+pub fn list_fonts(file_path: &GrantedFile, password: Option<&str>) -> CmdResult<Vec<String>> {
     let doc = match password.filter(|p| !p.is_empty()) {
         Some(p) => {
             let mut doc = Document::load_with_password(file_path, p).map_err(|e| e.to_string())?;
@@ -494,8 +529,7 @@ pub fn list_fonts(file_path: &str, password: Option<&str>) -> CmdResult<Vec<Stri
     Ok(fonts::font_names(&doc))
 }
 
-pub fn join_pdfs(files: &[PathBuf], output: &Path) -> Result<(), String> {
-    let output_text = output.to_string_lossy().into_owned();
+pub fn join_pdfs(files: &[GrantedFile], output: &GrantedFile) -> Result<(), String> {
     match files {
         [] => Err("nothing to print".into()),
         [only] => {
@@ -508,22 +542,19 @@ pub fn join_pdfs(files: &[PathBuf], output: &Path) -> Result<(), String> {
                 let doc = Document::load(file).map_err(|e| format!("{}: {e}", file.display()))?;
                 counted.push((file.clone(), doc.get_pages().len() as u32));
             }
-            let slots = join_slots(&counted);
-            let first_text = first.to_string_lossy().into_owned();
-            rearrange_pages(&first_text, &output_text, &slots).map_err(|e| e.to_string())
+            rearrange_pages(first, output, &join_slots(&counted)).map_err(|e| e.to_string())
         }
     }
 }
 
-fn join_slots(parts: &[(PathBuf, u32)]) -> Vec<PageSlot> {
+fn join_slots(parts: &[(GrantedFile, u32)]) -> Vec<PageSlot> {
     let mut slots = Vec::new();
     for (i, (file, count)) in parts.iter().enumerate() {
-        let path = file.to_string_lossy().into_owned();
         slots.extend((1..=*count).map(|page| {
             if i == 0 {
                 PageSlot::Original { page, rotation: 0 }
             } else {
-                PageSlot::Imported { path: path.clone(), page, rotation: 0 }
+                PageSlot::Imported { path: file.clone(), page, rotation: 0 }
             }
         }));
     }
@@ -531,8 +562,8 @@ fn join_slots(parts: &[(PathBuf, u32)]) -> Vec<PageSlot> {
 }
 
 pub fn assemble_book(
-    chapter_pdfs: &[PathBuf],
-    output: &str,
+    chapter_pdfs: &[GrantedFile],
+    output: &GrantedFile,
     spine: &[String],
     toc: &[BookTocEntry],
     title: &str,
@@ -567,8 +598,7 @@ pub fn assemble_book(
     let mut doc = match first_doc {
         Some(doc) => doc,
         None => {
-            let first = counted[0].0.to_string_lossy().into_owned();
-            let mut inc = fsutil::load_incremental(&first)?;
+            let mut inc = fsutil::load_incremental(&counted[0].0)?;
             rewrite_pages(&mut inc, &join_slots(&counted))?;
             fsutil::compacted(&mut inc)?
         }
@@ -663,8 +693,8 @@ fn plan_bookmarks<'a>(
 
 fn extract_from_incremental(
     inc: &mut IncrementalDocument,
-    input_path: &str,
-    output_path: &str,
+    input_path: &GrantedFile,
+    output_path: &GrantedFile,
     keep: &HashSet<u32>,
 ) -> CmdResult<()> {
     let total = inc.get_prev_documents().get_pages().len() as u32;
@@ -841,7 +871,7 @@ struct Stored {
     has_editable_iso: bool,
 }
 
-fn load_stored(path: &str) -> Result<Option<Stored>, String> {
+fn load_stored(path: &GrantedFile) -> Result<Option<Stored>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let maybe_meta = writer::may_hold_meta(&bytes);
     let maybe_iso = iso_annots::may_hold_iso_annots(&bytes);
@@ -858,7 +888,7 @@ fn load_stored(path: &str) -> Result<Option<Stored>, String> {
     Ok(Some(Stored { bytes, doc, meta, foreign_iso, has_editable_iso }))
 }
 
-fn write_without_layer(stored: Stored, output_path: &str) -> CmdResult<bool> {
+fn write_without_layer(stored: Stored, output_path: &GrantedFile) -> CmdResult<bool> {
     if !stored.meta.has_layers() && !stored.has_editable_iso {
         return Ok(false);
     }
@@ -950,7 +980,7 @@ fn rewrite_pages(inc: &mut IncrementalDocument, slots: &[PageSlot]) -> CmdResult
     let mut renumber: HashMap<u32, u32> = HashMap::new();
     let mut kids: Vec<Object> = Vec::with_capacity(slots.len());
 
-    let mut importers: HashMap<String, Importer> = HashMap::new();
+    let mut importers: HashMap<GrantedFile, Importer> = HashMap::new();
     for slot in slots {
         if let PageSlot::Imported { path, .. } = slot {
             if !importers.contains_key(path) {
@@ -1073,10 +1103,10 @@ struct Importer {
 }
 
 impl Importer {
-    fn load(path: &str) -> Result<Self, String> {
-        let src = Document::load(path).map_err(|e| format!("{path}: {e}"))?;
+    fn load(path: &GrantedFile) -> Result<Self, String> {
+        let src = Document::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if src.is_encrypted() {
-            return Err(format!("{path}: encrypted PDFs cannot be inserted"));
+            return Err(format!("{}: encrypted PDFs cannot be inserted", path.display()));
         }
         let pages = src.get_pages();
         Ok(Self { src, pages, map: HashMap::new(), reserved: HashMap::new() })
@@ -1169,18 +1199,18 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
-fn unique_path(dir: &std::path::Path, stem: &str, ext: &str) -> std::path::PathBuf {
-    let candidate = dir.join(format!("{stem}.{ext}"));
+fn unique_file(folder: &GrantedFolder, stem: &str, ext: &str) -> CmdResult<GrantedFile> {
+    let candidate = folder.file(&format!("{stem}.{ext}"))?;
     if !candidate.exists() {
-        return candidate;
+        return Ok(candidate);
     }
     for n in 2u32..=9999 {
-        let p = dir.join(format!("{stem}-{n}.{ext}"));
+        let p = folder.file(&format!("{stem}-{n}.{ext}"))?;
         if !p.exists() {
-            return p;
+            return Ok(p);
         }
     }
-    dir.join(format!("{stem}-conflict.{ext}"))
+    folder.file(&format!("{stem}-conflict.{ext}"))
 }
 
 #[cfg(test)]
@@ -1189,7 +1219,7 @@ mod tests {
     use lopdf::{dictionary, Stream};
 
     use crate::pdf::models::{FontFamily, RgbColor, TextAlignment, TextAnnotation, TextCover};
-    use crate::test_util::{fixture, tmp};
+    use crate::test_util::{granted_fixture as fixture, granted_tmp as tmp};
 
     fn shared_parts_doc(place: &str) -> Document {
         let mut doc = Document::with_version("1.7");
@@ -1227,7 +1257,7 @@ mod tests {
         doc
     }
 
-    fn page_parts(path: &str) -> (HashSet<String>, String) {
+    fn page_parts(path: &GrantedFile) -> (HashSet<String>, String) {
         let doc = Document::load(path).unwrap();
         let page_id = doc.get_pages()[&1];
         let resources = page::resources(&doc, page_id);
@@ -1274,7 +1304,7 @@ mod tests {
         let words = || vec![ocr_layer::OcrPageWord { text: "scan".into(), x: 0.1, y: 0.1, w: 0.1, h: 0.03 }];
         for place in ["page", "page reference", "parent", "parent reference"] {
             let input = tmp(&format!("shared-{}.pdf", place.replace(' ', "-")));
-            let output = input.replace(".pdf", "-out.pdf");
+            let output = tmp(&format!("shared-{}-out.pdf", place.replace(' ', "-")));
             shared_parts_doc(place).save(&input).unwrap();
 
             save_annotated(&input, &output, vec![covered.clone()], vec![]).unwrap();
@@ -1437,8 +1467,8 @@ mod tests {
         let tall = dir.join("tall.jpg");
         image::RgbImage::from_pixel(300, 200, image::Rgb([200, 30, 30])).save(&wide).unwrap();
         image::RgbImage::from_pixel(200, 400, image::Rgb([30, 30, 200])).save(&tall).unwrap();
-        let out = dir.join("out.pdf").to_string_lossy().into_owned();
-        images_to_pdf(&[wide.to_string_lossy().into(), tall.to_string_lossy().into()], &out).unwrap();
+        let out = GrantedFile::for_tests(dir.join("out.pdf"));
+        images_to_pdf(&[GrantedFile::for_tests(&wide), GrantedFile::for_tests(&tall)], &out).unwrap();
         let doc = Document::load(&out).unwrap();
         let pages = doc.get_pages();
         assert_eq!(pages.len(), 2);
@@ -1465,8 +1495,8 @@ mod tests {
         let image = PlacedImage { bytes: jpeg.into_inner(), x: 50.0, y: 100.0, width: 200.0, height: 300.0 };
         let dir = std::env::temp_dir().join(format!("ezreader-placed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let out = dir.join("sheet.pdf");
-        placed_images_to_pdf(&[image], (612.0, 792.0), &out.to_string_lossy()).unwrap();
+        let out = GrantedFile::for_tests(dir.join("sheet.pdf"));
+        placed_images_to_pdf(&[image], (612.0, 792.0), &out).unwrap();
         let doc = Document::load(&out).unwrap();
         let page = doc.get_pages()[&1];
         let content = String::from_utf8(doc.get_page_content(page)).unwrap();
@@ -1490,7 +1520,7 @@ mod tests {
         delete: bool,
     }
 
-    fn modify_pages(input: &str, output: &str, ops: Vec<PageOperation>) -> CmdResult<()> {
+    fn modify_pages(input: &GrantedFile, output: &GrantedFile, ops: Vec<PageOperation>) -> CmdResult<()> {
         let total = Document::load(input).unwrap().get_pages().len() as u32;
         let slots: Vec<PageSlot> = (1..=total)
             .filter_map(|page| {
@@ -1570,7 +1600,7 @@ mod tests {
         let shown = open_for_display(&fixture("objstm-indirect-length.pdf"), &working).unwrap();
         assert!(shown.annotations.is_empty());
         assert!(!shown.working_copy);
-        assert!(!std::path::Path::new(&working).exists(), "nothing to strip, nothing written");
+        assert!(!working.exists(), "nothing to strip, nothing written");
     }
 
     #[test]
@@ -1696,16 +1726,11 @@ mod tests {
         let (mut doc, _leaves) = build_nested_pdf(20, 4);
         assert_eq!(doc.get_pages().len(), 80);
 
-        let input = std::env::temp_dir().join("ezreader-test-multilevel-in.pdf");
-        let output = std::env::temp_dir().join("ezreader-test-multilevel-out.pdf");
+        let input = GrantedFile::for_tests(std::env::temp_dir().join("ezreader-test-multilevel-in.pdf"));
+        let output = GrantedFile::for_tests(std::env::temp_dir().join("ezreader-test-multilevel-out.pdf"));
         doc.save(&input).unwrap();
 
-        modify_pages(
-            &input.to_string_lossy(),
-            &output.to_string_lossy(),
-            vec![PageOperation { page: 1, rotation: 0, delete: true }],
-        )
-        .unwrap();
+        modify_pages(&input, &output, vec![PageOperation { page: 1, rotation: 0, delete: true }]).unwrap();
 
         let saved = Document::load(&output).unwrap();
         assert_eq!(saved.get_pages().len(), 79, "saved file should have 79 pages after deleting page 1");
@@ -1725,7 +1750,7 @@ mod tests {
         let _ = std::fs::remove_file(&output);
     }
 
-    fn page_order(path: &str) -> Vec<String> {
+    fn page_order(path: &GrantedFile) -> Vec<String> {
         let doc = Document::load(path).unwrap();
         doc.get_pages().keys().map(|&n| doc.extract_text(&[n]).unwrap_or_default().trim().to_string()).collect()
     }
@@ -1857,12 +1882,13 @@ mod tests {
         let (mut doc, _) = build_nested_pdf(5, 2);
         let dir = std::env::temp_dir().join(format!("ezreader-split-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let input = dir.join("in.pdf");
+        let folder = GrantedFolder::for_tests(&dir);
+        let input = GrantedFile::for_tests(dir.join("in.pdf"));
         doc.save(&input).unwrap();
 
         let ranges =
             vec![SplitRange { start: 1, end: 3 }, SplitRange { start: 4, end: 4 }, SplitRange { start: 5, end: 10 }];
-        let created = split_pdf(&input.to_string_lossy(), &dir.to_string_lossy(), "doc", &ranges).unwrap();
+        let created = split_pdf(&input, &folder, "doc", &ranges).unwrap();
 
         assert_eq!(created.len(), 3);
         assert!(created[0].ends_with("doc-pages-1-3.pdf"));
@@ -1872,9 +1898,7 @@ mod tests {
         let counts: Vec<usize> = created.iter().map(|p| Document::load(p).unwrap().get_pages().len()).collect();
         assert_eq!(counts, vec![3, 1, 6]);
 
-        let created2 =
-            split_pdf(&input.to_string_lossy(), &dir.to_string_lossy(), "doc", &[SplitRange { start: 1, end: 3 }])
-                .unwrap();
+        let created2 = split_pdf(&input, &folder, "doc", &[SplitRange { start: 1, end: 3 }]).unwrap();
         assert!(created2[0].ends_with("doc-pages-1-3-2.pdf"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1885,12 +1909,11 @@ mod tests {
         let (mut doc, _) = build_nested_pdf(3, 1);
         let dir = std::env::temp_dir().join(format!("ezreader-split-oob-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let input = dir.join("in.pdf");
+        let folder = GrantedFolder::for_tests(&dir);
+        let input = GrantedFile::for_tests(dir.join("in.pdf"));
         doc.save(&input).unwrap();
 
-        let err =
-            split_pdf(&input.to_string_lossy(), &dir.to_string_lossy(), "doc", &[SplitRange { start: 1, end: 99 }])
-                .unwrap_err();
+        let err = split_pdf(&input, &folder, "doc", &[SplitRange { start: 1, end: 99 }]).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidPages, "got: {err}");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1901,14 +1924,14 @@ mod tests {
         let (mut doc, _) = build_nested_pdf(5, 4);
         assert_eq!(doc.get_pages().len(), 20);
 
-        let input = std::env::temp_dir().join("ezreader-test-cross-in.pdf");
-        let output = std::env::temp_dir().join("ezreader-test-cross-out.pdf");
+        let input = GrantedFile::for_tests(std::env::temp_dir().join("ezreader-test-cross-in.pdf"));
+        let output = GrantedFile::for_tests(std::env::temp_dir().join("ezreader-test-cross-out.pdf"));
         doc.save(&input).unwrap();
 
         let ops: Vec<PageOperation> =
             (1..=20).map(|p| PageOperation { page: p, rotation: 0, delete: matches!(p, 5..=7) }).collect();
 
-        modify_pages(&input.to_string_lossy(), &output.to_string_lossy(), ops).unwrap();
+        modify_pages(&input, &output, ops).unwrap();
 
         let saved = Document::load(&output).unwrap();
         assert_eq!(saved.get_pages().len(), 17);
@@ -1917,7 +1940,7 @@ mod tests {
         let _ = std::fs::remove_file(&output);
     }
 
-    fn marked_pdf(path: &str) {
+    fn marked_pdf(path: &GrantedFile) {
         let mut doc = Document::with_version("1.7");
         let pages_id = doc.new_object_id();
         let mut kids = Vec::new();
@@ -1952,7 +1975,7 @@ mod tests {
         doc.save_modern(&mut file).unwrap();
     }
 
-    fn recoverable_bytes(path: &str) -> Vec<u8> {
+    fn recoverable_bytes(path: &GrantedFile) -> Vec<u8> {
         let mut all = std::fs::read(path).unwrap();
         let doc = Document::load(path).unwrap();
         for obj in doc.objects.values() {
@@ -1967,12 +1990,12 @@ mod tests {
         hay.windows(needle.len()).any(|w| w == needle.as_bytes())
     }
 
-    fn assert_only_pages(path: &str, kept: &[u32]) {
+    fn assert_only_pages(path: &GrantedFile, kept: &[u32]) {
         let bytes = recoverable_bytes(path);
         for n in 1..=3 {
             let wanted = kept.contains(&n);
             for marker in [format!("CONTENT-MARKER-{n}"), format!("ANNOT-MARKER-{n}")] {
-                assert_eq!(contains(&bytes, &marker), wanted, "{marker} in {path}");
+                assert_eq!(contains(&bytes, &marker), wanted, "{marker} in {}", path.display());
             }
         }
         assert_eq!(Document::load(path).unwrap().get_pages().len(), kept.len());
@@ -2041,17 +2064,17 @@ mod tests {
     fn splitting_removes_every_trace_of_the_other_ranges() {
         let dir = std::env::temp_dir().join(format!("ezreader-split-marked-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let input = dir.join("in.pdf").to_string_lossy().into_owned();
+        let input = GrantedFile::for_tests(dir.join("in.pdf"));
         marked_pdf(&input);
         let created = split_pdf(
             &input,
-            &dir.to_string_lossy(),
+            &GrantedFolder::for_tests(&dir),
             "doc",
             &[SplitRange { start: 1, end: 1 }, SplitRange { start: 2, end: 3 }],
         )
         .unwrap();
-        assert_only_pages(&created[0], &[1]);
-        assert_only_pages(&created[1], &[2, 3]);
+        assert_only_pages(&GrantedFile::for_tests(&created[0]), &[1]);
+        assert_only_pages(&GrantedFile::for_tests(&created[1]), &[2, 3]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2143,7 +2166,7 @@ mod tests {
         };
         let fallback = redact_pages(&input, &out, &[], std::slice::from_ref(&mark), &[]).unwrap();
         assert_eq!(fallback, vec![1]);
-        assert!(!std::path::Path::new(&out).exists(), "nothing is written before the picture is ready");
+        assert!(!out.exists(), "nothing is written before the picture is ready");
         let fallback = redact_pages(&input, &out, &[black_jpeg(1)], &[mark], &[]).unwrap();
         assert!(fallback.is_empty());
         let doc = Document::load(&out).unwrap();
@@ -2153,7 +2176,7 @@ mod tests {
         let _ = std::fs::remove_file(out);
     }
 
-    fn invoice_with_hidden_copies() -> String {
+    fn invoice_with_hidden_copies() -> GrantedFile {
         let mut doc = Document::with_version("1.7");
         let font = doc.add_object(dictionary! {
             "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "FirstChar" => 32,
@@ -2206,7 +2229,7 @@ mod tests {
         path
     }
 
-    fn holds(path: &str, words: &str) -> bool {
+    fn holds(path: &GrantedFile, words: &str) -> bool {
         let doc = Document::load(path).unwrap();
         let all: String = doc
             .objects
@@ -2271,7 +2294,7 @@ mod tests {
         let out = tmp("never-written.pdf");
         assert!(redact_pages(&missing, &out, &[], &[], &[]).is_err());
         assert!(straighten_pages(&missing, &out, &[]).is_err());
-        assert!(!std::path::Path::new(&out).exists());
+        assert!(!out.exists());
     }
 
     fn pdf_with_pages(n: u32) -> Document {

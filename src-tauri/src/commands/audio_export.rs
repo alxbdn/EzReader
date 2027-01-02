@@ -1,8 +1,8 @@
 use crate::commands::read_aloud::voice_command;
 use crate::error::{CmdResult, ErrorCode, PdfError};
+use crate::grants::{GrantedFile, RequestedPath};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use tauri::ipc::Channel;
@@ -111,17 +111,22 @@ fn skipped_sentences(output: impl BufRead, progress: impl Fn(usize)) -> CmdResul
     Ok(skipped)
 }
 
+fn mp3_file(output: &RequestedPath) -> CmdResult<GrantedFile> {
+    let file = output.file()?;
+    if !file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mp3")) {
+        return Err(PdfError::new(ErrorCode::InvalidName, "an MP3 file must end in .mp3"));
+    }
+    Ok(file)
+}
+
 #[tauri::command]
 pub async fn export_audio(
     window: tauri::WebviewWindow,
     job: AudioJob,
-    output: String,
+    output: RequestedPath,
     progress: Channel<usize>,
 ) -> CmdResult<usize> {
-    crate::grants::check(&output)?;
-    if !Path::new(&output).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mp3")) {
-        return Err(PdfError::new(ErrorCode::InvalidName, "an MP3 file must end in .mp3"));
-    }
+    let output = mp3_file(&output)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut outcome = Ok(0);
         let written = crate::fsutil::write_atomic(&output, |unfinished| {
@@ -148,6 +153,7 @@ pub fn stop_audio_export(window: tauri::WebviewWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{assert_refused, not_granted, requested, tmp};
     use std::sync::{mpsc, Arc};
 
     #[cfg(windows)]
@@ -179,6 +185,13 @@ mod tests {
             })
         });
         (job, progress.recv().unwrap())
+    }
+
+    #[test]
+    fn a_sound_file_is_a_granted_mp3_file() {
+        assert_refused("audio", mp3_file(&requested(not_granted("book.mp3"))));
+        assert!(mp3_file(&requested(tmp("book.MP3"))).is_ok());
+        assert_eq!(mp3_file(&requested(tmp("book.exe"))).unwrap_err().code, ErrorCode::InvalidName);
     }
 
     #[test]

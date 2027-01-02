@@ -5,6 +5,7 @@ use tauri::ipc::Channel;
 use tauri::AppHandle;
 
 use crate::error::{CmdResult, ErrorCode, PdfError};
+use crate::grants::RequestedPath;
 use crate::pdf::document::{self, BookTocEntry};
 use crate::webview_print::{self, PagePrinter, PrintLayout, WebviewPrintConfig, WebviewPrinter};
 
@@ -50,7 +51,7 @@ pub fn can_print_html_to_pdf() -> bool {
 #[allow(clippy::too_many_arguments)]
 fn export_book(
     chapters: &[String],
-    output: &str,
+    output: &RequestedPath,
     spine: &[String],
     toc: &[BookTocEntry],
     title: &str,
@@ -58,6 +59,7 @@ fn export_book(
     printer: &mut dyn PagePrinter,
     mut on_printed: impl FnMut(u32),
 ) -> CmdResult<()> {
+    let output = output.file()?;
     if chapters.is_empty() {
         return Err(PdfError::new(ErrorCode::InvalidPages, "No chapter to print"));
     }
@@ -74,31 +76,16 @@ fn export_book(
         let pdf = temps.alloc(&format!("book-{i}.pdf"));
         printer.print(&url, &pdf).map_err(other)?;
         on_printed(i as u32 + 1);
-        pdf_paths.push(pdf);
+        pdf_paths.push(crate::grants::file(&pdf)?);
     }
-    document::assemble_book(&pdf_paths, output, spine, toc, title, author)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn export_granted_book(
-    chapters: &[String],
-    output: &str,
-    spine: &[String],
-    toc: &[BookTocEntry],
-    title: &str,
-    author: &str,
-    printer: &mut dyn PagePrinter,
-    on_printed: impl FnMut(u32),
-) -> CmdResult<()> {
-    crate::grants::check(output)?;
-    export_book(chapters, output, spine, toc, title, author, printer, on_printed)
+    document::assemble_book(&pdf_paths, &output, spine, toc, title, author)
 }
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 pub fn export_book_pdf(
     app: AppHandle,
-    output: String,
+    output: RequestedPath,
     title: String,
     author: String,
     spine: Vec<String>,
@@ -106,12 +93,11 @@ pub fn export_book_pdf(
     chapters: Vec<String>,
     progress: Channel<u32>,
 ) -> CmdResult<()> {
-    crate::grants::check(&output)?;
     if !can_print_html_to_pdf() {
         return Err(other("printing to PDF is not available on this system"));
     }
     let mut printer = WebviewPrinter::new(app, BOOK_CONFIG);
-    export_granted_book(&chapters, &output, &spine, &toc, &title, &author, &mut printer, |done| {
+    export_book(&chapters, &output, &spine, &toc, &title, &author, &mut printer, |done| {
         let _ = progress.send(done);
     })
 }
@@ -123,6 +109,7 @@ mod tests {
     use lopdf::{dictionary, Document, Object, Stream};
 
     use super::*;
+    use crate::test_util::{assert_refused, not_granted, requested};
 
     fn write_text_pdf(out: &Path, page_texts: &[&str]) -> Result<(), String> {
         let mut doc = Document::with_version("1.7");
@@ -201,7 +188,7 @@ mod tests {
             BookTocEntry { label: "Deep Forest".into(), path: "c0.xhtml".into(), fragment: "forest".into(), depth: 1 },
             BookTocEntry { label: "Two".into(), path: "c1.xhtml".into(), fragment: String::new(), depth: 0 },
         ];
-        export_book(&chapters, &out.to_string_lossy(), &spine, &toc, "My Book", "Alice", &mut printer, |done| {
+        export_book(&chapters, &requested(&out), &spine, &toc, "My Book", "Alice", &mut printer, |done| {
             progress.push(done)
         })
         .unwrap();
@@ -234,7 +221,7 @@ mod tests {
         };
         let out = webview_print::temp_path("failed-book.pdf");
         let chapters = vec!["<p>1</p>".into(), "<p>2</p>".into(), "<p>3</p>".into()];
-        let err = export_book(&chapters, &out.to_string_lossy(), &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
+        let err = export_book(&chapters, &requested(&out), &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
         assert_eq!(err.code, ErrorCode::Other);
         assert!(!out.exists());
         for path in printer.seen_html_paths.iter().chain(printer.seen_pdf_paths.iter()) {
@@ -246,17 +233,15 @@ mod tests {
     fn empty_book_returns_invalid_pages() {
         let mut printer = webview_print::NoPrinter;
         let out = webview_print::temp_path("empty-book.pdf");
-        let err = export_book(&[], &out.to_string_lossy(), &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
+        let err = export_book(&[], &requested(&out), &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidPages);
     }
 
     #[test]
     fn refuses_files_it_was_not_given() {
         let mut printer = webview_print::NoPrinter;
-        let dir = std::env::temp_dir().join(format!("ungranted-book-{}", std::process::id()));
-        let output = dir.join("book-not-granted-out.pdf").to_string_lossy().into_owned();
         let chapters = vec!["<h1>One</h1>".into()];
-        let err = export_granted_book(&chapters, &output, &[], &[], "", "", &mut printer, |_| {}).unwrap_err();
-        assert_eq!(err.code, ErrorCode::NotAllowed);
+        let output = requested(not_granted("book.pdf"));
+        assert_refused("book", export_book(&chapters, &output, &[], &[], "", "", &mut printer, |_| {}));
     }
 }

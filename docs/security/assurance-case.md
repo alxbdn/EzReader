@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 1. **Document → webview.** Every byte of a document is untrusted. PDF.js parses it with JavaScript evaluation off; the Content Security Policy forbids remote scripts and connections.
-2. **Webview → Rust.** The webview is treated as possibly compromised. It can only call the registered commands; the Tauri capabilities expose no file system, shell or HTTP plugin; every path is checked against the grants. A file in a folder that the person added is checked by `folders.rs` and gets a read-only grant, except a PDF, which the person can save.
+2. **Webview → Rust.** The webview is treated as possibly compromised. It can only call the registered commands; the Tauri capabilities expose no file system, shell or HTTP plugin; every path is checked against the grants, and only `grants.rs` can make the path types that the engines accept. A file in a folder that the person added is checked by `folders.rs` and gets a read-only grant, except a PDF, which the person can save.
 3. **Rust → network.** One HTTPS request to GitHub, HTTPS only even after redirects, and the downloaded update must match its published SHA-256 digest.
 4. **Repository → release.** Releases are built only by GitHub Actions, after the security scans pass, with signed provenance.
 
@@ -51,7 +51,7 @@ flowchart LR
 |-----------|-------------------------|----------|
 | Economy of mechanism | No server, account, plugin system or own cryptography. Small set of commands. | [architecture](../../architecture.md) |
 | Fail-safe defaults | Document scripts off; a path not in the grants is refused; an update that fails its digest is deleted. | `src/pdf-options.ts`, `src-tauri/src/grants.rs`, `src-tauri/src/commands/update.rs` |
-| Complete mediation | Every file command checks every path through `grants::check`. | `src-tauri/src/grants.rs` and its tests |
+| Complete mediation | Commands get a `RequestedPath`. Only `grants.rs` turns it into a path that an engine accepts, and it does the check at each call. A read-only path cannot become a path to write. | `src-tauri/src/grants.rs` and its tests; a refusal test for each file command in `src-tauri/src/commands/` |
 | Open design | All code, workflows and this analysis are public. | this repository |
 | Separation of privilege | The interface cannot reach files; only the Rust side can, after the grant check. | `src-tauri/capabilities/default.json` |
 | Least privilege | The app never runs elevated; CI tokens are read-only except for the jobs that publish. | `.github/workflows/` |
@@ -65,7 +65,7 @@ flowchart LR
 |----------------|---------|----------|
 | Memory corruption (CWE-119, 787, 416) | Back end in Rust; `unsafe` only around OS calls. Fuzzing of the PDF and picture parsers with AddressSanitizer. | `src-tauri/fuzz/`, `checks.yml` |
 | Cross-site scripting (CWE-79) | Document text and file names go through `textContent`; CSP `script-src 'self'`. | `src-tauri/tauri.conf.json` |
-| Path traversal (CWE-22) | Grant allowlist on absolute, normalized paths. | `src-tauri/src/grants.rs` |
+| Path traversal (CWE-22) | Grant allowlist on absolute, normalized paths; the engines accept only the types that it gives. | `src-tauri/src/grants.rs` |
 | OS command injection (CWE-78) | External programs started with separate arguments, never a shell string. | `src-tauri/src/commands/shell.rs` |
 | Open redirect, dangerous URL schemes | Only `http`/`https` links with a host are opened. | `shell.rs` tests |
 | Uncontrolled resource use (CWE-400) | Fuzzing with memory and time limits (2 GB, 10 s per input); load test of a 1,500-page PDF on `main` after each merge. | `tests/perf/`, fuzz settings |

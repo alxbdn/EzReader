@@ -10,7 +10,7 @@ flowchart LR
   end
   ui -- "Tauri commands (IPC)" --> cmds
   subgraph rust["Rust back end (src-tauri/src)"]
-    cmds["commands/*<br/>one module per area"] --> grants["grants.rs<br/>path allowlist"]
+    cmds["commands/*<br/>one module per area"] --> grants["grants.rs<br/>path allowlist, granted paths"]
     grants --> engines["pdf/*, convert/*, ocr<br/>lopdf, image"]
     engines --> fs[(Files the user<br/>opened or picked)]
     cmds --> os["OS integration<br/>print, file association, update"]
@@ -52,7 +52,7 @@ flowchart LR
 ## Back end (`src-tauri/src/`)
 
 - `commands/` exposes the Tauri commands, grouped by area: `pdf.rs` (save annotations, rearrange, extract, split, straighten, redact, adjust), `security.rs` (password protection), `sign.rs` (certificate signatures and their check), `print.rs`, `compress.rs`, `convert.rs` (Word, Excel, RTF, HTML, text, XML), `ocr.rs`, `book_pdf.rs` (`export_book_pdf`: prints EPUB chapters via `PagePrinter`, extracts heading pages, joins chapters, and writes PDF outlines in one transaction), `files.rs`, `folders.rs`, `dialog.rs`, `shell.rs` (links), `default_reader.rs` (default PDF app), `quick_look.rs`, `read_aloud.rs` (starts and stops the read aloud helper, one for the whole app, and passes its sound to the window that reads), `audio_export.rs` (starts another helper for each MP3 file, one for each window), `update.rs`, `window.rs`.
-- `grants.rs` is the security gate: every command that touches a file checks the path against the files and folders the user opened or picked.
+- `grants.rs` is the security gate: it checks each path against the files and folders the user opened or picked. A command gets a `RequestedPath` from the window. Only `grants.rs` can turn it into a `GrantedFile` (read and write), a `ReadOnlyFile` or a `GrantedFolder`, and the engines accept only these types, so a forgotten check does not compile ([why](docs/adr/0002-commands-only-touch-granted-paths.md)). The command line mode (`headless.rs`) has no window, so it makes its granted paths from a `CommandLine` value that only that module can create.
 - `pdf/` holds the PDF engines on top of [lopdf](https://github.com/J-F-Liu/lopdf): document editing, multi-PDF joining, and book outline assembly (`document.rs`), writing annotations, flattening, forms, redaction, compression, straightening, searchable text over scans (`ocr_layer.rs`), certificate signatures (`pades.rs`, `cert_store.rs`); `webview_print.rs` owns offscreen HTML-to-PDF printing behind `PagePrinter`.
 - `convert/` exports text and tables to office formats; `ocr.rs` and `rapid_ocr.rs` recognize text in scans (Windows and macOS system OCR, built-in models on Linux). `winrt.rs` keeps the Windows runtime components loaded for the life of the process, because the `windows` crate caches pointers into them.
 - `folders.rs` keeps the list of the folders that the person added, lists them one level at a time, and decides which of their files can be opened ([why](docs/adr/0019-a-folder-gives-read-access.md)).

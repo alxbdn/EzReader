@@ -1,3 +1,8 @@
+use std::path::{Path, PathBuf};
+
+use crate::error::{CmdResult, ErrorCode};
+use crate::grants::{GrantedFile, RequestedPath};
+
 pub fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
@@ -6,7 +11,27 @@ pub fn tmp(name: &str) -> String {
     std::env::temp_dir().join(format!("ezreader-{}-{name}", std::process::id())).to_string_lossy().into_owned()
 }
 
-pub fn assert_lengths_consistent(path: &str) {
+pub fn granted_fixture(name: &str) -> GrantedFile {
+    GrantedFile::for_tests(fixture(name))
+}
+
+pub fn granted_tmp(name: &str) -> GrantedFile {
+    GrantedFile::for_tests(tmp(name))
+}
+
+pub fn requested(path: impl AsRef<Path>) -> RequestedPath {
+    serde_json::from_value(path.as_ref().to_string_lossy().into()).unwrap()
+}
+
+pub fn not_granted(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("not-granted-{}", std::process::id())).join(name)
+}
+
+pub fn assert_refused<T>(what: &str, result: CmdResult<T>) {
+    assert_eq!(result.err().map(|error| error.code), Some(ErrorCode::NotAllowed), "{what}");
+}
+
+pub fn assert_lengths_consistent(path: impl AsRef<Path>) {
     let bytes = std::fs::read(path).unwrap();
     let find = |hay: &[u8], needle: &[u8], from: usize| {
         hay[from..].windows(needle.len()).position(|w| w == needle).map(|p| p + from)

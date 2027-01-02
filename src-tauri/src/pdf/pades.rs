@@ -1160,7 +1160,7 @@ impl BigUint {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
 
@@ -1202,7 +1202,7 @@ mod tests {
         (cert, rsa_key)
     }
 
-    fn minimal_pdf_bytes() -> Vec<u8> {
+    pub(crate) fn minimal_pdf_bytes() -> Vec<u8> {
         let mut doc = Document::with_version("1.7");
         let pages_id = doc.new_object_id();
         let content_id =

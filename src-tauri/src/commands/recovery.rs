@@ -1,10 +1,9 @@
-use std::path::Path;
-
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::error::CmdResult;
+use crate::grants::RequestedPath;
 use crate::recovery::{LeftBehind, NewCopy, RecoveryStore};
 
 #[derive(Serialize)]
@@ -26,18 +25,26 @@ pub fn store_for(app: &AppHandle) -> tauri::Result<RecoveryStore> {
     Ok(RecoveryStore::new(root))
 }
 
+fn new_copy(
+    base: Option<RequestedPath>,
+    name: String,
+    save_path: Option<RequestedPath>,
+    state: Value,
+) -> CmdResult<NewCopy> {
+    let granted = |path: Option<RequestedPath>| path.map(|path| path.file()).transpose();
+    Ok(NewCopy { base: granted(base)?, name, save_path: granted(save_path)?, state })
+}
+
 #[tauri::command(async)]
 pub fn save_recovery(
     app: AppHandle,
     key: String,
-    base: Option<String>,
+    base: Option<RequestedPath>,
     name: String,
-    save_path: Option<String>,
+    save_path: Option<RequestedPath>,
     state: Value,
 ) -> CmdResult<()> {
-    crate::grants::check_all(base.iter().chain(save_path.iter()))?;
-    let copy = NewCopy { base: base.as_deref().map(Path::new), name, save_path, state };
-    app.state::<RecoveryStore>().save(&key, copy)
+    app.state::<RecoveryStore>().save(&key, new_copy(base, name, save_path, state)?)
 }
 
 #[tauri::command(async)]
@@ -72,4 +79,21 @@ pub fn restore_recovery(app: AppHandle, id: String) -> CmdResult<RestoredCopy> {
 #[tauri::command(async)]
 pub fn discard_recovery(app: AppHandle, id: String) -> CmdResult<()> {
     app.state::<RecoveryStore>().discard(&id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{assert_refused, not_granted, requested, tmp};
+
+    #[test]
+    fn a_recovery_copy_refuses_each_path_that_was_not_granted() {
+        let copy = |base, save_path| new_copy(base, "report.pdf".into(), save_path, Value::Null);
+        let secret = || Some(requested(not_granted("secret.pdf")));
+        let granted = || Some(requested(tmp("recovery-granted.pdf")));
+        assert_refused("the changed file", copy(secret(), granted()));
+        assert_refused("the path to save to", copy(granted(), secret()));
+        assert!(copy(granted(), granted()).is_ok());
+        assert!(copy(None, None).is_ok());
+    }
 }
