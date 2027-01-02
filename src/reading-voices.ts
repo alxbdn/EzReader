@@ -17,6 +17,16 @@ export const VOICES: Record<ReadingLanguage, readonly [Voice, Voice]> = {
   nl: ["anneke", "kees"],
 };
 
+export const CODE_BLOCK: Record<ReadingLanguage, string> = {
+  fr: "Bloc de code.",
+  en: "Block of code.",
+  es: "Bloque de c\u00f3digo.",
+  de: "Codeblock.",
+  it: "Blocco di codice.",
+  pt: "Bloco de c\u00f3digo.",
+  nl: "Codeblok.",
+};
+
 const RENAMED: Record<string, Voice> = { alex: "arthur", loic: "arthur", brad: "oliver" };
 
 export interface VoiceChoice {

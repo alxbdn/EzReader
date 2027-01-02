@@ -51,6 +51,14 @@ describe("ReadAloudPlayer", () => {
     document.body.append(player.opener, player.el);
   });
 
+  it("has no button for a file that it does not read", async () => {
+    await player.detect();
+    player.offer(false);
+    expect(opener().hidden).toBe(true);
+    player.offer(true);
+    expect(opener().hidden).toBe(false);
+  });
+
   it("shows only its button, and only when the voices are there", async () => {
     expect([opener().hidden, player.el.hidden]).toEqual([true, true]);
     await player.detect();

@@ -5,6 +5,7 @@ import { HtmlBook, TextBook } from "./book-text";
 import { codeLanguage } from "./code-files";
 import type { Translations } from "./i18n";
 import type { ReaderPanel } from "./reader-panel";
+import type { VoiceHost } from "./speaker";
 
 export const BOOK_EXTENSIONS = ["epub", "cbz", "txt", "html", "htm", "md", "markdown", "svg"] as const;
 
@@ -18,6 +19,11 @@ export interface BookReaderDeps {
   forwardKey(e: KeyboardEvent): void;
   themeToggled(dark: boolean): void;
   panelToggled(open: boolean): void;
+}
+
+export interface SpokenReaderDeps extends BookReaderDeps {
+  notify(text: string, isError?: boolean): void;
+  voiceHost: VoiceHost;
 }
 
 export interface Place {

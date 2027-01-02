@@ -2,7 +2,7 @@ import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tau
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Translations } from "./i18n";
 
-export type OpenReader = "book" | "web page";
+export type OpenReader = "book" | "web page" | "Markdown file";
 
 export interface NativeMenuItem {
   label: keyof Translations;

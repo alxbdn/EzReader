@@ -114,6 +114,15 @@ describe("ReadAloud", () => {
     expect(output.closed).toBe(true);
   });
 
+  it("names a block of code in the language of the voice", async () => {
+    const source = new FakeSource(["Un.", "", "Deux."]);
+    source.sentences.splice(1, 1, { text: "", endsParagraph: true, code: true });
+    await reading.start(source);
+    reading.setVoice("en", "violet");
+    await listen(4);
+    expect(host.said.map((r) => `${r.language} ${r.text}`)).toEqual(["fr Un.", "fr Bloc de code.", "fr Deux.", "en Un.", "en Block of code.", "en Deux."]);
+  });
+
   it("follows the voice word by word", async () => {
     const source = new FakeSource(["Un petit mot.", "Deux autres mots."]);
     await reading.start(source);

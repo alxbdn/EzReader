@@ -1,5 +1,5 @@
 import { documentLanguage, type ReadingLanguage } from "./reading-language";
-import { savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice, type VoiceChoice } from "./reading-voices";
+import { CODE_BLOCK, savedSpeed, savedVoice, saveSpeed, saveVoice, type Voice, type VoiceChoice } from "./reading-voices";
 import { readSound, type VoiceHost, type VoiceMessage } from "./speaker";
 import { type AudioOutput, VoicePlayer, WebAudioOutput } from "./voice-player";
 import { WordClock } from "./word-clock";
@@ -7,11 +7,13 @@ import { WordClock } from "./word-clock";
 export interface Sentence {
   readonly text: string;
   readonly endsParagraph: boolean;
+  readonly code?: boolean;
 }
 
 export interface ReadingPlace {
   readonly page: number;
   readonly pages: number;
+  readonly unnumbered?: boolean;
 }
 
 export interface SpeechSource {
@@ -225,10 +227,11 @@ export class ReadAloud {
 
   private enqueue(sentence: Sentence): void {
     const id = ++this.lastId;
-    this.queue.push({ id, sentence, clock: new WordClock(sentence.text) });
+    const text = sentence.code ? CODE_BLOCK[this._language] : sentence.text;
+    this.queue.push({ id, sentence, clock: new WordClock(text) });
     this.player?.expect(id, pauseAfter(sentence));
     this.host
-      .say({ id, language: this._language, voice: this._voice, text: sentence.text })
+      .say({ id, language: this._language, voice: this._voice, text })
       .catch((error: unknown) => this.receive({ type: "error", id, message: String(error) }));
   }
 

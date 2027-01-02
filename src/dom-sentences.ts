@@ -6,7 +6,9 @@ import { isTitleLabel } from "./title-label";
 export const READ_ALOUD_HIGHLIGHT = "ez-read-aloud";
 export const SPOKEN_WORD_HIGHLIGHT = "ez-read-aloud-word";
 export const READ_ALOUD_CSS = `::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .07); color: inherit; }
-::highlight(${SPOKEN_WORD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .32); color: inherit; }`;
+::highlight(${SPOKEN_WORD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .32); color: inherit; }
+:root[data-theme="dark"] ::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .2); }
+:root[data-theme="dark"] ::highlight(${SPOKEN_WORD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .6); }`;
 
 const SKIPPED = "script, style, noscript, template, head, rt, rp, pre, svg, math, button, select, textarea, [hidden], [aria-hidden='true']";
 const INLINE = new Set([
@@ -17,6 +19,7 @@ const NOTE_REFERENCE = /\b(?:doc-)?noteref\b/;
 const NOTE_MARK = /^\s*[[(]?(?:\d{1,3}|\p{L}|[*†‡§]+)[\])]?\s*$/u;
 
 const TITLE = "h1, h2, h3, h4, h5, h6";
+const CLICK_SLACK = 4;
 
 interface Piece {
   node: Text;
@@ -26,6 +29,7 @@ interface Piece {
 export interface DomSentence {
   readonly text: string;
   readonly endsParagraph: boolean;
+  readonly code?: boolean;
   readonly range: Range;
   words(): Range[];
 }
@@ -41,9 +45,19 @@ function isPower(parent: Node, before: string): boolean {
   return (parent as Element).localName === "sup" && /[\p{L}\d)]$/u.test(before) && /^\d{1,2}$/.test(parent.textContent?.trim() ?? "");
 }
 
-function isHidden(el: Element): boolean {
-  if (el.matches(SKIPPED) || isNoteReference(el)) return true;
+function isInvisible(el: Element): boolean {
   return typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true });
+}
+
+function isHidden(el: Element): boolean {
+  return el.matches(SKIPPED) || isNoteReference(el) || isInvisible(el);
+}
+
+function codeBlock(el: Element): DomSentence | null {
+  if (!el.textContent?.trim() || isInvisible(el)) return null;
+  const range = el.ownerDocument.createRange();
+  range.selectNodeContents(el);
+  return { text: "", endsParagraph: true, code: true, range, words: () => [] };
 }
 
 function flowsInLine(el: Element): boolean {
@@ -52,7 +66,7 @@ function flowsInLine(el: Element): boolean {
   return INLINE.has(el.localName) && !/^(?:block|flex|grid|table|list-item)/.test(display);
 }
 
-export function sentencesIn(root: Element, language: string): DomSentence[] {
+export function sentencesIn(root: Element, language: string, { codeBlocks = false } = {}): DomSentence[] {
   const sentences: DomSentence[] = [];
   let pieces: Piece[] = [];
   let paragraph = "";
@@ -95,6 +109,11 @@ export function sentencesIn(root: Element, language: string): DomSentence[] {
           else paragraph += " ";
           continue;
         }
+        if (codeBlocks && el.localName === "pre") {
+          flush();
+          sentences.push(...[codeBlock(el)].filter((block) => block !== null));
+          continue;
+        }
         const inline = flowsInLine(el);
         if (!inline) flush();
         if (!isHidden(el)) visit(el);
@@ -130,9 +149,18 @@ export function paintSpoken(doc: Document, name: string, range: Range | null): v
   registry.set(name, highlight);
 }
 
-export function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
+function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
   const at = doc.caretPositionFromPoint?.(x, y);
   if (at) return { node: at.offsetNode, offset: at.offset };
   const range = doc.caretRangeFromPoint?.(x, y);
   return range ? { node: range.startContainer, offset: range.startOffset } : null;
+}
+
+export function sentenceAt<T extends DomSentence>(doc: Document, sentences: readonly T[], x: number, y: number): T | null {
+  const caret = caretAt(doc, x, y);
+  const found = caret && sentences.find(({ range }) => range.comparePoint(caret.node, caret.offset) <= 0);
+  const hit = Array.from(found?.range.getClientRects() ?? []).some(
+    (r) => x >= r.left - CLICK_SLACK && x <= r.right + CLICK_SLACK && y >= r.top - CLICK_SLACK && y <= r.bottom + CLICK_SLACK,
+  );
+  return hit ? found! : null;
 }

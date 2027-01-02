@@ -46,6 +46,12 @@ describe("sentencesIn", () => {
     expect(spoken(html).map((s) => s.text)).toEqual(["He left."]);
   });
 
+  it("marks the place of a block of code when it is asked to", () => {
+    document.body.innerHTML = "<section><p>Run<pre>go()</pre>Done.<pre> </pre></section>";
+    const found = sentencesIn(document.querySelector("section")!, "en", { codeBlocks: true });
+    expect(found.map(({ text, code, range }) => [text, code === true, String(range)])).toEqual([["Run", false, "Run"], ["", true, "go()"], ["Done.", false, "Done."]]);
+  });
+
   it("keeps a power as a power", () => {
     expect(spoken("<p>About 10<sup>6</sup> grains on 3 km<sup>2</sup>.</p>").map((s) => s.text)).toEqual(["About 10⁶ grains on 3 km²."]);
   });

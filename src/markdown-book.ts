@@ -91,6 +91,7 @@ function replaceMissingPictures(doc: Document): void {
 export class MarkdownBook implements Book, ContentSource {
   readonly followsTheme = true;
   readonly isText = true;
+  readonly readsAloud = true;
   readonly scrolls = true;
 
   private constructor(readonly info: BookInfo, private readonly doc: Document) {}

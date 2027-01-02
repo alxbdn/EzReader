@@ -99,6 +99,7 @@ export class ReadAloudPlayer {
   private readonly place: Floating;
   private t: Translations | null = null;
   private available = false;
+  private offered = true;
   private asksLanguage = false;
   private demo = false;
   private foldedBefore = true;
@@ -162,6 +163,11 @@ export class ReadAloudPlayer {
   }
 
   private get shown(): boolean { return this.active || this.asksLanguage || this.demo; }
+
+  offer(on: boolean): void {
+    this.offered = on;
+    this.render();
+  }
 
   async detect(): Promise<boolean> {
     this.available = await this.deps.host.readAloudAvailable().catch(() => false);
@@ -261,7 +267,7 @@ export class ReadAloudPlayer {
     const held = !this.shown && this.usesKeyboard && this.el.contains(document.activeElement);
     const open = !this.options.hidden;
 
-    this.opener.hidden = !this.available;
+    this.opener.hidden = !this.available || !this.offered;
     this.opener.classList.toggle("active", this.shown);
     this.opener.classList.toggle("speaking", state === "playing");
     label(this.opener, this.text("ttReadAloud"));
@@ -291,7 +297,7 @@ export class ReadAloudPlayer {
 
     const share = place ? place.page / Math.max(1, place.pages) : 0;
     this.bar.style.width = `${share * 100}%`;
-    this.page.textContent = place ? `${place.page} / ${place.pages}` : "";
+    this.page.textContent = place && !place.unnumbered ? `${place.page} / ${place.pages}` : "";
     this.percent.textContent = place ? `${Math.round(share * 100)} %` : "";
 
     this.languageLabel.textContent = this.text("infoLanguage");
