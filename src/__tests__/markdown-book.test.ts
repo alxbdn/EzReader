@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { isBookPath, isScrollingPage, openBook } from "../books";
+import { isBookPath, openBook } from "../books";
 import { ResourceUrls } from "../epub-book";
 
 async function read(text: string) {
@@ -9,11 +9,11 @@ async function read(text: string) {
 }
 
 describe("Markdown files", () => {
-  it("open in the scrolling reader", () => {
+  it("open in the scrolling reader", async () => {
     for (const path of ["README.md", "notes.MARKDOWN"]) {
       expect(isBookPath(path)).toBe(true);
-      expect(isScrollingPage(path)).toBe(true);
     }
+    expect((await read("# A")).book.scrolls).toBe(true);
   });
 
   it("list every heading and resolve links between them", async () => {

@@ -1,5 +1,4 @@
 import type { BookReader, BookReaderDeps } from "./books";
-import { openBook } from "./books";
 import { ContentsTree } from "./contents-tree";
 import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
@@ -65,7 +64,7 @@ export class WebPageReader implements BookReader {
   private readonly pdfBtn = button(ICON_EXPORT);
   private readonly theme: ThemeSwitch;
   private readonly search = new SearchPill();
-  private readonly matches = new TextMatches((match) => match.startContainer.parentElement?.scrollIntoView({ block: "center" }));
+  private readonly matches = new TextMatches((match) => this.reveal(match));
   private readonly frame = document.createElement("iframe");
 
   constructor(private readonly root: HTMLElement, private readonly deps: BookReaderDeps) {
@@ -118,7 +117,7 @@ export class WebPageReader implements BookReader {
     this.showExport();
   }
 
-  private showExport(): void { this.pdfBtn.hidden = !this.canConvert || this.book?.isMarkdown === true; }
+  private showExport(): void { this.pdfBtn.hidden = !this.canConvert || this.book?.isText === true; }
 
   setConverting(busy: boolean): void { this.pdfBtn.disabled = busy; }
 
@@ -135,8 +134,7 @@ export class WebPageReader implements BookReader {
     this.search.applyTranslations(t);
   }
 
-  async open(path: string, bytes: Uint8Array): Promise<void> {
-    const book = await openBook(path, bytes);
+  async open(path: string, book: Book): Promise<void> {
     const page = await book.chapter(0, this.urls);
     this.close();
     const opening = ++this.opened;
@@ -170,7 +168,7 @@ export class WebPageReader implements BookReader {
     for (const { name, value } of Array.from(root.attributes)) doc.documentElement.setAttribute(name, value);
     doc.documentElement.replaceChildren(...Array.from(root.childNodes));
     this.applyTheme();
-    if (book.isMarkdown) this.addCopyButtons(doc);
+    if (book.isText) this.addCopyButtons(doc);
     this.headings = book.info.toc.map((entry) => this.target(doc, entry.fragment));
     this.matches.attach(doc);
     this.listen(doc);
@@ -356,6 +354,14 @@ export class WebPageReader implements BookReader {
       after.left + ((x - before.left) * after.width) / before.width - x,
       after.top + ((y - before.top) * after.height) / before.height - y,
     );
+  }
+
+  private reveal(match: Range): void {
+    const view = this.frame.contentWindow;
+    if (!view) return;
+    const at = match.getBoundingClientRect();
+    const sideways = at.left < 0 || at.right > view.innerWidth ? at.left - view.innerWidth / 2 : 0;
+    view.scrollBy(sideways, at.top - view.innerHeight / 2);
   }
 
   private showCount(query: string, { index, total }: MatchCount): void {

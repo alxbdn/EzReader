@@ -16,8 +16,6 @@ export function decodeText(bytes: Uint8Array, declared?: string): string {
 
 const HEADING = /^\s*(chapter|chapitre|capítulo|capitulo|kapitel|capitolo|part|partie|book|livre|prologue|épilogue|epilogue|prologo|prólogo)\b[^\n]{0,70}$/i;
 
-const PART_SIZE = 150_000;
-
 const local: Omit<ContentSource, "resolve"> = {
   resource: async () => null,
   stylesheet: async () => null,
@@ -29,9 +27,8 @@ export class TextBook implements Book, ContentSource {
 
   private constructor(readonly info: BookInfo, private readonly parts: string[][]) {}
 
-  static open(bytes: Uint8Array): TextBook {
+  static withChapters(bytes: Uint8Array): TextBook | null {
     const text = decodeText(bytes).replace(/\r\n?/g, "\n");
-    if (text.includes("\u0000")) throw new EpubError("invalid", "not a text file");
     const lines = text.split("\n");
     const blank = lines.filter((l) => l.trim() === "").length;
     const wrapped = blank > lines.length / 20;
@@ -44,21 +41,17 @@ export class TextBook implements Book, ContentSource {
     } else {
       for (const l of lines) if (l.trim()) paragraphs.push(l.trim());
     }
-    if (paragraphs.length === 0) throw new EpubError("invalid", "empty file");
+    if (paragraphs.filter((p) => HEADING.test(p)).length < 2) return null;
 
     const parts: string[][] = [];
     const toc: TocEntry[] = [];
-    const headings = paragraphs.filter((p) => HEADING.test(p)).length;
-    let size = 0;
     for (const p of paragraphs) {
-      const heading = headings >= 2 && HEADING.test(p);
-      if (parts.length === 0 || heading || (headings < 2 && size > PART_SIZE)) {
+      const heading = HEADING.test(p);
+      if (parts.length === 0 || heading) {
         parts.push([]);
-        size = 0;
         if (heading) toc.push({ label: p, path: `text/${parts.length - 1}`, fragment: "", depth: 0 });
       }
       parts[parts.length - 1]!.push(p);
-      size += p.length;
     }
     const info: BookInfo = { title: "", author: "", language: "", spine: parts.map((_, i) => `text/${i}`), toc };
     return new TextBook(info, parts);
@@ -80,6 +73,7 @@ export class TextBook implements Book, ContentSource {
 }
 
 export class HtmlBook implements Book, ContentSource {
+  readonly scrolls = true;
   readonly resource = local.resource;
   readonly stylesheet = local.stylesheet;
 

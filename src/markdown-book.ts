@@ -1,23 +1,14 @@
 import { Marked } from "marked";
 import { decodeText } from "./book-text";
-import { CODE_CSS, highlightCode } from "./code-highlight";
+import { highlightCode } from "./code-highlight";
 import { EpubError, prepareChapter, type Book, type BookInfo, type Chapter, type ContentSource, type ResourceUrls } from "./epub-book";
+import { escapeHtml, TEXT_PAGE_CSS } from "./text-page";
 
 const PAGE = "page";
 
 const MARKDOWN_CSS = `
-:root {
-  color-scheme: light;
-  --page: #ffffff; --text: #09090b; --quiet: #71717a; --fill: #f4f4f5; --line: #e4e4e7; --mark: #18181b; --mark-text: #fafafa; --button-line: #e4e4e7;
-  --code-comment: #63636b; --code-keyword: #7c3aed; --code-string: #166534; --code-number: #a34a07; --code-title: #1d4ed8; --done: #16a34a;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --page: #09090b; --text: #fafafa; --quiet: #a1a1aa; --fill: #27272a; --line: #27272a; --mark: #fafafa; --mark-text: #18181b; --button-line: #3f3f46;
-  --code-comment: #a1a1aa; --code-keyword: #c4b5fd; --code-string: #86efac; --code-number: #fcd34d; --code-title: #93c5fd; --done: #4ade80;
-}
-html { background: var(--page); }
-body { box-sizing: border-box; max-width: 50rem; margin: 0 auto; padding: 2.25rem 2rem 4rem; background: var(--page); color: var(--text); font: 1rem/1.65 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
+${TEXT_PAGE_CSS}
+body { box-sizing: border-box; max-width: 50rem; margin: 0 auto; padding: 2.25rem 2rem 4rem; font: 1rem/1.65 "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; overflow-wrap: break-word; }
 body > :first-child { margin-top: 0; }
 p, ul, ol, dl, pre, table, blockquote, details { margin: 0 0 1rem; }
 h1, h2, h3, h4, h5, h6 { margin: 1.75rem 0 0.75rem; font-weight: 600; line-height: 1.3; scroll-margin-top: 1rem; }
@@ -34,16 +25,10 @@ li.ez-task { list-style: none; }
 .ez-box { position: relative; display: inline-block; box-sizing: border-box; width: 1rem; height: 1rem; margin: 0 0.5rem 0 -1.5rem; border: 1px solid var(--quiet); border-radius: 4px; vertical-align: -0.15rem; }
 .ez-box[aria-checked="true"] { border-color: var(--mark); background: var(--mark); }
 .ez-box[aria-checked="true"]::after { content: ""; position: absolute; box-sizing: content-box; left: 0.3rem; top: 0.09rem; width: 0.2rem; height: 0.45rem; border: solid var(--mark-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-code, kbd, samp { font-family: Consolas, "Cascadia Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace; font-size: 0.875em; }
 :not(pre) > code, kbd { padding: 0.125rem 0.375rem; border-radius: 4px; background: var(--fill); }
 pre { padding: 0.875rem 1rem; border-radius: 8px; background: var(--fill); line-height: 1.55; overflow-x: auto; }
-.ez-code { position: relative; margin: 0 0 1rem; }
+.ez-code { margin: 0 0 1rem; }
 .ez-code pre { margin: 0; }
-.ez-copy { position: absolute; top: 0.375rem; right: 0.375rem; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 1px solid var(--button-line); border-radius: 6px; background: var(--page); color: var(--text); cursor: pointer; }
-.ez-copy:hover { background: var(--fill); }
-.ez-copy:focus-visible { outline: 2px solid var(--quiet); outline-offset: 2px; }
-.ez-copy.done { color: var(--done); }
-.ez-copy svg { width: 0.875rem; height: 0.875rem; }
 blockquote { margin-left: 0; margin-right: 0; padding-left: 1rem; border-left: 1px solid var(--quiet); color: var(--quiet); }
 blockquote > :last-child { margin-bottom: 0; }
 table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.9375rem; }
@@ -54,9 +39,7 @@ th[align="right"], td[align="right"] { text-align: right; }
 hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--line); }
 img { max-width: 100%; height: auto; }
 .ez-picture { color: var(--quiet); }
-${CODE_CSS}`;
-
-const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+`;
 
 const marked = new Marked({
   gfm: true,
@@ -107,7 +90,8 @@ function replaceMissingPictures(doc: Document): void {
 
 export class MarkdownBook implements Book, ContentSource {
   readonly followsTheme = true;
-  readonly isMarkdown = true;
+  readonly isText = true;
+  readonly scrolls = true;
 
   private constructor(readonly info: BookInfo, private readonly doc: Document) {}
 

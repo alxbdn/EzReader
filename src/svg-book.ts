@@ -35,6 +35,7 @@ export function svgSize(root: Element): { width: number; height: number } {
 }
 
 export class SvgBook implements Book, ContentSource {
+  readonly scrolls = true;
   readonly followsTheme = true;
   readonly info: BookInfo = { title: "", author: "", language: "", spine: [PICTURE], toc: [] };
 

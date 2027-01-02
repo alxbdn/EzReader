@@ -1,5 +1,5 @@
 import { ResourceUrls, type Book, type Chapter } from "./epub-book";
-import { openBook, type BookReader, type BookReaderDeps } from "./books";
+import type { BookReader, BookReaderDeps } from "./books";
 import type { Translations } from "./i18n";
 import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
 import { renderBookmarkRows } from "./bookmarks";
@@ -294,8 +294,7 @@ export class EpubReader implements BookReader {
     ];
   }
 
-  async open(path: string, bytes: Uint8Array): Promise<void> {
-    const book = await openBook(path, bytes);
+  async open(path: string, book: Book): Promise<void> {
     this.close();
     this.book = book;
     this.path = path;
