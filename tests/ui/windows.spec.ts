@@ -149,6 +149,63 @@ test.describe("windows and files", () => {
     await expect.poll(() => called(page, "rearrange_pages")).toBeGreaterThan(inserted);
   });
 
+  test("a mixed drop loses no file, on a page or in the page grid", async ({ page }) => {
+    await start(page, { doc: true, files: { "notes.md": Buffer.from("# Notes\n") } });
+    await page.evaluate(() => {
+      const w = window as unknown as { __EZ_MIXED__: { inserted: string[]; pictures: string[][] }; __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      const mixed = w.__EZ_MIXED__ = { inserted: [] as string[], pictures: [] as string[][] };
+      w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === "rearrange_pages") {
+          const { slots } = args as { slots: { kind: string; path?: string }[] };
+          mixed.inserted = [...new Set(slots.filter((s) => s.kind !== "original").map((s) => s.path ?? s.kind))];
+        }
+        if (cmd === "pictures_to_new_pdf") {
+          const { imagePaths, name } = args as { imagePaths: string[]; name: string };
+          mixed.pictures.push(imagePaths);
+          return `/docs/${name}`;
+        }
+        return invoke(cmd, args);
+      };
+    });
+    const mixed = () => page.evaluate(() => (window as unknown as { __EZ_MIXED__: unknown }).__EZ_MIXED__);
+
+    const second = page.locator(".page-sidebar-thumb").nth(1);
+    await expect(second).toBeVisible();
+    const thumb = (await second.boundingBox())!;
+    await drop(page, ["/docs/form-acroform.pdf", "/pics/a.png", "/docs/linearized.pdf"], { x: thumb.x + thumb.width / 2, y: thumb.y + thumb.height / 2 });
+    await expect.poll(mixed).toEqual({ inserted: ["/docs/form-acroform.pdf", "image", "/docs/linearized.pdf"], pictures: [] });
+    await expect(toast(page)).toHaveText(/pages/i);
+    await expect(tabs(page)).toHaveCount(1);
+
+    const box = await pageBox(page);
+    await drop(page, ["/pics/a.png", "/work/notes.md", "/docs/form-acroform.pdf", "/pics/b.png"], { x: box.x + 200, y: box.y + 200 });
+    await expect(tabs(page)).toHaveCount(4);
+    await expect(tabs(page)).toContainText([DOC, "notes.md", "form-acroform.pdf", "a.pdf"]);
+    expect(await mixed()).toMatchObject({ pictures: [["/pics/a.png", "/pics/b.png"]] });
+  });
+
+  test("the first file and a tab from another window open once, also through another path", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.addInitScript(() => {
+      const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: { path?: string }) => Promise<unknown> } };
+      const invoke = w.__TAURI_INTERNALS__.invoke;
+      w.__TAURI_INTERNALS__.invoke = async (cmd, args) => (cmd === "file_identity" ? `disk:${args?.path?.split("/").pop()}` : invoke(cmd, args));
+    });
+    await page.reload();
+    await expect(page.locator("#viewer-scroll .page-wrapper")).toHaveCount(4);
+    await emit(page, "tab-received", { filePath: "/docs/form-acroform.pdf", shouldPrint: false });
+    await expect(tabs(page)).toHaveCount(2);
+    await expect(page).toHaveTitle(/^form-acroform/);
+
+    await drop(page, [`/link/${DOC}`], { x: 640, y: 400 });
+    await expect(page).toHaveTitle(/^pdf14-mixed-sizes-rotated/);
+    await expect(tabs(page)).toHaveCount(2);
+    await drop(page, ["/link/form-acroform.pdf"], { x: 640, y: 400 });
+    await expect(page).toHaveTitle(/^form-acroform/);
+    await expect(tabs(page)).toHaveCount(2);
+  });
+
   test("paste a picture from the clipboard", async ({ page }) => {
     await start(page, { doc: true });
     await page.evaluate(async () => {
