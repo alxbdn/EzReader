@@ -190,6 +190,7 @@ export class WebPageReader implements BookReader {
     this.picture = null;
     this.search.close();
     this.matches.attach(null);
+    this.frame.blur();
     this.frame.removeAttribute("srcdoc");
     this.frame.src = "about:blank";
     void this.urls.revokeAll();
