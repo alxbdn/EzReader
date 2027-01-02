@@ -86,6 +86,8 @@ describe("the tabs of the workspaces", () => {
     const courses = await OpenFolder.open({ path: "/work/Courses", name: "Courses" }, async () => []);
     const [house, list] = [...tabs.el.querySelectorAll<HTMLButtonElement>(".ws-square")];
     tabs.render([], null, () => false);
+    expect(house!.classList.contains("active")).toBe(false);
+    tabs.render([project], null, () => false);
     expect(house!.classList.contains("active")).toBe(true);
     tabs.render([project, courses], project, (folder) => folder === courses);
     expect(house!.classList.contains("active")).toBe(false);

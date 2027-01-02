@@ -32,6 +32,17 @@ describe("FoldingSection", () => {
   });
 });
 
+describe("a FoldingSection held open", () => {
+  it("opens for the welcome tour, then folds again", () => {
+    const section = new FoldingSection("bookmarks");
+    section.setEmpty(true);
+    section.holdOpen(true);
+    expect(section.folded).toBe(false);
+    section.holdOpen(false);
+    expect(section.folded).toBe(true);
+  });
+});
+
 describe("an empty FoldingSection", () => {
   it("is folded, and unfolds when something comes in", () => {
     const section = new FoldingSection("bookmarks");

@@ -13,13 +13,22 @@ async function firstLaunch(page: Page, stub: object = {}) {
 }
 
 const mode = (page: Page) => page.locator(".mode-btn.active").getAttribute("data-mode");
-const rings = (page: Page) => page.locator(".tour-ring").count();
+const lit = (page: Page) => page.locator(".tour-lit").count();
+
+async function redButtonMatches(page: Page, button: string) {
+  await expect.poll(() => page.evaluate((selector) => {
+    const box = (el: Element | null | undefined) => { const r = el?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height] : null; };
+    const real = [...document.querySelectorAll(selector)].find((el) => el.getBoundingClientRect().width > 0);
+    const copy = document.querySelector(".tour-target");
+    return real && copy ? JSON.stringify([box(copy), box(copy.querySelector("svg"))!.slice(2)]) === JSON.stringify([box(real), box(real.querySelector("svg"))!.slice(2)]) : false;
+  }, button)).toBe(true);
+}
 
 async function clearOfLight(page: Page) {
   await expect.poll(() => page.evaluate(() => {
     const card = document.querySelector(".tour-card")!.getBoundingClientRect();
     const inside = card.left >= 0 && card.top >= 0 && card.right <= innerWidth && card.bottom <= innerHeight;
-    return inside && [...document.querySelectorAll(".tour-ring")].every((ring) => {
+    return inside && [...document.querySelectorAll(".tour-lit, .tour-target")].every((ring) => {
       const r = ring.getBoundingClientRect();
       return r.right <= card.left || r.left >= card.right || r.bottom <= card.top || r.top >= card.bottom;
     });
@@ -40,53 +49,81 @@ test.describe("welcome tour", () => {
         await page.waitForTimeout(400);
         await page.screenshot({ path: `${SHOTS}/${name}-${scheme}.png` });
       };
-      await expect(card).toContainText("Before you start");
+      await expect(card).toContainText("Choose how files open");
       const before = { mode: await mode(page), panel: await page.locator("#page-sidebar").getAttribute("class") };
       await next.click({ force: true });
       await page.keyboard.press("Escape");
-      await expect(card).toContainText("1 / 7");
+      await expect(card).toContainText("Choose how files open");
       await page.locator('.tour-choice[data-mode="tabs"]').click();
       await clearOfLight(page);
-      await shot("1-start");
+      await shot("01-start");
 
       await next.click();
+      await expect(card).toContainText("Open a workspace");
+      await redButtonMatches(page, '.ws-tabs [aria-haspopup="menu"]');
+      await clearOfLight(page);
+      await shot("02-open");
+
+      await next.click();
+      await expect(page.locator(".ws-tab")).toHaveText(["My folder 2", "My folder"]);
+      await expect(page.locator("#page-sidebar .tree-row")).toHaveCount(5);
+      await expect(page.locator("#workspace-page")).toBeVisible();
+      await expect.poll(() => lit(page)).toBe(3);
+      await clearOfLight(page);
+      await shot("03-browse");
+
+      await next.click();
+      await redButtonMatches(page, ".ws-home");
+      await clearOfLight(page);
+      await shot("04-home");
+
+      await next.click();
+      await expect(page.locator(".ws-tab")).toHaveCount(0);
+      await expect(page.locator("#workspace-page")).toBeHidden();
       const player = page.locator("#viewer-area > .read-aloud-player");
-      await expect(card).toContainText("Drag the mini player");
       await expect(player).toBeVisible();
       await expect(player.locator(".read-aloud-options")).toBeVisible();
       await expect(player).toHaveCSS("opacity", "1");
-      expect(await rings(page)).toBe(2);
+      await redButtonMatches(page, "#context-toolbar .read-aloud-opener");
+      expect(await lit(page)).toBe(1);
       await clearOfLight(page);
-      await shot("2-listen");
+      await shot("05-listen");
 
       await next.click();
       await expect(player).toBeHidden();
-      expect(await mode(page)).toBe("annotate");
-      expect(await rings(page)).toBe(2);
+      await redButtonMatches(page, '#context-toolbar [data-action="find-fields"]');
       await clearOfLight(page);
-      await shot("3-annotate");
+      await shot("06-fill");
 
       await next.click();
-      expect(await mode(page)).toBe("edit");
-      expect(await rings(page)).toBe(2);
+      expect(await mode(page)).toBe("annotate");
+      await redButtonMatches(page, '#context-toolbar .mode-btn[data-mode="annotate"]');
+      expect(await lit(page)).toBe(1);
       await clearOfLight(page);
-      await shot("4-edit");
+      await shot("07-annotate");
+
+      await next.click();
+      await expect(page.locator(":is(.sb-bookmarks, .sb-annotations) .sb-mark")).toHaveCount(2);
+      await expect.poll(() => lit(page)).toBe(1);
+      await clearOfLight(page);
+      await shot("08-marks");
+
+      await next.click();
+      await expect(page.locator(":is(.sb-bookmarks, .sb-annotations) .sb-mark")).toHaveCount(0);
+      expect(await mode(page)).toBe("edit");
+      await expect.poll(() => lit(page)).toBe(2);
+      await clearOfLight(page);
+      await shot("09-edit");
 
       await next.click();
       await expect(page.locator(".page-sidebar-list")).toBeVisible();
-      await expect.poll(() => rings(page)).toBe(2);
+      await expect.poll(() => lit(page)).toBe(1);
       await clearOfLight(page);
-      await shot("5-panel");
-
-      await next.click();
-      await expect(page.locator(".sb-outline-item").first()).toBeVisible();
-      await expect.poll(() => rings(page)).toBe(2);
-      await clearOfLight(page);
-      await shot("6-chapters");
+      await shot("10-pages");
 
       await next.click();
       await expect(card).toContainText("Preview without opening");
-      await shot("7-end");
+      await shot("11-end");
       await next.click();
       await expect(card).toHaveCount(0);
       expect(await mode(page)).toBe(before.mode);
@@ -99,23 +136,29 @@ test.describe("welcome tour", () => {
       await page.locator("[data-menu-id=tools]").click();
       await shot("tools-menu");
       await page.locator(".menu-entry", { hasText: "Welcome tour" }).click();
-      await expect(card).toContainText("Before you start");
+      await expect(card).toContainText("Choose how files open");
       await expect(page.locator('.tour-choice[aria-checked="true"]')).toHaveAttribute("data-mode", "tabs");
     });
   }
 
-  test("comes back after a skip, but not after Never show again", async ({ page }) => {
+  test("stays away after a skip", async ({ page }) => {
     await firstLaunch(page);
     await page.locator(".tour-choice").first().click();
     await page.locator(".tour-next").click();
     await page.locator(".tour-skip").click();
     await page.reload();
-    await page.locator(".tour-next").click();
-    await page.locator(".tour-never input").check();
-    await page.locator(".tour-skip").click();
-    await page.reload();
     await expect(page.locator("#viewer-scroll .page-wrapper").first()).toBeVisible();
     await page.waitForTimeout(800);
+    await expect(page.locator(".tour-card")).toHaveCount(0);
+  });
+
+  test("says that a lot has changed to a reader who closed the older tour", async ({ page }) => {
+    await page.addInitScript(() => { if (!localStorage.getItem("ezreader.welcome-tour")) localStorage.setItem("ezreader.welcome-tour", "seen"); });
+    await firstLaunch(page);
+    await expect(page.locator(".tour-card")).toContainText("A lot has changed");
+    await page.locator(".tour-next").click();
+    await expect(page.locator(".tour-card")).toContainText("Open a workspace");
+    await page.locator(".tour-skip").click();
     await expect(page.locator(".tour-card")).toHaveCount(0);
   });
 
@@ -138,8 +181,15 @@ test.describe("welcome tour", () => {
       });
       await firstLaunch(page, { readAloud: true });
       await page.locator(".tour-choice").first().click();
-      for (let i = 0; i < 7; i++) {
-        if (i === 1) {
+      for (let i = 0; i < 11; i++) {
+        if (i === 2) {
+          await expect.poll(() => lit(page)).toBeGreaterThan(0);
+          expect(await page.evaluate(() => {
+            const end = Math.max(...[...document.querySelectorAll(".ws-square")].map((el) => el.getBoundingClientRect().right));
+            return [...document.querySelectorAll(".tour-lit")].map((el) => el.getBoundingClientRect()).filter((r) => r.top < 40).every((r) => r.left >= end);
+          })).toBe(true);
+        }
+        if (i === 4) {
           await expect(page.locator("#viewer-area > .read-aloud-player")).toBeVisible();
           await clearOfLight(page);
         }

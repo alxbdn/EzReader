@@ -41,6 +41,17 @@ describe("AnnotationList", () => {
     expect(readingOrder([next, low, high])).toEqual([high, low, next]);
   });
 
+  it("shows an example for the welcome tour, but only when the document has no annotation", () => {
+    const empty = open([]);
+    empty.list.demonstrate(true);
+    expect(empty.labels()).toEqual(["Highlight"]);
+    empty.list.demonstrate(false);
+    expect(empty.labels()).toEqual([]);
+    const used = open([note(1, 100, "mine")]);
+    used.list.demonstrate(true);
+    expect(used.labels()).toEqual(["mine"]);
+  });
+
   it("names a highlight, then shows the words under it once they are known", async () => {
     const mark = highlight(3, 10);
     const { list, hooks, rows, labels } = open([mark], "The  rent\nis due");

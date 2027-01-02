@@ -17,6 +17,8 @@ export interface AnnotationListHooks {
   textUnder(ann: HighlightAnnotation): Promise<string>;
 }
 
+const EXAMPLE: HighlightAnnotation = { kind: "highlight", page: 1, x: 0, y: 0, width: 0, height: 0, rects: [], color: { r: 1, g: 1, b: 0 }, opacity: 1 };
+
 const topOf = (ann: Annotation): number => ann.y + ("height" in ann ? ann.height ?? 0 : 0);
 
 export function readingOrder(anns: readonly Annotation[]): Annotation[] {
@@ -35,6 +37,7 @@ export class AnnotationList {
   private texts = new WeakMap<Annotation, { source: string; text: string }>();
   private queued = false;
   private stale = false;
+  private demo = false;
   private generation = 0;
 
   constructor(private readonly hooks: AnnotationListHooks) {
@@ -82,6 +85,13 @@ export class AnnotationList {
     this.queue();
   }
 
+  demonstrate(on: boolean): void {
+    if (on === this.demo) return;
+    this.demo = on;
+    this.section.holdOpen(on);
+    this.render();
+  }
+
   setSelected(ann: Annotation | null): void {
     const index = ann ? this.items.indexOf(ann) : -1;
     if (index !== -1) {
@@ -111,6 +121,7 @@ export class AnnotationList {
   private render(): void {
     this.stale = false;
     this.items = readingOrder(this.hooks.list());
+    if (this.demo && this.items.length === 0) this.items = [EXAMPLE];
     this.listEl.hidden = this.items.length === 0;
     this.emptyEl.hidden = this.items.length > 0;
     this.section.setEmpty(this.items.length === 0);

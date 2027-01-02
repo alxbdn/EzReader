@@ -437,10 +437,14 @@ function showBlankPage(): void {
   document.getElementById("app")!.classList.toggle("nothing-open", docs.count === 0);
   if (active && !shownDocument.isOpen()) return;
   setWelcomeVisible(!active && !place);
-  workspacePage.classList.toggle("hidden", !!active || !place);
-  if (!place) return;
+  if (active || !place) workspacePage.classList.add("hidden");
+  else showWorkspacePage(place);
+}
+
+function showWorkspacePage(folder: OpenFolder): void {
+  workspacePage.classList.remove("hidden");
   const t = getTranslations(settingsModal.getSettings().language);
-  workspacePage.querySelector("p")!.textContent = place.isEmpty
+  workspacePage.querySelector("p")!.textContent = folder.isEmpty
     ? t.folderEmpty ?? "This folder has no file that EzReader can open."
     : t.folderChoose ?? "Choose a file in the list on the left.";
 }
@@ -1465,13 +1469,24 @@ function layOutPages(columns: number | null, even: boolean, scroll: "vertical" |
 
 const TOUR_ROOM_FOR_VOICES = 900;
 
+const TOUR_FILES = ["2026/", "2027/", "Book.epub", "Guide.pdf", "Notes.md"];
+
+async function tourFolders(): Promise<OpenFolder[]> {
+  const { tourFolder } = getTranslations(settingsModal.getSettings().language);
+  const files = TOUR_FILES.map((name) => ({ name: name.replace("/", ""), path: `tour/${name}`, folder: name.endsWith("/") }));
+  return Promise.all([`${tourFolder} 2`, tourFolder].map((name) => OpenFolder.open({ path: name, name }, async () => files)));
+}
+
 const tourStage = {
+  folders: [] as OpenFolder[],
+  showsFolders: false,
   before: null as { mode: AppMode; columns: number | null; even: boolean; scroll: "vertical" | "horizontal"; page: number; panel: boolean; folded: boolean; outline: boolean } | null,
 
   enter(): void {
     if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
     pdfReadAloud.player.stop();
     workbench.clearActiveTool();
+    void tourFolders().then((folders) => { this.folders = folders; });
     this.before = {
       mode: toolbar.currentMode,
       columns: viewer.forcedColumns,
@@ -1490,16 +1505,27 @@ const tourStage = {
     if (!this.before) return;
     const { mode, panel, folded, outline } = this.before;
     toolbar.setBlocker(null);
-    toolbar.setMode(step === "annotate" || step === "edit" ? step : mode);
+    toolbar.setMode(step === "annotate" || step === "edit" ? step : step === "fill" ? "read" : mode);
     toolbar.setBlocker(() => tour.nudge());
     pdfReadAloud.player.demonstrate(step === "listen", window.innerWidth >= TOUR_ROOM_FOR_VOICES);
-    const panelStep = step === "panel" || step === "chapters";
-    const wantsPanel = panelStep || panel;
-    const wantsOutline = panelStep ? step === "chapters" : outline;
-    pageSidebar.setOutlineExpanded(step === "chapters" || settingsModal.getSettings().outlineExpanded);
+    this.showFolders(step === "browse" || step === "home");
+    pageSidebar.demonstrateBookmarks(step === "marks");
+    annotationList.demonstrate(step === "marks");
+    const wantsPanel = panel || this.showsFolders || step === "marks" || step === "pages";
+    const wantsOutline = step !== "pages" && outline;
     if (pageSidebar.visible !== wantsPanel) pageSidebar.setVisible(wantsPanel);
-    pageSidebar.setPagesFolded(!panelStep && folded);
+    pageSidebar.setPagesFolded(step !== "pages" && folded);
     if (pageSidebar.outlineShown !== wantsOutline) pageSidebar.setOutlineMode(wantsOutline);
+  },
+
+  showFolders(on: boolean): void {
+    const shown = this.folders.at(-1);
+    if (on === this.showsFolders || !shown) return;
+    this.showsFolders = on;
+    if (!on) { docs.render(); return; }
+    sideTabs.render([], null, shown);
+    workspaceTabs.render(this.folders, shown, () => false);
+    showWorkspacePage(shown);
   },
 
   leave(): void {
