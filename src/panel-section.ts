@@ -7,6 +7,9 @@ export class FoldingSection {
   readonly label = document.createElement("span");
   private readonly title = document.createElement("button");
   private readonly storageKey: string;
+  private shut = false;
+  private empty = false;
+  private peeking = false;
 
   constructor(id: string, private readonly onUnfold: () => void = () => {}) {
     this.storageKey = FOLDED_KEY + id;
@@ -19,24 +22,37 @@ export class FoldingSection {
     this.title.append(this.label, chevron);
     this.title.addEventListener("click", () => this.setFolded(!this.folded));
     this.el.append(this.title);
-    let folded = false;
-    try { folded = localStorage.getItem(this.storageKey) === "1"; } catch {}
-    this.show(folded);
+    try { this.shut = localStorage.getItem(this.storageKey) === "1"; } catch {}
+    this.show();
   }
 
   get folded(): boolean { return this.el.classList.contains("folded"); }
 
   setFolded(folded: boolean): void {
     if (folded === this.folded) return;
-    this.show(folded);
-    try {
-      if (folded) localStorage.setItem(this.storageKey, "1");
-      else localStorage.removeItem(this.storageKey);
-    } catch {}
+    if (this.empty) this.peeking = !folded;
+    else this.remember(folded);
+    this.show();
     if (!folded) this.onUnfold();
   }
 
-  private show(folded: boolean): void {
+  setEmpty(empty: boolean): void {
+    if (empty === this.empty) return;
+    this.empty = empty;
+    this.peeking = false;
+    this.show();
+  }
+
+  private remember(shut: boolean): void {
+    this.shut = shut;
+    try {
+      if (shut) localStorage.setItem(this.storageKey, "1");
+      else localStorage.removeItem(this.storageKey);
+    } catch {}
+  }
+
+  private show(): void {
+    const folded = this.empty ? !this.peeking : this.shut;
     this.el.classList.toggle("folded", folded);
     this.title.setAttribute("aria-expanded", String(!folded));
   }
