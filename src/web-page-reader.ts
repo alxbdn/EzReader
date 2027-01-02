@@ -1,9 +1,11 @@
-import type { BookReader, BookReaderDeps } from "./books";
+import type { BookReader, BookReaderDeps, Place } from "./books";
 import { ContentsTree } from "./contents-tree";
 import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
+import { fileNameOf } from "./file-paths";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
 import type { Translations } from "./i18n";
-import { ICON_CHECK, ICON_COPY, ICON_EXPORT, ICON_TOC } from "./icons";
+import { ICON_CHECK, ICON_COPY, ICON_EXPORT } from "./icons";
+import { ReaderPanel } from "./reader-panel";
 import { SearchPill } from "./search-pill";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 import { isDarkTheme, ThemeSwitch, ZoomControl } from "./view-controls";
@@ -43,6 +45,8 @@ function storedZoom(): number {
 }
 
 export class WebPageReader implements BookReader {
+  readonly kind = "page";
+  readonly panel: ReaderPanel;
   private book: Book | null = null;
   private path = "";
   private opened = 0;
@@ -59,7 +63,6 @@ export class WebPageReader implements BookReader {
     wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
     set: (percent) => this.setZoom(percent / 100),
   }, { min: MIN_ZOOM, max: MAX_ZOOM });
-  private readonly tocBtn = button(ICON_TOC);
   private readonly contents = new ContentsTree((entry) => this.goToEntry(entry));
   private readonly pdfBtn = button(ICON_EXPORT);
   private readonly theme: ThemeSwitch;
@@ -72,15 +75,15 @@ export class WebPageReader implements BookReader {
     root.hidden = true;
     this.theme = new ThemeSwitch((dark) => deps.themeToggled(dark));
     this.pdfBtn.hidden = true;
-
-    this.tocBtn.classList.add("tb-square");
+    this.panel = new ReaderPanel({ storageKey: TOC_KEY, openAtFirst: true, toggled: (open) => deps.panelToggled(open) });
+    this.panel.el.append(this.contents.el);
 
     const actions = document.createElement("div");
     actions.className = "toolbar-segment epub-actions";
     actions.append(this.pdfBtn);
     const left = document.createElement("div");
     left.className = "epub-bar-side";
-    left.append(this.tocBtn, this.zoom.el, actions);
+    left.append(this.panel.button, this.zoom.el, actions);
     const right = document.createElement("div");
     right.className = "epub-bar-side epub-bar-right";
     right.append(this.search.el, this.theme.el);
@@ -92,16 +95,10 @@ export class WebPageReader implements BookReader {
     this.frame.setAttribute("referrerpolicy", "no-referrer");
     const body = document.createElement("div");
     body.className = "epub-body";
-    body.append(this.contents.el, this.frame);
+    body.append(this.panel.el, this.frame);
     root.append(bar, body);
-    this.setTocOpen(localStorage.getItem(TOC_KEY) !== "0");
     new MutationObserver(() => this.applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-    this.tocBtn.addEventListener("click", () => {
-      const open = this.contents.el.hidden === true;
-      this.setTocOpen(open);
-      localStorage.setItem(TOC_KEY, open ? "1" : "0");
-    });
     this.pdfBtn.addEventListener("click", () => deps.convertRequested());
     this.search.onSearch((query) => this.showCount(query, this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0)));
     this.search.onStep((dir) => this.showCount(this.search.query, this.matches.step(dir)));
@@ -110,7 +107,12 @@ export class WebPageReader implements BookReader {
 
   get isOpen(): boolean { return this.book !== null; }
   get current(): Book | null { return this.book; }
-  get title(): string { return this.book?.info.title || this.path.split(/[\\/]/).pop() || ""; }
+  get file(): string { return this.path; }
+  get place(): Place | null {
+    const view = this.frame.contentWindow;
+    return view && !this.picture ? { left: view.scrollX, top: view.scrollY } : null;
+  }
+  get title(): string { return (!this.book?.isText && this.book?.info.title) || fileNameOf(this.path); }
 
   setCanConvert(can: boolean): void {
     this.canConvert = can;
@@ -122,10 +124,10 @@ export class WebPageReader implements BookReader {
   setConverting(busy: boolean): void { this.pdfBtn.disabled = busy; }
 
   applyTranslations(t: Translations): void {
-    this.tocBtn.title = t.ttEpubToc ?? "Contents";
+    this.panel.applyTranslations(t);
     this.contents.setTitle(t.epubToc ?? "Contents");
     this.pdfBtn.title = t.ttEpubToPdf ?? "Save as PDF…";
-    for (const b of [this.tocBtn, this.pdfBtn]) b.setAttribute("aria-label", b.title);
+    this.pdfBtn.setAttribute("aria-label", this.pdfBtn.title);
     this.noResults = t.sbSearchNone ?? "No results";
     this.copyLabel = t.selCopyText ?? "Copy text";
     for (const b of Array.from(this.frame.contentDocument?.querySelectorAll<HTMLElement>(".ez-copy") ?? [])) this.nameCopyButton(b);
@@ -134,7 +136,7 @@ export class WebPageReader implements BookReader {
     this.search.applyTranslations(t);
   }
 
-  async open(path: string, book: Book): Promise<void> {
+  async open(path: string, book: Book, place: Place | null = null): Promise<void> {
     const page = await book.chapter(0, this.urls);
     this.close();
     const opening = ++this.opened;
@@ -142,7 +144,7 @@ export class WebPageReader implements BookReader {
     this.path = path;
     this.root.hidden = false;
     this.showExport();
-    this.showContents(book);
+    this.contents.show(book.info.toc);
     this.frame.classList.toggle("follows-theme", book.followsTheme === true);
     this.frame.classList.toggle("shows-picture", page.picture === true);
     this.search.el.hidden = page.picture === true;
@@ -174,6 +176,7 @@ export class WebPageReader implements BookReader {
     this.listen(doc);
     this.picture = page.picture ? doc.querySelector("img") : null;
     this.setZoom(this.picture ? 1 : storedZoom());
+    if (place && !this.picture) this.frame.contentWindow?.scrollTo(place.left, place.top);
     this.markCurrent();
     this.frame.contentWindow?.focus();
   }
@@ -314,19 +317,6 @@ export class WebPageReader implements BookReader {
     const atEnd = page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2;
     const next = atEnd ? -1 : this.headings.findIndex((h) => h !== null && h.getBoundingClientRect().top > HEADING_REACH * this.scale);
     this.contents.setCurrent(next < 0 ? this.headings.length - 1 : Math.max(0, next - 1));
-  }
-
-  private showContents(book: Book): void {
-    const { toc } = book.info;
-    this.contents.show(toc);
-    this.contents.el.classList.toggle("empty", toc.length === 0);
-    this.tocBtn.hidden = toc.length === 0;
-  }
-
-  private setTocOpen(open: boolean): void {
-    this.contents.el.hidden = !open;
-    this.tocBtn.classList.toggle("active", open);
-    this.tocBtn.setAttribute("aria-pressed", String(open));
   }
 
   private applyTheme(): void {

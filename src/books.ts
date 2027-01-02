@@ -1,8 +1,10 @@
+import type { DocKind } from "./doc-workspace";
 import { EpubBook, type Book } from "./epub-book";
 import { CbzBook } from "./book-cbz";
 import { HtmlBook, TextBook } from "./book-text";
 import { codeLanguage } from "./code-files";
 import type { Translations } from "./i18n";
+import type { ReaderPanel } from "./reader-panel";
 
 export const BOOK_EXTENSIONS = ["epub", "cbz", "txt", "html", "htm", "md", "markdown", "svg"] as const;
 
@@ -15,13 +17,23 @@ export interface BookReaderDeps {
   convertRequested(): void;
   forwardKey(e: KeyboardEvent): void;
   themeToggled(dark: boolean): void;
+  panelToggled(open: boolean): void;
+}
+
+export interface Place {
+  readonly left: number;
+  readonly top: number;
 }
 
 export interface BookReader {
+  readonly kind: DocKind;
+  readonly panel: ReaderPanel;
   readonly isOpen: boolean;
   readonly current: Book | null;
   readonly title: string;
-  open(path: string, book: Book): Promise<void>;
+  readonly file: string;
+  readonly place: Place | null;
+  open(file: string, book: Book, place?: Place | null): Promise<void>;
   close(): void;
   zoomStep(dir: 1 | -1): void;
   fitPage(): void;

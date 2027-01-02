@@ -1,7 +1,9 @@
 import { ResourceUrls, type Book, type Chapter } from "./epub-book";
-import type { BookReader, BookReaderDeps } from "./books";
+import type { BookReader, BookReaderDeps, Place } from "./books";
 import type { Translations } from "./i18n";
-import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXPORT, ICON_INFO, ICON_TOC } from "./icons";
+import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXPORT, ICON_INFO } from "./icons";
+import { FoldingSection } from "./panel-section";
+import { ReaderPanel } from "./reader-panel";
 import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
 import { EpubSpeech } from "./epub-speech";
@@ -77,7 +79,6 @@ export class EpubReader implements BookReader {
   private voices = false;
 
   private readonly bar: HTMLElement;
-  private readonly tocBtn: HTMLButtonElement;
   private readonly prevBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
   private readonly position: HTMLElement;
@@ -91,10 +92,12 @@ export class EpubReader implements BookReader {
   private readonly theme: ThemeSwitch;
   readonly search = new SearchPill();
   readonly readAloud: ReadAloudPlayer;
-  private readonly toc_: HTMLElement;
-  private readonly marksTitle: HTMLElement;
+  readonly kind = "book";
+  readonly place: Place | null = null;
+  readonly panel: ReaderPanel;
+  private readonly marks = new FoldingSection("book-marks");
   private readonly marksList: HTMLElement;
-  private readonly tocTitle: HTMLElement;
+  private readonly contents = new FoldingSection("contents");
   private readonly tocList: HTMLElement;
   private readonly stage: HTMLElement;
   private readonly sheet: HTMLElement;
@@ -110,7 +113,7 @@ export class EpubReader implements BookReader {
 
     const left = document.createElement("div");
     left.className = "epub-bar-side";
-    this.tocBtn = button("icon-btn tb-square", ICON_TOC);
+    this.panel = new ReaderPanel({ storageKey: TOC_KEY, openAtFirst: false, toggled: (open) => deps.panelToggled(open) });
     this.zoom = new ZoomControl({
       wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
       set: (percent) => this.setZoom(percent / 100),
@@ -131,7 +134,7 @@ export class EpubReader implements BookReader {
       room: () => this.stage,
     });
     actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.brightness.el, this.pages.el, this.infoBtn);
-    left.append(this.tocBtn, this.readAloud.opener, this.zoom.el, actions);
+    left.append(this.panel.button, this.readAloud.opener, this.zoom.el, actions);
 
     const pill = document.createElement("div");
     pill.className = "page-nav-pill epub-nav";
@@ -150,17 +153,13 @@ export class EpubReader implements BookReader {
 
     const body = document.createElement("div");
     body.className = "epub-body";
-    this.toc_ = document.createElement("aside");
-    this.toc_.className = "epub-toc";
-    this.marksTitle = document.createElement("div");
-    this.marksTitle.className = "epub-toc-title";
     this.marksList = document.createElement("nav");
     this.marksList.className = "epub-toc-list epub-marks";
-    this.tocTitle = document.createElement("div");
-    this.tocTitle.className = "epub-toc-title";
     this.tocList = document.createElement("nav");
     this.tocList.className = "epub-toc-list";
-    this.toc_.append(this.marksTitle, this.marksList, this.tocTitle, this.tocList);
+    this.marks.el.append(this.marksList);
+    this.contents.el.append(this.tocList);
+    this.panel.el.append(this.marks.el, this.contents.el);
     this.stage = document.createElement("div");
     this.stage.className = "epub-stage";
     this.sheet = document.createElement("div");
@@ -174,10 +173,9 @@ export class EpubReader implements BookReader {
     this.ribbons.className = "epub-ribbons";
     this.sheet.append(this.frame, this.ribbons);
     this.stage.append(this.sheet);
-    body.append(this.toc_, this.stage, this.readAloud.el);
+    body.append(this.panel.el, this.stage, this.readAloud.el);
     root.append(this.bar, body);
 
-    this.tocBtn.addEventListener("click", () => this.setTocOpen(this.toc_.hidden === true));
     this.prevBtn.addEventListener("click", () => this.turn(-1));
     this.nextBtn.addEventListener("click", () => this.turn(1));
     this.pdfBtn.addEventListener("click", () => this.deps.convertRequested());
@@ -207,7 +205,6 @@ export class EpubReader implements BookReader {
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => { if (this.zoomMode === "fit") this.applyScale(); }).observe(this.stage);
     }
-    this.setTocOpen(load(TOC_KEY) === "1");
     this.pages.show(this.spread);
     this.showClean();
     this.applyTranslations(null);
@@ -215,6 +212,7 @@ export class EpubReader implements BookReader {
 
   get isOpen(): boolean { return this.book !== null; }
   get current(): Book | null { return this.book; }
+  get file(): string { return this.path; }
   get title(): string { return this.book?.info.title || this.path.split(/[\\/]/).pop() || ""; }
   get spreadState(): Spread { return this.spread; }
   get pageCount(): number { return this.paginated.pageCount; }
@@ -251,16 +249,16 @@ export class EpubReader implements BookReader {
 
   applyTranslations(t: Translations | null): void {
     this.t = t;
-    this.tocBtn.title = text(t, "ttEpubToc", "Contents");
+    this.panel.applyTranslations(t);
     this.prevBtn.title = text(t, "ttEpubPrev", "Previous page (←)");
     this.nextBtn.title = text(t, "ttEpubNext", "Next page (→)");
     this.showExport();
     this.cleanBtn.title = text(t, "ttEpubClean", "Clean formatting");
     this.infoBtn.title = text(t, "ttInfo", "Document info");
     this.brightness.setTitle(text(t, "settingsBrightness", "Page brightness"));
-    this.tocTitle.textContent = text(t, "epubToc", "Contents");
-    this.marksTitle.textContent = text(t, "epubBookmarks", "Bookmarks");
-    for (const b of [this.tocBtn, this.prevBtn, this.nextBtn, this.cleanBtn, this.infoBtn]) {
+    this.contents.label.textContent = text(t, "epubToc", "Contents");
+    this.marks.label.textContent = text(t, "epubBookmarks", "Bookmarks");
+    for (const b of [this.prevBtn, this.nextBtn, this.cleanBtn, this.infoBtn]) {
       b.setAttribute("aria-label", b.title);
     }
     if (t) {
@@ -600,7 +598,7 @@ export class EpubReader implements BookReader {
       b.title = entry.label;
       this.tocList.append(b);
     });
-    this.toc_.classList.toggle("empty", this.paginated.toc.length === 0 && this.paginated.markedPages.size === 0);
+    this.contents.el.hidden = this.paginated.toc.length === 0;
   }
 
   private updateNav(): void {
@@ -613,19 +611,11 @@ export class EpubReader implements BookReader {
       el.classList.toggle("current", on);
       if (on) el.setAttribute("aria-current", "true");
       else el.removeAttribute("aria-current");
-      if (on && !this.toc_.hidden) el.scrollIntoView({ block: "nearest" });
+      if (on && this.panel.open) el.scrollIntoView({ block: "nearest" });
     }
     this.showMarkState();
     this.renderRibbons();
     this.renderMarks();
-  }
-
-  private setTocOpen(open: boolean): void {
-    this.toc_.hidden = !open;
-    this.tocBtn.classList.toggle("active", open);
-    this.tocBtn.setAttribute("aria-pressed", String(open));
-    store(TOC_KEY, open ? "1" : "0");
-    if (open) this.tocList.querySelector(".current")?.scrollIntoView({ block: "nearest" });
   }
 
   private showMarkState(): void {
@@ -665,11 +655,10 @@ export class EpubReader implements BookReader {
     });
     renderBookmarkRows(
       this.marksList,
-      this.marksTitle,
+      this.marks.el,
       entries,
       text(this.t, "ttEpubBookmarkRemove", "Remove the bookmark (Ctrl+B)"),
     );
-    this.toc_.classList.toggle("empty", this.paginated.toc.length === 0 && pages.length === 0);
   }
 
   private readStoredMarks(): string[] {

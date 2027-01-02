@@ -34,7 +34,7 @@ test.describe("SVG pictures", () => {
     await expect(page).toHaveTitle(/^plan\.svg/);
     expect(outside).toEqual([]);
     await expect(reader(page).locator(".search-pill")).toBeHidden();
-    await expect(reader(page).getByTitle("Contents")).toBeHidden();
+    await expect(reader(page).locator(".sb-contents")).toBeHidden();
     await expect(reader(page).locator(".epub-actions")).toBeHidden();
   });
 

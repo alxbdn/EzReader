@@ -1,6 +1,9 @@
+export type DocKind = "pdf" | "book" | "page";
+
 export interface DocTab<P> {
   readonly id: number;
   title: string;
+  kind: DocKind;
   dirty: boolean;
   parked: P | null;
 }
@@ -8,6 +11,7 @@ export interface DocTab<P> {
 export interface ShownDocument<P> {
   isOpen(): boolean;
   title(): string | null;
+  kind(): DocKind;
   isDirty(): boolean;
   canLeave(): boolean;
   canOpen(): boolean;
@@ -52,6 +56,7 @@ export class DocWorkspace<P> {
     const tab = this.active;
     if (tab && this.doc.isOpen()) {
       tab.title = this.doc.title() ?? "";
+      tab.kind = this.doc.kind();
       tab.dirty = this.doc.isDirty();
     }
     this.render();
@@ -110,12 +115,12 @@ export class DocWorkspace<P> {
     try { await run; } finally { this.switching = null; this.render(); }
   }
 
-  async inNewTab(open: () => Promise<void>, title = ""): Promise<void> {
+  async inNewTab(open: () => Promise<void>, title = "", kind: DocKind = "pdf"): Promise<void> {
     await this.settled();
     if (!this.doc.canOpen()) return;
     const before = this.doc.isOpen() ? this.active : null;
     if (before) this.park();
-    const tab = this.addTab(title);
+    const tab = this.addTab(title, kind);
     this.doc.clear();
     this.render();
     const run = (async () => {
@@ -173,8 +178,8 @@ export class DocWorkspace<P> {
     return id === null ? null : this.items.find((t) => t.id === id) ?? null;
   }
 
-  private addTab(title = ""): DocTab<P> {
-    const tab: DocTab<P> = { id: this.nextId++, title, dirty: false, parked: null };
+  private addTab(title = "", kind: DocKind = this.doc.kind()): DocTab<P> {
+    const tab: DocTab<P> = { id: this.nextId++, title, kind, dirty: false, parked: null };
     const at = this.items.findIndex((t) => t.id === this.activeId);
     this.items.splice(at === -1 ? this.items.length : at + 1, 0, tab);
     this.activeId = tab.id;

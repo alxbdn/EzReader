@@ -1,5 +1,6 @@
 import type { TocEntry } from "./epub-book";
 import { ICON_CHEVRON_RIGHT } from "./icons";
+import { FoldingSection } from "./panel-section";
 
 interface Row {
   entry: TocEntry;
@@ -9,22 +10,20 @@ interface Row {
 }
 
 export class ContentsTree {
-  readonly el = document.createElement("aside");
-  private readonly title = document.createElement("div");
+  private readonly section = new FoldingSection("contents");
+  readonly el = this.section.el;
   private readonly list = document.createElement("nav");
   private rows: Row[] = [];
   private readonly closed = new Set<number>();
   private current = -1;
 
   constructor(private readonly picked: (entry: TocEntry) => void) {
-    this.el.className = "epub-toc";
-    this.title.className = "epub-toc-title";
     this.list.className = "epub-toc-list contents-tree";
-    this.el.append(this.title, this.list);
+    this.el.append(this.list);
   }
 
   setTitle(title: string): void {
-    this.title.textContent = title;
+    this.section.label.textContent = title;
     this.list.setAttribute("aria-label", title);
   }
 
@@ -42,6 +41,7 @@ export class ContentsTree {
     const roots = this.rows.filter((r) => r.parents.length === 0);
     this.rows.forEach((r, i) => { if (r.toggle && !(roots.length === 1 && r === roots[0])) this.closed.add(i); });
     this.list.replaceChildren(...this.rows.map((r) => r.el));
+    this.el.hidden = entries.length === 0;
     this.refresh();
   }
 
@@ -50,7 +50,7 @@ export class ContentsTree {
     this.current = index;
     this.refresh();
     const shown = this.rows[this.shownFor(index)];
-    if (shown && !this.el.hidden) shown.el.scrollIntoView({ block: "nearest" });
+    if (shown) shown.el.scrollIntoView({ block: "nearest" });
   }
 
   private row(entry: TocEntry, index: number, parents: number[], hasChildren: boolean): Row {

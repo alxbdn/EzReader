@@ -1,9 +1,11 @@
-import { ICON_CLOSE, ICON_DOC, ICON_PLUS } from "./icons";
-import type { DocTab } from "./doc-workspace";
+import { ICON_CLOSE, ICON_DOC, ICON_MODE_READ, ICON_PLUS } from "./icons";
+import type { DocKind, DocTab } from "./doc-workspace";
 import { splitFileName } from "./file-paths";
 import { buildRenameField, type RenameField } from "./rename-field";
 
 const DRAG_THRESHOLD_PX = 5;
+
+const ICON_OF: Record<DocKind, string> = { pdf: ICON_DOC, book: ICON_MODE_READ, page: ICON_DOC };
 
 export interface SideTabsLabels {
   title: string;
@@ -28,7 +30,7 @@ export class SideTabs {
   private list: HTMLElement;
   private openBtn: HTMLButtonElement;
   private openLabel: HTMLElement;
-  private labels: SideTabsLabels = { title: "Documents", close: "Close tab (Ctrl+W)", open: "Open a PDF", openHint: "Open PDFs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
+  private labels: SideTabsLabels = { title: "Documents", close: "Close tab (Ctrl+W)", open: "Open a document", openHint: "Open documents in new tabs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
   private tabs: readonly DocTab<unknown>[] = [];
   private activeId: number | null = null;
   private drag: { id: number; el: HTMLElement; pointerId: number; startX: number; startY: number; dragging: boolean; outside: boolean } | null = null;
@@ -95,7 +97,7 @@ export class SideTabs {
       item.title = active && this.renamable && tab.title ? `${tab.title}\n${this.labels.rename}` : tab.title;
       const icon = document.createElement("span");
       icon.className = "side-tab-icon";
-      icon.innerHTML = ICON_DOC;
+      icon.innerHTML = ICON_OF[tab.kind];
       const name = document.createElement("span");
       name.className = "side-tab-name";
       name.textContent = tab.title;

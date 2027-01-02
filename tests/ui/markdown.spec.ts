@@ -34,7 +34,7 @@ async function openNotes(page: Page) {
 test.describe("Markdown files", () => {
   test("show formatted text, colored code and follow the app theme", async ({ page }) => {
     await openNotes(page);
-    await expect(page).toHaveTitle(/^Release notes/);
+    await expect(page).toHaveTitle(/^notes\.md/);
     await expect(frame(page).locator("td").first()).toHaveText("Find");
     const boxes = frame(page).getByRole("checkbox");
     await expect(boxes).toHaveCount(2);
@@ -93,7 +93,7 @@ test.describe("Markdown files", () => {
 
   test("have no Save as PDF and no second close button, and close with Ctrl+W", async ({ page }) => {
     await openNotes(page);
-    await expect(reader(page).getByRole("button", { name: "Contents", exact: true })).toBeVisible();
+    await expect(reader(page).getByRole("button", { name: "Show or hide the left panel" })).toBeVisible();
     await expect(reader(page).getByTitle("Save as PDF")).toBeHidden();
     await expect(reader(page).getByTitle(/Close/)).toHaveCount(0);
     await page.keyboard.press("Control+w");
@@ -103,8 +103,7 @@ test.describe("Markdown files", () => {
 
   test("keep the contents closed for the next file and stay searchable", async ({ page }) => {
     await openNotes(page);
-    const contents = reader(page).getByRole("button", { name: "Contents", exact: true });
-    await contents.click();
+    await reader(page).getByRole("button", { name: "Show or hide the left panel" }).click();
     await expect(reader(page).locator(".epub-toc")).toBeHidden();
     await page.reload();
     await expect(frame(page).locator("h1")).toBeVisible();

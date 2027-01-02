@@ -16,6 +16,7 @@ function setup() {
   const doc: ShownDocument<Doc> = {
     isOpen: () => state.shown !== null,
     title: () => state.shown?.file ?? null,
+    kind: () => "pdf",
     isDirty: () => state.shown?.dirty ?? false,
     canLeave: () => state.allowed,
     canOpen: () => state.allowed,

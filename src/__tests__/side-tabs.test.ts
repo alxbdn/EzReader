@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
+import type { DocKind } from "../doc-workspace";
 import { SideTabs } from "../side-tabs";
 import { brightnessLevel } from "../brightness-button";
 
-const tab = (id: number, title: string, dirty = false) => ({ id, title, dirty, parked: null });
+const tab = (id: number, title: string, dirty = false, kind: DocKind = "pdf") => ({ id, title, kind, dirty, parked: null });
 
 describe("SideTabs", () => {
   it("lists every document with the current one marked, and opens files", () => {
@@ -23,6 +24,15 @@ describe("SideTabs", () => {
     tabs.render([], null);
     expect(tabs.el.querySelectorAll(".side-tab:not(.side-tab-open)")).toHaveLength(0);
     expect(tabs.el.querySelector(".side-tab-open")).not.toBeNull();
+  });
+
+  it("gives a book another icon than a page", () => {
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const tabs = new SideTabs(on);
+    tabs.render([tab(1, "a.pdf"), tab(2, "Novel", false, "book"), tab(3, "notes.md", false, "page")], 1);
+    const [pdf, book, page] = Array.from(tabs.el.querySelectorAll(".side-tab[data-tab] .side-tab-icon"), (icon) => icon.innerHTML);
+    expect(book).not.toBe(pdf);
+    expect(page).toBe(pdf);
   });
 
   it("shows no close cross on a tab that is still loading and has no name", () => {

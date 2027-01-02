@@ -59,7 +59,7 @@ export class OpeningChoice {
     const text = document.createDocumentFragment();
     text.append(before, strong, after);
     const answer = await choiceDialog<OpeningMode | null>({
-      title: t.openingTitle ?? "Where should your PDFs open?",
+      title: t.openingTitle ?? "Where should your documents open?",
       text,
       choices: [
         { label: t.openingTab ?? "In a tab", hint: t.openingTabHint ?? "Everything in the same window", picture: TABS_PICTURE, value: "tabs" },
