@@ -71,9 +71,11 @@ test.describe("Read aloud in a PDF", () => {
     await expect(marks(page)).toHaveCount(2);
     const line = page.locator("#viewer-scroll .page-text-layer span", { hasText: "The old lighthouse stood" });
     const [mark, text] = [await marks(page).first().boundingBox(), await line.boundingBox()];
-    expect(Math.abs(mark!.x - text!.x)).toBeLessThan(4);
-    expect(Math.abs(mark!.width - text!.width)).toBeLessThan(8);
+    expect(Math.abs(mark!.x - text!.x)).toBeLessThan(6);
+    expect(Math.abs(mark!.width - text!.width)).toBeLessThan(12);
     expect(Math.abs(mark!.y + mark!.height / 2 - (text!.y + text!.height / 2))).toBeLessThan(6);
+    const below = await marks(page).nth(1).boundingBox();
+    expect(below!.y).toBeGreaterThanOrEqual(mark!.y + mark!.height);
     for (let i = 0; i < 7; i++) await next(page);
     await expect(page.locator('.page-wrapper[data-page="1"] .spoken-mark:not(.spoken-word)')).toHaveCount(3);
     await expect(page.locator('.page-wrapper[data-page="2"] .spoken-mark:not(.spoken-word)')).toHaveCount(1);
@@ -98,7 +100,7 @@ test.describe("Read aloud in a PDF", () => {
       await expect.poll(async () => {
         const box = await word(page).first().boundingBox({ timeout: 500 }).catch(() => null);
         return box ? Math.max(Math.abs(box.x - wanted.x), Math.abs(box.width - wanted.width)) : 99;
-      }, { intervals: [20], timeout: 6000 }).toBeLessThan(4);
+      }, { intervals: [20], timeout: 6000 }).toBeLessThan(6);
       if (n < 4) continue;
       await page.keyboard.press("Escape");
       await expect(word(page)).toHaveCount(0);

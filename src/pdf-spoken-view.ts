@@ -1,4 +1,5 @@
 import type { PageBox, SpokenDocumentView } from "./pdf-speech";
+import { type Band, type Box, sentenceBands, wordBands } from "./spoken-bands";
 
 export interface PagesOnScreen {
   readonly currentPage: number;
@@ -44,12 +45,12 @@ export class PdfSpokenView implements SpokenDocumentView {
 
   mark(boxes: readonly PageBox[]): void {
     this.boxes = boxes;
-    this.marks = this.replaced(this.marks, boxes, "spoken-mark");
+    this.marks = this.replaced(this.marks, boxes, "spoken-mark", sentenceBands);
   }
 
   markWord(boxes: readonly PageBox[]): void {
     this.word = boxes;
-    this.wordMarks = this.replaced(this.wordMarks, boxes, "spoken-mark spoken-word");
+    this.wordMarks = this.replaced(this.wordMarks, boxes, "spoken-mark spoken-word", (lines, page) => wordBands(lines, sentenceBands(this.lines(this.boxes, page))));
   }
 
   redraw(): void {
@@ -57,19 +58,35 @@ export class PdfSpokenView implements SpokenDocumentView {
     if (this.word.length > 0) this.markWord(this.word);
   }
 
-  private replaced(old: readonly HTMLElement[], boxes: readonly PageBox[], className: string): HTMLElement[] {
+  private lines(boxes: readonly PageBox[], page: number): Box[] {
+    const { width, height } = this.paper(page)!.getBoundingClientRect();
+    return boxes.filter((box) => box.page === page).map((box) => ({
+      left: box.x * width,
+      top: box.y * height,
+      right: (box.x + box.width) * width,
+      bottom: (box.y + box.height) * height,
+    }));
+  }
+
+  private replaced(old: readonly HTMLElement[], boxes: readonly PageBox[], className: string, bandsOf: (lines: Box[], page: number) => Band[]): HTMLElement[] {
     for (const mark of old) mark.remove();
-    return boxes.flatMap((box) => {
-      const paper = this.paper(box.page);
+    return [...new Set(boxes.map((box) => box.page))].flatMap((page) => {
+      const paper = this.paper(page);
       if (!paper) return [];
-      const mark = document.createElement("div");
-      mark.className = className;
-      mark.style.left = `${box.x * 100}%`;
-      mark.style.top = `${box.y * 100}%`;
-      mark.style.width = `${box.width * 100}%`;
-      mark.style.height = `${box.height * 100}%`;
-      paper.append(mark);
-      return [mark];
+      const { width, height } = paper.getBoundingClientRect();
+      const percent = (part: number, whole: number) => `${Number(((part / whole) * 100).toFixed(4))}%`;
+      const marks = bandsOf(this.lines(boxes, page), page).map((band) => {
+        const mark = document.createElement("div");
+        mark.className = className;
+        mark.style.left = percent(band.left, width);
+        mark.style.top = percent(band.top, height);
+        mark.style.width = percent(band.right - band.left, width);
+        mark.style.height = percent(band.bottom - band.top, height);
+        mark.style.setProperty("--round", `${band.radius}px`);
+        return mark;
+      });
+      paper.append(...marks);
+      return marks;
     });
   }
 

@@ -3,13 +3,6 @@ import { raisedFigures, spokenText } from "./spoken-text";
 import { wordSpans } from "./spoken-words";
 import { isTitleLabel } from "./title-label";
 
-export const READ_ALOUD_HIGHLIGHT = "ez-read-aloud";
-export const SPOKEN_WORD_HIGHLIGHT = "ez-read-aloud-word";
-export const READ_ALOUD_CSS = `::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .07); color: inherit; }
-::highlight(${SPOKEN_WORD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .32); color: inherit; }
-:root[data-theme="dark"] ::highlight(${READ_ALOUD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .2); }
-:root[data-theme="dark"] ::highlight(${SPOKEN_WORD_HIGHLIGHT}) { background-color: rgba(229, 57, 53, .6); }`;
-
 const SKIPPED = "script, style, noscript, template, head, rt, rp, pre, svg, math, button, select, textarea, [hidden], [aria-hidden='true']";
 const INLINE = new Set([
   "a", "abbr", "acronym", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd", "label", "mark",
@@ -134,19 +127,6 @@ function pieceAt(pieces: readonly Piece[], index: number): Piece {
     found = piece;
   }
   return found;
-}
-
-export function paintSpoken(doc: Document, name: string, range: Range | null): void {
-  const view = doc.defaultView as (Window & typeof globalThis) | null;
-  const registry = view?.CSS?.highlights;
-  if (!view?.Highlight || !registry) return;
-  if (!range) {
-    registry.delete(name);
-    return;
-  }
-  const highlight = new view.Highlight(range);
-  highlight.priority = name === SPOKEN_WORD_HIGHLIGHT ? 1 : 0;
-  registry.set(name, highlight);
 }
 
 function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {

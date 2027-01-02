@@ -1,6 +1,5 @@
 import type { BookReader, Place, SpokenReaderDeps } from "./books";
 import { ContentsTree } from "./contents-tree";
-import { READ_ALOUD_CSS } from "./dom-sentences";
 import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
 import { fileNameOf } from "./file-paths";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
@@ -10,6 +9,7 @@ import { PageSpeech } from "./page-speech";
 import { ReadAloudPlayer } from "./read-aloud-player";
 import { ReaderPanel } from "./reader-panel";
 import { SearchPill } from "./search-pill";
+import { READ_ALOUD_CSS } from "./spoken-marks";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
 import { isDarkTheme, ThemeSwitch, ZoomControl } from "./view-controls";
 import { wheelFactor } from "./view-zoom";

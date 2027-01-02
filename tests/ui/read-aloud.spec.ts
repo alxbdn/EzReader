@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { storyBook, testBook } from "./epub-file";
 import { expect, start, test } from "./fixture";
-import { overflowing } from "./helpers";
+import { overflowing, textUnderMark } from "./helpers";
 
 interface Spoken { language: string; voice: string; text: string }
 
@@ -13,13 +13,8 @@ const unfold = (page: Page) => player(page).getByRole("button", { name: "Languag
 const opacity = (page: Page) => player(page).evaluate((el) => getComputedStyle(el).opacity);
 const position = (page: Page) => reader(page).locator(".epub-position");
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__: Spoken[] }).__EZ_SPOKEN__);
-const highlighted = (page: Page, name: string) => page.evaluate((name) => {
-  const view = document.querySelector<HTMLIFrameElement>("#epub-reader .epub-frame")!.contentWindow as Window & typeof globalThis;
-  const highlight = view.CSS.highlights.get(name);
-  return highlight ? String([...highlight][0]).replace(/\s+/g, " ") : null;
-}, name);
-const marked = (page: Page) => highlighted(page, "ez-read-aloud");
-const word = (page: Page) => highlighted(page, "ez-read-aloud-word");
+const marked = (page: Page) => textUnderMark(page, "#epub-reader .epub-frame", "sentence");
+const word = (page: Page) => textUnderMark(page, "#epub-reader .epub-frame", "word");
 
 async function openBook(page: Page, stub: Record<string, unknown> = {}, book = storyBook()) {
   await start(page, { stub: { startupFile: "/books/story.epub", readAloud: true, secondsPerSentence: 60, ...stub }, files: { "story.epub": book } });
