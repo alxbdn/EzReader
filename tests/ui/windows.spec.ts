@@ -88,8 +88,10 @@ test.describe("windows and files", () => {
     await drop(page, ["/pics/a.png"], onPage);
     expect(await savedKinds(page)).toEqual(["image"]);
 
+    await page.route("**/__fixtures__/archive.zip", (route) => route.fulfill({ body: Buffer.from([80, 75, 3, 4, 0, 0]), contentType: "application/zip" }));
     await drop(page, ["/x/archive.zip"], onPage);
     await expect(toast(page)).toHaveClass(/error/);
+    await expect(tabs(page)).toHaveCount(1);
 
     await drop(page, ["/docs/form-acroform.pdf"], onPage);
     await expect(tabs(page)).toHaveCount(2);

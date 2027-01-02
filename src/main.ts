@@ -996,18 +996,14 @@ async function opensInReader(path: string): Promise<boolean> {
 }
 
 async function openEpub(path: string): Promise<void> {
-  if (activeDoc.isOpen || docs.count > 0 || openReader()) {
-    try {
-      await openInNewWindow(path);
-    } catch (err) {
-      showToast(msg("msgEpubFailed", { err: errText(err) }), true);
-    }
-    return;
-  }
   try {
     const res = await fetch(convertFileSrc(path));
     if (!res.ok) throw new Error(res.statusText || String(res.status));
     const book = await openBook(path, new Uint8Array(await res.arrayBuffer()));
+    if (activeDoc.isOpen || docs.count > 0 || openReader()) {
+      await openInNewWindow(path);
+      return;
+    }
     await (book.scrolls ? webPageReader : epubReader).open(path, book);
     setWelcomeVisible(false);
   } catch (err) {
