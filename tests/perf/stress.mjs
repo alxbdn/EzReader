@@ -17,6 +17,7 @@ const tauriStub = ({ origin, pdfPath }) => {
     inspect_pdf_signatures: [],
     get_startup_args: { filePath: pdfPath, shouldPrint: false },
     read_annotations: [],
+    saved_folders: [],
     open_for_display: { annotations: [], workingCopy: false },
     temp_tag: "perf",
     "plugin:path|resolve_directory": "/tmp",

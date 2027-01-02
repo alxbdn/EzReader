@@ -185,7 +185,9 @@ impl Folders {
             (name, Found::File(path)) => Some((name, path, false)),
             (name, Found::Folder(path)) => holds_readable(&path, deadline).then_some((name, path, true)),
         });
-        Ok(found.map(|(name, path, folder)| Entry { name, path: path.to_string_lossy().into_owned(), folder }).collect())
+        Ok(found
+            .map(|(name, path, folder)| Entry { name, path: path.to_string_lossy().into_owned(), folder })
+            .collect())
     }
 
     pub fn check_file(&self, path: &str) -> CmdResult<()> {
