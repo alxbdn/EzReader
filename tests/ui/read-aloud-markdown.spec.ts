@@ -83,9 +83,9 @@ test.describe("Read aloud in a Markdown file", () => {
     await expect.poll(() => marked(page)).toBe(sentence);
   });
 
-  test("has no button for a file of code", async ({ page }) => {
+  test("has a grey button for a file of code", async ({ page }) => {
     await open(page, "main.py", "# a file of code\nprint(1)\n");
-    await expect(speaker(page)).toBeHidden();
+    await expect(speaker(page)).toHaveAttribute("inert", "");
     await page.keyboard.press("Control+Shift+U");
     await expect(player(page)).toBeHidden();
   });
