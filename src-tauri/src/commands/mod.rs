@@ -5,6 +5,7 @@ pub mod convert;
 pub mod default_reader;
 pub mod dialog;
 pub mod files;
+pub mod folders;
 pub mod ocr;
 pub mod pdf;
 pub mod print;

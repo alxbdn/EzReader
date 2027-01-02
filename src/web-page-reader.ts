@@ -69,6 +69,7 @@ export class WebPageReader implements BookReader {
   private readonly search = new SearchPill();
   private readonly matches = new TextMatches((match) => this.reveal(match));
   private readonly frame = document.createElement("iframe");
+  private readonly left: HTMLElement;
 
   constructor(private readonly root: HTMLElement, private readonly deps: BookReaderDeps) {
     root.classList.add("epub-reader");
@@ -90,6 +91,7 @@ export class WebPageReader implements BookReader {
     const bar = document.createElement("div");
     bar.className = "epub-bar";
     bar.append(left, right);
+    this.left = left;
 
     this.frame.className = "web-page-frame";
     this.frame.setAttribute("referrerpolicy", "no-referrer");
@@ -112,7 +114,9 @@ export class WebPageReader implements BookReader {
     const view = this.frame.contentWindow;
     return view && !this.picture ? { left: view.scrollX, top: view.scrollY } : null;
   }
-  get title(): string { return (!this.book?.isText && this.book?.info.title) || fileNameOf(this.path); }
+  get title(): string { return (!this.book?.isText && this.book?.info.title) || fileNameOf(this.path) || this.path; }
+
+  addToBar(el: HTMLElement): void { this.left.append(el); }
 
   setCanConvert(can: boolean): void {
     this.canConvert = can;

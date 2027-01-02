@@ -43,6 +43,7 @@ async function startDriver() {
     XDG_CACHE_HOME: join(profile, "cache"),
     LOCALAPPDATA: join(profile, "local"),
     EZREADER_RECOVERY_DIR: recoveryDir(),
+    EZREADER_FOLDERS_FILE: join(profile, "folders.json"),
     MESA_SHADER_CACHE_DIR: join(work, "shaders"),
   };
   for (const dir of [env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME, env.LOCALAPPDATA]) mkdirSync(dir, { recursive: true });
@@ -976,6 +977,41 @@ describe("system", () => {
       assert.equal(answer, "not-allowed", cmd);
     }
     assert.deepEqual(readFileSync(other), before);
+  });
+
+  test("a folder shows its files, opens them, and never writes the ones that are not PDFs", async () => {
+    const folder = join(work, `folder-${++copies}`);
+    const inside = (...names) => join(folder, ...names);
+    for (const dir of ["src", "photos", "node_modules"]) mkdirSync(inside(dir), { recursive: true });
+    const files = { "README.md": "# My project\n", "src/main.py": "print(1)\n", "photos/beach.jpg": "x", "node_modules/index.js": "x" };
+    for (const [name, text] of Object.entries(files)) writeFileSync(inside(...name.split("/")), text);
+    copyFileSync(join(CORPUS, "pdf14-mixed-sizes-rotated.pdf"), inside("guide.pdf"));
+    const shown = () => driver.executeScript(() => [...document.querySelectorAll(".tree-row")].filter((r) => r.offsetParent).map((r) => r.textContent));
+    const open = (name) => driver.executeScript((name) => [...document.querySelectorAll(".tree-row")].find((r) => r.textContent === name).click(), name);
+    const pageText = (text) => waitFor(`the text ${text}`, (text) => document.querySelector(".web-page-frame").contentDocument?.body?.textContent.includes(text), 15000, text);
+
+    await launch(folder);
+    await pageText("My project");
+    assert.deepEqual(await shown(), ["src", "guide.pdf", "README.md"]);
+    await open("src");
+    await until("the files of src", async () => (await shown()).includes("main.py"));
+    await open("main.py");
+    await pageText("print(1)");
+    for (const [cmd, args] of [
+      ["open_folder_file", { path: inside("photos", "beach.jpg") }],
+      ["open_folder_file", { path: inside("..", "other.md") }],
+      ["list_folder", { path: work }],
+      ["rename_file", { from: inside("README.md"), to: inside("moved.md") }],
+    ]) {
+      const answer = await driver.executeAsyncScript(
+        (cmd, args, done) => window.__TAURI_INTERNALS__.invoke(cmd, args).then(() => done("allowed"), (e) => done(e?.code ?? String(e))),
+        cmd, args,
+      );
+      assert.equal(answer, "not-allowed", cmd);
+    }
+    await open("guide.pdf");
+    await waitForDocument(4);
+    for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(inside(...name.split("/")), "utf8"), text);
   });
 
   test("commands use the direct channel, and the Internet stays out of reach", async () => {

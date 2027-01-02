@@ -16,11 +16,11 @@ function mount() {
 }
 
 describe("Read mode row", () => {
-  it("has the print, fill in, present, protect and tour buttons, only in Read mode", () => {
+  it("has the print, fill in, present, protect, folders and tour buttons, only in Read mode", () => {
     const { workbench, events, q } = mount();
     const buttons = [...document.querySelectorAll<HTMLButtonElement>(".read-tools .tool-btn")];
     for (const b of buttons) b.click();
-    expect(events.map((e) => e.type)).toEqual(["print", "find-fields", "present", "password", "tour"]);
+    expect(events.map((e) => e.type)).toEqual(["print", "find-fields", "present", "password", "folders", "tour"]);
     expect(q(".read-tools").hidden).toBe(false);
     workbench.setMode("annotate");
     expect(q(".read-tools").hidden).toBe(true);

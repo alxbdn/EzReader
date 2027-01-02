@@ -16,11 +16,13 @@
     "sensitive": {
       "paths": [
         "src-tauri/capabilities/",
+        "src-tauri/src/folders.rs",
         "src-tauri/src/fsutil.rs",
         "src-tauri/src/grants.rs",
         "src-tauri/src/recovery.rs",
         "src-tauri/src/tempfiles.rs",
         "src-tauri/src/commands/files.rs",
+        "src-tauri/src/commands/folders.rs",
         "src-tauri/src/commands/recovery.rs",
         "src-tauri/src/commands/security.rs",
         "src-tauri/src/commands/sign.rs",

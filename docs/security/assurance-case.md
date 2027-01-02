@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 1. **Document → webview.** Every byte of a document is untrusted. PDF.js parses it with JavaScript evaluation off; the Content Security Policy forbids remote scripts and connections.
-2. **Webview → Rust.** The webview is treated as possibly compromised. It can only call the registered commands; the Tauri capabilities expose no file system, shell or HTTP plugin; every path is checked against the grants.
+2. **Webview → Rust.** The webview is treated as possibly compromised. It can only call the registered commands; the Tauri capabilities expose no file system, shell or HTTP plugin; every path is checked against the grants. A file in a folder that the person added is checked by `folders.rs` and gets a read-only grant, except a PDF, which the person can save.
 3. **Rust → network.** One HTTPS request to GitHub, HTTPS only even after redirects, and the downloaded update must match its published SHA-256 digest.
 4. **Repository → release.** Releases are built only by GitHub Actions, after the security scans pass, with signed provenance.
 

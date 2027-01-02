@@ -1,3 +1,5 @@
+import type { OpenFolder } from "./open-folder";
+
 export type DocKind = "pdf" | "book" | "page";
 
 export interface DocTab<P> {
@@ -6,6 +8,7 @@ export interface DocTab<P> {
   kind: DocKind;
   dirty: boolean;
   parked: P | null;
+  folder: OpenFolder | null;
 }
 
 export interface ShownDocument<P> {
@@ -115,12 +118,16 @@ export class DocWorkspace<P> {
     try { await run; } finally { this.switching = null; this.render(); }
   }
 
-  async inNewTab(open: () => Promise<void>, title = "", kind: DocKind = "pdf"): Promise<void> {
+  showingFolder(path: string): DocTab<P> | null {
+    return this.items.find((t) => t.folder !== null && this.samePath(t.folder.path, path)) ?? null;
+  }
+
+  async inNewTab(open: () => Promise<void>, title = "", kind: DocKind = "pdf", folder: OpenFolder | null = null): Promise<void> {
     await this.settled();
     if (!this.doc.canOpen()) return;
     const before = this.doc.isOpen() ? this.active : null;
     if (before) this.park();
-    const tab = this.addTab(title, kind);
+    const tab = this.addTab(title, kind, folder);
     this.doc.clear();
     this.render();
     const run = (async () => {
@@ -136,6 +143,34 @@ export class DocWorkspace<P> {
     })();
     this.switching = run;
     try { await run; } finally { if (this.switching === run) this.switching = null; }
+  }
+
+  async inFolderTab(folder: OpenFolder, open: () => Promise<void>, title: string, kind: DocKind): Promise<void> {
+    await this.settled();
+    const tab = this.active;
+    if (!tab || tab.folder !== folder || !this.doc.isOpen() || !this.doc.canOpen()) return;
+    if (this.doc.isDirty()) {
+      tab.folder = null;
+      await this.inNewTab(open, title, kind, folder);
+      if (!this.items.some((t) => t.folder === folder)) tab.folder = folder;
+      this.render();
+      return;
+    }
+    const before = this.doc.park();
+    this.identities.delete(tab.id);
+    this.doc.clear();
+    const run = (async () => {
+      try {
+        await open();
+      } finally {
+        if (!this.doc.isOpen()) {
+          tab.parked = before;
+          await this.show(tab);
+        }
+      }
+    })();
+    this.switching = run;
+    try { await run; } finally { if (this.switching === run) this.switching = null; this.render(); }
   }
 
   async close(id: number): Promise<void> {
@@ -178,8 +213,8 @@ export class DocWorkspace<P> {
     return id === null ? null : this.items.find((t) => t.id === id) ?? null;
   }
 
-  private addTab(title = "", kind: DocKind = this.doc.kind()): DocTab<P> {
-    const tab: DocTab<P> = { id: this.nextId++, title, kind, dirty: false, parked: null };
+  private addTab(title = "", kind: DocKind = this.doc.kind(), folder: OpenFolder | null = null): DocTab<P> {
+    const tab: DocTab<P> = { id: this.nextId++, title, kind, dirty: false, parked: null, folder };
     const at = this.items.findIndex((t) => t.id === this.activeId);
     this.items.splice(at === -1 ? this.items.length : at + 1, 0, tab);
     this.activeId = tab.id;

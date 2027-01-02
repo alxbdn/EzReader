@@ -49,6 +49,10 @@ import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt } from "./i18n";
 import { DocWorkspace } from "./doc-workspace";
+import { FolderBar } from "./folder-bar";
+import { FolderPage } from "./folder-page";
+import { folderTree } from "./folder-tree";
+import { OpenFolder, type SavedFolder } from "./open-folder";
 import { ActiveDocument, uniqueTempName, isMicrosoftPrintToPdf, type ParkedDocument } from "./document-session";
 import { AnnotationWorkbench } from "./annotation-editor";
 import {
@@ -120,6 +124,12 @@ import {
   listRecoveries,
   restoreRecovery,
   discardRecovery,
+  savedFolders,
+  pickFolder,
+  saveFolder,
+  forgetFolder,
+  listFolder,
+  openFolderFile,
   type StartupArgs,
 } from "./tauri-bridge";
 import { AnnotationClipboard, copyable } from "./annotation-clipboard";
@@ -128,6 +138,7 @@ import { SideTabs } from "./side-tabs";
 import { AnnotationList } from "./annotation-list";
 import { highlightedText } from "./highlight-text";
 import { ContextMenu, type ContextItem } from "./context-menu";
+import { ICON_FOLDER, ICON_PLUS } from "./icons";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
@@ -309,7 +320,12 @@ const shownDocument = new SharedDocument<ParkedDocument>(activeDoc.asWorkspaceSo
 });
 
 const docs = new DocWorkspace<ParkedTab<ParkedDocument>>(shownDocument, {
-  render: (tabs, activeId) => sideTabs.render(tabs, activeId),
+  render: (tabs, activeId) => {
+    const folder = docs.active?.folder ?? null;
+    if (folder && shownDocument.isOpen()) folder.current = shownDocument.fileOf(null);
+    sideTabs.render(tabs, activeId);
+    folderBar.show(saved, folder?.path ?? null);
+  },
   dirtyChanged: () => activeDoc.setDirty(activeDoc.isDirty),
 }, samePath);
 
@@ -323,6 +339,85 @@ const sideTabs = new SideTabs({
   detach: (id, x, y) => void detachTab(id, x, y),
   open: () => void openFiles(),
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
+}, (folder) => folderTree(folder, samePath, {
+  openFile: (path) => void openFolderTabFile(folder, path),
+  toggle: (path) => void unfold(folder, path),
+}));
+
+let saved: readonly SavedFolder[] = [];
+const folderBar = new FolderBar({
+  open: (folder) => void openFolder(folder),
+  forget: (folder) => void forgetFolder(folder.path).catch((err) => showToast(errText(err), true)),
+  add: () => void addFolder(),
+});
+
+function showFolders(folders: readonly SavedFolder[]): void {
+  saved = folders;
+  folderBar.show(saved, docs.active?.folder?.path ?? null);
+}
+void appWindow.listen<SavedFolder[]>("folders-changed", ({ payload }) => showFolders(payload)).catch(() => {});
+void savedFolders().then(showFolders).catch(() => {});
+
+async function addFolder(): Promise<void> {
+  const folder = await pickFolder();
+  if (folder) await openFolder(folder);
+}
+
+async function unfold(folder: OpenFolder, path: string): Promise<void> {
+  try { await folder.toggle(path); } catch (err) { showToast(msg("msgOpenFailed", { err: errText(err) }), true); }
+  docs.render();
+}
+
+async function openFolder(saved: SavedFolder): Promise<void> {
+  const open = docs.showingFolder(saved.path);
+  if (open) { await docs.switchTo(open.id); return; }
+  try {
+    const folder = await OpenFolder.open(saved, listFolder);
+    await docs.inNewTab(() => shownDocument.openReading(folder.path, folderPage(folder)), folder.name, "page", folder);
+    if (!openReader()) return;
+    setWelcomeVisible(false);
+    if (folder.readme && !docs.showing(folder.readme)) await openFolderTabFile(folder, folder.readme);
+  } catch (err) {
+    showToast(msg("msgOpenFailed", { err: errText(err) }), true);
+  }
+}
+
+function folderPage(folder: OpenFolder): FolderPage {
+  const t = getTranslations(settingsModal.getSettings().language);
+  return new FolderPage(folder.isEmpty
+    ? t.folderEmpty ?? "This folder has no file that EzReader can open."
+    : t.folderChoose ?? "Choose a file in the list on the left.");
+}
+
+let folderRequest = 0;
+
+async function openFolderTabFile(folder: OpenFolder, path: string): Promise<void> {
+  const request = ++folderRequest;
+  try {
+    await openFolderFile(path);
+    await openOnce(path, async () => {
+      if (!await opensInReader(path)) {
+        await docs.inFolderTab(folder, () => activeDoc.openPdf(path), fileNameOf(path), "pdf");
+        return;
+      }
+      const book = await readBook(path);
+      if (request === folderRequest) await docs.inFolderTab(folder, () => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
+    });
+  } catch (err) {
+    showToast(bookFailure(path, err), true);
+  }
+}
+
+async function openIfFolder(path: string): Promise<boolean> {
+  if (/\.(pdf|epub|cbz)$/i.test(path)) return false;
+  const folder = await saveFolder(path).catch(() => null);
+  if (folder) await openFolder(folder);
+  return folder !== null;
+}
+
+window.addEventListener("focus", () => {
+  const folder = docs.active?.folder;
+  if (folder) void folder.refresh().then((changed) => { if (changed) docs.render(); }).catch(() => {});
 });
 
 const overlayOf = (ann: Annotation) => viewer.pageViews.find((p) => p.pageNum === ann.page)?.builtOverlay ?? null;
@@ -938,6 +1033,7 @@ void voicesDetected.then((available) => {
   toolbar.showReadAloud(available);
 });
 const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
+webPageReader.addToBar(folderBar.el);
 const readers: readonly BookReader[] = [epubReader, webPageReader];
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
 
@@ -1018,6 +1114,8 @@ async function opensInReader(path: string): Promise<boolean> {
 }
 
 async function readBook(path: string): Promise<Book> {
+  const folder = docs.showingFolder(path)?.folder;
+  if (folder) return folderPage(folder);
   const res = await fetch(convertFileSrc(path));
   if (!res.ok) throw new Error(res.statusText || String(res.status));
   return openBook(path, new Uint8Array(await res.arrayBuffer()));
@@ -1055,6 +1153,8 @@ function applyLanguage(language: string): void {
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
   adjustView.applyTranslations(t);
+  folderBar.applyTranslations(t);
+  document.body.dataset["drop"] = `${t.dropToOpen ?? "Drop to open"}\n${t.dropKinds ?? "PDF, book, picture or folder"}`;
   sideTabs.applyTranslations({ title: t.sbDocuments, close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
   setSelectionPillLabels({
     color: t.selColor ?? "Color",
@@ -1167,6 +1267,8 @@ async function openStartupFile(startup: StartupArgs): Promise<void> {
     await appWindow.close();
   } else if (openKind(file) === "pictures") {
     await openPictures([file]);
+  } else if (await openIfFolder(file)) {
+    return;
   } else if (!startup.unsaved && !startup.dirty && !startup.savePath && await opensInReader(file)) {
     await openReading(file);
   } else {
@@ -1289,6 +1391,14 @@ async function openInTabs(paths: string[]): Promise<void> {
 
 async function openPath(path: string): Promise<void> {
   if (openKind(path) === "pictures") { await openPictures([path]); return; }
+  if (await openIfFolder(path)) return;
+  await openOnce(path, async () => {
+    if (await opensInReader(path)) await openReading(path);
+    else await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
+  });
+}
+
+async function openOnce(path: string, openIt: () => Promise<void>): Promise<void> {
   const open = docs.showing(path);
   if (open) { await docs.switchTo(open.id); return; }
   let identity: string | null = null;
@@ -1297,8 +1407,7 @@ async function openPath(path: string): Promise<void> {
     const byId = docs.showingIdentity(identity);
     if (byId) { await docs.switchTo(byId.id); return; }
   }
-  if (await opensInReader(path)) await openReading(path);
-  else await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
+  await openIt();
   const opened = docs.showing(path);
   if (identity && opened) docs.setIdentity(opened.id, identity);
 }
@@ -1310,7 +1419,7 @@ const openingChoice = new OpeningChoice({
     return openingChosen ? openingMode : null;
   },
   remember: (mode) => settingsModal.setOpeningMode(mode),
-  hasChoice: (path) => docs.count > 0 && !docs.showing(path),
+  hasChoice: (path) => docs.count > 0 && !docs.showing(path) && !docs.showingFolder(path),
 });
 
 function layOutPages(columns: number | null, even: boolean, scroll: "vertical" | "horizontal"): void {
@@ -1431,7 +1540,7 @@ function samePath(a: string, b: string): boolean {
 async function detachTab(id: number, x: number, y: number): Promise<void> {
   await docs.settled();
   const tab = docs.active;
-  if (!tab || tab.id !== id || !shownDocument.isOpen() || !shownDocument.canLeave() || !toolbar.allowed()) {
+  if (!tab || tab.folder || tab.id !== id || !shownDocument.isOpen() || !shownDocument.canLeave() || !toolbar.allowed()) {
     void tabDragEnd().catch(() => {});
     return;
   }
@@ -1704,6 +1813,14 @@ toolbar.on(async (e) => {
   switch (e.type) {
     case "open":
       await openFile();
+      break;
+
+    case "add-folder":
+      await addFolder();
+      break;
+
+    case "folders":
+      await showFolderMenu();
       break;
 
     case "save":
@@ -2155,15 +2272,29 @@ function onSelectedText(x: number, y: number): boolean {
   return false;
 }
 
+async function showFolderMenu(): Promise<void> {
+  if (saved.length === 0) { await addFolder(); return; }
+  const button = document.querySelector<HTMLElement>('.read-tools [data-action="folders"]');
+  if (!button) return;
+  const r = button.getBoundingClientRect();
+  const t = getTranslations(settingsModal.getSettings().language);
+  ctxMenu.show(r.left, r.bottom + 6, [
+    ...saved.map((folder) => ({ label: folder.name, icon: ICON_FOLDER, run: () => void openFolder(folder) })),
+    "sep",
+    { label: t.folderAdd ?? "Add a folder…", icon: ICON_PLUS, run: () => void addFolder() },
+  ]);
+}
+
 function tabMenu(id: number): ContextItem[] {
   const t = getTranslations(settingsModal.getSettings().language);
   const active = docs.active?.id === id;
+  const isFolder = !!docs.list.find((tab) => tab.id === id)?.folder;
   const others = docs.list.filter((tab) => tab.id !== id).map((tab) => tab.id);
   return [
-    { label: t.ctxNewWindow ?? "Open in a new window", disabled: docs.count < 2 || !toolbar.allowed(),
+    { label: t.ctxNewWindow ?? "Open in a new window", disabled: isFolder || docs.count < 2 || !toolbar.allowed(),
       run: () => void moveTabToNewWindow(id) },
     "sep",
-    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: !active || !activeDoc.isOpen || !sideTabs.canRename,
+    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: isFolder || !active || !activeDoc.isOpen || !sideTabs.canRename,
       run: () => sideTabs.startRename(id) },
     "sep",
     { label: t.ctxCloseTab ?? "Close", shortcut: active ? "Ctrl+W" : undefined, run: () => void docs.close(id) },
@@ -2550,6 +2681,8 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   }
 }
 
+let draggingFolder = false;
+
 (async () => {
   try {
     await appWindow.onDragDropEvent(async (event) => {
@@ -2557,8 +2690,11 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
       const p = event.payload;
       const at = "position" in p ? { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio } : null;
       const onTabs = !!at && sideTabs.contains(at.x, at.y);
+      if (p.type === "enter") draggingFolder = p.paths.some((path) => !/\.[^.\\/]+$/.test(path));
+      const onBar = draggingFolder && !!at && folderBar.contains(at.x, at.y);
+      folderBar.setDropTarget(onBar && (p.type === "over" || p.type === "enter"));
       if (p.type === "over" || p.type === "enter") {
-        document.body.classList.add("drag-over");
+        document.body.classList.toggle("drag-over", !onBar);
         sideTabs.setDropTarget(onTabs);
         if (onTabs) pageSidebar.hideExternalDrop();
         else if (at && viewer.isLoaded()) pageSidebar.externalDropAt(at.x, at.y);

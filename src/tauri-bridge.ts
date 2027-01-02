@@ -10,6 +10,7 @@ import type { OcrLanguage, OcrResult } from "./ocr-modal";
 import type { FormFieldValue, StoredAnnotation } from "./models";
 import { withDrawing } from "./strokes";
 import type { AudioHost, AudioJob, SpokenRequest, VoiceHost, VoiceMessage } from "./speaker";
+import type { FolderEntry, SavedFolder } from "./open-folder";
 import type { RecoveredDocument, RecoveryState } from "./recovery";
 
 export interface DisplayCopy {
@@ -197,6 +198,12 @@ export interface IpcCommands {
   pictures_to_new_pdf: { args: { imagePaths: string[]; name: string }; result: string };
   save_pdf_dialog: { args: { currentPath: string }; result: string | null };
   rename_file: { args: { from: string; to: string }; result: void };
+  saved_folders: { args: undefined; result: SavedFolder[] };
+  pick_folder: { args: undefined; result: SavedFolder | null };
+  save_folder: { args: { path: string }; result: SavedFolder | null };
+  forget_folder: { args: { path: string }; result: void };
+  list_folder: { args: { path: string }; result: FolderEntry[] };
+  open_folder_file: { args: { path: string }; result: void };
   file_identity: { args: { path: string }; result: string | null };
   list_system_fonts: { args: Record<string, never>; result: string[] };
   list_pdf_fonts: { args: { filePath: string; password: string | null }; result: string[] };
@@ -581,6 +588,30 @@ export async function redactPages(
 
 export async function watermarkPages(inputPath: string, outputPath: string, pages: PagePicture[]): Promise<void> {
   return call("watermark_pages", { inputPath, outputPath, pages });
+}
+
+export async function savedFolders(): Promise<SavedFolder[]> {
+  return call("saved_folders");
+}
+
+export async function pickFolder(): Promise<SavedFolder | null> {
+  return call("pick_folder");
+}
+
+export async function saveFolder(path: string): Promise<SavedFolder | null> {
+  return call("save_folder", { path });
+}
+
+export async function forgetFolder(path: string): Promise<void> {
+  return call("forget_folder", { path });
+}
+
+export async function listFolder(path: string): Promise<FolderEntry[]> {
+  return call("list_folder", { path });
+}
+
+export async function openFolderFile(path: string): Promise<void> {
+  return call("open_folder_file", { path });
 }
 
 export async function openImageDialog(): Promise<string | null> {

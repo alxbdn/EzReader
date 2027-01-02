@@ -7,12 +7,13 @@ use crate::error::{CmdResult, ErrorCode, PdfError};
 #[derive(Default)]
 pub struct Grants {
     files: Mutex<HashSet<String>>,
+    reading: Mutex<HashSet<String>>,
     dirs: Mutex<HashSet<String>>,
 }
 
 static GRANTS: LazyLock<Grants> = LazyLock::new(Grants::default);
 
-fn key(path: &Path) -> Option<String> {
+pub(crate) fn key(path: &Path) -> Option<String> {
     if !path.is_absolute() {
         return None;
     }
@@ -47,6 +48,12 @@ impl Grants {
         }
     }
 
+    fn allow_reading(&self, path: &Path) {
+        if let Some(k) = key(path) {
+            self.reading.lock().unwrap().insert(k);
+        }
+    }
+
     fn file_granted(&self, path: &Path) -> bool {
         key(path).is_some_and(|k| self.files.lock().unwrap().contains(&k))
     }
@@ -77,17 +84,29 @@ impl Grants {
         in_window_dir && parent.parent().is_some_and(|p| same(p, temp))
     }
 
+    fn allows_reading(&self, path: &Path, temp: &Path) -> bool {
+        key(path).is_some_and(|k| self.reading.lock().unwrap().contains(&k)) || self.allows(path, temp)
+    }
+
     fn check(&self, path: &str, temp: &Path) -> CmdResult<()> {
-        if self.allows(Path::new(path), temp) {
-            Ok(())
-        } else {
-            Err(PdfError::new(ErrorCode::NotAllowed, format!("not a file you opened or chose: {path}")))
-        }
+        answer(self.allows(Path::new(path), temp), path)
+    }
+}
+
+fn answer(allowed: bool, path: &str) -> CmdResult<()> {
+    if allowed {
+        Ok(())
+    } else {
+        Err(PdfError::new(ErrorCode::NotAllowed, format!("not a file you opened or chose: {path}")))
     }
 }
 
 pub fn allow_file(path: &str) {
     GRANTS.allow_file(Path::new(path));
+}
+
+pub fn allow_reading(path: &str) {
+    GRANTS.allow_reading(Path::new(path));
 }
 
 pub fn allow_dir(path: &str) {
@@ -100,6 +119,10 @@ pub fn is_granted_file(path: &str) -> bool {
 
 pub fn check(path: &str) -> CmdResult<()> {
     GRANTS.check(path, &std::env::temp_dir())
+}
+
+pub fn check_reading(path: &str) -> CmdResult<()> {
+    answer(GRANTS.allows_reading(Path::new(path), &std::env::temp_dir()), path)
 }
 
 pub fn check_dir(path: &str) -> CmdResult<()> {
@@ -152,6 +175,18 @@ mod tests {
             .join("Startup")
             .join("x.bat");
         assert!(!g.allows(&startup, &temp()));
+    }
+
+    #[test]
+    fn a_file_of_a_folder_is_read_and_never_written() {
+        let g = Grants::default();
+        let note = root().join("Notes").join("plan.md");
+        g.allow_reading(&note);
+        assert!(g.allows_reading(&note, &temp()));
+        assert!(!g.allows(&note, &temp()));
+        assert!(!g.file_granted(&note));
+        g.allow_file(&root().join("a.pdf"));
+        assert!(g.allows_reading(&root().join("a.pdf"), &temp()));
     }
 
     #[test]

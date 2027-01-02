@@ -3,6 +3,7 @@ mod convert;
 #[cfg(test)]
 mod corpus_tests;
 mod error;
+mod folders;
 mod fsutil;
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
@@ -74,6 +75,11 @@ pub(crate) fn allow_viewing<R: tauri::Runtime, M: Manager<R>>(app: &M, path: &st
     let _ = app.asset_protocol_scope().allow_file(path);
 }
 
+pub(crate) fn allow_reading<R: tauri::Runtime, M: Manager<R>>(app: &M, path: &str) {
+    grants::allow_reading(path);
+    let _ = app.asset_protocol_scope().allow_file(path);
+}
+
 fn is_file_argument(arg: &str) -> bool {
     !arg.starts_with("--") && !arg.starts_with("data:") && !arg.contains("://")
 }
@@ -83,7 +89,7 @@ fn file_argument(arg: &str) -> Option<&str> {
         return Some(arg);
     }
     if cfg!(all(windows, debug_assertions)) {
-        return arg.strip_prefix("--").filter(|path| std::path::Path::new(path).is_file());
+        return arg.strip_prefix("--").filter(|path| std::path::Path::new(path).exists());
     }
     None
 }
@@ -128,6 +134,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             app.manage(commands::recovery::store_for(app.handle())?);
+            app.manage(commands::folders::store_for(app.handle())?);
             std::thread::spawn(tempfiles::sweep_leftovers);
             let handle = app.handle().clone();
             std::thread::spawn(move || commands::quick_look::resume_quick_look(handle));
@@ -182,6 +189,12 @@ pub fn run() {
             commands::dialog::open_image_dialog,
             commands::dialog::open_stamp_dialog,
             commands::dialog::open_images_dialog,
+            commands::folders::saved_folders,
+            commands::folders::pick_folder,
+            commands::folders::save_folder,
+            commands::folders::forget_folder,
+            commands::folders::list_folder,
+            commands::folders::open_folder_file,
             commands::files::rename_file,
             commands::files::file_identity,
             commands::files::load_picture,

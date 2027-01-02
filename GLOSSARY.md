@@ -27,7 +27,11 @@ A file or folder the person opened or picked, and therefore the only kind EzRead
 _Avoid_: Allowed file, permission
 
 **Tab**:
-One **Document**, book or page in a window. A tab that is not shown is parked and keeps its unsaved changes.
+One **Document**, book, page or **Folder** in a window. A tab that is not shown is parked and keeps its unsaved changes.
+
+**Folder**:
+A folder that the person added to EzReader. It stays in the bar from one start to the next, and its tab shows one of its files at a time.
+_Avoid_: Workspace, project, library
 
 ### Marks on a page
 
