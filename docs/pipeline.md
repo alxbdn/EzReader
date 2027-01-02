@@ -55,7 +55,9 @@ A new merge stops the run of the previous merge. If `main` is red, find the pull
 | `deps` | Does a dependency have a known vulnerability or a license that we do not accept? |
 | `codeql` | Does the code contain a known type of security error? |
 | `perf`, `perf-tabs` | Did the app become slower, or does it keep memory? |
-| `coverage` | Did a part of the app lose its tests? |
+| `coverage-rust`, `coverage` | Did a part of the app lose its tests? |
+
+The coverage does not run a test a second time. `frontend` and each part of `ui` measure the code that their tests use, and `coverage` adds the results (`tests/ui/merge.mjs`).
 
 No test compares screenshots ([ADR 0018](adr/0018-no-test-compares-screenshots.md)). A person looks at the before and after pictures of each pull request that changes the interface.
 

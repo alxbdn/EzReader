@@ -107,6 +107,7 @@
         "scripts/corners.test.mjs",
         "scripts/coverage-floor.test.mjs",
         "scripts/settings-ui.test.mjs",
+        "scripts/ui-coverage.test.mjs",
         "scripts/ui-fonts.test.mjs",
         "scripts/voices.test.mjs",
         "scripts/get-store-msix.ps1",
@@ -122,8 +123,8 @@
       "jobs": ["corpus"]
     },
     "coverage": {
-      "paths": ["scripts/coverage-floor.mjs", "coverage-floor.json"],
-      "jobs": ["frontend", "coverage"]
+      "paths": ["scripts/coverage-floor.mjs", "coverage-floor.json", "tests/ui/merge.mjs"],
+      "jobs": ["frontend", "ui", "coverage-rust", "coverage"]
     },
     "workflows": {
       "paths": [".github/workflows/"],
@@ -131,7 +132,7 @@
     },
     "pipeline": {
       "paths": [".github/ci-paths.json", "scripts/ci-plan.mjs", ".github/workflows/checks.yml", ".github/workflows/pull-request.yml", ".github/workflows/main.yml"],
-      "jobs": ["tests", "codeql:actions", "perf", "perf-tabs", "coverage"]
+      "jobs": ["tests", "codeql:actions", "perf", "perf-tabs", "coverage-rust", "coverage"]
     },
     "reproducible build": {
       "paths": [".github/workflows/reproducible.yml"],

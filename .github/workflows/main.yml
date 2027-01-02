@@ -19,7 +19,7 @@ jobs:
       security-events: write
     uses: ./.github/workflows/checks.yml
     with:
-      jobs: '["frontend","ui","rust","linux-unit","e2e-windows","e2e-linux","corpus","deps","fuzz","perf","perf-tabs","coverage"]'
+      jobs: '["frontend","ui","rust","linux-unit","e2e-windows","e2e-linux","corpus","deps","fuzz","perf","perf-tabs","coverage-rust","coverage"]'
       codeql: '["javascript-typescript","rust","actions"]'
 
   appimage:

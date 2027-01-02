@@ -6,11 +6,11 @@ import libCoverage from "istanbul-lib-coverage";
 import { parseAstAsync } from "vitest/node";
 
 const root = resolve(import.meta.dirname, "..", "..");
-const [unitJson, out] = process.argv.slice(2);
-const files = JSON.parse(readFileSync(unitJson, "utf8"));
-const raw = join(import.meta.dirname, "raw");
-const norm = (p) => p.replace(/\\/g, "/").toLowerCase();
-const unitKey = new Map(Object.keys(files).map((k) => [norm(k), k]));
+const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+const inProject = (path) => {
+  const clean = path.replace(/\\/g, "/");
+  return clean.slice(clean.lastIndexOf("/src/") + 1);
+};
 
 const col = (c) => (Number.isFinite(c) ? c : "end");
 const loc = (l) => `${l.start.line}:${col(l.start.column)}-${l.end.line}:${col(l.end.column)}`;
@@ -39,47 +39,65 @@ function add(target, extra) {
   return target;
 }
 
-for (const name of existsSync(raw) ? readdirSync(raw) : []) {
-  for (const entry of JSON.parse(readFileSync(join(raw, name), "utf8"))) {
-    const file = join(root, decodeURIComponent(new URL(entry.url).pathname));
-    if (!unitKey.has(norm(file))) continue;
-    const inline = entry.source.match(/\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,(\S+)\s*$/);
-    if (!inline) continue;
-    const sourceMap = JSON.parse(Buffer.from(inline[1], "base64").toString("utf8"));
-    sourceMap.sources = sourceMap.sources.map(() => file);
-    const data = await convert({
-      code: entry.source,
-      sourceMap,
-      coverage: { url: pathToFileURL(file).href, functions: entry.functions },
-      ast: parseAstAsync(entry.source),
-    });
-    for (const [path, cov] of Object.entries(data)) {
-      const key = unitKey.get(norm(path.startsWith("file:") ? fileURLToPath(path) : path));
-      if (key) files[key] = add(files[key], { ...cov, path: key });
+async function browserPart(out) {
+  const raw = join(import.meta.dirname, "raw");
+  const files = {};
+  for (const name of existsSync(raw) ? readdirSync(raw) : []) {
+    for (const entry of read(join(raw, name))) {
+      const file = join(root, decodeURIComponent(new URL(entry.url).pathname));
+      const inline = entry.source.match(/\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,(\S+)\s*$/);
+      if (!file.endsWith(".ts") || !inline) continue;
+      const sourceMap = JSON.parse(Buffer.from(inline[1], "base64").toString("utf8"));
+      sourceMap.sources = sourceMap.sources.map(() => file);
+      const data = await convert({
+        code: entry.source,
+        sourceMap,
+        coverage: { url: pathToFileURL(file).href, functions: entry.functions },
+        ast: parseAstAsync(entry.source),
+      });
+      for (const [path, cov] of Object.entries(data)) {
+        const key = inProject(path.startsWith("file:") ? fileURLToPath(path) : path);
+        files[key] = add(files[key], { ...cov, path: key });
+      }
     }
+  }
+  if (Object.keys(files).length === 0) throw new Error("the browser tests left no coverage");
+  writeFileSync(out, JSON.stringify(files));
+}
+
+function total(out, unit, parts) {
+  const files = Object.fromEntries(Object.entries(read(unit)).map(([path, cov]) => [inProject(path), { ...cov, path: inProject(path) }]));
+  for (const part of parts) {
+    for (const [path, cov] of Object.entries(read(part))) if (files[path]) files[path] = add(files[path], cov);
+  }
+  const map = libCoverage.createCoverageMap(files);
+  const sum = map.getCoverageSummary().toJSON();
+  writeFileSync(out, JSON.stringify({ total: sum }, null, 2));
+  const pct = (k) => `${sum[k].pct}% (${sum[k].covered}/${sum[k].total})`;
+  console.log(`Statements: ${pct("statements")}\nLines: ${pct("lines")}\nBranches: ${pct("branches")}\nFunctions: ${pct("functions")}`);
+  return map;
+}
+
+function report(map) {
+  if (process.env.COVERAGE_FILES) {
+    const rows = map.files().map((f) => {
+      const s = map.fileCoverageFor(f).toSummary().statements;
+      return [s.total - s.covered, s.pct, s.total, f];
+    });
+    rows.sort((a, b) => b[0] - a[0]);
+    for (const r of rows.slice(0, Number(process.env.COVERAGE_FILES))) console.log(r.join("\t"));
+  }
+  if (process.env.COVERAGE_FUNCS) {
+    const fc = map.fileCoverageFor(process.env.COVERAGE_FUNCS).toJSON();
+    const rows = Object.entries(fc.fnMap)
+      .filter(([k]) => fc.f[k] === 0)
+      .map(([, fn]) => [Object.values(fc.statementMap).filter((s) => s.start.line >= fn.loc.start.line && s.end.line <= fn.loc.end.line).length, fn.loc.start.line, fn.name])
+      .sort((a, b) => b[0] - a[0]);
+    for (const r of rows.slice(0, 40)) console.log(r.join("\t"));
   }
 }
 
-const map = libCoverage.createCoverageMap(files);
-const total = map.getCoverageSummary().toJSON();
-writeFileSync(out, JSON.stringify({ total }, null, 2));
-const pct = (k) => `${total[k].pct}% (${total[k].covered}/${total[k].total})`;
-console.log(`Statements: ${pct("statements")}\nLines: ${pct("lines")}\nBranches: ${pct("branches")}\nFunctions: ${pct("functions")}`);
-
-if (process.env.COVERAGE_FILES) {
-  const rows = map.files().map((f) => {
-    const s = map.fileCoverageFor(f).toSummary().statements;
-    return [s.total - s.covered, s.pct, s.total, norm(f).slice(norm(root).length + 1)];
-  });
-  rows.sort((a, b) => b[0] - a[0]);
-  for (const r of rows.slice(0, Number(process.env.COVERAGE_FILES))) console.log(r.join("\t"));
-}
-
-if (process.env.COVERAGE_FUNCS) {
-  const fc = map.fileCoverageFor(unitKey.get(norm(join(root, process.env.COVERAGE_FUNCS)))).toJSON();
-  const rows = Object.entries(fc.fnMap)
-    .filter(([k]) => fc.f[k] === 0)
-    .map(([, fn]) => [Object.values(fc.statementMap).filter((s) => s.start.line >= fn.loc.start.line && s.end.line <= fn.loc.end.line).length, fn.loc.start.line, fn.name])
-    .sort((a, b) => b[0] - a[0]);
-  for (const r of rows.slice(0, 40)) console.log(r.join("\t"));
-}
+const [what, out, unit, ...parts] = process.argv.slice(2);
+if (what === "part") await browserPart(out);
+else if (what === "total" && parts.length > 0) report(total(out, unit, parts));
+else throw new Error("usage: merge.mjs part <out> | merge.mjs total <out> <unit> <part>...");
