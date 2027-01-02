@@ -143,8 +143,9 @@ import { ViewZoom } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
 import { PdfReadAloud } from "./pdf-read-aloud";
 import { WebPageReader } from "./web-page-reader";
-import { isScrollingPage, type BookReader, type BookReaderDeps } from "./books";
+import { openBook, type BookReader, type BookReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
+import { codeLanguage } from "./code-files";
 import { EpubError } from "./epub-book";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { openUrl as openExternalUrl, openFileInNewWindow as openInNewWindow, inflateRaw, canPrintHtmlToPdf, exportBookPdf, audioHost, voiceHost } from "./tauri-bridge";
@@ -972,23 +973,41 @@ function closeEpub(): void {
   if (!activeDoc.isOpen) setWelcomeVisible(true);
 }
 
-async function openEpub(path: string): Promise<void> {
-  if (activeDoc.isOpen || docs.count > 0 || openReader()) {
-    try {
-      await openInNewWindow(path);
-    } catch (err) {
-      showToast(msg("msgEpubFailed", { err: errText(err) }), true);
-    }
-    return;
+function bookFailure(path: string, err: unknown): string {
+  if (err instanceof EpubError && err.kind === "drm") return msg("msgEpubDrm");
+  if (err instanceof EpubError && err.kind === "binary") return msg("msgOnlyPdf");
+  if (/\.svg$/i.test(path)) return msg("msgImageFailed", { err: errText(err) });
+  return msg(codeLanguage(path) === null ? "msgEpubFailed" : "msgOpenFailed", { err: errText(err) });
+}
+
+async function startsLikePdf(path: string): Promise<boolean> {
+  try {
+    const res = await fetch(convertFileSrc(path), { headers: { Range: "bytes=0-1023" } });
+    const head = new Uint8Array(await res.arrayBuffer()).subarray(0, 1024);
+    return new TextDecoder("latin1").decode(head).includes("%PDF-");
+  } catch {
+    return true;
   }
+}
+
+async function opensInReader(path: string): Promise<boolean> {
+  const kind = openKind(path);
+  return kind === "epub" || (kind === null && !await startsLikePdf(path));
+}
+
+async function openEpub(path: string): Promise<void> {
   try {
     const res = await fetch(convertFileSrc(path));
     if (!res.ok) throw new Error(res.statusText || String(res.status));
-    await (isScrollingPage(path) ? webPageReader : epubReader).open(path, new Uint8Array(await res.arrayBuffer()));
+    const book = await openBook(path, new Uint8Array(await res.arrayBuffer()));
+    if (activeDoc.isOpen || docs.count > 0 || openReader()) {
+      await openInNewWindow(path);
+      return;
+    }
+    await (book.scrolls ? webPageReader : epubReader).open(path, book);
     setWelcomeVisible(false);
   } catch (err) {
-    const drm = err instanceof EpubError && err.kind === "drm";
-    showToast(drm ? msg("msgEpubDrm") : msg(/\.svg$/i.test(path) ? "msgImageFailed" : "msgEpubFailed", { err: errText(err) }), true);
+    showToast(bookFailure(path, err), true);
   }
 }
 
@@ -1126,7 +1145,7 @@ async function openStartupFile(startup: StartupArgs): Promise<void> {
     await appWindow.close();
   } else if (openKind(file) === "pictures") {
     await openPictures([file]);
-  } else if (openKind(file) === "epub") {
+  } else if (!startup.unsaved && !startup.dirty && !startup.savePath && await opensInReader(file)) {
     await openEpub(file);
   } else {
     await openTransferred(startup);
@@ -1247,7 +1266,7 @@ async function openInTabs(paths: string[]): Promise<void> {
 }
 
 async function openPath(path: string): Promise<void> {
-  if (openKind(path) === "epub") { await openEpub(path); return; }
+  if (await opensInReader(path)) { await openEpub(path); return; }
   if (openReader()) {
     try { await openInNewWindow(path); } catch (err) { showToast(msg("msgOpenFailed", { err: errText(err) }), true); }
     return;
@@ -2478,16 +2497,13 @@ function viewerCenter(): { x: number; y: number } {
 async function handleDrop(paths: string[], at: { x: number; y: number } | null, gap: number | null): Promise<void> {
   const pdfs = paths.filter((p) => p.toLowerCase().endsWith(".pdf"));
   const images = paths.filter(isImagePath);
-  const books = paths.filter((p) => openKind(p) === "epub");
+  const books = paths.filter((p) => openKind(p) === "epub" || openKind(p) === null);
   if (books.length > 0) {
     for (const book of books) await openEpub(book);
     for (const pdf of pdfs) await openPath(pdf);
     return;
   }
-  if (pdfs.length === 0 && images.length === 0) {
-    if (paths.length > 0) showToast(msg("msgOnlyPdf"), true);
-    return;
-  }
+  if (pdfs.length === 0 && images.length === 0) return;
   if (gap !== null && viewer.isLoaded()) {
     if (!toolbar.allowed()) return;
     if (images.length > 0) {

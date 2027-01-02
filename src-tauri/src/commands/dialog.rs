@@ -1,7 +1,7 @@
 use crate::error::CmdResult;
 use std::path::Path;
-use tauri::AppHandle;
-use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri::{AppHandle, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 
 fn filepath_to_string(p: FilePath) -> String {
     match p {
@@ -32,19 +32,24 @@ pub fn open_pages_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
     Ok(picked)
 }
 
-#[tauri::command(async)]
-pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
+fn readable_files(app: &AppHandle) -> FileDialogBuilder<Wry> {
     let mut all = vec!["pdf"];
     all.extend(BOOK_EXTENSIONS);
     all.extend(readable_images());
-    let result = app
-        .dialog()
+    all.extend(CODE_EXTENSIONS);
+    app.dialog()
         .file()
-        .add_filter("PDF, books and pictures", &all)
+        .add_filter("PDF, books, pictures and code", &all)
         .add_filter("PDF Files", &["pdf"])
         .add_filter("Books and comics", &BOOK_EXTENSIONS)
         .add_filter("Images", &readable_images())
-        .blocking_pick_file();
+        .add_filter("Code", &CODE_EXTENSIONS)
+        .add_filter("All files", &["*"])
+}
+
+#[tauri::command(async)]
+pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
+    let result = readable_files(&app).blocking_pick_file();
 
     let picked = result.map(filepath_to_string);
     if let Some(path) = &picked {
@@ -55,17 +60,7 @@ pub fn open_document_dialog(app: AppHandle) -> CmdResult<Option<String>> {
 
 #[tauri::command(async)]
 pub fn open_documents_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
-    let mut all = vec!["pdf"];
-    all.extend(BOOK_EXTENSIONS);
-    all.extend(readable_images());
-    let result = app
-        .dialog()
-        .file()
-        .add_filter("PDF, books and pictures", &all)
-        .add_filter("PDF Files", &["pdf"])
-        .add_filter("Books and comics", &BOOK_EXTENSIONS)
-        .add_filter("Images", &readable_images())
-        .blocking_pick_files();
+    let result = readable_files(&app).blocking_pick_files();
     let picked: Vec<String> = result.unwrap_or_default().into_iter().map(filepath_to_string).collect();
     for path in &picked {
         crate::allow_viewing(&app, path);
@@ -74,6 +69,16 @@ pub fn open_documents_dialog(app: AppHandle) -> CmdResult<Vec<String>> {
 }
 
 pub const BOOK_EXTENSIONS: [&str; 7] = ["epub", "cbz", "txt", "html", "htm", "md", "markdown"];
+
+#[rustfmt::skip]
+pub const CODE_EXTENSIONS: [&str; 74] = [
+    "sh", "bash", "zsh", "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx", "cs", "css", "dart", "diff", "patch",
+    "go", "toml", "ini", "cfg", "conf", "env", "properties", "editorconfig", "java", "js", "mjs", "cjs", "jsx",
+    "json", "jsonc", "json5", "ipynb", "kt", "kts", "lua", "mk", "php", "ps1", "psm1", "psd1", "py", "pyw",
+    "pyi", "r", "rb", "rs", "scss", "less", "sql", "swift", "ts", "mts", "cts", "tsx", "xml", "xsd", "xsl",
+    "vue", "svelte", "csproj", "yaml", "yml", "log", "csv", "tsv", "lock", "bat", "cmd", "rst", "tex",
+    "gitignore", "gitattributes", "dockerignore",
+];
 
 pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 

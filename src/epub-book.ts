@@ -1,7 +1,7 @@
 import { ZipArchive, ZipError, resolveHref } from "./epub-zip";
 
 export class EpubError extends Error {
-  constructor(readonly kind: "invalid" | "drm", detail: string) {
+  constructor(readonly kind: "invalid" | "drm" | "binary", detail: string) {
     super(detail);
   }
 }
@@ -152,7 +152,8 @@ export class EpubBook implements Book, ContentSource {
 export interface Book {
   readonly info: BookInfo;
   readonly followsTheme?: boolean;
-  readonly isMarkdown?: boolean;
+  readonly isText?: boolean;
+  readonly scrolls?: boolean;
   chapter(index: number, urls: ResourceUrls): Promise<Chapter>;
 }
 

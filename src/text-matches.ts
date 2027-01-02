@@ -43,16 +43,37 @@ export class TextMatches {
     const d = this.doc;
     if (!d) return found;
     const walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node && found.length < MAX_MATCHES; node = walker.nextNode()) {
-      const hay = (node.nodeValue ?? "").toLocaleLowerCase();
-      for (let i = hay.indexOf(needle); i >= 0 && found.length < MAX_MATCHES; i = hay.indexOf(needle, i + needle.length)) {
-        const r = d.createRange();
-        r.setStart(node, i);
-        r.setEnd(node, i + needle.length);
-        found.push(r);
+    let run: Text[] = [];
+    let block: Element | null = null;
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      const own = node.parentElement?.closest("pre") ?? null;
+      if (!own || own !== block) {
+        this.collectIn(run, needle, found);
+        run = [];
       }
+      block = own;
+      run.push(node);
     }
+    this.collectIn(run, needle, found);
     return found;
+  }
+
+  private collectIn(run: readonly Text[], needle: string, found: Range[]): void {
+    const first = run[0];
+    if (!first) return;
+    const hay = run.map((node) => node.data).join("").toLocaleLowerCase();
+    let at = 0;
+    let start = 0;
+    const locate = (offset: number, atEnd: boolean): [Text, number] => {
+      while (at < run.length - 1 && (atEnd ? offset > start + run[at]!.length : offset >= start + run[at]!.length)) start += run[at++]!.length;
+      return [run[at]!, Math.min(offset - start, run[at]!.length)];
+    };
+    for (let i = hay.indexOf(needle); i >= 0 && found.length < MAX_MATCHES; i = hay.indexOf(needle, i + needle.length)) {
+      const range = first.ownerDocument.createRange();
+      range.setStart(...locate(i, false));
+      range.setEnd(...locate(i + needle.length, true));
+      found.push(range);
+    }
   }
 
   private select(index: number): MatchCount {

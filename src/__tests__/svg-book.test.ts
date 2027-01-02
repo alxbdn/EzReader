@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { isBookPath, isScrollingPage, openBook } from "../books";
+import { isBookPath, openBook } from "../books";
 import { DataUrls, EpubError } from "../epub-book";
 import { printableHtml } from "../epub-pdf";
 import { isImagePath } from "../pictures";
@@ -16,9 +16,9 @@ async function read(text: string) {
 }
 
 describe("SVG pictures", () => {
-  it("open in the scrolling reader, not as a new PDF", () => {
+  it("open in the scrolling reader, not as a new PDF", async () => {
     expect(isBookPath("C:\\Plans\\Network.SVG")).toBe(true);
-    expect(isScrollingPage("/plans/network.drawio.svg")).toBe(true);
+    expect((await read(svg('viewBox="0 0 10 10"'))).book.scrolls).toBe(true);
     expect(isImagePath("/plans/network.svg")).toBe(false);
   });
 

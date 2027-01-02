@@ -54,7 +54,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
 
 describe("book formats", () => {
   it("knows which files the reader opens", () => {
-    for (const p of ["a.epub", "B.CBZ", "notes.txt", "page.html", "page.HTM"]) expect(isBookPath(p)).toBe(true);
+    for (const p of ["a.epub", "B.CBZ", "notes.txt", "page.html", "page.HTM", "main.py", "server.GO", "Dockerfile", ".gitignore"]) expect(isBookPath(p)).toBe(true);
     for (const p of ["a.pdf", "a.zip", "a.mobi", "a.docx"]) expect(isBookPath(p)).toBe(false);
   });
 
