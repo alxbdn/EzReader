@@ -65,6 +65,7 @@ import { backgroundColorFrom, matchPdfFont, textColorFrom } from "./font-match";
 import { setSelectionPillLabels, type CanvasOverlay, type PageTextItem } from "./canvas-overlay";
 import { colorName } from "./tool-row";
 import { RedactFinder, type RedactTarget } from "./redact-finder";
+import { createRedaction } from "./redaction";
 import { fitWithin, isImagePath, openKind, type Picture } from "./pictures";
 import {
   openPagesDialog,
@@ -192,27 +193,7 @@ async function newTempPath(suffix: string): Promise<string> {
 const activeDoc = new ActiveDocument(
   {
     saveAnnotated: saveAnnotatedPdf,
-    redact: async (input, output, redactions) => {
-      const marks = redactions.map((r) => ({
-        page: r.page,
-        x: r.x,
-        y: r.y,
-        width: r.width,
-        height: r.height,
-        ...(r.shape ? { shape: r.shape } : {}),
-        ...(r.points ? { points: r.points } : {}),
-        ...(r.text ? { text: r.text } : {}),
-      }));
-      const terms = [...new Set(redactions.map((r) => r.text?.trim()).filter((t): t is string => !!t))];
-      const fallback = await redactPages(input, output, [], marks, terms);
-      if (fallback && fallback.length > 0) {
-        const need = new Set(fallback);
-        const rasterMarks = redactions.filter((r) => need.has(r.page));
-        const rendered = await renderRedactedPages(input, rasterMarks);
-        const left = await redactPages(input, output, rendered, marks, terms);
-        if (left.length > 0) throw new Error(`Redaction incomplete on page ${left.join(", ")}`);
-      }
-    },
+    redact: createRedaction({ redactPages, renderRedactedPages }),
     tempPath: newTempPath,
     encrypt: encryptPdf,
     openForDisplay,

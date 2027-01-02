@@ -10,6 +10,7 @@
     list_system_fonts: () => opts.fonts ?? [],
     open_for_display: () => ({ annotations: opts.annotations ?? [], workingCopy: false }),
     strip_annotation_streams: () => false,
+    redact_pages: () => [],
     temp_tag: () => "visual",
     is_default_pdf_reader: () => opts.defaultReader ?? true,
     quick_look_state: () => ({ available: true, enabled: true }),
