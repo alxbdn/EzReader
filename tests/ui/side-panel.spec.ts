@@ -12,12 +12,14 @@ const edges = (page: Page, selector: string) => page.locator(selector).first().e
 
 test("the bookmarks and the pages fold, and stay folded in the next session", async ({ page }) => {
   await start(page, { doc: true });
-  const tip = page.locator(".sb-bookmarks .sb-marks-empty");
+  const mark = page.locator(".sb-bookmarks .sb-mark");
   const thumbs = page.locator(".page-sidebar-list");
   await expect(page.locator(".side-tabs .sb-chevron")).toHaveCount(0);
 
+  await page.locator("#viewer-scroll .page-mark").first().click();
+  await expect(mark).toBeVisible();
   await title(page, "bookmarks").click();
-  await expect(tip).toBeHidden();
+  await expect(mark).toBeHidden();
   await expect(thumbs).toBeVisible();
   await title(page, "pages").click();
   await expect(thumbs).toBeHidden();
@@ -25,10 +27,24 @@ test("the bookmarks and the pages fold, and stay folded in the next session", as
 
   await page.reload();
   await expect(title(page, "pages")).toBeVisible();
-  await expect(tip).toBeHidden();
+  await expect(mark).toHaveCount(1);
+  await expect(mark).toBeHidden();
   await expect(thumbs).toBeHidden();
   await title(page, "pages").click();
   await expect(thumbs).toBeVisible();
+  await expect(title(page, "bookmarks")).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the bookmarks and the annotations are folded while they are empty", async ({ page }) => {
+  await start(page, { doc: true });
+  for (const section of ["bookmarks", "annotations"]) await expect(title(page, section)).toHaveAttribute("aria-expanded", "false");
+  await title(page, "annotations").click();
+  await expect(page.locator(".sb-annotations .sb-marks-empty")).toHaveText("No annotations yet.");
+  await expect(page.locator(".sb-annotations .sb-marks-empty")).toBeVisible();
+
+  await page.keyboard.press("Control+b");
+  await expect(page.locator(".sb-bookmarks .sb-mark")).toBeVisible();
+  await page.keyboard.press("Control+b");
   await expect(title(page, "bookmarks")).toHaveAttribute("aria-expanded", "false");
 });
 

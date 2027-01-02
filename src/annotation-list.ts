@@ -113,6 +113,7 @@ export class AnnotationList {
     this.items = readingOrder(this.hooks.list());
     this.listEl.hidden = this.items.length === 0;
     this.emptyEl.hidden = this.items.length > 0;
+    this.section.setEmpty(this.items.length === 0);
     this.section.el.classList.toggle("locked", this.hooks.locked());
     this.renderWindow();
   }

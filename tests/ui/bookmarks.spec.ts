@@ -26,6 +26,9 @@ test("click the corner of a page to add and remove a bookmark", async ({ page })
 
   await corner(page, 1).click();
   await expect(corner(page, 1)).not.toHaveClass(/\bon\b/);
+  await expect(row(page, 1)).toHaveCount(0);
+  await expect(tip).toBeHidden();
+  await page.locator(".sb-bookmarks .sb-title").click();
   await expect(tip).toBeVisible();
 });
 

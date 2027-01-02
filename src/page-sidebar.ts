@@ -571,6 +571,7 @@ export class PageSidebar {
     this.marksList.scrollTop = scrollTop;
     this.marks.label.hidden = false;
     this.marksEmpty.hidden = entries.length > 0;
+    this.marks.setEmpty(entries.length === 0);
   }
 
   private pageLabel(page: number): string {

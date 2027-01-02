@@ -32,6 +32,36 @@ describe("FoldingSection", () => {
   });
 });
 
+describe("an empty FoldingSection", () => {
+  it("is folded, and unfolds when something comes in", () => {
+    const section = new FoldingSection("bookmarks");
+    section.setEmpty(true);
+    expect([section.folded, title(section.el).getAttribute("aria-expanded")]).toEqual([true, "false"]);
+    section.setEmpty(false);
+    expect(section.folded).toBe(false);
+    section.setEmpty(true);
+    expect(section.folded).toBe(true);
+  });
+
+  it("shows its tip on a click, without a trace in the next session", () => {
+    const section = new FoldingSection("bookmarks");
+    section.setEmpty(true);
+    title(section.el).click();
+    expect(section.folded).toBe(false);
+    title(section.el).click();
+    expect(section.folded).toBe(true);
+    expect(new FoldingSection("bookmarks").folded).toBe(false);
+  });
+
+  it("stays folded when something comes in after the person folded it", () => {
+    const section = new FoldingSection("bookmarks");
+    title(section.el).click();
+    section.setEmpty(true);
+    section.setEmpty(false);
+    expect(section.folded).toBe(true);
+  });
+});
+
 describe("PageSidebar sections", () => {
   it("unfolds the pages for a command that needs them", () => {
     const root = document.createElement("aside");
