@@ -2,7 +2,6 @@ import { createMessages } from "./messages";
 import { setUpCompress } from "./compress-flow";
 import { DerivedFiles } from "./derived-files";
 import { AudioExport, type SpokenDocument } from "./audio-export";
-import type { ReadAloudPlayer } from "./read-aloud-player";
 import { setUpExport } from "./export-flow";
 import { LiveText } from "./live-text";
 import { withPdfFile } from "./pdf-file-render";
@@ -20,7 +19,7 @@ import { WatermarkModal } from "./watermark-modal";
 import { IdentifyModal } from "./identify-modal";
 import { setUpCopyTracking } from "./copy-tracking";
 import { AdjustView, type PageSetting } from "./adjust-view";
-import { Toolbar, type AppMode, type ReaderTool } from "./toolbar";
+import { Toolbar, type AppMode } from "./toolbar";
 import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
 import { ExportModal } from "./export-modal";
@@ -144,17 +143,18 @@ import { AppWindow } from "./app-window";
 import { mountWelcomeCards } from "./welcome-cards";
 import { mountWelcomeMotion } from "./welcome-motion";
 import { mountWindowControls } from "./window-controls";
-import { menuOwnsKey, type OpenReader } from "./mac-menu";
+import { menuOwnsKey } from "./mac-menu";
 import { InfoPanel } from "./info-panel";
 import { SmoothWheelScroller, normalizeWheelDelta } from "./wheel-scroll";
 import { tempDir, basename } from "@tauri-apps/api/path";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ViewZoom, wheelFactor } from "./view-zoom";
+import { ViewZoom } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
+import { PdfOnScreen } from "./pdf-on-screen";
 import { PdfReadAloud } from "./pdf-read-aloud";
 import { WebPageReader } from "./web-page-reader";
 import { openBook, type BookReader, type SpokenReaderDeps } from "./books";
-import type { Spread } from "./view-controls";
+import { runOnScreen, showInfo, showLayout, type ScreenDocument, type ScreenWindow } from "./screen-document";
 import { codeLanguage } from "./code-files";
 import { EpubError, type Book } from "./epub-book";
 import { SharedDocument, type ParkedTab } from "./shared-document";
@@ -261,7 +261,7 @@ const activeDoc = new ActiveDocument(
       void offerTour();
     },
     refreshInfo: async () => {
-      if (infoPanel.isOpen) await showInfo();
+      if (infoPanel.isOpen) await showInfo(pdfOnScreen, screenWindow);
     },
     setPageSelection: (pages) => pageSidebar.setSelection(pages),
     setSidebarBusy: (busy) => pageSidebar.setBusy(busy),
@@ -735,11 +735,6 @@ const { openWatermark, openIdentify } = setUpCopyTracking({
 let canReadAloud = false;
 let canConvertBooks = false;
 
-function hush(player: ReadAloudPlayer): Promise<void> {
-  player.stop();
-  return player.reading.atRest;
-}
-
 function spokenPdf(): SpokenDocument | null {
   const onScreen = pdfReadAloud.textOnScreen();
   return onScreen && {
@@ -748,17 +743,12 @@ function spokenPdf(): SpokenDocument | null {
       const scans = new LiveText(readScannedText);
       return use(pdfReadAloud.textOf(doc, (page) => scans.read(page, page.rotate, () => true)));
     }),
-    quiet: () => hush(pdfReadAloud.player),
+    quiet: () => pdfReadAloud.player.quiet(),
   };
 }
 
-function spokenBook(): SpokenDocument | null {
-  const onScreen = epubReader.textOnScreen();
-  return onScreen && { onScreen, read: (use) => use(onScreen), quiet: () => hush(epubReader.readAloud) };
-}
-
 const audioExport = new AudioExport({
-  document: () => (openReader() ? spokenBook() : spokenPdf()),
+  document: () => onScreen().spoken(),
   language: () => settingsModal.getSettings().language,
   host: { ...voiceHost, ...audioHost },
   backend: tauriBackend,
@@ -775,8 +765,8 @@ const exportFlow = setUpExport({
     const reader = openReader();
     return reader ? {
       stem: bookStem(reader),
-      pageCount: epubReader.pageCount,
-      hasText: reader === epubReader && epubReader.hasText,
+      pageCount: reader.audioPages ?? 0,
+      hasText: reader.audioPages !== null,
       canConvert: canConvertBooks,
       toPdf: convertEpubToPdf,
     } : null;
@@ -907,16 +897,7 @@ pageSidebar.onSelectionChange(() => workbench.refreshRotate());
 const infoPanel = new InfoPanel(document.getElementById("app")!);
 infoPanel.onClose = () => toolbar.setInfoOpen(false);
 
-async function showInfo(): Promise<void> {
-  const doc = viewer.document;
-  if (!doc) return;
-  const s = settingsModal.getSettings();
-  const name = activeDoc.displayName ?? "";
-  toolbar.setInfoOpen(true);
-  const path = activeDoc.sourcePath;
-  const fonts = async () => (path ? await listPdfFonts(path, activeDoc.filePassword) : []);
-  await infoPanel.show(doc, name, getTranslations(s.language), s.language, fonts);
-}
+const screenWindow: ScreenWindow = { toolbar, info: infoPanel, language: () => settingsModal.getSettings().language };
 
 const relabelWindowControls = mountWindowControls(document.getElementById("menubar-row")!, () => {
   const t = getTranslations(settingsModal.getSettings().language);
@@ -929,17 +910,14 @@ const relabelWindowControls = mountWindowControls(document.getElementById("menub
 });
 
 setInflateFallback(inflateRaw);
-const readerDeps = (kind: () => OpenReader): SpokenReaderDeps => ({
+const readerDeps: SpokenReaderDeps = {
   openUrl: (url) => void openExternalUrl(url).catch(() => {}),
   titleChanged: (title) => {
     sideTabs.setRenamable(!title);
     placeSideTabs();
-    if (title) toolbar.updateLayout(...spreadLayout(kind() === "book" ? epubReader.spreadState : "1"));
-    else {
-      if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-      toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
-    }
-    showReaderTools(title === null ? null : kind());
+    if (!title && infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
+    showLayout(onScreen(), toolbar);
+    showReaderTools();
     if (title) {
       toolbar.setDocTitle(title, false);
       docs.sync();
@@ -948,7 +926,7 @@ const readerDeps = (kind: () => OpenReader): SpokenReaderDeps => ({
     }
   },
   closeRequested: () => void closeActiveTab(),
-  toolsChanged: () => { if (openReader()) showReaderTools(kind()); },
+  toolsChanged: () => { if (openReader()) showReaderTools(); },
   zoomChanged: (percent) => toolbar.showZoom(percent),
   forwardKey: (e) => {
     document.dispatchEvent(new KeyboardEvent("keydown", {
@@ -958,12 +936,8 @@ const readerDeps = (kind: () => OpenReader): SpokenReaderDeps => ({
   search: toolbar.search,
   notify: (text, isError) => showToast(text, isError),
   voiceHost,
-});
-const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
-  ...readerDeps(() => "book"),
-  spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
-});
-void epubReader.readAloud.detect();
+};
+const epubReader = new EpubReader(document.getElementById("epub-reader")!, readerDeps);
 const pdfReadAloud = new PdfReadAloud({
   pdf: viewer,
   scroller: viewerScroll,
@@ -979,47 +953,37 @@ toolbar.setSpeaker(pdfReadAloud.player.opener);
 const voicesDetected = pdfReadAloud.player.detect();
 void voicesDetected.then((available) => {
   canReadAloud = available;
-  epubReader.setVoices(available);
+  if (available) readers.forEach((r) => r.allowExport("audio"));
   toolbar.showReadAloud(available);
 });
-const webPageReader: WebPageReader = new WebPageReader(
-  document.getElementById("web-page-reader")!,
-  readerDeps(() => (webPageReader.canBeHeard ? "Markdown file" : "web page")),
-);
-void webPageReader.readAloud.detect();
-const readers: readonly (EpubReader | WebPageReader)[] = [epubReader, webPageReader];
+const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps);
+const readers: readonly BookReader[] = [epubReader, webPageReader];
+readers.forEach((r) => void r.readAloud.detect());
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
+const pdfOnScreen = new PdfOnScreen({
+  viewer,
+  zoom,
+  search: pdfSearch,
+  readAloud: pdfReadAloud.player,
+  center: viewerCenter,
+  defaultZoom: applyDefaultZoom,
+  name: () => activeDoc.displayName ?? "",
+  fonts: async () => (activeDoc.sourcePath ? await listPdfFonts(activeDoc.sourcePath, activeDoc.filePassword) : []),
+  spoken: spokenPdf,
+});
+const onScreen = (): ScreenDocument => openReader() ?? pdfOnScreen;
 
-function showReaderTools(kind: OpenReader | null): void {
+function showReaderTools(): void {
   const reader = openReader();
-  const tools = new Set<ReaderTool>();
-  if (reader) {
-    tools.add("zoom");
-    if (reader.canBeHeard) tools.add("read-aloud");
-    if (reader.canSearch) tools.add("search");
-    if (reader.canExport) tools.add("export");
-    if (kind === "book") for (const tool of ["brightness", "pages", "info"] as const) tools.add(tool);
-    reader.panel.setOpen(pageSidebar.visible);
-  }
-  toolbar.setSpeaker((reader?.canBeHeard ? reader.readAloud : pdfReadAloud.player).opener);
-  toolbar.setReader(reader ? kind : null, tools);
-  workbench.showBookTools(kind === "book" ? epubReader.tools : null);
-}
-
-function spreadLayout(spread: Spread): [number, "vertical", boolean] {
-  return [spread === "1" ? 1 : 2, "vertical", spread === "2-even"];
-}
-
-function showBookInfo(): void {
-  const s = settingsModal.getSettings();
-  const t = getTranslations(s.language);
-  toolbar.setInfoOpen(true);
-  infoPanel.showRows(t.infoTitle ?? "Document info", epubReader.infoRows(t, s.language));
+  reader?.panel.setOpen(pageSidebar.visible);
+  toolbar.setSpeaker((reader?.can.has("read-aloud") ? reader : pdfOnScreen).readAloud.opener);
+  toolbar.setReaderTools(reader?.can);
+  workbench.showBookTools(reader?.tools ?? null);
 }
 
 void canPrintHtmlToPdf().then((can) => {
   canConvertBooks = can;
-  readers.forEach((r) => r.setCanConvert(can));
+  if (can) readers.forEach((r) => r.allowExport("pdf"));
 }).catch(() => {});
 
 function bookStem(reader: BookReader): string {
@@ -1275,8 +1239,8 @@ async function goToFirstField(): Promise<void> {
   field.focus({ preventScroll: true });
 }
 
-toolbar.search.onSearch((query) => { if (!openReader()) void pdfSearch.search(query); });
-toolbar.search.onStep((dir) => { if (!openReader()) pdfSearch.step(dir); });
+toolbar.search.onSearch((query) => onScreen().search(query));
+toolbar.search.onStep((dir) => onScreen().searchStep(dir));
 
 function setWelcomeVisible(visible: boolean): void {
   const el = document.getElementById("welcome-screen");
@@ -1813,50 +1777,17 @@ toolbar.on(async (e) => {
 
     case "zoom-in":
     case "zoom-out":
-      { const reader = openReader(); if (reader) { reader.zoomStep(e.type === "zoom-in" ? 1 : -1); break; } }
-      await zoom.step(e.type === "zoom-in" ? 1 : -1);
-      break;
-
     case "zoom-reset":
-      { const reader = openReader(); if (reader) { reader.fitPage(); break; } }
-      await applyDefaultZoom();
-      break;
-
     case "zoom-wheel":
-      { const reader = openReader(); if (reader) { reader.zoomBy(wheelFactor(e.px)); break; } }
-      zoom.wheelBy(e.px, viewerCenter());
-      break;
-
     case "zoom-set":
-      { const reader = openReader(); if (reader) { reader.setZoom(e.scale / CSS_UNITS); break; } }
-      await zoom.set(e.scale);
-      break;
-
+    case "zoom-real":
     case "fit-width":
     case "fit-height":
-      await zoom.toggleFit(e.type);
-      break;
-
-    case "zoom-real":
-      await zoom.actualSize();
-      break;
-
     case "columns":
-      if (epubReader.isOpen) { epubReader.setSpread(e.n === 1 ? "1" : e.even ? "2-even" : "2-odd"); break; }
-      viewer.setColumns(e.n, e.even ?? false);
-      if (e.n != null && viewer.scrollMode === "horizontal") viewer.setScrollMode("vertical");
-      toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
-      break;
-
     case "scroll-mode":
-      viewer.setScrollMode(e.mode);
-      toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
-      break;
-
     case "info":
-      if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-      else if (epubReader.isOpen) showBookInfo();
-      else await showInfo();
+    case "read-aloud":
+      await runOnScreen(e, onScreen(), screenWindow);
       break;
 
     case "export":
@@ -1990,10 +1921,6 @@ toolbar.on(async (e) => {
       await startPresentation();
       break;
 
-    case "read-aloud":
-      await (readers.find((r) => r.isOpen)?.readAloud ?? pdfReadAloud.player).toggle();
-      break;
-
     case "fullscreen":
       await thisWindow.toggleFullscreen();
       break;
@@ -2068,8 +1995,7 @@ async function startPresentation(): Promise<void> {
 document.addEventListener("keydown", async (e) => {
   if (menuOwnsKey(e)) return;
   const typingHere = (document.activeElement as HTMLElement | null)?.matches?.("input, textarea, select, [contenteditable]") ?? false;
-  const keysOwner = openReader() ?? pdfReadAloud.player;
-  if (!typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && keysOwner.handleKey(e)) {
+  if (!typingHere && !e.defaultPrevented && document.querySelector(".modal-backdrop:not(.hidden)") === null && onScreen().handleKey(e)) {
     e.preventDefault();
     e.stopImmediatePropagation();
     return;

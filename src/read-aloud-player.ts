@@ -201,6 +201,11 @@ export class ReadAloudPlayer {
     this.render();
   }
 
+  quiet(): Promise<void> {
+    this.stop();
+    return this.reading.atRest;
+  }
+
   demonstrate(on: boolean, unfolded = false): void {
     if (on === this.demo) return;
     if (on) {

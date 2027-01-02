@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
 import { getTranslations } from "../i18n";
-import { Toolbar } from "../toolbar";
+import { Toolbar, type ReaderTool } from "../toolbar";
 
 const entries = () => [...document.querySelectorAll<HTMLButtonElement>(".menu-dropdown .menu-entry")];
 const marked = () => entries().filter((e) => e.getAttribute("aria-checked") === "true").map((e) => e.textContent);
@@ -20,11 +20,11 @@ describe("the bar of tools", () => {
   it("keeps every tool in place, and greys out the ones without a use", () => {
     expect(grey()).toEqual([".mode-segment", ".tb-save", ".tb-export", ".zoom-control", ".search-pill"]);
     expect(inert(".panel-toggle")).toBeFalsy();
-    toolbar.setReader("Markdown file", new Set(["zoom", "search"] as const));
+    toolbar.setReaderTools(new Set(["zoom", "search"] as const));
     expect(grey()).toEqual([".mode-segment", ".tb-save", ".tb-export"]);
     toolbar.showZoom(125);
     expect(document.querySelector(".zoom-label")!.textContent).toBe("125 %");
-    toolbar.setReader(null);
+    toolbar.setReaderTools();
     toolbar.setLoaded(true);
     expect(grey()).toEqual([]);
   });
@@ -35,13 +35,27 @@ describe("the bar of tools", () => {
     expect(document.querySelector(".panel-toggle")!.nextElementSibling).toBe(pdf);
     expect(pdf.inert).toBe(true);
     toolbar.setSpeaker(book);
-    toolbar.setReader("book", new Set(["read-aloud"] as const));
+    toolbar.setReaderTools(new Set(["read-aloud"] as const));
     expect(document.querySelector(".panel-toggle")!.nextElementSibling).toBe(book);
     expect([pdf.isConnected, book.inert]).toEqual([false, false]);
   });
 });
 
 describe("menus of the title bar", () => {
+  it("opens only the lines that the reader on the screen can use", () => {
+    const usable = () => entries().filter((e) => !e.disabled).map((e) => e.querySelector(".menu-label")!.textContent);
+    const always = usable();
+    const added = (...tools: ReaderTool[]) => {
+      toolbar.setReaderTools(new Set(tools));
+      return usable().filter((label) => !always.includes(label));
+    };
+    expect(added("zoom", "panel")).toEqual(["Zoom in", "Zoom out", "Actual size", "Page thumbnails"]);
+    expect(added("export")).toEqual([]);
+    expect(added("export-menu", "pages", "read-aloud")).toEqual(["Export…", "One page per row", "Two pages (odd on left)", "Two pages (even on left)", "Read aloud"]);
+    toolbar.setReaderTools();
+    expect(usable()).toEqual(always);
+  });
+
   it("has an icon on every line", () => {
     expect(entries().length).toBeGreaterThan(30);
     expect(entries().filter((e) => !e.querySelector(".menu-icon svg"))).toEqual([]);

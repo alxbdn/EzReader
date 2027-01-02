@@ -62,12 +62,6 @@ export class ReadingFrame {
       title: () => layout.title(),
       room: () => layout.room(),
     });
-    deps.search.onSearch((query) => { if (this.opened) this.showCount(query, layout.find(query)); });
-    deps.search.onStep((dir) => {
-      if (!this.opened) return;
-      const count = layout.step(dir);
-      if (count.total > 0) this.showCount(deps.search.query, count);
-    });
   }
 
   get document(): Document | null { return this.el.contentDocument; }
@@ -123,6 +117,16 @@ export class ReadingFrame {
     this.urls = new ResourceUrls();
     this.root.hidden = true;
     this.deps.titleChanged(null);
+  }
+
+  search(query: string): void {
+    if (this.opened) this.showCount(query, this.layout.find(query));
+  }
+
+  searchStep(dir: 1 | -1): void {
+    if (!this.opened) return;
+    const count = this.layout.step(dir);
+    if (count.total > 0) this.showCount(this.deps.search.query, count);
   }
 
   handleKey(e: KeyboardEvent, inFrame = false): boolean {

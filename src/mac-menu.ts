@@ -1,15 +1,14 @@
 import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Translations } from "./i18n";
-
-export type OpenReader = "book" | "web page" | "Markdown file";
+import type { ReaderTool } from "./toolbar";
 
 export interface NativeMenuItem {
   label: keyof Translations;
   shortcut?: string;
   action: () => void;
   requiresDoc?: boolean;
-  readers?: readonly OpenReader[];
+  tool?: ReaderTool;
   mark?: { id: string; kind: "radio" | "check" };
   appMenu?: boolean;
 }
@@ -51,7 +50,7 @@ export class MacMenu {
   private marks = new Map<string, CheckMenuItem>();
   private submenus: [Submenu, keyof Translations][] = [];
   private loaded = false;
-  private reader: OpenReader | null = null;
+  private tools: ReadonlySet<ReaderTool> = new Set();
   private ready: Promise<void>;
   private menu: Menu | null = null;
 
@@ -154,15 +153,15 @@ export class MacMenu {
     this.syncEnabled();
   }
 
-  setReader(reader: OpenReader | null): void {
-    this.reader = reader;
+  setReaderTools(tools: ReadonlySet<ReaderTool>): void {
+    this.tools = tools;
     this.syncEnabled();
   }
 
   private syncEnabled(): void {
     void this.ready.then(async () => {
       for (const { item, def } of this.entries) {
-        if (def.requiresDoc) await item.setEnabled(this.loaded || (this.reader !== null && def.readers?.includes(this.reader) === true));
+        if (def.requiresDoc) await item.setEnabled(this.loaded || (def.tool !== undefined && this.tools.has(def.tool)));
       }
     });
   }

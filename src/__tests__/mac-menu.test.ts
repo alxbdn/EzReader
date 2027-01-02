@@ -143,6 +143,20 @@ describe("mac menu", () => {
     expect(entry(sub("Fichier"), "menuSave").enabled).toBe(false);
   });
 
+  it("opens the lines that the reader on the screen can use", async () => {
+    const menu = new MacMenu([{ id: "view", label: "menuView", items: [
+      { label: "menuZoomIn", requiresDoc: true, tool: "zoom", action: () => {} },
+      { label: "menuFitWidth", requiresDoc: true, action: () => {} },
+    ] }], {} as Translations);
+    const enabled = () => ["menuZoomIn", "menuFitWidth"].map((label) => entry(sub("view"), label).enabled);
+    menu.setReaderTools(new Set(["zoom"] as const));
+    await flush();
+    expect(enabled()).toEqual([true, false]);
+    menu.setReaderTools(new Set());
+    await flush();
+    expect(enabled()).toEqual([false, false]);
+  });
+
   it("claims the Command shortcuts the menu handles", async () => {
     const key = (k: string, over: Partial<KeyboardEventInit> = {}) => new KeyboardEvent("keydown", { key: k, metaKey: true, ...over });
     build();

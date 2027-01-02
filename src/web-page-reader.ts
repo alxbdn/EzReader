@@ -1,4 +1,4 @@
-import type { BookReader, Place, SpokenReaderDeps } from "./books";
+import type { BookExport, BookReader, Place, SpokenReaderDeps } from "./books";
 import { ContentsTree } from "./contents-tree";
 import type { Book, TocEntry } from "./epub-book";
 import { fileNameOf } from "./file-paths";
@@ -9,9 +9,12 @@ import { PageSpeech } from "./page-speech";
 import type { ReadAloudPlayer } from "./read-aloud-player";
 import { ReaderPanel } from "./reader-panel";
 import { ReadingFrame, type Point } from "./reading-frame";
+import type { PageLayout } from "./screen-document";
 import { READ_ALOUD_CSS } from "./spoken-marks";
 import { MATCH_CSS, TextMatches } from "./text-matches";
+import type { ReaderTool } from "./toolbar";
 import { isDarkTheme } from "./view-controls";
+import { wheelFactor } from "./view-zoom";
 import FONTS_CSS_URL from "./styles/fonts.css?url";
 
 const ZOOM_KEY = "ezreader.web.zoom";
@@ -40,6 +43,8 @@ function storedZoom(): number {
 
 export class WebPageReader implements BookReader {
   readonly kind = "page";
+  readonly audioPages = null;
+  readonly layout: PageLayout = { columns: 1, scroll: "vertical", even: false };
   readonly panel = new ReaderPanel();
   private book: Book | null = null;
   private path = "";
@@ -62,7 +67,7 @@ export class WebPageReader implements BookReader {
       title: () => this.title,
       room: () => this.frame.el,
       speech: () => this.openSpeech(),
-      canSearch: () => this.canSearch,
+      canSearch: () => this.can.has("search"),
       find: (query) => this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0),
       step: (dir) => this.matches.step(dir),
       zoomStep: (dir, at) => this.zoomStep(dir, at),
@@ -76,9 +81,15 @@ export class WebPageReader implements BookReader {
     new MutationObserver(() => this.applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   }
 
-  get canBeHeard(): boolean { return this.book?.readsAloud === true; }
-  get canSearch(): boolean { return this.picture === null; }
-  get canExport(): boolean { return this.canConvert && this.book?.isText !== true; }
+  get can(): ReadonlySet<ReaderTool> {
+    const can = new Set<ReaderTool>(["zoom", "panel"]);
+    if (this.canBeHeard) can.add("read-aloud");
+    if (!this.picture) can.add("search");
+    if (this.canConvert && this.book?.isText !== true) can.add("export");
+    return can;
+  }
+
+  private get canBeHeard(): boolean { return this.book?.readsAloud === true; }
   get isOpen(): boolean { return this.book !== null; }
   get current(): Book | null { return this.book; }
   get file(): string { return this.path; }
@@ -88,8 +99,10 @@ export class WebPageReader implements BookReader {
   }
   get title(): string { return (!this.book?.isText && this.book?.info.title) || fileNameOf(this.path) || this.path; }
 
-  setCanConvert(can: boolean): void {
-    this.canConvert = can;
+  spoken(): null { return null; }
+
+  allowExport(to: BookExport): void {
+    if (to === "pdf") this.canConvert = true;
     this.deps.toolsChanged();
   }
 
@@ -152,7 +165,10 @@ export class WebPageReader implements BookReader {
 
   fitPage(): void { this.setZoom(1); }
 
-  zoomBy(factor: number): void { this.setZoom(this.scale * factor); }
+  zoomWheel(px: number): void { this.setZoom(this.scale * wheelFactor(px)); }
+
+  search(query: string): void { this.frame.search(query); }
+  searchStep(dir: 1 | -1): void { this.frame.searchStep(dir); }
 
   handleKey(e: KeyboardEvent): boolean { return this.frame.handleKey(e); }
 
