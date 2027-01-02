@@ -1,9 +1,10 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
+import { toolBar } from "./helpers";
 
 const reader = (page: Page) => page.locator("#web-page-reader");
 const picture = (page: Page) => page.frameLocator("#web-page-reader .web-page-frame").locator("img");
-const zoom = (page: Page) => reader(page).locator(".zoom-label");
+const zoom = (page: Page) => toolBar(page).locator(".zoom-label");
 const box = (page: Page) => picture(page).evaluate((el) => {
   const { left, top, width, height } = el.getBoundingClientRect();
   return { left, top, width, height, window: el.ownerDocument.documentElement.clientWidth };
@@ -33,9 +34,8 @@ test.describe("SVG pictures", () => {
     expect(width / height).toBeCloseTo(1.5, 1);
     await expect(page).toHaveTitle(/^plan\.svg/);
     expect(outside).toEqual([]);
-    await expect(reader(page).locator(".search-pill")).toBeHidden();
+    for (const tool of [".search-pill", ".tb-export"]) await expect(toolBar(page).locator(tool)).toHaveJSProperty("inert", true);
     await expect(reader(page).locator(".sb-contents")).toBeHidden();
-    await expect(reader(page).locator(".epub-actions")).toBeHidden();
   });
 
   test("zoom around the pointer and keep the zoom of web pages", async ({ page }) => {
@@ -79,7 +79,7 @@ test.describe("SVG pictures", () => {
 
   test("offer a PDF where the system can print one", async ({ page }) => {
     await openPlan(page, PLAN, {}, { canPrintHtml: true });
-    await expect(reader(page).getByTitle("Save as PDF")).toBeVisible();
+    await expect(toolBar(page).locator(".tb-export")).toHaveJSProperty("inert", false);
   });
 
   test("say so when the file is not a picture", async ({ page }) => {

@@ -19,13 +19,17 @@ export interface TreeRow {
 
 const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
+function parentOf(path: string): string | null {
+  const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return at > 0 ? path.slice(0, at) : null;
+}
+
 function sorted(entries: readonly FolderEntry[]): FolderEntry[] {
   return [...entries].sort((a, b) => Number(b.folder) - Number(a.folder) || byName.compare(a.name, b.name));
 }
 
 export class OpenFolder {
   current: string | null = null;
-  folded = false;
   private readonly expanded = new Set<string>();
   private readonly children = new Map<string, readonly FolderEntry[]>();
 
@@ -52,6 +56,24 @@ export class OpenFolder {
     this.expanded.add(path);
   }
 
+  async reveal(file: string, samePath: (a: string, b: string) => boolean): Promise<string | null> {
+    const above: string[] = [];
+    let parent = parentOf(file);
+    while (parent && !samePath(parent, this.path)) {
+      above.unshift(parent);
+      parent = parentOf(parent);
+    }
+    if (!parent) return null;
+    let here = this.path;
+    for (const step of above) {
+      const entry = this.children.get(here)?.find((e) => e.folder && samePath(e.path, step));
+      if (!entry) return null;
+      if (!this.expanded.has(entry.path)) await this.toggle(entry.path);
+      here = entry.path;
+    }
+    return this.children.get(here)?.find((e) => !e.folder && samePath(e.path, file))?.path ?? null;
+  }
+
   async refresh(): Promise<boolean> {
     const before = JSON.stringify(this.rows());
     await this.read(this.path);
@@ -62,7 +84,7 @@ export class OpenFolder {
   }
 
   rows(): TreeRow[] {
-    return this.folded ? [] : this.under(this.path, []);
+    return this.under(this.path, []);
   }
 
   private async read(path: string): Promise<void> {

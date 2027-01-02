@@ -1,11 +1,12 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
 import { testBook } from "./epub-file";
-import { calls, emit, settle } from "./helpers";
+import { calls, emit, settle, toolBar } from "./helpers";
 
 const tabs = (page: Page) => page.locator(".side-tab[data-tab]");
 const pdf = (page: Page) => page.locator("#viewer-scroll .page-wrapper");
 const book = (page: Page) => page.locator("#epub-reader");
+const inert = (page: Page) => toolBar(page).locator(".read-tools").evaluate((el) => (el as HTMLElement).inert);
 const text = (page: Page) => page.locator("#web-page-reader");
 const textFrame = (page: Page) => page.frameLocator("#web-page-reader .web-page-frame");
 const NOTES = `# Notes\n\n${Array.from({ length: 80 }, (_, i) => `## Part ${i}\n\nSome words.\n`).join("\n")}`;
@@ -20,7 +21,7 @@ async function openThree(page: Page) {
     await page.route(`**/__fixtures__/${name}`, (route) => route.fulfill({ body, contentType: "application/octet-stream" }));
   }
   await drop(page, "/work/novel.epub");
-  await expect(book(page).locator(".epub-position")).toHaveText(/^1 \/ \d+$/);
+  await expect(toolBar(page).locator(".epub-position")).toHaveText(/^1 \/ \d+$/);
   await drop(page, "/work/notes.md");
   await expect(textFrame(page).locator("h1")).toHaveText("Notes");
 }
@@ -32,19 +33,22 @@ test.describe("one window for every kind of document", () => {
     await expect(tabs(page)).toContainText(["pdf14-mixed-sizes-rotated.pdf", "Test Book", "notes.md"]);
     await expect(tabs(page).nth(2)).toHaveClass(/active/);
     await expect(text(page).locator(".side-tabs")).toBeVisible();
-    await expect(page.locator("#context-toolbar")).toBeHidden();
+    const bar = (await toolBar(page).boundingBox())!;
+    expect(await inert(page)).toBe(true);
     expect(await calls(page)).not.toContain("open_file_in_new_window");
 
     await tabs(page).nth(1).click();
     await expect(book(page).locator(".side-tabs")).toBeVisible();
     await expect(text(page)).toBeHidden();
+    expect(await toolBar(page).boundingBox()).toEqual(bar);
     await expect(page).toHaveTitle(/^Test Book/);
 
     await tabs(page).first().click();
     await expect(pdf(page)).toHaveCount(4);
     await expect(book(page)).toBeHidden();
     await expect(page.locator("#page-sidebar .side-tabs")).toBeVisible();
-    await expect(page.locator("#context-toolbar")).toBeVisible();
+    expect(await toolBar(page).boundingBox()).toEqual(bar);
+    expect(await inert(page)).toBe(false);
     await expect(page).toHaveTitle(/^pdf14-mixed-sizes-rotated/);
   });
 
@@ -71,7 +75,7 @@ test.describe("one window for every kind of document", () => {
 
   test("the left panel stays closed from one document to the next", async ({ page }) => {
     await openThree(page);
-    await text(page).getByRole("button", { name: "Show or hide the left panel" }).click();
+    await toolBar(page).locator(".panel-toggle").click();
     await expect(text(page).locator(".epub-toc")).toBeHidden();
     await page.keyboard.press("Control+Tab");
     await expect(pdf(page)).toHaveCount(4);

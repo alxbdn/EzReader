@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
+import { toolBar } from "./helpers";
 
 const reader = (page: Page) => page.locator("#web-page-reader");
 const frame = (page: Page) => page.frameLocator("#web-page-reader .web-page-frame");
@@ -91,11 +92,13 @@ test.describe("Markdown files", () => {
     await expect(copy).not.toHaveClass(/done/);
   });
 
-  test("have no Save as PDF and no second close button, and close with Ctrl+W", async ({ page }) => {
+  test("keep the tools in place, with the export greyed out, and close with Ctrl+W", async ({ page }) => {
     await openNotes(page);
-    await expect(reader(page).getByRole("button", { name: "Show or hide the left panel" })).toBeVisible();
-    await expect(reader(page).getByTitle("Save as PDF")).toBeHidden();
-    await expect(reader(page).locator(".epub-bar").getByTitle(/Close/)).toHaveCount(0);
+    for (const tool of [".tb-export", ".mode-segment", ".read-tools"]) {
+      await expect(toolBar(page).locator(tool)).toBeVisible();
+      await expect(toolBar(page).locator(tool)).toHaveJSProperty("inert", true);
+    }
+    for (const tool of [".panel-toggle", ".search-pill", ".tb-main .zoom-control"]) await expect(toolBar(page).locator(tool)).toHaveJSProperty("inert", false);
     await page.keyboard.press("Control+w");
     await expect(reader(page)).toBeHidden();
     await expect(page.locator("#welcome-screen")).toBeVisible();
@@ -103,14 +106,14 @@ test.describe("Markdown files", () => {
 
   test("keep the contents closed for the next file and stay searchable", async ({ page }) => {
     await openNotes(page);
-    await reader(page).getByRole("button", { name: "Show or hide the left panel" }).click();
+    await toolBar(page).locator(".panel-toggle").click();
     await expect(reader(page).locator(".epub-toc")).toBeHidden();
     await page.reload();
     await expect(frame(page).locator("h1")).toBeVisible();
     await expect(reader(page).locator(".epub-toc")).toBeHidden();
     await page.keyboard.press("Control+f");
-    await reader(page).locator(".search-pill-input").fill("needle");
-    await expect(reader(page).locator(".search-pill-status")).toHaveText("1 / 1");
+    await toolBar(page).locator(".search-pill-input").fill("needle");
+    await expect(toolBar(page).locator(".search-pill-status")).toHaveText("1 / 1");
     await expect(frame(page).getByText("A needle at the end")).toBeInViewport();
   });
 });

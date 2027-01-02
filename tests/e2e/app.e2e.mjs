@@ -1011,6 +1011,10 @@ describe("system", () => {
     }
     await open("guide.pdf");
     await waitForDocument(4);
+    await click(".ws-square");
+    await waitFor("the home page", () => !document.getElementById("welcome-screen").classList.contains("hidden"));
+    await click(".ws-open");
+    await waitForDocument(4);
     for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(inside(...name.split("/")), "utf8"), text);
   });
 
@@ -1932,7 +1936,6 @@ describe("books", () => {
     assert.ok(total > 3, `expected more A4 pages than chapters, got ${total}: ${layout}`);
     await click(".epub-nav .page-nav-step:last-child");
     await waitFor("page 2", () => document.querySelector(".epub-position").textContent === `2 / ${document.querySelector(".epub-position").textContent.split(" / ")[1]}`);
-    await click("#epub-reader .epub-bar-side:first-child .tb-square");
     await driver.executeScript(() => [...document.querySelectorAll(".epub-toc-entry")].find((b) => b.textContent === "La forêt").click());
     await waitFor("chapter 2 at the top of a page", () => {
       const frame = document.querySelector(".epub-frame");

@@ -13,6 +13,34 @@ beforeEach(() => {
   toolbar.applyTranslations(getTranslations("en"));
 });
 
+describe("the bar of tools", () => {
+  const inert = (css: string) => document.querySelector<HTMLElement>(`.tb-main ${css}`)!.inert;
+  const grey = () => [".mode-segment", ".tb-save", ".tb-export", ".zoom-control", ".search-pill"].filter(inert);
+
+  it("keeps every tool in place, and greys out the ones without a use", () => {
+    expect(grey()).toEqual([".mode-segment", ".tb-save", ".tb-export", ".zoom-control", ".search-pill"]);
+    expect(inert(".panel-toggle")).toBeFalsy();
+    toolbar.setReader("Markdown file", new Set(["zoom", "search"] as const));
+    expect(grey()).toEqual([".mode-segment", ".tb-save", ".tb-export"]);
+    toolbar.showZoom(125);
+    expect(document.querySelector(".zoom-label")!.textContent).toBe("125 %");
+    toolbar.setReader(null);
+    toolbar.setLoaded(true);
+    expect(grey()).toEqual([]);
+  });
+
+  it("shows the button of the voice that reads the document on screen", () => {
+    const [pdf, book] = [document.createElement("button"), document.createElement("button")];
+    toolbar.setSpeaker(pdf);
+    expect(document.querySelector(".panel-toggle")!.nextElementSibling).toBe(pdf);
+    expect(pdf.inert).toBe(true);
+    toolbar.setSpeaker(book);
+    toolbar.setReader("book", new Set(["read-aloud"] as const));
+    expect(document.querySelector(".panel-toggle")!.nextElementSibling).toBe(book);
+    expect([pdf.isConnected, book.inert]).toEqual([false, false]);
+  });
+});
+
 describe("menus of the title bar", () => {
   it("has an icon on every line", () => {
     expect(entries().length).toBeGreaterThan(30);

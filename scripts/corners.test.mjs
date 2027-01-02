@@ -7,7 +7,7 @@ const ROUND_ON_PURPOSE = [
   ".menu-radio.marked::before",
   ".cp-knob", ".cp-hue", ".cp-hue::-webkit-slider-thumb", "::-webkit-scrollbar-thumb",
   ".adj-corner", ".adj-corner::before", ".adj-loupe", ".wm-loupe",
-  ".toast::before", ".side-tab.dirty .side-tab-icon::after", ".pw-bang", ".tour-badge",
+  ".toast::before", ".side-tab.dirty .side-tab-icon::after", ".tree-row.dirty::after", ".ws-tab.dirty .ws-open::after", ".pw-bang", ".tour-badge",
   ".color-swatch", ".color-dot", ".color-hex-chip", ".opt-chip-del", ".sel-pill-dot", ".sel-pill-swatch",
   ".read-aloud-play", ".tree-row :is(.tree-fork, .tree-end)::after",
 ];

@@ -4,7 +4,9 @@ import { CbzBook } from "./book-cbz";
 import { HtmlBook, TextBook } from "./book-text";
 import { codeLanguage } from "./code-files";
 import type { Translations } from "./i18n";
+import type { ReadAloudPlayer } from "./read-aloud-player";
 import type { ReaderPanel } from "./reader-panel";
+import type { SearchPill } from "./search-pill";
 import type { VoiceHost } from "./speaker";
 
 export const BOOK_EXTENSIONS = ["epub", "cbz", "txt", "html", "htm", "md", "markdown", "svg"] as const;
@@ -15,10 +17,10 @@ export interface BookReaderDeps {
   openUrl(url: string): void;
   titleChanged(title: string | null): void;
   closeRequested(): void;
-  convertRequested(): void;
+  toolsChanged(): void;
+  zoomChanged(percent: number): void;
   forwardKey(e: KeyboardEvent): void;
-  themeToggled(dark: boolean): void;
-  panelToggled(open: boolean): void;
+  readonly search: SearchPill;
 }
 
 export interface SpokenReaderDeps extends BookReaderDeps {
@@ -39,13 +41,18 @@ export interface BookReader {
   readonly title: string;
   readonly file: string;
   readonly place: Place | null;
+  readonly canBeHeard: boolean;
+  readonly canSearch: boolean;
+  readonly canExport: boolean;
+  readonly readAloud: ReadAloudPlayer;
   open(file: string, book: Book, place?: Place | null): Promise<void>;
   close(): void;
   zoomStep(dir: 1 | -1): void;
   fitPage(): void;
+  zoomBy(factor: number): void;
+  setZoom(scale: number): void;
   handleKey(e: KeyboardEvent): boolean;
   setCanConvert(can: boolean): void;
-  setConverting(busy: boolean): void;
   applyTranslations(t: Translations): void;
 }
 

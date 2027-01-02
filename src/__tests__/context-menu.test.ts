@@ -24,6 +24,26 @@ describe("ContextMenu", () => {
     expect(menu.el.querySelectorAll(".menu-sep")).toHaveLength(1);
   });
 
+  it("hangs under a button, closes with the same button, and removes a line", () => {
+    const menu = new ContextMenu();
+    const button = document.body.appendChild(document.createElement("button"));
+    const open = vi.fn(), remove = vi.fn();
+    const items = [{ heading: "Workspaces" }, { label: "Notes", run: open, remove: { label: "Remove from the list", run: remove } }, { label: "Add", run: vi.fn() }];
+    menu.drop(button, items);
+    expect([menu.isOpen, button.getAttribute("aria-expanded")]).toEqual([true, "true"]);
+    expect(menu.el.querySelector(".menu-heading")!.textContent).toBe("Workspaces");
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(menu.isOpen).toBe(true);
+    menu.drop(button, items);
+    expect([menu.isOpen, button.getAttribute("aria-expanded")]).toEqual([false, "false"]);
+    menu.drop(button, items);
+    menu.el.querySelector<HTMLButtonElement>(".menu-remove")!.click();
+    expect(remove).toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect([...menu.el.querySelectorAll(".menu-entry")].map((e) => e.textContent)).toEqual(["Add"]);
+    button.remove();
+  });
+
   it("closes on Escape and on a press elsewhere", () => {
     const menu = new ContextMenu();
     menu.show(0, 0, [{ label: "A", run: vi.fn() }]);

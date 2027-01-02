@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { FolderBar } from "../folder-bar";
-import { FolderPage } from "../folder-page";
 import { folderTree } from "../folder-tree";
 import { OpenFolder, type FolderEntry } from "../open-folder";
+import { WorkspaceTabs } from "../workspace-tabs";
 
 const ROOT = "/work/Project";
 
@@ -36,8 +35,13 @@ describe("an open folder", () => {
     expect(shape(folder).slice(0, 4)).toEqual([["src", "fork"], ["web", "through fork"], ["index.ts", "through through end"], ["main.rs", "through end"]]);
     await folder.toggle(`${ROOT}/src`);
     expect(folder.rows()).toHaveLength(4);
-    folder.folded = true;
-    expect(folder.rows()).toEqual([]);
+  });
+
+  it("unfolds the folders above a file, and knows the files of other folders", async () => {
+    const folder = await open(disk(files()));
+    expect(await folder.reveal(`${ROOT}/src/web/index.ts`, same)).toBe(`${ROOT}/src/web/index.ts`);
+    expect(shape(folder).slice(0, 3)).toEqual([["src", "fork"], ["web", "through fork"], ["index.ts", "through through end"]]);
+    for (const other of [`${ROOT}/gone/a.md`, `${ROOT}/src/gone.rs`, "/work/Project 2/a.md", "a.md"]) expect(await folder.reveal(other, same)).toBeNull();
   });
 
   it("follows the disk, and closes a folder that is gone", async () => {
@@ -53,14 +57,15 @@ describe("an open folder", () => {
 });
 
 describe("the tree of a folder", () => {
-  it("marks the file on screen, opens files and unfolds folders", async () => {
+  it("marks the file on screen and the files with changes, opens files and unfolds folders", async () => {
     const folder = await open(disk(files()));
     folder.current = `${ROOT}/README.md`;
     const on = { openFile: vi.fn(), toggle: vi.fn() };
-    const tree = folderTree(folder, same, on);
+    const tree = folderTree(folder, [`${ROOT}/chapter 10.md`], same, on);
     document.body.append(tree);
     const rows = [...tree.querySelectorAll<HTMLButtonElement>(".tree-row")];
     expect(rows.filter((r) => r.classList.contains("current")).map((r) => r.textContent)).toEqual(["README.md"]);
+    expect(rows.filter((r) => r.classList.contains("dirty")).map((r) => r.textContent)).toEqual(["chapter 10.md"]);
     expect(rows[1]!.title).toBe("chapter 2.md");
     rows[1]!.click();
     expect(on.openFile).toHaveBeenCalledWith(`${ROOT}/chapter 2.md`);
@@ -73,27 +78,29 @@ describe("the tree of a folder", () => {
   });
 });
 
-describe("the bar of the folders", () => {
-  it("opens a folder, removes only the one on screen, and adds one", () => {
-    const on = { open: vi.fn(), forget: vi.fn(), add: vi.fn() };
-    const bar = new FolderBar(on);
-    const [project, courses] = [{ path: ROOT, name: "Project" }, { path: "/work/Courses", name: "Courses" }];
-    bar.show([project, courses], ROOT);
-    const items = [...bar.el.querySelectorAll<HTMLElement>(".folder-item")];
-    expect(items.map((i) => [i.textContent, i.classList.contains("active"), !!i.querySelector(".folder-forget")])).toEqual([["Project", true, true], ["Courses", false, false]]);
-    items[1]!.querySelector<HTMLButtonElement>(".folder-open")!.click();
-    expect(on.open).toHaveBeenCalledWith(courses);
-    items[0]!.querySelector<HTMLButtonElement>(".folder-forget")!.click();
-    expect(on.forget).toHaveBeenCalledWith(project);
-    bar.el.querySelector<HTMLButtonElement>(".folder-add")!.click();
-    expect(on.add).toHaveBeenCalled();
-  });
-});
-
-describe("the page of a folder", () => {
-  it("says what to do", async () => {
-    const page = new FolderPage("Choose a file");
-    expect((await page.chapter(0)).body.textContent).toBe("Choose a file");
-    await expect(page.chapter(1)).rejects.toThrow();
+describe("the tabs of the workspaces", () => {
+  it("shows the house, the list and one tab per workspace, with a cross on the one on screen", async () => {
+    const on = { home: vi.fn(), menu: vi.fn(), show: vi.fn(), close: vi.fn() };
+    const tabs = new WorkspaceTabs(on);
+    const project = await open(disk(files()));
+    const courses = await OpenFolder.open({ path: "/work/Courses", name: "Courses" }, async () => []);
+    const [house, list] = [...tabs.el.querySelectorAll<HTMLButtonElement>(".ws-square")];
+    tabs.render([], null, () => false);
+    expect(house!.classList.contains("active")).toBe(true);
+    tabs.render([project, courses], project, (folder) => folder === courses);
+    expect(house!.classList.contains("active")).toBe(false);
+    const shown = () => [...tabs.el.querySelectorAll<HTMLElement>(".ws-tab")];
+    expect(shown().map((t) => [t.textContent, t.className, !!t.querySelector(".ws-close")])).toEqual([["Project", "ws-tab active", true], ["Courses", "ws-tab dirty", false]]);
+    house!.click();
+    list!.click();
+    shown()[1]!.querySelector<HTMLButtonElement>(".ws-open")!.click();
+    shown()[0]!.querySelector<HTMLButtonElement>(".ws-close")!.click();
+    shown()[1]!.dispatchEvent(new MouseEvent("auxclick", { button: 1 }));
+    expect(on.home).toHaveBeenCalledTimes(1);
+    expect(on.menu).toHaveBeenCalledWith(list);
+    expect(on.show).toHaveBeenCalledWith(courses);
+    expect(on.close.mock.calls).toEqual([[project], [courses]]);
+    tabs.applyTranslations({ home: "Accueil", workspaces: "Espaces de travail" });
+    expect([house!.title, list!.title, shown().length]).toEqual(["Accueil", "Espaces de travail", 2]);
   });
 });

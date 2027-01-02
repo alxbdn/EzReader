@@ -1,9 +1,13 @@
+import { ICON_TRASH } from "./icons";
+
 export type ContextItem =
-  | { label: string; icon?: string; shortcut?: string; disabled?: boolean; danger?: boolean; run: () => void }
+  | { label: string; icon?: string; shortcut?: string; disabled?: boolean; danger?: boolean; run: () => void; remove?: { label: string; run: () => void } }
+  | { heading: string }
   | "sep";
 
 export class ContextMenu {
   readonly el: HTMLElement;
+  private anchor: HTMLElement | null = null;
 
   constructor(host: HTMLElement = document.body) {
     this.el = document.createElement("div");
@@ -11,7 +15,8 @@ export class ContextMenu {
     this.el.setAttribute("role", "menu");
     host.append(this.el);
     document.addEventListener("mousedown", (e) => {
-      if (this.isOpen && !this.el.contains(e.target as Node)) this.hide();
+      const target = e.target as Node;
+      if (this.isOpen && !this.el.contains(target) && !this.anchor?.contains(target)) this.hide();
     }, true);
     window.addEventListener("blur", () => this.hide());
     window.addEventListener("resize", () => this.hide());
@@ -21,7 +26,17 @@ export class ContextMenu {
 
   get isOpen(): boolean { return !this.el.classList.contains("hidden"); }
 
+  drop(anchor: HTMLElement, items: readonly ContextItem[]): void {
+    if (this.anchor === anchor) { this.hide(); return; }
+    const { left, bottom } = anchor.getBoundingClientRect();
+    if (!this.show(left, bottom + 6, items)) return;
+    this.anchor = anchor;
+    anchor.setAttribute("aria-expanded", "true");
+    if (anchor.matches(":focus-visible")) this.el.querySelector<HTMLElement>(".menu-entry")?.focus();
+  }
+
   show(x: number, y: number, items: readonly ContextItem[]): boolean {
+    this.hide();
     const clean = tidy(items);
     if (clean.length === 0) { this.hide(); return false; }
     this.el.replaceChildren(...clean.map((item) => this.entry(item)));
@@ -36,6 +51,8 @@ export class ContextMenu {
 
   hide(): void {
     if (!this.isOpen) return;
+    this.anchor?.setAttribute("aria-expanded", "false");
+    this.anchor = null;
     this.el.classList.add("hidden");
     this.el.replaceChildren();
   }
@@ -46,6 +63,12 @@ export class ContextMenu {
       sep.className = "menu-sep";
       sep.setAttribute("role", "separator");
       return sep;
+    }
+    if ("heading" in item) {
+      const heading = document.createElement("div");
+      heading.className = "menu-heading";
+      heading.textContent = item.heading;
+      return heading;
     }
     const b = document.createElement("button");
     b.type = "button";
@@ -68,7 +91,19 @@ export class ContextMenu {
       b.append(k);
     }
     b.addEventListener("click", () => { this.hide(); item.run(); });
-    return b;
+    if (!item.remove) return b;
+    const { label: removeLabel, run } = item.remove;
+    const line = document.createElement("div");
+    line.className = "menu-line";
+    const bin = document.createElement("button");
+    bin.type = "button";
+    bin.className = "menu-remove";
+    bin.innerHTML = ICON_TRASH;
+    bin.title = removeLabel;
+    bin.setAttribute("aria-label", `${removeLabel}: ${item.label}`);
+    bin.addEventListener("click", () => { line.remove(); run(); });
+    line.append(b, bin);
+    return line;
   }
 
   private onKey(e: KeyboardEvent): void {

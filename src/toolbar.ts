@@ -73,7 +73,6 @@ export type ToolbarEvent =
   | { type: "identify-copy" }
   | { type: "bookmark" }
   | { type: "find-fields" }
-  | { type: "folders" }
   | { type: "add-folder" }
   | { type: "password" }
   | { type: "ocr" }
@@ -131,6 +130,10 @@ export type ToolbarEvent =
 
 type EventHandler = (e: ToolbarEvent) => void;
 
+export type ReaderTool = "read-aloud" | "zoom" | "search" | "export" | "brightness" | "pages" | "info";
+
+const NO_TOOLS: ReadonlySet<ReaderTool> = new Set();
+
 interface MenuItemDef {
   label: keyof Translations;
   icon: string;
@@ -169,6 +172,7 @@ export class Toolbar {
   private voiceEntries: HTMLElement[] = [];
   private docLoaded = false;
   private reader: OpenReader | null = null;
+  private readerTools = NO_TOOLS;
   private markEntries = new Map<string, HTMLButtonElement>();
   private shortcutEls: [HTMLElement, string][] = [];
 
@@ -182,9 +186,11 @@ export class Toolbar {
   private toolbox!: Toolbox;
   private sidebarBtn!: HTMLButtonElement;
   private saveBtn!: HTMLButtonElement;
+  private exportBtn!: HTMLButtonElement;
+  private speaker: HTMLButtonElement | null = null;
   private infoBtn!: HTMLButtonElement;
   private themeSwitch!: ThemeSwitch;
-  private idleParts: HTMLElement[] = [];
+  private parts: [HTMLElement, ReaderTool | null][] = [];
   private rowFit: ResizeObserver | null = null;
 
   private macMenu: MacMenu | null = null;
@@ -281,7 +287,11 @@ export class Toolbar {
   get pointerMode(): PointerMode { return this.pointer; }
 
   updateZoom(scale: number): void {
-    this.zoom.show(scale / CSS_UNITS * 100);
+    this.showZoom(scale / CSS_UNITS * 100);
+  }
+
+  showZoom(percent: number): void {
+    this.zoom.show(percent);
   }
 
   updateFitMode(_mode: "none" | "fit-width" | "fit-height" | "fit-page"): void {}
@@ -332,17 +342,19 @@ export class Toolbar {
 
   setLoaded(loaded: boolean): void {
     this.contextEl.classList.toggle("tb-idle", !loaded);
-    for (const el of this.idleParts) el.inert = !loaded;
     this.docLoaded = loaded;
+    this.syncTools();
     this.syncDocMenu();
     this.macMenu?.setLoaded(loaded);
     if (!loaded) this.search.close();
   }
 
-  addReadAloud(button: HTMLButtonElement): void {
-    this.sidebarBtn.after(button);
-    button.inert = !this.docLoaded;
-    this.idleParts.push(button);
+  setSpeaker(button: HTMLButtonElement): void {
+    if (button === this.speaker) return;
+    if (this.speaker) this.speaker.replaceWith(button);
+    else this.sidebarBtn.after(button);
+    this.speaker = button;
+    this.syncTools();
     this.rowFit?.observe(button);
   }
 
@@ -350,11 +362,22 @@ export class Toolbar {
     for (const entry of this.voiceEntries) entry.hidden = !available;
   }
 
-  setReader(reader: OpenReader | null): void {
+  setReader(reader: OpenReader | null, tools = NO_TOOLS): void {
     this.reader = reader;
+    this.readerTools = tools;
+    this.syncTools();
     this.syncDocMenu();
     this.macMenu?.setReader(reader);
   }
+
+  private syncTools(): void {
+    const speaker: [HTMLElement, ReaderTool][] = this.speaker ? [[this.speaker, "read-aloud"]] : [];
+    for (const [el, tool] of [...this.parts, ...speaker]) {
+      el.inert = !this.docLoaded && !(tool !== null && this.readerTools.has(tool));
+    }
+  }
+
+  setConverting(on: boolean): void { this.exportBtn.disabled = on; }
 
   private syncDocMenu(): void {
     for (const [btn, readers] of this.docMenuEntries) btn.disabled = !(this.docLoaded || (this.reader !== null && readers.includes(this.reader)));
@@ -452,7 +475,7 @@ export class Toolbar {
           { label: "ttScrollVertical", icon: ICON_SCROLL_VERTICAL, command: { type: "scroll-mode", mode: "vertical" }, requiresDoc: true, mark: { id: "scroll-vertical", kind: "radio" } },
           { label: "menuScrollHorizontal", icon: ICON_SCROLL_HORIZONTAL, command: { type: "scroll-mode", mode: "horizontal" }, requiresDoc: true, mark: { id: "scroll-horizontal", kind: "radio" } },
           null,
-          { label: "menuPageSidebar", icon: ICON_SIDEBAR, command: { type: "toggle-sidebar" }, requiresDoc: true, mark: { id: "sidebar", kind: "check" } },
+          { label: "menuPageSidebar", icon: ICON_SIDEBAR, command: { type: "toggle-sidebar" }, requiresDoc: true, readers: ["book", "web page", "Markdown file"], mark: { id: "sidebar", kind: "check" } },
           null,
           { label: "menuPresent", icon: ICON_PRESENT, shortcut: "F5", command: { type: "present" }, requiresDoc: true },
           { label: "menuFullscreen", icon: ICON_FULLSCREEN, shortcut: "F11", command: { type: "fullscreen" } },
@@ -726,11 +749,15 @@ export class Toolbar {
     this.infoBtn = action(ICON_INFO, "Document info", "ttInfo", { type: "info" });
     const exportBtn = action(ICON_EXPORT, "Export or convert (pictures, Word, Excel…)", "ttExport", { type: "export" });
     exportBtn.classList.add("tb-square", "tb-export");
+    this.exportBtn = exportBtn;
+    const compress = action(ICON_COMPRESS_LAYERS, "Compress PDF", "ttCompress", { type: "compress" });
+    const realSize = action(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" });
+    const history = this.segment(undo, redo);
     const actions = this.segment(
-      action(ICON_COMPRESS_LAYERS, "Compress PDF", "ttCompress", { type: "compress" }),
+      compress,
       this.brightness.el,
       this.pages.el,
-      action(ICON_ACTUAL_SIZE, "Actual size (1:1)", "ttRealSize", { type: "zoom-real" }),
+      realSize,
       this.infoBtn,
       action(ICON_SETTINGS, "Settings", "menuSettings", { type: "settings" }),
     );
@@ -751,15 +778,17 @@ export class Toolbar {
     left.className = "toolbar-group tb-left";
     left.append(
       this.sidebarBtn, modeSeg, this.sep(),
-      this.saveBtn, exportBtn, this.segment(undo, redo), this.sep(),
+      this.saveBtn, exportBtn, history, this.sep(),
       this.pointerBtn,
       this.zoom.el,
       actions,
     );
     main.append(left, right);
-    this.idleParts = [
-      ...Array.from(left.children).filter((el) => el !== this.sidebarBtn) as HTMLElement[],
-      this.toolbox.el, this.search.el,
+    this.parts = [
+      [modeSeg, null], [this.saveBtn, null], [exportBtn, "export"], [history, null], [this.pointerBtn, null], [this.zoom.el, "zoom"],
+      [compress, null], [this.brightness.el, "brightness"], [this.pages.el, "pages"], [realSize, null], [this.infoBtn, "info"],
+      [this.toolbox.tile("compress"), null], [this.toolbox.tile("pages"), "pages"], [this.toolbox.tile("real-size"), null],
+      [this.toolbox.tile("info"), "info"], [this.toolbox.last, "brightness"], [this.search.el, "search"],
     ];
     this.updateLayout(1, "vertical");
     this.syncModeBtns();

@@ -1,5 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
+export const toolBar = (page: Page) => page.locator("#context-toolbar");
+
 export async function settle(page: Page, ms = 250) {
   await page.waitForTimeout(ms);
 }

@@ -343,8 +343,11 @@ export class AnnotationWorkbench {
   }
 
   setLoaded(loaded: boolean): void {
-    this.row.row.inert = !loaded;
     this.row.setLoaded(loaded);
+  }
+
+  showBookTools(tools: HTMLElement | null): void {
+    this.row.showBookTools(tools);
   }
 
   clearActiveTool(): void {

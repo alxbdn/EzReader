@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
-import { settle } from "./helpers";
+import { settle, toolBar } from "./helpers";
 import { bigBook, layoutBook, testBook } from "./epub-file";
 import { CHAPTER_DROP } from "../../src/epub-pages";
 
@@ -8,8 +8,8 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_C
 const BOOK = "/books/test.epub";
 const reader = (page: Page) => page.locator("#epub-reader");
 const frame = (page: Page) => page.frameLocator("#epub-reader .epub-frame");
-const position = (page: Page) => reader(page).locator(".epub-position");
-const zoomLabel = (page: Page) => reader(page).locator(".zoom-label");
+const position = (page: Page) => toolBar(page).locator(".epub-position");
+const zoomLabel = (page: Page) => toolBar(page).locator(".zoom-label");
 const pageNumbers = async (page: Page) => {
   const m = /^(\d+)(?:–(\d+))? \/ (\d+)$/.exec((await position(page).textContent()) ?? "");
   if (!m) throw new Error("no position");
@@ -30,11 +30,11 @@ test.describe("EPUB reader", () => {
     const { total } = await pageNumbers(page);
     expect(total).toBeGreaterThan(3);
     await expect(position(page)).toHaveText(`1 / ${total}`);
-    await expect(reader(page).locator(".page-nav-step").first()).toBeDisabled();
+    await expect(toolBar(page).locator(".book-tools .page-nav-step").first()).toBeDisabled();
     const ratio = await reader(page).locator(".epub-sheet").evaluate((el) => el.clientHeight / el.clientWidth);
     expect(ratio).toBeCloseTo(297 / 210, 2);
 
-    const next = reader(page).locator(".page-nav-step").last();
+    const next = toolBar(page).locator(".book-tools .page-nav-step").last();
     await expect(next).toBeEnabled();
     await next.click({ timeout: 10_000 });
     await expect(position(page)).toHaveText(`2 / ${total}`);
@@ -45,7 +45,7 @@ test.describe("EPUB reader", () => {
     await expect(position(page)).toHaveText(`3 / ${total}`);
     await page.keyboard.press("End");
     await expect(position(page)).toHaveText(`${total} / ${total}`);
-    await expect(reader(page).locator(".page-nav-step").last()).toBeDisabled();
+    await expect(toolBar(page).locator(".book-tools .page-nav-step").last()).toBeDisabled();
     await expect(frame(page).getByText("End of chapter 3.")).toBeInViewport();
     await page.keyboard.press("Home");
     await expect(position(page)).toHaveText(`1 / ${total}`);
@@ -69,8 +69,6 @@ test.describe("EPUB reader", () => {
   test("jump from the table of contents and from links", async ({ page }) => {
     await openBook(page);
     const toc = reader(page).locator(".epub-toc");
-    await expect(toc).toBeHidden();
-    await reader(page).locator(".epub-bar-side:first-child > .tb-square:first-child").click();
     await expect(toc).toBeVisible();
     await expect(toc.locator(".epub-toc-entry")).toHaveText(["One", "Two", "Two, later", "Three"]);
     await expect(toc.locator(".epub-toc-entry.current")).toHaveText("One");
@@ -85,9 +83,11 @@ test.describe("EPUB reader", () => {
     await expect(frame(page).getByText("Later in chapter 3")).toBeInViewport();
     await expect(toc.locator(".epub-toc-entry.current")).toHaveText("Three");
 
-    await reader(page).locator(".epub-bar-side:first-child > .tb-square:first-child").click();
+    await toolBar(page).locator(".panel-toggle").click();
     await expect(toc).toBeHidden();
-    expect(await page.evaluate(() => localStorage.getItem("ezreader.epub.toc"))).toBe("0");
+    await page.reload();
+    await expect(position(page)).toHaveText(/^\d+ \/ \d+$/);
+    await expect(toc).toBeHidden();
   });
 
   test("open outside links in the browser", async ({ page }) => {
@@ -117,7 +117,7 @@ test.describe("EPUB reader", () => {
 
   test("show two pages side by side, from the bar and the View menu", async ({ page }) => {
     await openBook(page);
-    const pages = reader(page).locator(".tb-pages");
+    const pages = toolBar(page).locator(".tb-actions .tb-pages");
     await pages.click();
     await expect(pages).toHaveAttribute("data-cols", "2-odd");
     await expect(position(page)).toHaveText(/^1–2 \//);
@@ -143,7 +143,7 @@ test.describe("EPUB reader", () => {
     await openBook(page);
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
-    const mark = reader(page).locator(".epub-mark");
+    const mark = toolBar(page).locator(".epub-mark");
     await expect(mark).toHaveAttribute("aria-pressed", "false");
     await mark.click();
     await expect(mark).toHaveAttribute("aria-pressed", "true");
@@ -153,7 +153,6 @@ test.describe("EPUB reader", () => {
 
     await page.keyboard.press("Home");
     await expect(reader(page).locator(".epub-ribbon")).toHaveCount(0);
-    await reader(page).locator(".epub-bar-side:first-child > .tb-square:first-child").click();
     const row = reader(page).locator(".epub-mark-row");
     await expect(row).toHaveCount(1);
     await expect(row.locator(".epub-mark-page")).toHaveText("3");
@@ -170,37 +169,36 @@ test.describe("EPUB reader", () => {
   test("search the whole book", async ({ page }) => {
     await openBook(page);
     await page.keyboard.press("Control+f");
-    const input = reader(page).locator(".search-pill-input");
+    const input = toolBar(page).locator(".search-pill-input");
     await expect(input).toBeFocused();
-    await expect(input).toHaveAttribute("placeholder", "Search in the book…");
     await input.fill("later in chapter");
-    await expect(reader(page).locator(".search-pill-status")).toHaveText("1 / 3");
+    await expect(toolBar(page).locator(".search-pill-status")).toHaveText("1 / 3");
     await expect(frame(page).getByText("Later in chapter 1")).toBeInViewport();
     await input.press("Enter");
-    await expect(reader(page).locator(".search-pill-status")).toHaveText("2 / 3");
+    await expect(toolBar(page).locator(".search-pill-status")).toHaveText("2 / 3");
     await expect(frame(page).getByText("Later in chapter 2")).toBeInViewport();
     await input.fill("nothing like this");
-    await expect(reader(page).locator(".search-pill-status")).toHaveText("No results");
+    await expect(toolBar(page).locator(".search-pill-status")).toHaveText("No results");
   });
 
   test("clean formatting justifies the text, and pages stay white in the dark theme", async ({ page }) => {
     await openBook(page);
-    const clean = reader(page).locator(".epub-clean");
+    const clean = toolBar(page).locator(".epub-clean");
     await expect(clean).toHaveText("Aa");
     await clean.click();
     await expect(clean).toHaveAttribute("aria-pressed", "true");
     expect(await page.evaluate(() => localStorage.getItem("ezreader.epub.clean"))).toBe("1");
     await expect.poll(() => frame(page).locator("p").first().evaluate((p) => getComputedStyle(p).textAlign)).toBe("justify");
 
-    await reader(page).locator(".theme-switch").click();
+    await toolBar(page).locator(".theme-switch").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     expect(await frame(page).locator("html").evaluate((h) => getComputedStyle(h).backgroundColor)).toBe("rgb(255, 255, 255)");
   });
 
   test("dim the page with the same brightness as PDFs", async ({ page }) => {
     await openBook(page);
-    await reader(page).locator(".brightness-wrap .icon-btn").click();
-    const range = reader(page).locator(".brightness-pop .settings-range");
+    await toolBar(page).locator(".tb-actions .brightness-wrap .icon-btn").click();
+    const range = toolBar(page).locator(".tb-actions .brightness-pop .settings-range");
     await range.fill("70");
     await range.dispatchEvent("change");
     await expect(page.locator("html")).toHaveClass(/dim-pages/);
@@ -209,7 +207,7 @@ test.describe("EPUB reader", () => {
 
   test("show the book info", async ({ page }) => {
     await openBook(page);
-    await reader(page).locator(".epub-actions .icon-btn").last().click();
+    await toolBar(page).locator(".tb-actions").getByTitle("Document info").click();
     const info = page.locator(".info-panel");
     await expect(info).toBeVisible();
     await expect(info.locator("dd").first()).toHaveText("test.epub");
@@ -218,7 +216,6 @@ test.describe("EPUB reader", () => {
 
   test("stress: a book of 600 tiny files and one huge file", async ({ page }) => {
     test.setTimeout(180_000);
-    await page.addInitScript(() => { localStorage.setItem("ezreader.epub.toc", "1"); });
     const began = Date.now();
     await start(page, { stub: { startupFile: "/books/big.epub" }, files: { "big.epub": bigBook() } });
     await expect(position(page)).toHaveText(/^1 \/ \d+$/, { timeout: 90_000 });
@@ -238,7 +235,7 @@ test.describe("EPUB reader", () => {
     await reader(page).locator(".epub-toc-entry", { hasText: "Huge" }).click();
     const huge = (await pageNumbers(page)).first;
     expect(huge).toBeGreaterThan(5);
-    await reader(page).locator(".tb-pages").click();
+    await toolBar(page).locator(".tb-actions .tb-pages").click();
     await expect(position(page)).toHaveText(new RegExp(`(^|\u2013)${huge}( |\u2013)|^${huge - 1}\u2013${huge} `));
     const pillRect = await position(page).evaluate((el) => {
       const r = el.getBoundingClientRect();
@@ -248,14 +245,14 @@ test.describe("EPUB reader", () => {
     expect(pillRect.height).toBeLessThanOrEqual(28);
 
     await page.keyboard.press("Control+f");
-    await reader(page).locator(".search-pill-input").fill("needle");
-    const status = reader(page).locator(".search-pill-status");
+    await toolBar(page).locator(".search-pill-input").fill("needle");
+    const status = toolBar(page).locator(".search-pill-status");
     await expect(status).toHaveText("601 / 1000", { timeout: 30_000 });
     await expect(frame(page).getByText("Line 0 of the huge chapter, needle.")).toBeInViewport();
     await page.keyboard.press("Home");
-    await reader(page).locator(".search-pill-input").fill("needle word");
+    await toolBar(page).locator(".search-pill-input").fill("needle word");
     await expect(status).toHaveText("1 / 600");
-    await reader(page).locator(".search-pill-input").press("Shift+Enter");
+    await toolBar(page).locator(".search-pill-input").press("Shift+Enter");
     await expect(status).toHaveText("600 / 600");
     await expect(frame(page).getByText("Short section 599 with a common needle word.")).toBeInViewport();
 
@@ -361,7 +358,7 @@ test.describe("EPUB reader", () => {
   });
 
   test("reopen the book where reading stopped", async ({ page }) => {
-    await openBook(page, { [`ezreader.epub.pos:${BOOK}`]: "2:0.0000", "ezreader.epub.zoom": "1.25", "ezreader.epub.toc": "1" });
+    await openBook(page, { [`ezreader.epub.pos:${BOOK}`]: "2:0.0000", "ezreader.epub.zoom": "1.25" });
     await expect(frame(page).locator("h1", { hasText: "Chapter 3" })).toBeInViewport();
     await expect(zoomLabel(page)).toHaveText("125 %");
     await expect(reader(page).locator(".epub-toc")).toBeVisible();
