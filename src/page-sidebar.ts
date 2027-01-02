@@ -73,6 +73,7 @@ export class PageSidebar {
   private bookmarkRenameHandlers: ((page: number, name: string) => void)[] = [];
   private bookmarkedPages: number[] = [];
   private bookmarkNames: ReadonlyMap<number, string> = new Map();
+  private demo = false;
   private markRename: { page: number; input: HTMLInputElement } | null = null;
   private marks = new FoldingSection("bookmarks");
   private pages = new FoldingSection("pages", () => this.showCurrentThumb());
@@ -546,6 +547,13 @@ export class PageSidebar {
     if (this.outlineMode) void this.ensureOutline();
   }
 
+  demonstrateBookmarks(on: boolean): void {
+    if (on === this.demo) return;
+    this.demo = on;
+    this.marks.holdOpen(on);
+    this.syncBookmarksUI();
+  }
+
   private syncBookmarksUI(): void {
     const marked = new Set(this.bookmarkedPages);
     const labels = bookmarkLabels(this.translations);
@@ -556,7 +564,8 @@ export class PageSidebar {
     this.marks.label.textContent = this.t("epubBookmarks", "Bookmarks");
     if (this.markRename) return;
     const hint = this.t("tabsRenameHint", "Double-click to rename (F2)");
-    const entries = this.bookmarkedPages.map((page) => {
+    const pages = this.demo && this.bookmarkedPages.length === 0 ? [Math.max(1, Math.min(2, this.thumbs.length))] : this.bookmarkedPages;
+    const entries = pages.map((page) => {
       const name = this.bookmarkNames.get(page);
       return {
         id: page,

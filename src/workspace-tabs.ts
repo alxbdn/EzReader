@@ -29,7 +29,7 @@ function name(button: HTMLElement, label: string): void {
 
 export class WorkspaceTabs {
   readonly el = document.createElement("nav");
-  private readonly homeBtn = iconButton("ws-square", ICON_HOME);
+  private readonly homeBtn = iconButton("ws-square ws-home", ICON_HOME);
   private readonly menuBtn = iconButton("ws-square", ICON_FOLDER_OPEN);
   private readonly list = document.createElement("div");
   private labels: WorkspaceTabsLabels = { home: "Home", workspaces: "Workspaces", close: "Close tab (Ctrl+W)" };
@@ -60,8 +60,9 @@ export class WorkspaceTabs {
 
   render(folders: readonly OpenFolder[], shown: OpenFolder | null, isDirty: (folder: OpenFolder) => boolean): void {
     this.redraw = () => {
-      this.homeBtn.classList.toggle("active", shown === null);
-      this.homeBtn.setAttribute("aria-pressed", String(shown === null));
+      const atHome = shown === null && folders.length > 0;
+      this.homeBtn.classList.toggle("active", atHome);
+      this.homeBtn.setAttribute("aria-pressed", String(atHome));
       this.list.replaceChildren(...folders.map((folder) => this.tab(folder, folder === shown, isDirty(folder))));
       this.list.querySelector(".active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     };

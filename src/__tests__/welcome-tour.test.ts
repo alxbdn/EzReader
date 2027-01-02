@@ -36,6 +36,10 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
   return e;
 };
 
+const ORDER: TourStep[] = ["open", "browse", "home", "listen", "fill", "annotate", "marks", "edit", "pages", "end"];
+const title = () => $("h2")!.textContent;
+const size = () => document.querySelectorAll(".tour-progress i").length;
+
 beforeEach(() => { steps = []; localStorage.clear(); });
 afterEach(() => {
   if (tour.isOpen) {
@@ -50,7 +54,7 @@ describe("welcome tour", () => {
     const deps = build();
     await tour.start();
     expect($(".tour-skip")).toBeNull();
-    expect($(".tour-never")).toBeNull();
+    expect($(".tour-back")).toBeNull();
     expect($(".tour-next")!.getAttribute("aria-disabled")).toBe("true");
     expect(document.querySelectorAll('.tour-choice[aria-checked="true"]')).toHaveLength(0);
 
@@ -64,66 +68,81 @@ describe("welcome tour", () => {
     expect(deps.chooseOpening).toHaveBeenCalledWith("windows");
     expect($(".tour-next")!.hasAttribute("aria-disabled")).toBe(false);
     click(".tour-next");
-    expect(steps.at(-1)).toBe("listen");
+    expect(steps.at(-1)).toBe("open");
   });
 
   it("keeps an earlier choice", async () => {
     build({}, "tabs");
     await tour.start();
     expect($('.tour-choice[data-mode="tabs"]')!.getAttribute("aria-checked")).toBe("true");
-    expect($(".tour-pill")).toBeNull();
     click(".tour-next");
-    expect(steps.at(-1)).toBe("listen");
+    expect(steps.at(-1)).toBe("open");
   });
 
   it("walks through every step and never comes back by itself", async () => {
     const deps = build({}, "tabs");
     await tour.offer();
-    for (let i = 0; i < 6; i++) click(".tour-next");
-    expect(steps).toEqual(["start", "listen", "annotate", "edit", "panel", "chapters", "end"]);
-    expect(text()).toContain("from the Tools menu");
-    expect($(".tour-startup")!.textContent).toBe("EzReader Quick Look starts with Windows.\nKeep it on in your startup apps for this feature to work.");
+    expect(document.body.dataset["tour"]).toBe("start");
+    for (let i = 0; i < 10; i++) click(".tour-next");
+    expect(steps).toEqual(["start", ...ORDER]);
+    expect(title()).toBe("Press Space in File Explorer");
+    expect($(".tour-skip")).toBeNull();
+    expect($(".tour-next")!.textContent).toBe("Start reading");
     click(".tour-next");
     expect(tour.isOpen).toBe(false);
+    expect(document.body.dataset["tour"]).toBeUndefined();
     expect(deps.stage.leave).toHaveBeenCalledOnce();
-    expect(localStorage.getItem(SEEN)).toBe("seen");
     build({}, "tabs");
     await tour.offer();
     expect(tour.isOpen).toBe(false);
     await tour.start();
     expect(tour.isOpen).toBe(true);
+    expect(steps.at(-1)).toBe("start");
   });
 
-  it("comes back at the next launch after a plain skip", async () => {
+  it.each(["the button", "Escape"])("stays away after a skip with %s", async (way) => {
     build({}, "tabs");
     await tour.offer();
     click(".tour-next");
+    if (way === "Escape") press("Escape");
+    else click(".tour-skip");
+    expect(tour.isOpen).toBe(false);
+    build({}, "tabs");
+    await tour.offer();
+    expect(tour.isOpen).toBe(false);
+  });
+
+  it("tells a reader who closed the older tour what is new, one time", async () => {
+    localStorage.setItem(SEEN, "seen");
+    build({}, "tabs");
+    await tour.offer();
+    expect(title()).toBe("A lot has changed");
+    expect(text()).toContain("See what's new in under a minute.");
+    expect($(".tour-choice")).toBeNull();
+    expect($(".tour-next")!.textContent).toBe("Show me");
+    press("Enter");
+    expect(steps).toEqual(["news", "open"]);
     click(".tour-skip");
-    expect(tour.isOpen).toBe(false);
-    await tour.offer();
-    expect(tour.isOpen).toBe(false);
     build({}, "tabs");
     await tour.offer();
-    expect(tour.isOpen).toBe(true);
+    expect(tour.isOpen).toBe(false);
   });
 
-  it("stays away after a skip with Never show again", async () => {
+  it("gives each step one title and one line", async () => {
     build({}, "tabs");
-    await tour.offer();
-    click(".tour-next");
-    click(".tour-never input");
-    click(".tour-next");
-    expect($<HTMLInputElement>(".tour-never input")!.checked).toBe(true);
-    press("Escape");
-    expect(tour.isOpen).toBe(false);
-    expect(localStorage.getItem(SEEN)).toBe("seen");
+    await tour.start();
+    for (const step of ORDER) {
+      click(".tour-next");
+      expect(steps.at(-1)).toBe(step);
+      expect(document.querySelectorAll(".tour-card :is(h2, p)")).toHaveLength(2);
+    }
   });
 
   it("sets the default reader only when the tour closes", async () => {
     const deps = build({}, "tabs");
     await tour.start();
     click(".tour-default input");
-    for (let i = 0; i < 6; i++) click(".tour-next");
+    for (let i = 0; i < 10; i++) click(".tour-next");
     expect(text()).toContain("Windows will now ask you");
     expect(deps.setDefaultReader).not.toHaveBeenCalled();
     click(".tour-next");
@@ -134,8 +153,9 @@ describe("welcome tour", () => {
     build({ isDefaultReader: async () => true, quickLookAvailable: async () => { throw new Error("mac"); } }, "tabs");
     await tour.start();
     expect($(".tour-default")).toBeNull();
-    for (let i = 0; i < 6; i++) click(".tour-next");
-    expect($(".tour-tip")).toBeNull();
+    for (let i = 0; i < 9; i++) click(".tour-next");
+    expect(steps.at(-1)).toBe("pages");
+    expect($(".tour-next")!.textContent).toBe("Start reading");
   });
 
   it("waits for a document that can change, and skips the editing steps on replay", async () => {
@@ -143,26 +163,38 @@ describe("welcome tour", () => {
     await tour.offer();
     expect(tour.isOpen).toBe(false);
     await tour.start();
-    expect($(".tour-count")!.textContent).toBe("1 / 5");
-    click(".tour-next");
-    click(".tour-next");
-    expect(steps).toEqual(["start", "listen", "panel"]);
-  });
-
-  it("explains the sound button, the sentences and the mini player", async () => {
-    build({}, "tabs");
-    await tour.start();
-    click(".tour-next");
-    expect($("h2")!.textContent).toBe("Read aloud");
-    expect([...document.querySelectorAll(".tour-text b")].map((b) => b.textContent)).toEqual(["Click the sound button", "Click a sentence", "Drag the mini player"]);
+    expect(size()).toBe(7);
+    for (let i = 0; i < 5; i++) click(".tour-next");
+    expect(steps).toEqual(["start", "open", "browse", "home", "listen", "marks"]);
   });
 
   it.each([["are missing", async () => false], ["cannot be checked", async () => { throw new Error("no"); }]])("leaves Read aloud out when the voices %s", async (_, readAloudAvailable) => {
     build({ readAloudAvailable }, "tabs");
     await tour.start();
-    expect($(".tour-count")!.textContent).toBe("1 / 6");
+    expect(size()).toBe(10);
+    for (let i = 0; i < 4; i++) click(".tour-next");
+    expect(steps).toEqual(["start", "open", "browse", "home", "fill"]);
+  });
+
+  it("puts a red copy of the button above the dark layer", async () => {
+    const nav = document.createElement("nav");
+    nav.className = "ws-tabs";
+    nav.innerHTML = '<button class="ws-home"><svg></svg></button><button aria-haspopup="menu"><svg></svg><span>Open</span></button>';
+    document.body.append(nav);
+    const shape = { left: 50, top: 4, right: 86, bottom: 32, width: 36, height: 28 } as DOMRect;
+    for (const el of nav.querySelectorAll("*")) el.getBoundingClientRect = () => shape;
+    build({}, "tabs");
+    await tour.start();
+    expect(document.querySelector(".tour-target")).toBeNull();
     click(".tour-next");
-    expect(steps).toEqual(["start", "annotate"]);
+    const copy = document.querySelector<HTMLElement>(".tour-target")!;
+    expect([copy.textContent, copy.style.left, copy.style.width, copy.style.height]).toEqual(["Open", "50px", "36px", "28px"]);
+    expect(document.querySelectorAll(".tour-lit")).toHaveLength(0);
+    expect(document.querySelector<HTMLElement>(".tour-card")!.style.top).toBe("50px");
+    click(".tour-next");
+    expect(document.querySelector(".tour-target")).toBeNull();
+    click(".tour-next");
+    expect(document.querySelectorAll(".tour-target")).toHaveLength(1);
   });
 
   it("keeps app shortcuts away and moves with the arrows", async () => {
@@ -175,7 +207,7 @@ describe("welcome tour", () => {
     click(".tour-next");
     press("ArrowRight");
     press("ArrowLeft");
-    expect(steps).toEqual(["start", "listen", "annotate", "listen"]);
+    expect(steps).toEqual(["start", "open", "browse", "open"]);
     window.removeEventListener("keydown", app);
   });
 
@@ -209,14 +241,18 @@ describe("welcome tour", () => {
 describe("card place", () => {
   const room = { width: 1000, height: 600 };
   const card = { width: 400, height: 200 };
-  const box = { left: 10, top: 50, right: 200, bottom: 90 };
+  const button = { left: 48, top: 45, right: 88, bottom: 85 };
+  const row = { left: 10, top: 90, right: 500, bottom: 125 };
+  const panel = { left: 3, top: 50, right: 200, bottom: 190 };
   it("stands clear of what it points at", () => {
-    expect(cardPlace("annotate", [box], card, room, 210)).toEqual({ left: 228, top: 108 });
-    expect(cardPlace("chapters", [box], card, room, 210)).toEqual({ left: 218, top: 50 });
-    expect(cardPlace("listen", [{ left: 48, top: 45, right: 88, bottom: 85 }, { left: 620, top: 300, right: 990, bottom: 590 }], card, room, 210)).toEqual({ left: 48, top: 103 });
-    expect(cardPlace("end", [], card, room, 210)).toEqual({ left: 300, top: 200 });
+    expect(cardPlace(button, [], null, card, room, 210)).toEqual({ left: 48, top: 103 });
+    expect(cardPlace(button, [row], null, card, room, 210)).toEqual({ left: 228, top: 143 });
+    expect(cardPlace(button, [{ left: 620, top: 300, right: 990, bottom: 590 }], null, card, room, 210)).toEqual({ left: 48, top: 103 });
+    expect(cardPlace(null, [button, panel], panel, card, room, 210)).toEqual({ left: 218, top: 58 });
+    expect(cardPlace(null, [], null, card, room, 210)).toEqual({ left: 300, top: 200 });
   });
   it("stays in the window", () => {
-    expect(cardPlace("panel", [{ left: 0, top: 500, right: 900, bottom: 590 }], card, room, 900)).toEqual({ left: 584, top: 384 });
+    const low = { left: 0, top: 500, right: 900, bottom: 590 };
+    expect(cardPlace(null, [low], low, card, room, 900)).toEqual({ left: 584, top: 384 });
   });
 });

@@ -31,10 +31,12 @@ const drop = (page: Page, path: string) => emit(page, "tauri://drag-drop", { pat
 test.describe("workspaces", () => {
   test("a folder dropped on the home page opens as a workspace, with its files and its README", async ({ page }) => {
     await open(page);
+    await expect(house(page)).not.toHaveClass(/active/);
     await drop(page, ROOT);
     await expect(frame(page).locator("h1")).toHaveText("Project");
     await expect(workspaces(page)).toHaveText(["Project"]);
     await expect(workspaces(page)).toHaveClass(/active/);
+    await expect(house(page)).not.toHaveClass(/active/);
     await expect(page.locator(".tree-row:visible")).toHaveText(["src", "Guide.pdf", "notes.md", "README.md"]);
     await expect(row(page, "README.md")).toHaveClass(/current/);
 

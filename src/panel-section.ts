@@ -10,6 +10,7 @@ export class FoldingSection {
   private shut = false;
   private empty = false;
   private peeking = false;
+  private held = false;
 
   constructor(id: string, private readonly onUnfold: () => void = () => {}) {
     this.storageKey = FOLDED_KEY + id;
@@ -43,6 +44,11 @@ export class FoldingSection {
     this.show();
   }
 
+  holdOpen(on: boolean): void {
+    this.held = on;
+    this.show();
+  }
+
   private remember(shut: boolean): void {
     this.shut = shut;
     try {
@@ -52,7 +58,7 @@ export class FoldingSection {
   }
 
   private show(): void {
-    const folded = this.empty ? !this.peeking : this.shut;
+    const folded = !this.held && (this.empty ? !this.peeking : this.shut);
     this.el.classList.toggle("folded", folded);
     this.title.setAttribute("aria-expanded", String(!folded));
   }

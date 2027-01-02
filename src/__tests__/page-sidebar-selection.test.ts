@@ -94,3 +94,16 @@ describe("PageSidebar selection", () => {
     expect(button.disabled).toBe(true);
   });
 });
+
+describe("the bookmarks in the welcome tour", () => {
+  it("shows an example, then takes it away", () => {
+    const { root, sidebar } = setUp();
+    const rows = () => [...root.querySelectorAll(".sb-bookmarks .sb-mark")].map((r) => r.textContent);
+    sidebar.demonstrateBookmarks(true);
+    expect(rows()).toEqual(["Page 2"]);
+    expect(root.querySelector(".sb-bookmarks")!.classList.contains("folded")).toBe(false);
+    sidebar.demonstrateBookmarks(false);
+    expect(rows()).toEqual([]);
+    expect(root.querySelector(".sb-bookmarks")!.classList.contains("folded")).toBe(true);
+  });
+});
