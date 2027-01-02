@@ -54,7 +54,24 @@ jobs:
         run: npm run build
 
       - name: Interface unit tests
+        if: ${{ !contains(fromJSON(inputs.jobs), 'coverage') }}
         run: npm test
+
+      - name: Interface unit tests, with their coverage
+        if: ${{ contains(fromJSON(inputs.jobs), 'coverage') }}
+        shell: bash
+        run: |
+          npx vitest run --coverage.enabled --coverage.provider=v8 --coverage.include='src/**/*.ts' \
+            --coverage.reporter=text-summary --coverage.reporter=json --coverage.reportsDirectory=coverage-ts
+
+      - name: Keep the coverage of the unit tests
+        if: ${{ contains(fromJSON(inputs.jobs), 'coverage') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-unit
+          path: coverage-ts/coverage-final.json
+          if-no-files-found: error
+          retention-days: 1
 
   ui:
     name: Interface in a browser (${{ matrix.part }})
@@ -86,6 +103,19 @@ jobs:
         run: npx playwright test -c tests/ui/playwright.config.ts ${{ matrix.options }}
         env:
           HOME: /root
+
+      - name: Measure the coverage of this part
+        if: ${{ contains(fromJSON(inputs.jobs), 'coverage') && matrix.part != 'WebKit' }}
+        run: node tests/ui/merge.mjs part coverage-ui-${{ strategy.job-index }}.json
+
+      - name: Keep the coverage of this part
+        if: ${{ contains(fromJSON(inputs.jobs), 'coverage') && matrix.part != 'WebKit' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-ui-${{ strategy.job-index }}
+          path: coverage-ui-*.json
+          if-no-files-found: error
+          retention-days: 1
 
   rust:
     name: Rust code
@@ -520,20 +550,14 @@ jobs:
           path: perf-tabs-results.json
           if-no-files-found: ignore
 
-  coverage:
-    name: Coverage
-    if: ${{ contains(fromJSON(inputs.jobs), 'coverage') }}
+  coverage-rust:
+    name: Coverage of the Rust code
+    if: ${{ contains(fromJSON(inputs.jobs), 'coverage-rust') }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: 'npm'
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -550,25 +574,44 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Install Chromium for the interface tests
-        run: npx playwright install chromium
-
-      - name: Frontend coverage
-        shell: bash
-        run: |
-          npx vitest run --coverage.enabled --coverage.provider=v8 --coverage.include='src/**/*.ts' \
-            --coverage.reporter=text-summary --coverage.reporter=json --coverage.reportsDirectory=coverage-ts
-          npx playwright test -c tests/ui/playwright.config.ts --project=chromium
-          node tests/ui/merge.mjs coverage-ts/coverage-final.json coverage-ts/coverage-summary.json
-
       - name: Rust coverage
         shell: bash
         run: |
           cargo llvm-cov --manifest-path src-tauri/Cargo.toml --lib --json --summary-only --output-path rust-cov.json
           cargo llvm-cov report --manifest-path src-tauri/Cargo.toml --summary-only
 
+      - name: Keep the coverage of the Rust code
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-rust
+          path: rust-cov.json
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage:
+    name: Coverage
+    needs: [frontend, ui, coverage-rust]
+    if: ${{ contains(fromJSON(inputs.jobs), 'coverage') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+
+      - name: Add the parts
+        run: node tests/ui/merge.mjs total coverage/total.json coverage/coverage-final.json coverage/coverage-ui-*.json
+
       - name: Coverage floor
-        run: node scripts/coverage-floor.mjs coverage-ts/coverage-summary.json rust-cov.json
+        run: node scripts/coverage-floor.mjs coverage/total.json coverage/rust-cov.json

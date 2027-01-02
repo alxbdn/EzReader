@@ -48,6 +48,13 @@ describe("rules of the pipeline", () => {
     expect(named.filter((job) => !job.startsWith("codeql:") && !known.has(job))).toEqual([]);
   });
 
+  test("the coverage always comes with the jobs that measure it", () => {
+    const needs = /\n {2}coverage:\n[\s\S]*?needs: \[(.*)\]/.exec(read("checks.yml"))[1].split(", ");
+    for (const { jobs } of Object.values(map.zones).filter((zone) => zone.jobs.includes("coverage"))) {
+      expect(jobs.flatMap((job) => (job === "tests" ? map.tests : [job]))).toEqual(expect.arrayContaining(needs));
+    }
+  });
+
   test("main runs every check", () => {
     expect(listOf(main, "jobs").sort()).toEqual([...checks].sort());
     expect(listOf(main, "codeql").sort()).toEqual(["actions", "javascript-typescript", "rust"]);
