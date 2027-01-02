@@ -1,5 +1,5 @@
 import { ResourceUrls, type Book, type Chapter } from "./epub-book";
-import type { BookReader, BookReaderDeps, Place } from "./books";
+import type { BookReader, Place, SpokenReaderDeps } from "./books";
 import type { Translations } from "./i18n";
 import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXPORT, ICON_INFO } from "./icons";
 import { FoldingSection } from "./panel-section";
@@ -8,7 +8,6 @@ import { renderBookmarkRows } from "./bookmarks";
 import { BrightnessButton } from "./brightness-button";
 import { EpubSpeech } from "./epub-speech";
 import { ReadAloudPlayer } from "./read-aloud-player";
-import type { VoiceHost } from "./speaker";
 import { SearchPill } from "./search-pill";
 import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
 import { wheelFactor } from "./view-zoom";
@@ -17,11 +16,9 @@ import {
   type ReadingPosition, type Zoom,
 } from "./epub-pages";
 
-export interface EpubReaderDeps extends BookReaderDeps {
+export interface EpubReaderDeps extends SpokenReaderDeps {
   spreadChanged(spread: Spread): void;
   infoRequested(): void;
-  notify(text: string, isError?: boolean): void;
-  voiceHost: VoiceHost;
 }
 
 const ZOOM_KEY = "ezreader.epub.zoom";

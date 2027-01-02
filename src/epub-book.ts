@@ -153,6 +153,7 @@ export interface Book {
   readonly info: BookInfo;
   readonly followsTheme?: boolean;
   readonly isText?: boolean;
+  readonly readsAloud?: boolean;
   readonly scrolls?: boolean;
   chapter(index: number, urls: ResourceUrls): Promise<Chapter>;
 }

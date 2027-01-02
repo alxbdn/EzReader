@@ -20,7 +20,7 @@ Your files stay on your computer. No account, no cloud, no telemetry.
 
 ## Listen
 
-Open a book or a PDF, then select **Read aloud**. A natural voice reads the text, and EzReader marks each word.
+Open a book, a PDF or a Markdown file, then select **Read aloud**. A natural voice reads the text, and EzReader marks each word.
 
 - **14 voices, 7 languages.** English, French, Spanish, German, Italian, Portuguese and Dutch.
 - **Your speed, your place.** Change the speed, or click a sentence to start there.

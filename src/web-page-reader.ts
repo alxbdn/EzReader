@@ -1,10 +1,13 @@
-import type { BookReader, BookReaderDeps, Place } from "./books";
+import type { BookReader, Place, SpokenReaderDeps } from "./books";
 import { ContentsTree } from "./contents-tree";
+import { READ_ALOUD_CSS } from "./dom-sentences";
 import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
 import { fileNameOf } from "./file-paths";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
 import type { Translations } from "./i18n";
 import { ICON_CHECK, ICON_COPY, ICON_EXPORT } from "./icons";
+import { PageSpeech } from "./page-speech";
+import { ReadAloudPlayer } from "./read-aloud-player";
 import { ReaderPanel } from "./reader-panel";
 import { SearchPill } from "./search-pill";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
@@ -15,6 +18,7 @@ import FONTS_CSS_URL from "./styles/fonts.css?url";
 const ZOOM_KEY = "ezreader.web.zoom";
 const TOC_KEY = "ezreader.web.toc";
 const HEADING_REACH = 48;
+const CONTROLS = "button, input, select, textarea, label, summary";
 
 const UNSTYLED_CSS = `
 body { box-sizing: border-box; max-width: 48rem; margin: 0 auto; padding: 2rem 1.5rem; font: 1rem/1.6 "Inter", system-ui, sans-serif; overflow-wrap: break-word; }
@@ -58,6 +62,8 @@ export class WebPageReader implements BookReader {
   private headings: (Element | null)[] = [];
   private picked: number | null = null;
   private picture: HTMLImageElement | null = null;
+  private speech: PageSpeech | null = null;
+  readonly readAloud: ReadAloudPlayer;
 
   private readonly zoom = new ZoomControl({
     wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
@@ -71,7 +77,7 @@ export class WebPageReader implements BookReader {
   private readonly frame = document.createElement("iframe");
   private readonly left: HTMLElement;
 
-  constructor(private readonly root: HTMLElement, private readonly deps: BookReaderDeps) {
+  constructor(private readonly root: HTMLElement, private readonly deps: SpokenReaderDeps) {
     root.classList.add("epub-reader");
     root.hidden = true;
     this.theme = new ThemeSwitch((dark) => deps.themeToggled(dark));
@@ -79,12 +85,19 @@ export class WebPageReader implements BookReader {
     this.panel = new ReaderPanel({ storageKey: TOC_KEY, openAtFirst: true, toggled: (open) => deps.panelToggled(open) });
     this.panel.el.append(this.contents.el);
 
+    this.readAloud = new ReadAloudPlayer({
+      host: deps.voiceHost,
+      notify: (message, isError) => deps.notify(message, isError),
+      source: () => this.openSpeech(),
+      title: () => this.title,
+      room: () => this.frame,
+    });
     const actions = document.createElement("div");
     actions.className = "toolbar-segment epub-actions";
     actions.append(this.pdfBtn);
     const left = document.createElement("div");
     left.className = "epub-bar-side";
-    left.append(this.panel.button, this.zoom.el, actions);
+    left.append(this.panel.button, this.readAloud.opener, this.zoom.el, actions);
     const right = document.createElement("div");
     right.className = "epub-bar-side epub-bar-right";
     right.append(this.search.el, this.theme.el);
@@ -97,7 +110,7 @@ export class WebPageReader implements BookReader {
     this.frame.setAttribute("referrerpolicy", "no-referrer");
     const body = document.createElement("div");
     body.className = "epub-body";
-    body.append(this.panel.el, this.frame);
+    body.append(this.panel.el, this.frame, this.readAloud.el);
     root.append(bar, body);
     new MutationObserver(() => this.applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -107,6 +120,7 @@ export class WebPageReader implements BookReader {
     this.zoom.show(this.scale * 100);
   }
 
+  get canBeHeard(): boolean { return this.book?.readsAloud === true; }
   get isOpen(): boolean { return this.book !== null; }
   get current(): Book | null { return this.book; }
   get file(): string { return this.path; }
@@ -135,6 +149,7 @@ export class WebPageReader implements BookReader {
     this.noResults = t.sbSearchNone ?? "No results";
     this.copyLabel = t.selCopyText ?? "Copy text";
     for (const b of Array.from(this.frame.contentDocument?.querySelectorAll<HTMLElement>(".ez-copy") ?? [])) this.nameCopyButton(b);
+    this.readAloud.applyTranslations(t);
     this.zoom.applyTranslations(t);
     this.theme.applyTranslations(t);
     this.search.applyTranslations(t);
@@ -148,6 +163,7 @@ export class WebPageReader implements BookReader {
     this.path = path;
     this.root.hidden = false;
     this.showExport();
+    this.readAloud.offer(this.canBeHeard);
     this.contents.show(book.info.toc);
     this.frame.classList.toggle("follows-theme", book.followsTheme === true);
     this.frame.classList.toggle("shows-picture", page.picture === true);
@@ -166,7 +182,7 @@ export class WebPageReader implements BookReader {
     fonts.rel = "stylesheet";
     fonts.href = /^https?:|^tauri:/.test(document.baseURI) ? new URL(FONTS_CSS_URL, document.baseURI).href : FONTS_CSS_URL;
     root.querySelector("head")?.append(fonts);
-    for (const css of [...(page.styles.length > 0 ? page.styles : [UNSTYLED_CSS]), MATCH_CSS]) {
+    for (const css of [...(page.styles.length > 0 ? page.styles : [UNSTYLED_CSS]), MATCH_CSS, READ_ALOUD_CSS]) {
       const style = doc.createElement("style");
       style.textContent = css;
       root.querySelector("head")?.append(style);
@@ -188,6 +204,8 @@ export class WebPageReader implements BookReader {
   close(): void {
     if (!this.book) return;
     this.opened++;
+    this.readAloud.stop();
+    this.speech = null;
     this.book = null;
     this.headings = [];
     this.picked = null;
@@ -210,6 +228,8 @@ export class WebPageReader implements BookReader {
   handleKey(e: KeyboardEvent): boolean {
     const view = this.frame.contentWindow;
     if (!this.book || !view) return false;
+    if (this.readAloud.handleKey(e)) return true;
+    if (e.key === " " && this.readAloud.holdsFocus) return false;
     if (this.handleShortcut(e)) return true;
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     const key = e.key === " " ? (e.shiftKey ? "PageUp" : "PageDown") : e.key;
@@ -237,6 +257,23 @@ export class WebPageReader implements BookReader {
         return true;
       default: return false;
     }
+  }
+
+  private openSpeech(): PageSpeech | null {
+    const { contentDocument: doc, contentWindow: view } = this.frame;
+    this.speech = doc && view && this.canBeHeard ? new PageSpeech(doc, view, () => { this.picked = null; }) : null;
+    return this.speech;
+  }
+
+  private readFromClick(e: MouseEvent): void {
+    const selection = this.frame.contentWindow?.getSelection();
+    if (!this.readAloud.active || (selection && !selection.isCollapsed) || (e.target as Element | null)?.closest?.(CONTROLS)) return;
+    const sentence = this.speech?.at(e.clientX, e.clientY);
+    if (sentence) this.readAloud.reading.readFrom(sentence);
+  }
+
+  private handleVoiceKey(e: KeyboardEvent): boolean {
+    return !(e.key === " " && (e.target as Element | null)?.closest?.(CONTROLS)) && this.readAloud.handleKey(e);
   }
 
   private addCopyButtons(doc: Document): void {
@@ -276,7 +313,10 @@ export class WebPageReader implements BookReader {
   private listen(doc: Document): void {
     doc.addEventListener("click", (e) => {
       const link = (e.target as Element | null)?.closest?.("a");
-      if (!link) return;
+      if (!link) {
+        this.readFromClick(e);
+        return;
+      }
       e.preventDefault();
       const external = link.getAttribute("data-ez-external");
       if (external) { this.deps.openUrl(external); return; }
@@ -284,7 +324,7 @@ export class WebPageReader implements BookReader {
       if (target) this.goTo(doc, target.slice(target.indexOf("#") + 1));
     });
     doc.addEventListener("keydown", (e) => {
-      if (this.handleShortcut(e)) e.preventDefault();
+      if (this.handleVoiceKey(e) || this.handleShortcut(e)) e.preventDefault();
       else if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape" || /^F\d/.test(e.key)) this.deps.forwardKey(e);
     });
     for (const type of ["pointerdown", "wheel", "keydown"]) doc.addEventListener(type, () => { this.picked = null; }, { passive: true });

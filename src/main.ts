@@ -154,7 +154,7 @@ import { ViewZoom } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
 import { PdfReadAloud } from "./pdf-read-aloud";
 import { WebPageReader } from "./web-page-reader";
-import { openBook, type BookReader, type BookReaderDeps } from "./books";
+import { openBook, type BookReader, type SpokenReaderDeps } from "./books";
 import type { Spread } from "./view-controls";
 import { codeLanguage } from "./code-files";
 import { EpubError, type Book } from "./epub-book";
@@ -977,13 +977,13 @@ const relabelWindowControls = mountWindowControls(document.getElementById("menub
 });
 
 setInflateFallback(inflateRaw);
-const readerDeps = (kind: OpenReader): BookReaderDeps => ({
+const readerDeps = (kind: () => OpenReader): SpokenReaderDeps => ({
   openUrl: (url) => void openExternalUrl(url).catch(() => {}),
   titleChanged: (title) => {
     sideTabs.setRenamable(!title);
     placeSideTabs();
-    toolbar.setReader(title === null ? null : kind);
-    if (title) toolbar.updateLayout(...spreadLayout(kind === "book" ? epubReader.spreadState : "1"));
+    toolbar.setReader(title === null ? null : kind());
+    if (title) toolbar.updateLayout(...spreadLayout(kind() === "book" ? epubReader.spreadState : "1"));
     else {
       if (bookInfoOpen) { infoPanel.close(); bookInfoOpen = false; }
       toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
@@ -1005,13 +1005,13 @@ const readerDeps = (kind: OpenReader): BookReaderDeps => ({
   },
   themeToggled: (dark) => settingsModal.setTheme(dark ? "dark" : "light"),
   panelToggled: (open) => { if (docs.count > 1) pageSidebar.setVisible(open); },
-});
-const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
-  ...readerDeps("book"),
-  spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
-  infoRequested: () => toggleBookInfo(),
   notify: (text, isError) => showToast(text, isError),
   voiceHost,
+});
+const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
+  ...readerDeps(() => "book"),
+  spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
+  infoRequested: () => toggleBookInfo(),
 });
 void epubReader.readAloud.detect();
 const pdfReadAloud = new PdfReadAloud({
@@ -1032,9 +1032,13 @@ void voicesDetected.then((available) => {
   epubReader.setVoices(available);
   toolbar.showReadAloud(available);
 });
-const webPageReader = new WebPageReader(document.getElementById("web-page-reader")!, readerDeps("web page"));
+const webPageReader: WebPageReader = new WebPageReader(
+  document.getElementById("web-page-reader")!,
+  readerDeps(() => (webPageReader.canBeHeard ? "Markdown file" : "web page")),
+);
+void webPageReader.readAloud.detect();
 webPageReader.addToBar(folderBar.el);
-const readers: readonly BookReader[] = [epubReader, webPageReader];
+const readers: readonly (EpubReader | WebPageReader)[] = [epubReader, webPageReader];
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
 
 let bookInfoOpen = false;
@@ -2058,7 +2062,7 @@ toolbar.on(async (e) => {
       break;
 
     case "read-aloud":
-      await (epubReader.isOpen ? epubReader.readAloud : pdfReadAloud.player).toggle();
+      await (readers.find((r) => r.isOpen)?.readAloud ?? pdfReadAloud.player).toggle();
       break;
 
     case "fullscreen":

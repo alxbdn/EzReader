@@ -119,7 +119,7 @@ _Avoid_: Drawing, vector file
 ### Read aloud
 
 **Read aloud**:
-A **Voice** speaks the text of a **Document** or a **Book**, from the page on screen to the end, and the sentence and the word it speaks are marked.
+A **Voice** speaks the text of a **Document**, a **Book** or a **Markdown file**, from the page on screen to the end, and the sentence and the word it speaks are marked.
 _Avoid_: Text-to-speech, narration, audiobook
 
 **Voice**:
