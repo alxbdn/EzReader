@@ -15,6 +15,7 @@ export default defineConfig({
     timezoneId: "UTC",
     reducedMotion: "reduce",
     actionTimeout: 2000,
+    screenshot: process.env.CI ? "only-on-failure" : "off",
   },
   projects: [
     {

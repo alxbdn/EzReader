@@ -57,6 +57,17 @@ A new merge stops the run of the previous merge. If `main` is red, find the pull
 | `perf`, `perf-tabs` | Did the app become slower, or does it keep memory? |
 | `coverage-rust`, `coverage` | Did a part of the app lose its tests? |
 
+When a test of `ui` or of the real app fails, its job keeps a recording in the artifacts of the run:
+
+| Artifact | Content |
+|----------|---------|
+| `ui-failures-*` | A picture of each failed test, and the text on the page |
+| `e2e-failures-*` | A picture of the page, the address, the state and the loaded files of the page, and the logs of the driver. On Windows, also a picture of the window on the screen |
+
+On Windows, compare the picture of the page with the picture of the window. If only the page is white, the driver is attached to the wrong page. If the two are white, the app did not start correctly.
+
+The browser tests keep no Playwright trace. A trace records each test, makes them slower, and hides errors of timing.
+
 The coverage does not run a test a second time. `frontend` and each part of `ui` measure the code that their tests use, and `coverage` adds the results (`tests/ui/merge.mjs`).
 
 No test compares screenshots ([ADR 0018](adr/0018-no-test-compares-screenshots.md)). A person looks at the before and after pictures of each pull request that changes the interface.

@@ -104,6 +104,15 @@ jobs:
         env:
           HOME: /root
 
+      - name: Upload the recordings of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-failures-${{ strategy.job-index }}
+          path: tests/ui/results/
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Measure the coverage of this part
         if: ${{ contains(fromJSON(inputs.jobs), 'coverage') && matrix.part != 'WebKit' }}
         run: node tests/ui/merge.mjs part coverage-ui-${{ strategy.job-index }}.json
@@ -267,7 +276,7 @@ jobs:
           EZREADER_APP: ${{ inputs.optimized && format('{0}\src-tauri\target\release\ezreader.exe', github.workspace) || '' }}
           EZREADER_VOICES: ${{ inputs.optimized && 'yes' || '' }}
 
-      - name: Upload screenshots of failed tests
+      - name: Upload the recordings of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -319,7 +328,7 @@ jobs:
       - name: Run the end-to-end tests
         run: xvfb-run -a --server-args="-screen 0 1400x1000x24" npm run test:e2e
 
-      - name: Upload screenshots of failed tests
+      - name: Upload the recordings of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
