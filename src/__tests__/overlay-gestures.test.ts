@@ -104,4 +104,25 @@ describe("a gesture on the page", () => {
     session.undo();
     expect(shown()).toEqual(makeRect());
   });
+
+  it("reaches the page after a text box closes as soon as it opens", () => {
+    vi.useFakeTimers();
+    try {
+      const at: [number, number] = [300, 600];
+      const textBox = () => canvas.parentElement!.querySelector("div[style*='pre-wrap']");
+      canvas.className = "page-annotation-canvas";
+      overlay.setTool("text");
+      press(at);
+      release(at);
+      textBox()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(textBox()).toBeNull();
+      vi.runAllTimers();
+
+      press(at);
+      release(at);
+      expect(textBox()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

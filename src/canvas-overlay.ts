@@ -1601,7 +1601,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
     container.appendChild(input);
     input.focus();
-    setTimeout(() => document.addEventListener("mousedown", outsideClick, true), 0);
+    setTimeout(() => { if (input.isConnected) document.addEventListener("mousedown", outsideClick, true); }, 0);
   }
 
   private onDblClick = (e: MouseEvent): void => {
@@ -1711,7 +1711,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     range.selectNodeContents(input);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
-    setTimeout(() => document.addEventListener("mousedown", outsideClick, true), 0);
+    setTimeout(() => { if (input.isConnected) document.addEventListener("mousedown", outsideClick, true); }, 0);
   }
 
   private fitTextWidth(content: string, st: Pick<TextAnnotation, "fontSize" | "bold" | "italic"> & { fontFamily: string; fontName?: string | null }): number {
@@ -1971,7 +1971,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     range.selectNodeContents(input);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
-    setTimeout(() => document.addEventListener("mousedown", outside, true), 0);
+    setTimeout(() => { if (input.isConnected) document.addEventListener("mousedown", outside, true); }, 0);
   }
 
   placeSignature(
