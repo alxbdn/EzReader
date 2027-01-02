@@ -681,6 +681,25 @@ describe("ActiveDocument lifecycle", () => {
     expect(h.viewState.pageCount).toBe(2);
   });
 
+  it("stays saved and keeps the redo of the pages when an annotation ends up the same", async () => {
+    const h = makeActiveDocumentHarness();
+    h.putFile("/docs/pages.pdf", { pages: 3, annotations: [rect] });
+    await h.doc.openPdf("/docs/pages.pdf");
+    const touch = () => {
+      const ann = h.doc.annotations.all()[0]!;
+      h.doc.annotations.edit(ann, () => { ann.page = 1; });
+    };
+    touch();
+    expect(h.doc.isDirty).toBe(false);
+
+    await h.doc.deletePages([2]);
+    await h.doc.undoRedo(false);
+    expect(h.viewState.pageCount).toBe(3);
+    touch();
+    await h.doc.undoRedo(true);
+    expect(h.viewState.pageCount).toBe(2);
+  });
+
   it("parks, switches, transfers, and settles tabs inside DocWorkspace", async () => {
     const h = makeActiveDocumentHarness();
     h.putFile("/docs/one.pdf", { pages: 4 });

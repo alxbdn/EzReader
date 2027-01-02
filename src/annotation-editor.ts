@@ -14,7 +14,7 @@ import {
   type TextAnnotation,
   type ToolKind,
 } from "./models";
-import type { AnnotationSession } from "./annotation-session";
+import type { AnnotationSession, Gesture } from "./annotation-session";
 import type { Translations } from "./i18n";
 import type { AppMode, ToolbarEvent } from "./toolbar";
 import type { ScopePages } from "./adjust-view";
@@ -106,7 +106,7 @@ function panelOf(ann: Annotation | null): StylePanel | null {
 export class AnnotationEditor {
   private target: Annotation | null = null;
   private shownPanel: StylePanel | null = null;
-  private openEdit: Annotation | null = null;
+  private openEdit: { ann: Annotation; gesture: Gesture } | null = null;
 
   constructor(
     private readonly tools: ToolSelection,
@@ -140,13 +140,21 @@ export class AnnotationEditor {
     if (this.tools.selected === ann) this.tools.select(null);
   }
 
-  settle(): void { this.openEdit = null; }
+  settle(): void {
+    this.openEdit?.gesture.end();
+    this.openEdit = null;
+  }
 
   resync(): void { this.sync(this.tools.selected); }
 
-  private beginEdit(ann: Annotation): void {
-    if (this.openEdit !== ann) this.session.beginEdit(ann);
-    this.openEdit = ann;
+  private edit(ann: Annotation, fn: () => void): void {
+    let open = this.openEdit;
+    if (!open || open.ann !== ann) {
+      this.settle();
+      open = this.openEdit = { ann, gesture: this.session.gesture(ann, { live: true }) };
+    }
+    open.gesture.update(fn);
+    this.view.redraw(ann.page);
   }
 
   restyle(style: ActiveToolState): void {
@@ -154,73 +162,68 @@ export class AnnotationEditor {
     if (!ann || !this.session.has(ann)) return;
 
     if (ann.kind === "text") {
-      this.beginEdit(ann);
-      ann.color = { ...style.color };
-      ann.backgroundColor = style.textBackground ? { ...style.textBackground } : null;
-      ann.fontFamily = style.fontFamily;
-      if (style.fontName) ann.fontName = style.fontName;
-      else delete ann.fontName;
-      ann.fontSize = style.fontSize;
-      ann.bold = style.bold;
-      ann.italic = style.italic;
-      ann.underline = style.underline;
-      if (style.strikethrough) ann.strikethrough = true;
-      else delete ann.strikethrough;
-      ann.alignment = style.alignment;
-      if (ann.cover && this.view.fitTextWidth) {
-        ann.width = Math.max(1, this.view.fitTextWidth(ann));
-      }
-      this.view.redraw(ann.page);
-      this.session.edited();
+      this.edit(ann, () => {
+        ann.color = { ...style.color };
+        ann.backgroundColor = style.textBackground ? { ...style.textBackground } : null;
+        ann.fontFamily = style.fontFamily;
+        if (style.fontName) ann.fontName = style.fontName;
+        else delete ann.fontName;
+        ann.fontSize = style.fontSize;
+        ann.bold = style.bold;
+        ann.italic = style.italic;
+        ann.underline = style.underline;
+        if (style.strikethrough) ann.strikethrough = true;
+        else delete ann.strikethrough;
+        ann.alignment = style.alignment;
+        if (ann.cover && this.view.fitTextWidth) {
+          ann.width = Math.max(1, this.view.fitTextWidth(ann));
+        }
+      });
       return;
     }
 
     if (isShape(ann)) {
-      this.beginEdit(ann);
-      ann.color = { ...style.shapeColor };
-      ann.strokeWidth = ann.kind === "ink" ? Math.max(1, style.strokeWidth) : style.strokeWidth;
-      ann.fillColor = style.fillColor ? { ...style.fillColor } : null;
-      ann.opacity = style.opacity;
-      if (ann.kind === "ink" && !ann.arrow) {
-        if (style.brush === "pen") delete ann.brush;
-        else ann.brush = style.brush;
-      } else if (style.look === "clean") {
-        delete ann.look;
-      } else {
-        ann.look = style.look;
-      }
-      this.view.redraw(ann.page);
-      this.session.edited();
+      this.edit(ann, () => {
+        ann.color = { ...style.shapeColor };
+        ann.strokeWidth = ann.kind === "ink" ? Math.max(1, style.strokeWidth) : style.strokeWidth;
+        ann.fillColor = style.fillColor ? { ...style.fillColor } : null;
+        ann.opacity = style.opacity;
+        if (ann.kind === "ink" && !ann.arrow) {
+          if (style.brush === "pen") delete ann.brush;
+          else ann.brush = style.brush;
+        } else if (style.look === "clean") {
+          delete ann.look;
+        } else {
+          ann.look = style.look;
+        }
+      });
       return;
     }
 
     if (ann.kind === "highlight") {
-      this.beginEdit(ann);
-      ann.color = { ...style.highlightColor };
-      ann.opacity = style.highlightOpacity;
-      if (style.highlightStyle === "highlight") delete ann.style;
-      else ann.style = style.highlightStyle;
-      this.view.redraw(ann.page);
-      this.session.edited();
+      this.edit(ann, () => {
+        ann.color = { ...style.highlightColor };
+        ann.opacity = style.highlightOpacity;
+        if (style.highlightStyle === "highlight") delete ann.style;
+        else ann.style = style.highlightStyle;
+      });
       return;
     }
 
     if (ann.kind === "signature" && ann.vector) {
       const c = style.signatureColor;
       if (ann.color && ann.color.r === c.r && ann.color.g === c.g && ann.color.b === c.b) return;
-      this.beginEdit(ann);
-      ann.color = { ...c };
-      this.view.redraw(ann.page);
-      this.session.edited();
+      this.edit(ann, () => {
+        ann.color = { ...c };
+      });
       return;
     }
 
     if (ann.kind === "note" || ann.kind === "stamp") {
-      this.beginEdit(ann);
-      ann.color = { ...(ann.kind === "note" ? style.noteColor : style.stampColor) };
-      if (ann.kind === "note") setNoteLook(ann, style.noteText);
-      this.view.redraw(ann.page);
-      this.session.edited();
+      this.edit(ann, () => {
+        ann.color = { ...(ann.kind === "note" ? style.noteColor : style.stampColor) };
+        if (ann.kind === "note") setNoteLook(ann, style.noteText);
+      });
     }
   }
 
@@ -268,7 +271,6 @@ export class AnnotationWorkbench {
   readonly tools = new ToolSelection();
   private readonly row: ToolRow;
   private readonly editor: AnnotationEditor;
-  private pending = false;
 
   constructor(
     private readonly session: AnnotationSession,
@@ -276,7 +278,7 @@ export class AnnotationWorkbench {
   ) {
     this.row = new ToolRow(
       (e) => this.handleRowEvent(e),
-      () => (this.deps.canSwitch ? this.deps.canSwitch() : this.allowSwitch()),
+      () => this.deps.canSwitch?.() ?? true,
       this.tools.state,
     );
     this.editor = new AnnotationEditor(this.tools, this.session, this.deps, {
@@ -302,10 +304,6 @@ export class AnnotationWorkbench {
       this.row.options.addEventListener(type, () => this.editor.settle());
     }
     this.session.onContentChange(() => this.syncMarkTools());
-    this.session.onPendingChange((pending) => {
-      this.pending = pending;
-      this.row.setPending(pending);
-    });
     this.tools.onSelect(() => {
       this.editor.settle();
       this.syncMarkTools();
@@ -316,7 +314,6 @@ export class AnnotationWorkbench {
   get state(): ActiveToolState { return this.tools.state; }
   get tool(): ToolKind { return this.tools.tool; }
   get selected(): Annotation | null { return this.tools.selected; }
-  get isPending(): boolean { return this.pending; }
   get optionsEl(): HTMLElement { return this.row.options; }
 
   mount(toolbarContainer: HTMLElement, pageArea: HTMLElement): void {
@@ -326,12 +323,6 @@ export class AnnotationWorkbench {
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     window.addEventListener("blur", release);
-  }
-
-  allowSwitch(): boolean {
-    if (!this.pending) return true;
-    this.row.shake();
-    return false;
   }
 
   setMode(mode: AppMode): void {

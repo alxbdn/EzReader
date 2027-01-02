@@ -657,40 +657,6 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
   font-size: 12px;
 }
 
-.tb-validate {
-  display: none;
-  align-items: center;
-  gap: 8px;
-  padding-left: 4px;
-}
-.tb-validate.on { display: flex; }
-.tb-validate.shake { animation: tb-shake 0.45s ease; }
-
-.validate-btn, .discard-btn {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-.validate-btn { border: none; background: #16a34a; color: #ffffff; }
-.discard-btn { border: 1px solid var(--ring); background: transparent; color: var(--foreground); transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
-.validate-btn:hover { filter: brightness(1.12); }
-.discard-btn:hover { background: #E53935; border-color: #E53935; color: #ffffff; }
-.tb-validate.shake .validate-btn { box-shadow: 0 0 0 3px rgba(229, 57, 53, 0.55); }
-
-@keyframes tb-shake {
-  0%, 100% { transform: translateX(0); }
-  15% { transform: translateX(-6px); }
-  30% { transform: translateX(6px); }
-  45% { transform: translateX(-5px); }
-  60% { transform: translateX(4px); }
-  75% { transform: translateX(-2px); }
-}
-
 .tb-options {
   position: relative;
   z-index: -1;

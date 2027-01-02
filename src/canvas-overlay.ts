@@ -64,7 +64,7 @@ import {
 } from "./annotation-geometry";
 import { buildRibbonPolygon, strokeHitSegment } from "./ink-geometry";
 import { drawingOf, isDrawn, smoothArrow, type Drawn, type DrawnAnnotation } from "./strokes";
-import type { AnnotationSession } from "./annotation-session";
+import type { AnnotationSession, Gesture } from "./annotation-session";
 import type { SelectionOwner, ShapeAnnotation, ToolSelection } from "./annotation-editor";
 
 export type { ShapeAnnotation };
@@ -266,7 +266,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   private dragBaseY = 0;
   private tracking = false;
   private static readonly byContainer = new WeakMap<HTMLElement, CanvasOverlay>();
-  private changeNotified = true;
+  private gesture: Gesture | null = null;
   private vertexDrag: { ann: RedactAnnotation; index: number; pts: [number, number][] } | null = null;
 
   private currentPage = 1;
@@ -279,7 +279,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
   private pill: HTMLElement | null = null;
   private pillFor: Annotation | null = null;
   private pillKey = "";
-  private recoloring = false;
+  private recoloring: Gesture | null = null;
   private paintPill: (hex: string) => void = () => {};
   private pillLang = -1;
   private containerDownPos: { x: number; y: number } | null = null;
@@ -324,11 +324,16 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     this.applyPointerEvents(this.activeTool);
   }
 
-  private notifyChangeOnce(changing: Annotation): void {
-    if (this.changeNotified) return;
-    this.changeNotified = true;
-    this.session.beginEdit(changing);
+  private endGesture(): void {
+    this.gesture?.end();
+    this.gesture = null;
   }
+
+  private endRecoloring(): void {
+    this.recoloring?.end();
+    this.recoloring = null;
+  }
+
   select(ann: Annotation): void {
     if (!this.committed.includes(ann)) return;
     this.selected = ann;
@@ -362,6 +367,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       this.dragging = false;
       this.resizeTo = null;
       this.dragTarget = null;
+      if (!this.vertexDrag) this.endGesture();
       this.redrawCommitted();
     }
     this.activeTool = tool;
@@ -450,6 +456,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     this.dragging = false;
     this.resizeTo = null;
     this.dragTarget = null;
+    if (!this.vertexDrag) this.endGesture();
 
     this.redrawCommitted();
     this.applyPointerEvents(this.activeTool);
@@ -572,7 +579,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
         pop.addEventListener(type, (ev) => { ev.stopPropagation(); if (type === "contextmenu") ev.preventDefault(); });
       }
       for (const type of ["pointerup", "pointercancel", "change", "keyup"] as const) {
-        pop.addEventListener(type, () => { this.recoloring = false; });
+        pop.addEventListener(type, () => this.endRecoloring());
       }
       this.pill = pop;
       this.container.appendChild(pop);
@@ -582,7 +589,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     pop.replaceChildren();
     pop.classList.toggle("swatches-open", wasOpen);
     this.paintPill = () => {};
-    this.recoloring = false;
+    this.endRecoloring();
 
     const button = (cls: string, icon: string, label: string, run: (btn: HTMLButtonElement) => void): HTMLButtonElement => {
       const btn = document.createElement("button");
@@ -630,9 +637,8 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
       const picker = new HsvPicker(
         (c) => {
-          const sameEdit = this.recoloring;
-          this.recoloring = true;
-          this.recolor(ann, c, sameEdit);
+          this.recoloring ??= this.session.gesture(ann, { live: true });
+          this.recolor(ann, c, this.recoloring);
         },
         async (dropper) => {
           const hex = await pickScreenColor(dropper);
@@ -709,21 +715,13 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     pop.classList.toggle("picker-up", under < PICKER_H && top > under);
   }
 
-  private recolor(ann: Annotation, color: RgbColor, sameEdit = false): void {
-    if (ann.kind === "highlight") {
-      this.style.highlightColor = { ...color };
-      if (!sameEdit) this.session.beginEdit(ann);
-      ann.color = { ...color };
-      this.redrawCommitted();
-      this.session.edited();
-      this.tools.refreshSelection(ann);
-      return;
-    }
+  private recolor(ann: Annotation, color: RgbColor, gesture: Gesture | null = null): void {
     if (!("color" in ann)) return;
-    if (!sameEdit) this.session.beginEdit(ann);
-    ann.color = { ...color };
+    if (ann.kind === "highlight") this.style.highlightColor = { ...color };
+    const paint = (): void => { ann.color = { ...color }; };
+    if (gesture) gesture.update(paint);
+    else this.session.edit(ann, paint);
     this.redrawCommitted();
-    this.session.edited();
     this.tools.refreshSelection(ann);
   }
 
@@ -1082,14 +1080,14 @@ export class CanvasOverlay implements SelectionOwner, PageView {
 
   private toggleFold(ann: NoteAnnotation): void {
     this.selected = ann;
-    this.session.beginEdit(ann);
-    if (ann.folded) {
-      delete ann.folded;
-      this.keepInside(ann);
-    } else {
-      ann.folded = true;
-    }
-    this.session.edited();
+    this.session.edit(ann, () => {
+      if (ann.folded) {
+        delete ann.folded;
+        this.keepInside(ann);
+      } else {
+        ann.folded = true;
+      }
+    });
     this.animateFold(ann);
     this.tools.refreshSelection(ann);
   }
@@ -1315,7 +1313,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       if (this.selected?.kind === "redact") {
         const v = vertexAt(this.selected, e.offsetX, e.offsetY, this);
         if (v !== null) {
-          this.changeNotified = false;
+          this.endGesture();
           this.vertexDrag = { ann: this.selected, index: v, pts: outlineOf(this.selected) };
           this.track();
           return;
@@ -1324,7 +1322,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       if (this.selected) {
         const h = handleAt(this.selected, e.offsetX, e.offsetY, this);
         if (h) {
-          this.changeNotified = false;
+          this.endGesture();
           this.dragTarget = this.selected;
           this.resizeTo = resizer(this.selected, h, this.rotation);
           this.canvas.style.cursor = HANDLE_CURSORS[h];
@@ -1335,7 +1333,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       const hit = annotationAt(this.committed, e.offsetX, e.offsetY, this);
       this.selected = hit;
       if (hit && e.button === 0) {
-        this.changeNotified = false;
+        this.endGesture();
         const bounds = boundsOf(hit, this);
         this.dragging    = true;
         this.dragTarget  = hit;
@@ -1637,37 +1635,39 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       return;
     }
     if (this.vertexDrag) {
-      this.notifyChangeOnce(this.vertexDrag.ann);
       const { ann, index, pts } = this.vertexDrag;
       pts[index] = this.toPdf(...this.clampNearPage(this.canvasPoint(e))) as [number, number];
-      setOutline(ann, pts);
-      this.session.settle();
+      this.gesture ??= this.session.gesture(ann);
+      this.gesture.update(() => setOutline(ann, pts));
       this.redrawCommitted();
       return;
     }
     if (this.resizeTo && this.dragTarget) {
-      this.notifyChangeOnce(this.dragTarget);
-      this.resizeTo(...this.toPdf(...this.clampNearPage(this.canvasPoint(e))));
-      this.session.settle();
+      const resize = this.resizeTo;
+      const to = this.toPdf(...this.clampNearPage(this.canvasPoint(e)));
+      this.gesture ??= this.session.gesture(this.dragTarget);
+      this.gesture.update(() => resize(...to));
       this.redrawCommitted();
       return;
     }
     if (this.dragging && this.dragTarget) {
-      if (!this.changeNotified && this.dragTarget.kind === "note") {
+      const target = this.dragTarget;
+      if (!this.gesture && target.kind === "note") {
         const from = this.toCanvas(this.dragStartPdfX, this.dragStartPdfY), to = this.canvasPoint(e);
         if (Math.hypot(to[0] - from[0], to[1] - from[1]) <= CLICK_SLOP) return;
       }
-      this.notifyChangeOnce(this.dragTarget);
+      const gesture = (this.gesture ??= this.session.gesture(target));
       const other = CanvasOverlay.overlayAt(e);
-      if (other && other !== this && other.shown && CanvasOverlay.canChangePage(this.dragTarget)) {
-        other.adoptDrag(this, this.dragTarget, e);
+      if (other && other !== this && other.shown && CanvasOverlay.canChangePage(target)) {
+        other.adoptDrag(this, target, gesture, e);
         return;
       }
       const [curPdfX, curPdfY] = this.toPdf(...this.canvasPoint(e));
-      this.dragTarget.x = this.dragBaseX + (curPdfX - this.dragStartPdfX);
-      this.dragTarget.y = this.dragBaseY + (curPdfY - this.dragStartPdfY);
-      this.keepReachable(this.dragTarget);
-      this.session.settle();
+      gesture.update(() => {
+        target.x = this.dragBaseX + (curPdfX - this.dragStartPdfX);
+        target.y = this.dragBaseY + (curPdfY - this.dragStartPdfY);
+        this.keepReachable(target);
+      });
       this.redrawCommitted();
     }
   };
@@ -1679,12 +1679,12 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       return;
     }
     if (this.vertexDrag) {
-      if (this.changeNotified) this.session.edited();
       this.vertexDrag = null;
+      this.endGesture();
       return;
     }
     if (this.resizeTo && this.dragTarget) {
-      this.session.edited();
+      this.endGesture();
       this.resizeTo   = null;
       this.dragTarget = null;
       this.canvas.style.cursor = "default";
@@ -1693,7 +1693,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     if (this.dragging && this.dragTarget) {
       const moved = this.dragTarget.x !== this.dragOrigX || this.dragTarget.y !== this.dragOrigY;
       const clicked = this.dragTarget;
-      if (moved) this.session.edited();
+      this.endGesture();
       this.dragging   = false;
       this.dragTarget = null;
       this.canvas.style.cursor = this.restingCursor(clicked, ...this.canvasPoint(e));
@@ -1701,22 +1701,24 @@ export class CanvasOverlay implements SelectionOwner, PageView {
     }
   };
 
-  private adoptDrag(from: CanvasOverlay, ann: Annotation, e: MouseEvent): void {
+  private adoptDrag(from: CanvasOverlay, ann: Annotation, gesture: Gesture, e: MouseEvent): void {
     const offX = from.dragOffsetX, offY = from.dragOffsetY;
     from.untrack();
     from.dragging = false;
     from.dragTarget = null;
+    from.gesture = null;
     from.canvas.style.cursor = "default";
 
-    this.session.relocate(ann, this.currentPage);
     const [cx, cy] = this.canvasPoint(e);
-    const b = boundsOf(ann, this);
-    this.shiftBy(ann, cx - offX - b.left, cy - offY - b.top);
-    this.keepReachable(ann);
-    this.session.settle();
+    gesture.update(() => {
+      this.session.relocate(ann, this.currentPage);
+      const b = boundsOf(ann, this);
+      this.shiftBy(ann, cx - offX - b.left, cy - offY - b.top);
+      this.keepReachable(ann);
+    });
 
     this.selected = ann;
-    this.changeNotified = true;
+    this.gesture = gesture;
     this.dragging = true;
     this.dragTarget = ann;
     this.dragOrigX = Number.NaN;
@@ -1973,6 +1975,7 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       this.untrack();
       this.dragging = false;
       this.dragTarget = null;
+      this.endGesture();
       this.pillAsked = { ann: hit, x: cx, y: cy };
     }
     if (hit !== this.selected) this.select(hit);
@@ -2019,11 +2022,11 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       const content = (input.innerText ?? input.textContent ?? "").trim();
       finish();
       if (content && content !== ann.content) {
-        this.session.beginEdit(ann);
-        ann.content = content;
-        const fitted = this.fitTextWidth(content, { ...ann, fontFamily: ann.fontFamily ?? "helvetica", fontName: ann.fontName });
-        ann.width = ann.cover ? Math.max(1, fitted) : Math.max(ann.width, fitted);
-        this.session.edited();
+        this.session.edit(ann, () => {
+          ann.content = content;
+          const fitted = this.fitTextWidth(content, { ...ann, fontFamily: ann.fontFamily ?? "helvetica", fontName: ann.fontName });
+          ann.width = ann.cover ? Math.max(1, fitted) : Math.max(ann.width, fitted);
+        });
       }
       this.redrawCommitted();
     };
@@ -2082,12 +2085,12 @@ export class CanvasOverlay implements SelectionOwner, PageView {
       if (part === "body") noteScroll.set(ann, field.scrollTop / this.scale);
       const text = part === "title" ? field.value.trim() : field.value.replace(/\s+$/, "");
       field.remove();
-      if (keep && this.session.has(ann) && text !== ((part === "title" ? ann.title : ann.content) ?? "")) {
-        this.session.beginEdit(ann);
-        if (part === "body") ann.content = text;
-        else if (text) ann.title = text;
-        else delete ann.title;
-        this.session.edited();
+      if (keep && this.session.has(ann)) {
+        this.session.edit(ann, () => {
+          if (part === "body") ann.content = text;
+          else if (text) ann.title = text;
+          else delete ann.title;
+        });
       }
       this.redrawCommitted();
     };

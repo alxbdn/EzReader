@@ -257,6 +257,24 @@ describe("ToolSelection and AnnotationEditor", () => {
     expect(width()).toBe(2);
   });
 
+  it("leaves no undo step for a style that is already there, or a slider that comes back", () => {
+    const { tools, session, editor } = setup();
+    const rect: RectAnnotation = { ...makeRect(), fillColor: null, opacity: 1 };
+    session.add(rect);
+    tools.select(rect);
+    const changed = vi.fn();
+    session.onChange(changed);
+    const style = { ...defaultToolState(), shapeColor: rect.color };
+    editor.restyle(style);
+    editor.settle();
+    expect(changed).not.toHaveBeenCalled();
+    for (const strokeWidth of [3, 4, 2]) editor.restyle({ ...style, strokeWidth });
+    editor.settle();
+    expect(changed).toHaveBeenCalledTimes(3);
+    session.undo();
+    expect(session.isEmpty()).toBe(true);
+  });
+
   it("drops selection and hides every panel including signatures, or releases quietly", () => {
     const { log, tools, session, editor } = setup();
     const sig = makeSignature(2);

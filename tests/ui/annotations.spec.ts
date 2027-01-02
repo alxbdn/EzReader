@@ -297,6 +297,29 @@ test.describe("annotation editing", () => {
     await expect(rowPage(page)).toHaveText("1");
   });
 
+  test("a click on a handle changes nothing, and a drag of it is one undo step", async ({ page }) => {
+    await start(page, { doc: true });
+    await page.click("[data-mode=annotate]");
+    const box = await pageBox(page);
+    await drawRect(page, [box.x + 100, box.y + 200], [box.x + 250, box.y + 300]);
+    await expect(page).toHaveTitle(/^•/);
+    const before = (await saved(page))[0]!;
+    await expect(page).not.toHaveTitle(/^•/);
+
+    await page.mouse.click(box.x + 100, box.y + 250);
+    await expect(actions(page)).toBeVisible();
+    const corner: [number, number] = [box.x + 255, box.y + 305];
+    await page.mouse.click(...corner);
+    await settle(page, 200);
+    await expect(page).not.toHaveTitle(/^•/);
+
+    await drag(page, corner, [corner[0] + 60, corner[1] + 40]);
+    await expect(page).toHaveTitle(/^•/);
+    expect((await saved(page))[0]!.width).toBeGreaterThan(before.width! + 10);
+    await page.keyboard.press("Control+z");
+    expect((await saved(page))[0]!.width).toBeCloseTo(before.width!, 2);
+  });
+
   test("move a corner of a freeform redaction", async ({ page }) => {
     await start(page, { doc: true });
     await page.click("[data-mode=edit]");

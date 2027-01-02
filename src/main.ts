@@ -469,7 +469,6 @@ const workbench = new AnnotationWorkbench(activeDoc.annotations, {
 });
 const tools = workbench.tools;
 const toolState = workbench.state;
-toolbar.addGuard(() => workbench.allowSwitch());
 const compressModal      = new CompressModal();
 const watermarkModal     = new WatermarkModal();
 const identifyModal      = new IdentifyModal();
@@ -2128,14 +2127,6 @@ toolbar.on(async (e) => {
       await toggleFullscreen();
       break;
 
-    case "draft-apply":
-      activeDoc.annotations.apply();
-      break;
-
-    case "draft-discard":
-      activeDoc.discardDraft();
-      break;
-
     case "print":
       if (viewer.isLoaded()) printModal.open(printSource(), viewer.currentPage, { w: viewer.pageWidthPt, h: viewer.pageHeightPt });
       break;
@@ -2454,16 +2445,9 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
   const active = document.activeElement as HTMLElement | null;
   const typing = !!active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable);
   if (typing) return;
-  if (e.key === "Enter" && workbench.isPending) {
-    e.preventDefault();
-    activeDoc.annotations.apply();
-    return;
-  }
   if (e.key !== "Escape") return;
   if (signaturePlacement.cancel()) {
     showToast(msg("msgSignatureCancelled"));
-  } else if (workbench.isPending) {
-    activeDoc.discardDraft();
   } else if (toolState.tool !== "select") {
     workbench.clearActiveTool();
   } else if (fullscreen) {

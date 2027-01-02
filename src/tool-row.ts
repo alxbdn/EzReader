@@ -173,8 +173,6 @@ export class ToolRow {
   private editSeg: HTMLElement;
   private panels = new Map<ToolGroup, HTMLElement>();
   private hint: HTMLElement;
-  private validate: HTMLElement;
-  private pending = false;
   private rotatePages: () => ScopePages | null = () => null;
   private rotateScope: PageScope = "this";
   private rotateScopeBtns = new Map<PageScope, HTMLButtonElement>();
@@ -305,16 +303,8 @@ export class ToolRow {
 
     this.hint = document.createElement("span");
     this.hint.className = "tb-hint";
-    this.validate = document.createElement("div");
-    this.validate.className = "tb-validate";
-    const ok = this.roundBtn("validate-btn", ICON_CHECK, "ttValidate", "Validate (Enter)");
-    ok.addEventListener("click", () => this.emit({ type: "draft-apply" }));
-    const no = this.roundBtn("discard-btn", ICON_DISCARD, "ttDiscard", "Discard (Esc)");
-    no.addEventListener("click", () => this.emit({ type: "draft-discard" }));
-    this.validate.append(ok, no);
-    this.validate.addEventListener("animationend", () => this.validate.classList.remove("shake"));
 
-    this.row.append(this.readSeg, this.annotateSeg, this.editSeg, this.hint, this.validate);
+    this.row.append(this.readSeg, this.annotateSeg, this.editSeg, this.hint);
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.fitRow()).observe(this.row);
 
     this.buildTextPanel();
@@ -342,7 +332,7 @@ export class ToolRow {
 
   setLoaded(loaded: boolean): void {
     this.loaded = loaded;
-    for (const el of [this.readSeg, this.annotateSeg, this.editSeg, this.validate]) el.inert = !loaded;
+    for (const el of [this.readSeg, this.annotateSeg, this.editSeg]) el.inert = !loaded;
     this.syncBar();
   }
 
@@ -377,19 +367,6 @@ export class ToolRow {
     this.lockBtn.title = this.locked
       ? this.tr("ttLockOn", "Protected: remove the password")
       : this.tr("ttLockOff", "Protect with a password");
-  }
-
-  setPending(pending: boolean): void {
-    this.pending = pending;
-    this.validate.classList.toggle("on", pending);
-    this.syncHint();
-  }
-
-  shake(): void {
-    this.validate.classList.remove("shake");
-    void this.validate.offsetWidth;
-    this.validate.classList.add("shake");
-    this.syncHint();
   }
 
   clearTool(): void {
@@ -1396,8 +1373,7 @@ export class ToolRow {
       stamp: ["hintStamp", "Click on the page to stamp."],
       rotate: ["hintRotate", "Pick the pages, then turn them left or right."],
     };
-    const hint: [Key, string] | null = this.pending ? ["hintPending", "Validate or discard your changes to continue."]
-      : this.group ? hints[this.group] : null;
+    const hint = this.group ? hints[this.group] : null;
     this.hint.textContent = hint ? this.tr(...hint) : "";
     this.fitRow();
   }
@@ -1505,15 +1481,6 @@ export class ToolRow {
     const b = this.optButton(icon, key, fb);
     b.className = "opt-tile";
     b.addEventListener("click", onClick);
-    return b;
-  }
-
-  private roundBtn(cls: string, icon: string, key: Key, fb: string): HTMLButtonElement {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = cls;
-    b.innerHTML = icon;
-    this.title(b, key, fb);
     return b;
   }
 

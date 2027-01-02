@@ -101,13 +101,11 @@ export type ToolbarEvent =
   | { type: "sign-certificate" }
   | { type: "signature-use"; id: string }
   | { type: "signature-delete"; id: string }
-  | { type: "draft-apply" }
   | { type: "image-browse" }
   | { type: "stamp-create" }
   | { type: "stamp-delete"; id: string }
   | { type: "stamp-size"; id: string; size: number }
   | { type: "adjust"; kind: "crop" | "straighten" }
-  | { type: "draft-discard" }
   | { type: "pages" }
   | { type: "toggle-sidebar" }
   | { type: "select-all-pages" }
@@ -272,15 +270,13 @@ export class Toolbar {
   }
 
   private blocker: (() => void) | null = null;
-  private guards: (() => boolean)[] = [];
 
   setBlocker(shake: (() => void) | null): void { this.blocker = shake; }
 
-  addGuard(check: () => boolean): void { this.guards.push(check); }
-
   allowed(): boolean {
-    if (this.blocker) { this.blocker(); return false; }
-    return this.guards.every((check) => check());
+    if (!this.blocker) return true;
+    this.blocker();
+    return false;
   }
 
   get currentMode(): AppMode { return this.mode; }
