@@ -65,11 +65,18 @@ describe("code files", () => {
 });
 
 describe("text files", () => {
-  it("keep their lines when they have no chapters", async () => {
+  it("keep their lines, with a number for each, when they have no chapters", async () => {
     const { book, pre } = await show("requirements.txt", "numpy==2.1\n\npandas==2.2\nscipy\n");
     expect(book.scrolls).toBe(true);
     expect(pre.textContent).toBe("numpy==2.1\n\npandas==2.2\nscipy\n");
     expect(pre.className).toBe("ez-prose");
+    expect(Array.from(pre.querySelectorAll(".ez-line"), (line) => line.textContent)).toEqual(["numpy==2.1\n", "\n", "pandas==2.2\n", "scipy\n"]);
+  });
+
+  it("have their numbers in one column when they have many lines", async () => {
+    const { pre } = await show("huge.txt", "x\n".repeat(20_001));
+    expect(pre.querySelector(".ez-line")).toBeNull();
+    expect(pre.dataset["lines"]!.endsWith("\n20001")).toBe(true);
   });
 
   it("stay books when they have chapters", async () => {

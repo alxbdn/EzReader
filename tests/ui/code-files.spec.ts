@@ -52,9 +52,19 @@ test.describe("Code files", () => {
     await expect.poll(scrolled).toEqual([true, true]);
   });
 
-  test("keep the lines of a text file without chapters", async ({ page }) => {
-    await openFile(page, "requirements.txt", "numpy==2.1\npandas==2.2\n");
-    await expect(frame(page).locator("pre")).toHaveText("numpy==2.1\npandas==2.2\n");
+  test("keep and number the lines of a text file without chapters", async ({ page }) => {
+    const long = "word ".repeat(400).trim();
+    await openFile(page, "notes.txt", `first\n\n${long}\nlast\n`);
+    await expect(frame(page).locator("pre")).toHaveText(`first\n\n${long}\nlast\n`);
+    const lines = frame(page).locator(".ez-line");
+    await expect(lines).toHaveCount(4);
+    const heights = await lines.evaluateAll((all) => all.map((line) => line.getBoundingClientRect().height));
+    expect(heights[0]).toBeGreaterThan(10);
+    expect(heights[1]).toBeCloseTo(heights[0]!, 0);
+    expect(heights[2]).toBeGreaterThan(heights[0]! * 2);
+    const overflow = await frame(page).locator("html").evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow).toBe(0);
+    expect(await lines.last().evaluate((line) => getComputedStyle(line, "::before").content)).toBe("counter(line)");
   });
 
   test("refuse a file that is not text", async ({ page }) => {
