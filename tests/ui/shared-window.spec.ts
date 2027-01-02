@@ -52,13 +52,13 @@ test.describe("one window for every kind of document", () => {
     await openThree(page);
     const top = () => textFrame(page).locator("html").evaluate((el) => el.scrollTop);
     await page.keyboard.press("End");
-    await expect.poll(top).toBeGreaterThan(500);
+    await expect.poll(() => textFrame(page).locator("html").evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(1);
     const before = await top();
     await page.keyboard.press("Control+Tab");
     await expect(pdf(page)).toHaveCount(4);
     await page.keyboard.press("Control+Shift+Tab");
     await expect(textFrame(page).locator("h1")).toHaveText("Notes");
-    await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+    await expect.poll(top).toBe(before);
 
     await page.keyboard.press("Control+w");
     await expect(tabs(page)).toHaveCount(2);
