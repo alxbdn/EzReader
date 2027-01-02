@@ -139,8 +139,7 @@ import { highlightedText } from "./highlight-text";
 import { ContextMenu, type ContextItem } from "./context-menu";
 import { ICON_FOLDER_OPEN, ICON_PLUS } from "./icons";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
-import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
+import { AppWindow } from "./app-window";
 import { mountWelcomeCards } from "./welcome-cards";
 import { mountWelcomeMotion } from "./welcome-motion";
 import { mountWindowControls } from "./window-controls";
@@ -165,8 +164,6 @@ import { setInflateFallback } from "./epub-zip";
 import { formatDate } from "./date-format";
 
 const appWindow = getCurrentWindow();
-let unlistenClose: (() => void) | null = null;
-let guardRegistering = false;
 
 const viewerScroll = document.getElementById("viewer-scroll")!;
 const viewer = new PdfViewer();
@@ -291,7 +288,7 @@ const activeDoc = new ActiveDocument(
     onDirtyChange: (dirty, displayName) => {
       if (!openReader()) toolbar.setDocTitle(displayName, dirty);
       docs.sync();
-      void registerCloseGuard();
+      void thisWindow.guardClose();
     },
     onSourceChange: (path) => void signatureBanner.follow(path, inspectPdfSignatures),
     showBookmarks: (pages, names) => {
@@ -855,100 +852,40 @@ function scrollbarSize(): number {
   return size;
 }
 
-async function fitWindowToWelcome(): Promise<void> {
-  if (!("__TAURI_INTERNALS__" in window)) return;
-  try {
-    if (fullscreen || await appWindow.isMaximized()) return;
-    const monitor = await currentMonitor();
+const thisWindow = new AppWindow({
+  system: appWindow,
+  currentMonitor,
+  setResizeBorder,
+  openingScreen: () => {
     const welcome = document.getElementById("welcome-screen");
-    if (!monitor || !welcome) return;
-    const sf = monitor.scaleFactor || 1;
-    const target = a4WelcomeWindow(
-      { width: window.innerWidth, height: window.innerHeight },
-      { width: welcome.offsetWidth, height: welcome.offsetHeight },
-      { width: monitor.workArea.size.width / sf, height: monitor.workArea.size.height / sf },
-      parseFloat(getComputedStyle(document.getElementById("page-sidebar")!).getPropertyValue("--panel-width")) || 0,
-    );
-    if (Math.abs(target.width - window.innerWidth) <= 1 && Math.abs(target.height - window.innerHeight) <= 1) return;
-    const pos = await appWindow.outerPosition();
-    const outer = await appWindow.outerSize();
-    const inner = await appWindow.innerSize();
-    const next = {
-      width: Math.round(target.width * sf) + outer.width - inner.width,
-      height: Math.round(target.height * sf) + outer.height - inner.height,
+    return welcome && {
+      size: { width: welcome.offsetWidth, height: welcome.offsetHeight },
+      panelWidth: parseFloat(getComputedStyle(document.getElementById("page-sidebar")!).getPropertyValue("--panel-width")) || 0,
     };
-    const at = keepCentred(pos, outer, next, {
-      x: monitor.workArea.position.x, y: monitor.workArea.position.y,
-      width: monitor.workArea.size.width, height: monitor.workArea.size.height,
-    });
-    await appWindow.setSize(new LogicalSize(target.width, target.height));
-    await appWindow.setPosition(new PhysicalPosition(at.x, at.y));
-  } catch (err) {
-    console.warn("fit window to welcome:", err);
-  }
-}
-
-async function fitWindowToDocument(): Promise<boolean> {
-  if (!("__TAURI_INTERNALS__" in window)) return true;
-  const pref = parseFloat(settingsModal.getSettings().defaultZoom);
-  try {
-    if (!autoFitWindow) return true;
-    if (fullscreen || docs.count > 1 || docs.place || await appWindow.isMaximized()) return preferredZoomShowsPage(pref);
-    const monitor = await currentMonitor();
-    if (!monitor) return preferredZoomShowsPage(pref);
-    const sf = monitor.scaleFactor || 1;
-    const scroll = document.getElementById("viewer-scroll")!;
-    const bar = scrollbarSize();
-    const horizontal = viewer.scrollMode === "horizontal";
-    const plan = planWindowFit({
-      page: firstPageShown(),
-      preferredScale: Number.isFinite(pref) ? pref / 100 * CSS_UNITS : null,
-      window: { width: window.innerWidth, height: window.innerHeight },
-      viewer: { width: scroll.offsetWidth, height: scroll.offsetHeight },
-      scrollbars: { width: bar, height: horizontal ? bar : 0 },
-      area: { width: monitor.workArea.size.width / sf, height: monitor.workArea.size.height / sf },
-    });
-    const target = plan.window;
-    if (Math.abs(target.width - window.innerWidth) > 1 || Math.abs(target.height - window.innerHeight) > 1) {
-      const pos = await appWindow.outerPosition();
-      const outer = await appWindow.outerSize();
-      const inner = await appWindow.innerSize();
-      const next = {
-        width: Math.round(target.width * sf) + outer.width - inner.width,
-        height: Math.round(target.height * sf) + outer.height - inner.height,
-      };
-      const at = keepCentred(pos, outer, next, {
-        x: monitor.workArea.position.x, y: monitor.workArea.position.y,
-        width: monitor.workArea.size.width, height: monitor.workArea.size.height,
-      });
-      await appWindow.setSize(new LogicalSize(target.width, target.height));
-      await appWindow.setPosition(new PhysicalPosition(at.x, at.y));
-      await windowSizeSettles(target);
-    }
-    return plan.preferredFits && preferredZoomShowsPage(pref);
-  } catch (err) {
-    console.warn("fit window:", err);
-    return preferredZoomShowsPage(pref);
-  }
-}
-
-function preferredZoomShowsPage(pref: number): boolean {
-  if (!Number.isFinite(pref)) return true;
-  const room = pageRoom();
-  const biggest = pageFitScale(firstPageShown(), { width: room.width + 2, height: room.height + 2 });
-  return pref / 100 * CSS_UNITS <= biggest + 1e-6;
-}
-
-async function windowSizeSettles(target: { width: number; height: number }): Promise<void> {
-  for (let i = 0; i < 30; i++) {
-    if (Math.abs(window.innerWidth - target.width) <= 2 && Math.abs(window.innerHeight - target.height) <= 2) break;
-    await new Promise((r) => setTimeout(r, 16));
-  }
-  await new Promise((r) => requestAnimationFrame(() => r(null)));
-}
+  },
+  view: {
+    page: firstPageShown,
+    viewer: () => {
+      const scroll = document.getElementById("viewer-scroll")!;
+      return { width: scroll.offsetWidth, height: scroll.offsetHeight };
+    },
+    scrollbars: () => {
+      const bar = scrollbarSize();
+      return { width: bar, height: viewer.scrollMode === "horizontal" ? bar : 0 };
+    },
+    room: pageRoom,
+    preferredZoom: () => parseFloat(settingsModal.getSettings().defaultZoom),
+  },
+  docs,
+  activeDoc,
+  audio: audioExport,
+  askWhatToClose: () => askWhatToClose(settingsModal.getSettings().language),
+  askToStopAudio: () => feedback.ask(msg("msgAudioClose"), msg("msgAudioCloseTitle")),
+  closeActiveTab,
+});
 
 async function showOpenedDocument(): Promise<void> {
-  if (await fitWindowToDocument()) {
+  if (!autoFitWindow || await thisWindow.fitToDocument()) {
     await applyDefaultZoom();
   } else {
     await zoom.fit("fit-page");
@@ -1243,13 +1180,13 @@ let printingOnly = false;
     });
   } catch {
   }
-  void registerCloseGuard();
+  void thisWindow.guardClose();
   const app = document.getElementById("app")!;
   const reveal = () => app.classList.remove("booting");
   try {
     const startup = await getStartupArgs();
     if (!startup.filePath) {
-      await fitWindowToWelcome();
+      await thisWindow.fitToOpeningScreen();
       reveal();
       requestAnimationFrame(() => setTimeout(() => void pdfjsLib(), 0));
     } else {
@@ -1321,52 +1258,6 @@ function showToast(msg: string, isError = false): void {
   toast.textContent = msg;
   toast.className = `toast${isError ? " error" : ""}`;
   setTimeout(() => toast.classList.add("hidden"), 3000);
-}
-
-let closeGuardBusy = false;
-
-async function registerCloseGuard(): Promise<void> {
-  if (unlistenClose || guardRegistering) return;
-  guardRegistering = true;
-  try {
-    unlistenClose = await appWindow.onCloseRequested(async (event) => {
-      if (activeDoc.isSettlingUnsaved) { event.preventDefault(); return; }
-      if (closeGuardBusy) { event.preventDefault(); return; }
-      event.preventDefault();
-      closeGuardBusy = true;
-      try {
-        if (docs.count > 1 && (docs.active || docs.place)) {
-          const answer = await askWhatToClose(settingsModal.getSettings().language);
-          if (answer === "cancel") return;
-          if (answer === "tab") {
-            await closeActiveTab();
-            return;
-          }
-        }
-        if (audioExport.busy && !await feedback.ask(msg("msgAudioClose"), msg("msgAudioCloseTitle"))) return;
-        if (!docs.anyDirty) {
-          await activeDoc.forgetRecovery();
-          await appWindow.destroy();
-          return;
-        }
-        const ok = await docs.settleAll();
-        if (ok) {
-          activeDoc.setDirty(false);
-          await activeDoc.forgetRecovery();
-          await appWindow.destroy();
-        }
-      } finally {
-        closeGuardBusy = false;
-      }
-    });
-  } finally {
-    guardRegistering = false;
-  }
-}
-
-function unregisterCloseGuard(): void {
-  unlistenClose?.();
-  unlistenClose = null;
 }
 
 function syncAllPageOverlays(): void {
@@ -1621,9 +1512,7 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
   if (docs.count > 1 || audioExport.busy) {
     await docs.dropActive();
   } else {
-    unregisterCloseGuard();
-    await activeDoc.forgetRecovery();
-    await appWindow.destroy();
+    await thisWindow.leaveWithoutAsking();
   }
 }
 
@@ -2125,7 +2014,7 @@ toolbar.on(async (e) => {
       break;
 
     case "fullscreen":
-      await toggleFullscreen();
+      await thisWindow.toggleFullscreen();
       break;
 
     case "draft-apply":
@@ -2158,81 +2047,19 @@ toolbar.on(async (e) => {
   }
 });
 
-let fullscreen = false;
-
-let maximizedBeforeFullscreen = false;
-let boundsBeforeFullscreen: { x: number; y: number; width: number; height: number } | null = null;
-
-async function coversMonitor(): Promise<boolean> {
-  const monitor = await currentMonitor();
-  if (!monitor) return true;
-  const pos = await appWindow.outerPosition();
-  const size = await appWindow.outerSize();
-  const m = monitor.position, ms = monitor.size;
-  if (pos.x === 0 && pos.y === 0 && size.width >= ms.width && size.height >= ms.height) {
-    return true;
-  }
-  return pos.x <= m.x && pos.y <= m.y
-    && pos.x + size.width >= m.x + ms.width
-    && pos.y + size.height >= m.y + ms.height;
-}
-
-const nextFrames = () => new Promise<void>((resolve) => setTimeout(resolve, 150));
-
-async function toggleFullscreen(on = !fullscreen): Promise<void> {
-  try {
-    if (on) {
-      maximizedBeforeFullscreen = await appWindow.isMaximized();
-      if (maximizedBeforeFullscreen) await appWindow.unmaximize();
-      const pos = await appWindow.outerPosition();
-      const size = await appWindow.outerSize();
-      const before = { x: pos.x, y: pos.y, width: size.width, height: size.height };
-      await setResizeBorder(false).catch(() => {});
-      await appWindow.setFullscreen(true);
-      await nextFrames();
-      if (!(await appWindow.isFullscreen()) || !(await coversMonitor())) {
-        const monitor = await currentMonitor();
-        if (monitor) {
-          boundsBeforeFullscreen = before;
-          await appWindow.setPosition(new PhysicalPosition(monitor.position.x, monitor.position.y));
-          await appWindow.setSize(new PhysicalSize(monitor.size.width, monitor.size.height));
-          await appWindow.setFocus();
-        }
-      }
-    } else {
-      await appWindow.setFullscreen(false);
-      const bounds = boundsBeforeFullscreen;
-      boundsBeforeFullscreen = null;
-      if (bounds) {
-        await appWindow.setSize(new PhysicalSize(bounds.width, bounds.height));
-        await appWindow.setPosition(new PhysicalPosition(bounds.x, bounds.y));
-      }
-      if (maximizedBeforeFullscreen) {
-        maximizedBeforeFullscreen = false;
-        await appWindow.maximize();
-      }
-      await setResizeBorder(true).catch(() => {});
-    }
-  } catch (err) {
-    console.warn("full screen:", err);
-  }
-  fullscreen = on;
-  document.body.classList.toggle("fullscreen", on);
-}
-
 let presentation: Presentation | null = null;
 
 async function startPresentation(): Promise<void> {
   if (presentation || !viewer.isLoaded()) return;
   pdfReadAloud.player.stop();
   const t = getTranslations(settingsModal.getSettings().language);
-  const wasFullscreen = fullscreen;
+  const wasFullscreen = thisWindow.fullscreen;
   presentation = new Presentation({
     pageCount: viewer.pageCount,
     render: (n, w, h) => viewer.renderPageToFit(n, w, h),
     onExit: (page) => {
       presentation = null;
-      if (!wasFullscreen) void toggleFullscreen(false);
+      if (!wasFullscreen) void thisWindow.toggleFullscreen(false);
       viewer.goToPage(page, "instant");
     },
   }, viewer.currentPage, {
@@ -2251,7 +2078,7 @@ async function startPresentation(): Promise<void> {
     }
   } catch {}
   try {
-    await toggleFullscreen(true);
+    await thisWindow.toggleFullscreen(true);
   } finally {
     await p.reveal();
   }
@@ -2466,8 +2293,8 @@ window.addEventListener("keydown", async (e: KeyboardEvent) => {
     activeDoc.discardDraft();
   } else if (toolState.tool !== "select") {
     workbench.clearActiveTool();
-  } else if (fullscreen) {
-    await toggleFullscreen(false);
+  } else if (thisWindow.fullscreen) {
+    await thisWindow.toggleFullscreen(false);
   }
 });
 
