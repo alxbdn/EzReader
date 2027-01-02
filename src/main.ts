@@ -38,6 +38,7 @@ import { SettingsModal, applyPageBrightness, loadSettings } from "./settings";
 import { saveChangesDialog } from "./confirm-dialog";
 import { askWhatToClose } from "./close-choice";
 import { offerRecovery } from "./recovery-offer";
+import { Opening } from "./opening";
 import { OpeningChoice } from "./opening-choice";
 import { WelcomeTour, type TourStep } from "./welcome-tour";
 import { PageSidebar } from "./page-sidebar";
@@ -48,7 +49,7 @@ import { formatPageRange } from "./page-range";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt } from "./i18n";
-import { DocWorkspace, type Place } from "./doc-workspace";
+import { DocWorkspace } from "./doc-workspace";
 import { folderTree } from "./folder-tree";
 import { OpenFolder, type SavedFolder } from "./open-folder";
 import { WorkspaceTabs } from "./workspace-tabs";
@@ -66,7 +67,7 @@ import { setSelectionPillLabels, type CanvasOverlay, type PageTextItem } from ".
 import { colorName } from "./tool-row";
 import { RedactFinder, type RedactTarget } from "./redact-finder";
 import { createRedaction } from "./redaction";
-import { fitWithin, isImagePath, openKind, type Picture } from "./pictures";
+import { fitWithin, type Picture } from "./pictures";
 import {
   openPagesDialog,
   openDocumentDialog,
@@ -317,7 +318,7 @@ const sideTabs = new SideTabs({
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
   putAway: () => void docs.putAway(),
 }, (folder) => folderTree(folder, docs.unsavedIn(folder), samePath, {
-  openFile: (path) => void openWorkspaceFile(folder, path),
+  openFile: (path) => void opening.open([path], { from: "workspace", folder }),
   toggle: (path) => void unfold(folder, path),
 }));
 
@@ -342,7 +343,7 @@ function workspaceMenu(): ContextItem[] {
     ...saved.map((folder) => ({
       label: folder.name,
       icon: ICON_FOLDER_OPEN,
-      run: () => void openWorkspace(folder),
+      run: () => void opening.openWorkspace(folder),
       remove: { label, run: () => void forgetFolder(folder.path).catch((err) => showToast(errText(err), true)) },
     })),
     "sep",
@@ -352,7 +353,7 @@ function workspaceMenu(): ContextItem[] {
 
 async function addWorkspace(): Promise<void> {
   const folder = await pickFolder();
-  if (folder) await openWorkspace(folder);
+  if (folder) await opening.openWorkspace(folder);
 }
 
 async function unfold(folder: OpenFolder, path: string): Promise<void> {
@@ -360,47 +361,35 @@ async function unfold(folder: OpenFolder, path: string): Promise<void> {
   docs.render();
 }
 
-async function openWorkspace(saved: SavedFolder): Promise<void> {
-  const open = docs.folderAt(saved.path);
-  if (open) { await docs.goTo(open); return; }
-  try {
-    const folder = await OpenFolder.open(saved, listFolder);
-    await docs.settled();
-    const shown = shownDocument.isOpen() ? shownDocument.fileOf(null) : null;
-    folder.current = shown && await folder.reveal(shown, samePath).catch(() => null);
-    await docs.goTo(folder);
-    if (docs.place === folder && !docs.active && folder.readme) await openWorkspaceFile(folder, folder.readme);
-  } catch (err) {
-    showToast(msg("msgOpenFailed", { err: errText(err) }), true);
-  }
-}
-
-let workspaceRequest = 0;
-
-async function openWorkspaceFile(folder: OpenFolder, path: string): Promise<void> {
-  const request = ++workspaceRequest;
-  try {
-    await openFolderFile(path);
-    if (docs.place !== folder) return;
-    await openOnce(path, async () => {
-      if (!await opensInReader(path)) {
-        await docs.openIn(folder, () => activeDoc.openPdf(path), fileNameOf(path), "pdf");
-        return;
-      }
-      const book = await readBook(path);
-      if (request === workspaceRequest) await docs.openIn(folder, () => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
-    }, folder);
-  } catch (err) {
-    showToast(bookFailure(path, err), true);
-  }
-}
-
-async function openIfFolder(path: string): Promise<boolean> {
-  if (/\.(pdf|epub|cbz)$/i.test(path)) return false;
-  const folder = await saveFolder(path).catch(() => null);
-  if (folder) await openWorkspace(folder);
-  return folder !== null;
-}
+const opening = new Opening<ParkedDocument>({
+  docs,
+  shown: shownDocument,
+  files: {
+    identity: fileIdentity,
+    firstBytes,
+    readBook,
+    saveFolder,
+    listFolder,
+    allowFolderFile: openFolderFile,
+    openInNewWindow,
+  },
+  pdf: {
+    isShown: () => viewer.isLoaded(),
+    open: (path) => activeDoc.openPdf(path),
+    openPictures: (paths) => activeDoc.openPictures(paths),
+    openTransferred: (args) => activeDoc.openTransferred(args),
+    openRecovered: (copy) => activeDoc.openRecovered(copy),
+    insert: async (gap, paths) => toolbar.allowed() && activeDoc.insertFiles(gap, paths),
+  },
+  messages,
+  modeFor: async (paths) => {
+    await tour.closed;
+    return openingChoice.modeFor(paths);
+  },
+  samePath,
+  notify: showToast,
+  failed: (path, err) => showToast(bookFailure(path, err), true),
+});
 
 const workspacePage = document.getElementById("workspace-page")!;
 workspacePage.innerHTML = `${ICON_FOLDER_OPEN}<p></p>`;
@@ -1062,34 +1051,15 @@ function bookFailure(path: string, err: unknown): string {
   return msg(codeLanguage(path) === null ? "msgEpubFailed" : "msgOpenFailed", { err: errText(err) });
 }
 
-async function startsLikePdf(path: string): Promise<boolean> {
-  try {
-    const res = await fetch(convertFileSrc(path), { headers: { Range: "bytes=0-1023" } });
-    const head = new Uint8Array(await res.arrayBuffer()).subarray(0, 1024);
-    return new TextDecoder("latin1").decode(head).includes("%PDF-");
-  } catch {
-    return true;
-  }
-}
-
-async function opensInReader(path: string): Promise<boolean> {
-  const kind = openKind(path);
-  return kind === "epub" || (kind === null && !await startsLikePdf(path));
+async function firstBytes(path: string): Promise<Uint8Array> {
+  const res = await fetch(convertFileSrc(path), { headers: { Range: "bytes=0-1023" } });
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 async function readBook(path: string): Promise<Book> {
   const res = await fetch(convertFileSrc(path));
   if (!res.ok) throw new Error(res.statusText || String(res.status));
   return openBook(path, new Uint8Array(await res.arrayBuffer()));
-}
-
-async function openReading(path: string): Promise<void> {
-  try {
-    const book = await readBook(path);
-    await docs.openFile(() => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
-  } catch (err) {
-    showToast(bookFailure(path, err), true);
-  }
 }
 
 function applyLanguage(language: string): void {
@@ -1154,7 +1124,7 @@ let printingOnly = false;
 (async () => {
   try {
     await appWindow.listen<string[]>("open-files", async ({ payload }) => {
-      await openExternally(payload);
+      await opening.open(payload, { from: "outside" });
     });
     await appWindow.listen("already-running", () => {
       showToast(msg("msgAlreadyRunning"));
@@ -1178,7 +1148,7 @@ let printingOnly = false;
         await openStartupFile(startup);
         if (startup.extraFiles?.length) {
           reveal();
-          await openExternally(startup.extraFiles);
+          await opening.open(startup.extraFiles, { from: "outside" });
         }
       } finally {
         clearTimeout(slow);
@@ -1201,13 +1171,7 @@ async function offerUnsavedChanges(): Promise<void> {
     restore: restoreRecovery,
     discard: discardRecovery,
     failed: (err) => showToast(msg("msgOpenFailed", { err: errText(err) }), true),
-    open: async (copy) => {
-      const twin = copy.savePath ? docs.showing(copy.savePath) : null;
-      let secured = false;
-      await docs.openFile(async () => { secured = await activeDoc.openRecovered(copy); }, copy.name);
-      if (secured && twin && !twin.dirty) await docs.close(twin.id);
-      return secured;
-    },
+    open: (copy) => opening.recover(copy),
   });
 }
 
@@ -1223,14 +1187,8 @@ async function openStartupFile(startup: StartupArgs): Promise<void> {
     const all = Array.from({ length: viewer.pageCount }, (_, i) => i + 1);
     await printPages(await renderForPrint(printSource(), all, await printerSheet(), null));
     await appWindow.close();
-  } else if (openKind(file) === "pictures") {
-    await openPictures([file]);
-  } else if (await openIfFolder(file)) {
-    return;
-  } else if (!startup.unsaved && !startup.dirty && !startup.savePath && await opensInReader(file)) {
-    await openReading(file);
   } else {
-    await openTransferred(startup);
+    await opening.receive(startup);
   }
 }
 
@@ -1286,41 +1244,11 @@ function setWelcomeVisible(visible: boolean): void {
 async function openFile(): Promise<void> {
   const path = await openDocumentDialog();
   if (!path) return;
-  await openPath(path);
+  await opening.open([path], { from: "picked" });
 }
 
 async function openFiles(): Promise<void> {
-  const paths = await openDocumentsDialog();
-  await openInTabs(paths);
-}
-
-async function openInTabs(paths: string[]): Promise<void> {
-  const images = paths.filter(isImagePath);
-  for (const p of paths) if (!isImagePath(p)) await openPath(p);
-  if (images.length > 0) await openPictures(images);
-}
-
-async function openPath(path: string): Promise<void> {
-  if (openKind(path) === "pictures") { await openPictures([path]); return; }
-  if (await openIfFolder(path)) return;
-  await openOnce(path, async () => {
-    if (await opensInReader(path)) await openReading(path);
-    else await docs.openFile(() => activeDoc.openPdf(path), fileNameOf(path));
-  });
-}
-
-async function openOnce(path: string, openIt: () => Promise<void>, place: Place = null): Promise<void> {
-  const open = docs.showing(path);
-  if (open) { await docs.switchTo(open.id, place); return; }
-  let identity: string | null = null;
-  try { identity = await fileIdentity(path); } catch {}
-  if (identity) {
-    const byId = docs.showingIdentity(identity);
-    if (byId) { await docs.switchTo(byId.id, place); return; }
-  }
-  await openIt();
-  const opened = docs.showing(path);
-  if (identity && opened) docs.setIdentity(opened.id, identity);
+  await opening.open(await openDocumentsDialog(), { from: "picked" });
 }
 
 const openingChoice = new OpeningChoice({
@@ -1443,22 +1371,6 @@ async function offerTour(): Promise<void> {
   await tour.offer();
 }
 
-async function openExternally(paths: string[]): Promise<void> {
-  await tour.closed;
-  const mode = await openingChoice.modeFor(paths);
-  for (const path of paths) {
-    if (mode === "tabs") {
-      await openPath(path);
-      continue;
-    }
-    try { await openInNewWindow(path); } catch (err) { showToast(msg("msgNewWindowFailed", { err: errText(err) }), true); }
-  }
-}
-
-async function openPictures(paths: string[]): Promise<void> {
-  await docs.openFile(() => activeDoc.openPictures(paths));
-}
-
 function tabCloseLabel(t: { tabClose?: string }): string | undefined {
   return t.tabClose && (isMac ? macShortcuts(t.tabClose) : t.tabClose);
 }
@@ -1497,22 +1409,11 @@ async function detachTab(id: number, x: number, y: number): Promise<void> {
   }
 }
 
-async function openTransferred(t: StartupArgs): Promise<void> {
-  const file = t.filePath;
-  if (!file) return;
-  if (!t.unsaved && !t.dirty && !t.savePath) {
-    const open = docs.showing(file);
-    if (open) { await docs.switchTo(open.id, null); return; }
-    if (await opensInReader(file)) { await openReading(file); return; }
-  }
-  await docs.openFile(() => activeDoc.openTransferred(t), fileNameOf(t.savePath ?? file));
-}
-
 void (async () => {
   try {
     await appWindow.listen<StartupArgs>("tab-received", ({ payload }) => {
       setTitleBarDropTarget(false);
-      void openTransferred(payload);
+      void opening.receive(payload);
     });
     await appWindow.listen<boolean>("tab-drag-hover", ({ payload }) => setTitleBarDropTarget(payload));
   } catch {
@@ -1663,7 +1564,7 @@ pageSidebar.onTabZone((over) => setTitleBarDropTarget(over));
 
 pageSidebar.onDragToTab(async (pages) => {
   const file = await derivedFiles.pagesForNewTab(pages);
-  if (file) await openTransferred({ filePath: file, shouldPrint: false, unsaved: true, unlocked: activeDoc.isUnlocked });
+  if (file) await opening.receive({ filePath: file, shouldPrint: false, unsaved: true, unlocked: activeDoc.isUnlocked });
 });
 
 splitModal.onConfirm((req) => derivedFiles.split(req.ranges));
@@ -1931,7 +1832,7 @@ toolbar.on(async (e) => {
       if (!viewer.isLoaded() || !derivedFiles.allowed()) break;
       await signCertModal.open(viewer.currentPage, async (req) => {
         const signed = await derivedFiles.signedCopy(req, (text) => signCertModal.showError(text));
-        if (signed) await openPath(signed);
+        if (signed) await opening.open([signed], { from: "picked" });
         return signed !== null;
       });
       break;
@@ -2501,40 +2402,15 @@ function viewerCenter(): { x: number; y: number } {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
-async function handleDrop(paths: string[], at: { x: number; y: number } | null, gap: number | null): Promise<void> {
-  const pdfs = paths.filter((p) => p.toLowerCase().endsWith(".pdf"));
-  const images = paths.filter(isImagePath);
-  const books = paths.filter((p) => openKind(p) === "epub" || openKind(p) === null);
-  if (books.length > 0) {
-    for (const path of [...books, ...pdfs]) await openPath(path);
-    return;
-  }
-  if (pdfs.length === 0 && images.length === 0) return;
-  if (gap !== null && viewer.isLoaded()) {
-    if (!toolbar.allowed()) return;
-    if (images.length > 0) {
-      if (await activeDoc.insertFiles(gap, images)) showToast(msg("msgPagesUpdated"));
-    } else if (await activeDoc.insertFiles(gap, [pdfs[0]])) {
-      showToast(msg("msgPagesUpdated"));
-    }
-    return;
-  }
-  if (images.length > 0 && at && viewer.isLoaded()) {
-    const wrapper = document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>(".page-wrapper");
-    const pv = wrapper && viewer.pageViews.find((v) => v.pageNum === Number(wrapper.dataset.page));
-    if (pv) {
-      const r = pv.overlay.screenRect;
-      await placePicture(images[0], pv, at.x - r.left, at.y - r.top);
-      return;
-    }
-  }
-  if (pdfs.length > 0) {
-    for (const pdf of pdfs) await openPath(pdf);
-  } else if (!viewer.isLoaded()) {
-    await openPictures(images);
-  } else {
-    showToast(msg("msgDropImageOnPage"));
-  }
+function pagePlacement(at: { x: number; y: number } | null): ((path: string) => Promise<void>) | null {
+  if (!at || !viewer.isLoaded()) return null;
+  const wrapper = document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>(".page-wrapper");
+  const pv = wrapper && viewer.pageViews.find((v) => v.pageNum === Number(wrapper.dataset.page));
+  if (!pv) return null;
+  return async (path) => {
+    const r = pv.overlay.screenRect;
+    await placePicture(path, pv, at.x - r.left, at.y - r.top);
+  };
 }
 
 (async () => {
@@ -2556,10 +2432,10 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
       } else if (p.type === "drop") {
         document.body.classList.remove("drag-over");
         sideTabs.setDropTarget(false);
-        if (onTabs) { pageSidebar.hideExternalDrop(); await openInTabs(p.paths); return; }
+        if (onTabs) { pageSidebar.hideExternalDrop(); await opening.open(p.paths, { from: "picked" }); return; }
         const gap = at && viewer.isLoaded() ? pageSidebar.externalDropAt(at.x, at.y) : null;
         pageSidebar.hideExternalDrop();
-        await handleDrop(p.paths, at, gap);
+        await opening.open(p.paths, { from: "dropped", gap, placePicture: pagePlacement(at) });
       }
     });
   } catch {
