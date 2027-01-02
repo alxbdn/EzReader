@@ -200,7 +200,7 @@ test.describe("Read aloud in a PDF", () => {
     const inPdf = (await speaker(page).boundingBox())!;
     const other = await context.newPage();
     await start(other, { stub: { startupFile: "/books/story.epub", readAloud: true }, files: { "story.epub": storyBook() } });
-    const inBook = (await other.locator(".epub-bar .read-aloud-opener").boundingBox())!;
+    const inBook = (await other.locator("#epub-reader .read-aloud-opener").boundingBox())!;
     expect(Math.abs(inPdf.x - inBook.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(inPdf.y - inBook.y)).toBeLessThanOrEqual(2);
     expect([inPdf.width, inPdf.height]).toEqual([inBook.width, inBook.height]);
