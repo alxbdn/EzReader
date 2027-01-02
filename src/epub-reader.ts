@@ -1,16 +1,13 @@
 import { ResourceUrls, type Book, type Chapter } from "./epub-book";
 import type { BookReader, Place, SpokenReaderDeps } from "./books";
 import type { Translations } from "./i18n";
-import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXPORT, ICON_INFO } from "./icons";
+import { ICON_BOOKMARK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT } from "./icons";
 import { FoldingSection } from "./panel-section";
 import { ReaderPanel } from "./reader-panel";
 import { renderBookmarkRows } from "./bookmarks";
-import { BrightnessButton } from "./brightness-button";
 import { EpubSpeech } from "./epub-speech";
 import { ReadAloudPlayer } from "./read-aloud-player";
-import { SearchPill } from "./search-pill";
-import { PagesButton, ThemeSwitch, ZoomControl, type Spread } from "./view-controls";
-import { wheelFactor } from "./view-zoom";
+import type { Spread } from "./view-controls";
 import {
   A4, MAX_ZOOM, MIN_ZOOM, PaginatedBook, decodePosition, encodePosition, fitScale, parseSpread, parseZoom, stepZoom,
   type ReadingPosition, type Zoom,
@@ -18,13 +15,11 @@ import {
 
 export interface EpubReaderDeps extends SpokenReaderDeps {
   spreadChanged(spread: Spread): void;
-  infoRequested(): void;
 }
 
 const ZOOM_KEY = "ezreader.epub.zoom";
 const SPREAD_KEY = "ezreader.epub.spread";
 const CLEAN_KEY = "ezreader.epub.clean";
-const TOC_KEY = "ezreader.epub.toc";
 const POS_KEY = "ezreader.epub.pos:";
 const MARKS_KEY = "ezreader.epub.marks:";
 const WHEEL_STEP = 60;
@@ -75,23 +70,16 @@ export class EpubReader implements BookReader {
   private canConvert = false;
   private voices = false;
 
-  private readonly bar: HTMLElement;
+  readonly tools = document.createElement("div");
   private readonly prevBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
   private readonly position: HTMLElement;
-  private readonly zoom: ZoomControl;
-  private readonly pdfBtn: HTMLButtonElement;
   private readonly cleanBtn: HTMLButtonElement;
   private readonly markBtn: HTMLButtonElement;
-  readonly brightness = new BrightnessButton();
-  private readonly pages: PagesButton;
-  private readonly infoBtn: HTMLButtonElement;
-  private readonly theme: ThemeSwitch;
-  readonly search = new SearchPill();
   readonly readAloud: ReadAloudPlayer;
   readonly kind = "book";
   readonly place: Place | null = null;
-  readonly panel: ReaderPanel;
+  readonly panel = new ReaderPanel();
   private readonly marks = new FoldingSection("book-marks");
   private readonly marksList: HTMLElement;
   private readonly contents = new FoldingSection("contents");
@@ -105,24 +93,11 @@ export class EpubReader implements BookReader {
     root.classList.add("epub-reader");
     root.hidden = true;
 
-    this.bar = document.createElement("div");
-    this.bar.className = "epub-bar";
-
-    const left = document.createElement("div");
-    left.className = "epub-bar-side";
-    this.panel = new ReaderPanel({ storageKey: TOC_KEY, openAtFirst: false, toggled: (open) => deps.panelToggled(open) });
-    this.zoom = new ZoomControl({
-      wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
-      set: (percent) => this.setZoom(percent / 100),
-    }, { min: MIN_ZOOM, max: MAX_ZOOM });
-    this.pdfBtn = button("icon-btn", ICON_EXPORT);
-    this.pdfBtn.hidden = true;
+    this.tools.className = "book-tools";
     this.cleanBtn = button("icon-btn text-icon-btn epub-clean", "Aa");
     this.markBtn = button("icon-btn epub-mark", ICON_BOOKMARK);
-    this.pages = new PagesButton((next) => this.setSpread(next));
-    this.infoBtn = button("icon-btn", ICON_INFO);
     const actions = document.createElement("div");
-    actions.className = "toolbar-segment epub-actions";
+    actions.className = "toolbar-segment";
     this.readAloud = new ReadAloudPlayer({
       host: this.deps.voiceHost,
       notify: (message, isError) => this.deps.notify(message, isError),
@@ -130,8 +105,7 @@ export class EpubReader implements BookReader {
       title: () => this.title,
       room: () => this.stage,
     });
-    actions.append(this.pdfBtn, this.cleanBtn, this.markBtn, this.brightness.el, this.pages.el, this.infoBtn);
-    left.append(this.panel.button, this.readAloud.opener, this.zoom.el, actions);
+    actions.append(this.cleanBtn, this.markBtn);
 
     const pill = document.createElement("div");
     pill.className = "page-nav-pill epub-nav";
@@ -141,12 +115,7 @@ export class EpubReader implements BookReader {
     this.position.className = "page-nav-mid epub-position";
     const sep = () => { const s = document.createElement("span"); s.className = "page-nav-sep"; return s; };
     pill.append(this.prevBtn, sep(), this.position, sep(), this.nextBtn);
-
-    const right = document.createElement("div");
-    right.className = "epub-bar-side epub-bar-right";
-    this.theme = new ThemeSwitch((dark) => this.deps.themeToggled(dark));
-    right.append(this.search.el, this.theme.el);
-    this.bar.append(left, pill, right);
+    this.tools.append(actions, pill);
 
     const body = document.createElement("div");
     body.className = "epub-body";
@@ -171,14 +140,12 @@ export class EpubReader implements BookReader {
     this.sheet.append(this.frame, this.ribbons);
     this.stage.append(this.sheet);
     body.append(this.panel.el, this.stage, this.readAloud.el);
-    root.append(this.bar, body);
+    root.append(body);
 
     this.prevBtn.addEventListener("click", () => this.turn(-1));
     this.nextBtn.addEventListener("click", () => this.turn(1));
-    this.pdfBtn.addEventListener("click", () => this.deps.convertRequested());
     this.cleanBtn.addEventListener("click", () => void this.setClean(!this.clean));
     this.markBtn.addEventListener("click", () => this.toggleMark());
-    this.infoBtn.addEventListener("click", () => this.deps.infoRequested());
     this.tocList.addEventListener("click", (e) => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-index]");
       const entry = a ? this.paginated.toc[Number(a.dataset["index"])] : undefined;
@@ -197,12 +164,11 @@ export class EpubReader implements BookReader {
       }
     });
     this.stage.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
-    this.search.onSearch((q) => this.runSearch(q));
-    this.search.onStep((dir) => this.stepMatch(dir));
+    deps.search.onSearch((q) => { if (this.book) this.runSearch(q); });
+    deps.search.onStep((dir) => { if (this.book) this.stepMatch(dir); });
     if (typeof ResizeObserver !== "undefined") {
-      new ResizeObserver(() => { if (this.zoomMode === "fit") this.applyScale(); }).observe(this.stage);
+      new ResizeObserver(() => { if (this.book && this.zoomMode === "fit") this.applyScale(); }).observe(this.stage);
     }
-    this.pages.show(this.spread);
     this.showClean();
     this.applyTranslations(null);
   }
@@ -215,15 +181,18 @@ export class EpubReader implements BookReader {
   get pageCount(): number { return this.paginated.pageCount; }
 
   get hasText(): boolean { return this.chapters.some((chapter) => !chapter.picture); }
+  readonly canBeHeard = true;
+  readonly canSearch = true;
+  get canExport(): boolean { return this.canConvert || (this.voices && this.hasText); }
 
   setCanConvert(can: boolean): void {
     this.canConvert = can;
-    this.showExport();
+    this.deps.toolsChanged();
   }
 
   setVoices(available: boolean): void {
     this.voices = available;
-    this.showExport();
+    this.deps.toolsChanged();
   }
 
   textOnScreen(): EpubSpeech | null {
@@ -232,41 +201,16 @@ export class EpubReader implements BookReader {
     return new EpubSpeech(doc, this.paginated, this.book.info.language || null, () => this.afterNavigation());
   }
 
-  private showExport(): void {
-    const audio = this.voices && this.hasText;
-    this.pdfBtn.hidden = !this.canConvert && !audio;
-    this.pdfBtn.title = audio ? text(this.t, "menuExport", "Export…") : text(this.t, "ttEpubToPdf", "Save as PDF…");
-    this.pdfBtn.setAttribute("aria-label", this.pdfBtn.title);
-  }
-
-  setConverting(busy: boolean): void {
-    this.pdfBtn.disabled = busy;
-    this.root.classList.toggle("converting", busy);
-  }
-
   applyTranslations(t: Translations | null): void {
     this.t = t;
-    this.panel.applyTranslations(t);
     this.prevBtn.title = text(t, "ttEpubPrev", "Previous page (←)");
     this.nextBtn.title = text(t, "ttEpubNext", "Next page (→)");
-    this.showExport();
     this.cleanBtn.title = text(t, "ttEpubClean", "Clean formatting");
-    this.infoBtn.title = text(t, "ttInfo", "Document info");
-    this.brightness.setTitle(text(t, "settingsBrightness", "Page brightness"));
     this.contents.label.textContent = text(t, "epubToc", "Contents");
     this.marks.label.textContent = text(t, "epubBookmarks", "Bookmarks");
-    for (const b of [this.prevBtn, this.nextBtn, this.cleanBtn, this.infoBtn]) {
+    for (const b of [this.prevBtn, this.nextBtn, this.cleanBtn]) {
       b.setAttribute("aria-label", b.title);
     }
-    if (t) {
-      this.zoom.applyTranslations(t);
-      this.pages.applyTranslations(t);
-      this.theme.applyTranslations(t);
-      this.search.applyTranslations(t);
-    }
-    const input = this.search.el.querySelector("input");
-    input?.setAttribute("placeholder", text(t, "epubSearchPlaceholder", "Search in the book…"));
-    input?.setAttribute("aria-label", text(t, "epubSearchPlaceholder", "Search in the book…"));
     this.readAloud.applyTranslations(t);
     this.showMarkState();
     this.renderMarks();
@@ -306,7 +250,7 @@ export class EpubReader implements BookReader {
       if (seq !== this.loadSeq) return;
     }
     this.chapters = chapters;
-    this.showExport();
+    this.deps.toolsChanged();
     await this.render(decodePosition(load(POS_KEY + path)));
   }
 
@@ -318,17 +262,13 @@ export class EpubReader implements BookReader {
     this.loadSeq++;
     this.chapters = [];
     this.paginated.clear();
-    this.search.close();
+    this.deps.search.close();
     this.frame.removeAttribute("srcdoc");
     this.frame.src = "about:blank";
     void this.urls.revokeAll();
     this.urls = new ResourceUrls();
     this.root.hidden = true;
     this.deps.titleChanged(null);
-  }
-
-  refreshTheme(): void {
-    this.theme.sync();
   }
 
   zoomStep(dir: 1 | -1): void {
@@ -341,6 +281,8 @@ export class EpubReader implements BookReader {
     this.applyScale();
   }
 
+  zoomBy(factor: number): void { this.setZoom(this.scale * factor); }
+
   setZoom(scale: number): void {
     this.zoomMode = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
     store(ZOOM_KEY, String(this.zoomMode));
@@ -351,7 +293,6 @@ export class EpubReader implements BookReader {
     if (spread === this.spread) return;
     this.spread = spread;
     store(SPREAD_KEY, spread);
-    this.pages.show(spread);
     this.deps.spreadChanged(spread);
     this.syncFrameDimensions();
     this.paginated.relayout(spread);
@@ -380,7 +321,7 @@ export class EpubReader implements BookReader {
       if (k === "+" || k === "=") { this.zoomStep(1); return true; }
       if (k === "-" || k === "_") { this.zoomStep(-1); return true; }
       if (k === "0") { this.fitPage(); return true; }
-      if (k === "f") { this.search.open(); return true; }
+      if (k === "f") { this.deps.search.open(); return true; }
       if (k === "b") { this.toggleMark(); return true; }
       if (k === "w" && !e.shiftKey) { this.deps.closeRequested(); return true; }
       return false;
@@ -481,7 +422,7 @@ export class EpubReader implements BookReader {
     this.frame.style.transform = `scale(${s})`;
     this.sheet.style.width = `${A4.width * pages * s}px`;
     this.sheet.style.height = `${A4.height * s}px`;
-    this.zoom.show(s * 100);
+    this.deps.zoomChanged(s * 100);
     this.renderRibbons();
   }
 
@@ -561,22 +502,22 @@ export class EpubReader implements BookReader {
   private runSearch(query: string): void {
     if (!query) {
       this.paginated.search("");
-      this.search.setStatus("");
+      this.deps.search.setStatus("");
       return;
     }
     const { index, total } = this.paginated.search(query);
     if (total === 0) {
-      this.search.setStatus(text(this.t, "sbSearchNone", "No results"), true);
+      this.deps.search.setStatus(text(this.t, "sbSearchNone", "No results"), true);
       return;
     }
-    this.search.setStatus(`${index + 1} / ${total}`);
+    this.deps.search.setStatus(`${index + 1} / ${total}`);
     this.afterNavigation();
   }
 
   private stepMatch(dir: 1 | -1): void {
     const { index, total } = this.paginated.stepMatch(dir);
     if (total === 0) return;
-    this.search.setStatus(`${index + 1} / ${total}`);
+    this.deps.search.setStatus(`${index + 1} / ${total}`);
     this.afterNavigation();
   }
 

@@ -5,11 +5,11 @@ import { OpenFolder } from "../open-folder";
 import { SideTabs } from "../side-tabs";
 import { brightnessLevel } from "../brightness-button";
 
-const tab = (id: number, title: string, dirty = false, kind: DocKind = "pdf") => ({ id, title, kind, dirty, parked: null, folder: null });
+const tab = (id: number, title: string, dirty = false, kind: DocKind = "pdf") => ({ id, title, kind, dirty, parked: null, loose: true, folder: null });
 
 describe("SideTabs", () => {
   it("lists every document with the current one marked, and opens files", () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const tabs = new SideTabs(on);
     tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf", true)], 1);
     const items = [...tabs.el.querySelectorAll<HTMLElement>(".side-tab[data-tab]")];
@@ -28,7 +28,7 @@ describe("SideTabs", () => {
   });
 
   it("gives a book another icon than a page", () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const tabs = new SideTabs(on);
     tabs.render([tab(1, "a.pdf"), tab(2, "Novel", false, "book"), tab(3, "notes.md", false, "page")], 1);
     const [pdf, book, page] = Array.from(tabs.el.querySelectorAll(".side-tab[data-tab] .side-tab-icon"), (icon) => icon.innerHTML);
@@ -36,28 +36,26 @@ describe("SideTabs", () => {
     expect(page).toBe(pdf);
   });
 
-  it("unfolds the tree of the folder on screen, and folds it with a click", async () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+  it("shows only the name and the tree of a workspace", async () => {
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const folder = await OpenFolder.open({ path: "/work/Notes", name: "Notes" }, async () => []);
     const tabs = new SideTabs(on, () => Object.assign(document.createElement("div"), { className: "folder-tree" }));
-    const list = [tab(1, "a.pdf"), { ...tab(2, "plan.md", false, "page"), folder }];
-    const tree = () => tabs.el.querySelector(".folder-tree");
-    const row = () => tabs.el.querySelector<HTMLElement>('.side-tab[data-tab="2"]')!;
-    tabs.render(list, 1);
-    expect(row().textContent).toBe("Notes");
-    expect(tree()).toBeNull();
-    tabs.render(list, 2);
-    expect(tree()).not.toBeNull();
-    row().dispatchEvent(new PointerEvent("pointerdown", { button: 0 }));
-    expect(tree()).toBeNull();
-    expect(row().getAttribute("aria-expanded")).toBe("false");
-    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    expect(tabs.el.querySelector(".side-tab-input")).toBeNull();
-    expect(on.activate).not.toHaveBeenCalled();
+    const q = <T extends HTMLElement = HTMLElement>(css: string) => tabs.el.querySelector<T>(css)!;
+    tabs.render([tab(1, "a.pdf")], null, folder);
+    expect([q(".sb-title").hidden, q(".side-tab-open").hidden, q(".workspace-name").hidden]).toEqual([true, true, false]);
+    expect(q(".workspace-name").textContent).toBe("Notes");
+    expect(tabs.el.querySelectorAll(".folder-tree")).toHaveLength(1);
+    expect(q(".side-tab[data-tab]")).toBeNull();
+    q<HTMLButtonElement>(".workspace-name").click();
+    expect(on.putAway).toHaveBeenCalled();
+    tabs.render([tab(1, "a.pdf")], null);
+    expect([q(".sb-title").hidden, q(".side-tab-open").hidden, q(".workspace-name").hidden]).toEqual([false, false, true]);
+    expect(q(".folder-tree")).toBeNull();
+    expect(q(".side-tab[data-tab]").textContent).toBe("a.pdf");
   });
 
   it("shows no close cross on a tab that is still loading and has no name", () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const tabs = new SideTabs(on);
     tabs.render([tab(1, "a.pdf"), tab(2, "")], 2);
     const items = [...tabs.el.querySelectorAll<HTMLElement>(".side-tab[data-tab]")];
@@ -66,7 +64,7 @@ describe("SideTabs", () => {
   });
 
   it("renames the current document in place: double-click, type, Enter", () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const tabs = new SideTabs(on);
     document.body.append(tabs.el);
     tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf")], 1);
@@ -88,7 +86,7 @@ describe("SideTabs", () => {
   });
 
   it("keeps a tab dropped on the document in the list", () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const tabs = new SideTabs(on);
     document.body.append(tabs.el);
     tabs.render([tab(1, "a.pdf"), tab(2, "b.pdf")], 1);
@@ -104,7 +102,7 @@ describe("SideTabs", () => {
   });
 
   it("drops the new name on Escape, and offers no rename for a book", () => {
-    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn() };
+    const on = { activate: vi.fn(), close: vi.fn(), move: vi.fn(), detach: vi.fn(), open: vi.fn(), rename: vi.fn(), putAway: vi.fn() };
     const tabs = new SideTabs(on);
     tabs.render([tab(1, "a.pdf")], 1);
     tabs.startRename(1);

@@ -20,7 +20,7 @@ import { WatermarkModal } from "./watermark-modal";
 import { IdentifyModal } from "./identify-modal";
 import { setUpCopyTracking } from "./copy-tracking";
 import { AdjustView, type PageSetting } from "./adjust-view";
-import { Toolbar, type AppMode } from "./toolbar";
+import { Toolbar, type AppMode, type ReaderTool } from "./toolbar";
 import { Presentation } from "./presentation";
 import { CompressModal } from "./compress-modal";
 import { ExportModal } from "./export-modal";
@@ -48,11 +48,10 @@ import { formatPageRange } from "./page-range";
 import { buildPageAdjustments } from "./page-adjustment";
 import { SplitModal } from "./split-modal";
 import { getTranslations, applyTranslationsToDOM, fmt } from "./i18n";
-import { DocWorkspace } from "./doc-workspace";
-import { FolderBar } from "./folder-bar";
-import { FolderPage } from "./folder-page";
+import { DocWorkspace, type Place } from "./doc-workspace";
 import { folderTree } from "./folder-tree";
 import { OpenFolder, type SavedFolder } from "./open-folder";
+import { WorkspaceTabs } from "./workspace-tabs";
 import { ActiveDocument, uniqueTempName, isMicrosoftPrintToPdf, type ParkedDocument } from "./document-session";
 import { AnnotationWorkbench } from "./annotation-editor";
 import {
@@ -138,7 +137,7 @@ import { SideTabs } from "./side-tabs";
 import { AnnotationList } from "./annotation-list";
 import { highlightedText } from "./highlight-text";
 import { ContextMenu, type ContextItem } from "./context-menu";
-import { ICON_FOLDER, ICON_PLUS } from "./icons";
+import { ICON_FOLDER_OPEN, ICON_PLUS } from "./icons";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { a4WelcomeWindow, keepCentred, pageFitScale, planWindowFit } from "./window-fit";
@@ -150,7 +149,7 @@ import { InfoPanel } from "./info-panel";
 import { SmoothWheelScroller, normalizeWheelDelta } from "./wheel-scroll";
 import { tempDir, basename } from "@tauri-apps/api/path";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ViewZoom } from "./view-zoom";
+import { ViewZoom, wheelFactor } from "./view-zoom";
 import { EpubReader } from "./epub-reader";
 import { PdfReadAloud } from "./pdf-read-aloud";
 import { WebPageReader } from "./web-page-reader";
@@ -248,7 +247,7 @@ const activeDoc = new ActiveDocument(
       if (reload) await viewer.reload(displayPath);
       else await viewer.load(displayPath);
       showThumbnails(reload);
-      setWelcomeVisible(false);
+      hideBlankPages();
       toolbar.setLoaded(true);
       workbench.setLoaded(true);
       syncRedactions();
@@ -262,7 +261,7 @@ const activeDoc = new ActiveDocument(
       await viewer.close();
       toolbar.setLoaded(false);
       workbench.setLoaded(false);
-      setWelcomeVisible(docs.count === 0);
+      showBlankPage();
     },
     dropSelection: () => workbench.dropSelection(),
     cancelPlacement: () => { signaturePlacement.cancel(); },
@@ -320,11 +319,10 @@ const shownDocument = new SharedDocument<ParkedDocument>(activeDoc.asWorkspaceSo
 });
 
 const docs = new DocWorkspace<ParkedTab<ParkedDocument>>(shownDocument, {
-  render: (tabs, activeId) => {
-    const folder = docs.active?.folder ?? null;
-    if (folder && shownDocument.isOpen()) folder.current = shownDocument.fileOf(null);
-    sideTabs.render(tabs, activeId);
-    folderBar.show(saved, folder?.path ?? null);
+  render: () => {
+    sideTabs.render(docs.files, docs.active?.id ?? null, docs.place);
+    workspaceTabs.render(docs.folders, docs.place, (folder) => docs.unsavedIn(folder).length > 0);
+    showBlankPage();
   },
   dirtyChanged: () => activeDoc.setDirty(activeDoc.isDirty),
 }, samePath);
@@ -339,28 +337,44 @@ const sideTabs = new SideTabs({
   detach: (id, x, y) => void detachTab(id, x, y),
   open: () => void openFiles(),
   rename: (_id, stem) => toolbar.dispatch({ type: "rename", stem }),
-}, (folder) => folderTree(folder, samePath, {
-  openFile: (path) => void openFolderTabFile(folder, path),
+  putAway: () => void docs.putAway(),
+}, (folder) => folderTree(folder, docs.unsavedIn(folder), samePath, {
+  openFile: (path) => void openWorkspaceFile(folder, path),
   toggle: (path) => void unfold(folder, path),
 }));
 
 let saved: readonly SavedFolder[] = [];
-const folderBar = new FolderBar({
-  open: (folder) => void openFolder(folder),
-  forget: (folder) => void forgetFolder(folder.path).catch((err) => showToast(errText(err), true)),
-  add: () => void addFolder(),
-});
-
-function showFolders(folders: readonly SavedFolder[]): void {
-  saved = folders;
-  folderBar.show(saved, docs.active?.folder?.path ?? null);
-}
+const showFolders = (folders: readonly SavedFolder[]): void => { saved = folders; };
 void appWindow.listen<SavedFolder[]>("folders-changed", ({ payload }) => showFolders(payload)).catch(() => {});
 void savedFolders().then(showFolders).catch(() => {});
 
-async function addFolder(): Promise<void> {
+const workspaceTabs = new WorkspaceTabs({
+  home: () => void docs.goTo(null),
+  menu: (button) => ctxMenu.drop(button, workspaceMenu()),
+  show: (folder) => void docs.goTo(folder),
+  close: (folder) => { if (toolbar.allowed()) void docs.closeFolder(folder); },
+});
+menubarRow.append(workspaceTabs.el);
+
+function workspaceMenu(): ContextItem[] {
+  const t = getTranslations(settingsModal.getSettings().language);
+  const label = t.folderForget ?? "Remove from the list";
+  return [
+    { heading: t.workspaces ?? "Workspaces" },
+    ...saved.map((folder) => ({
+      label: folder.name,
+      icon: ICON_FOLDER_OPEN,
+      run: () => void openWorkspace(folder),
+      remove: { label, run: () => void forgetFolder(folder.path).catch((err) => showToast(errText(err), true)) },
+    })),
+    "sep",
+    { label: t.folderAdd ?? "Add a workspace…", icon: ICON_PLUS, run: () => void addWorkspace() },
+  ];
+}
+
+async function addWorkspace(): Promise<void> {
   const folder = await pickFolder();
-  if (folder) await openFolder(folder);
+  if (folder) await openWorkspace(folder);
 }
 
 async function unfold(folder: OpenFolder, path: string): Promise<void> {
@@ -368,41 +382,36 @@ async function unfold(folder: OpenFolder, path: string): Promise<void> {
   docs.render();
 }
 
-async function openFolder(saved: SavedFolder): Promise<void> {
-  const open = docs.showingFolder(saved.path);
-  if (open) { await docs.switchTo(open.id); return; }
+async function openWorkspace(saved: SavedFolder): Promise<void> {
+  const open = docs.folderAt(saved.path);
+  if (open) { await docs.goTo(open); return; }
   try {
     const folder = await OpenFolder.open(saved, listFolder);
-    await docs.inNewTab(() => shownDocument.openReading(folder.path, folderPage(folder)), folder.name, "page", folder);
-    if (!openReader()) return;
-    setWelcomeVisible(false);
-    if (folder.readme && !docs.showing(folder.readme)) await openFolderTabFile(folder, folder.readme);
+    await docs.settled();
+    const shown = shownDocument.isOpen() ? shownDocument.fileOf(null) : null;
+    folder.current = shown && await folder.reveal(shown, samePath).catch(() => null);
+    await docs.goTo(folder);
+    if (docs.place === folder && !docs.active && folder.readme) await openWorkspaceFile(folder, folder.readme);
   } catch (err) {
     showToast(msg("msgOpenFailed", { err: errText(err) }), true);
   }
 }
 
-function folderPage(folder: OpenFolder): FolderPage {
-  const t = getTranslations(settingsModal.getSettings().language);
-  return new FolderPage(folder.isEmpty
-    ? t.folderEmpty ?? "This folder has no file that EzReader can open."
-    : t.folderChoose ?? "Choose a file in the list on the left.");
-}
+let workspaceRequest = 0;
 
-let folderRequest = 0;
-
-async function openFolderTabFile(folder: OpenFolder, path: string): Promise<void> {
-  const request = ++folderRequest;
+async function openWorkspaceFile(folder: OpenFolder, path: string): Promise<void> {
+  const request = ++workspaceRequest;
   try {
     await openFolderFile(path);
+    if (docs.place !== folder) return;
     await openOnce(path, async () => {
       if (!await opensInReader(path)) {
-        await docs.inFolderTab(folder, () => activeDoc.openPdf(path), fileNameOf(path), "pdf");
+        await docs.openIn(folder, () => activeDoc.openPdf(path), fileNameOf(path), "pdf");
         return;
       }
       const book = await readBook(path);
-      if (request === folderRequest) await docs.inFolderTab(folder, () => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
-    });
+      if (request === workspaceRequest) await docs.openIn(folder, () => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
+    }, folder);
   } catch (err) {
     showToast(bookFailure(path, err), true);
   }
@@ -411,12 +420,33 @@ async function openFolderTabFile(folder: OpenFolder, path: string): Promise<void
 async function openIfFolder(path: string): Promise<boolean> {
   if (/\.(pdf|epub|cbz)$/i.test(path)) return false;
   const folder = await saveFolder(path).catch(() => null);
-  if (folder) await openFolder(folder);
+  if (folder) await openWorkspace(folder);
   return folder !== null;
 }
 
+const workspacePage = document.getElementById("workspace-page")!;
+workspacePage.innerHTML = `${ICON_FOLDER_OPEN}<p></p>`;
+
+function hideBlankPages(): void {
+  setWelcomeVisible(false);
+  workspacePage.classList.add("hidden");
+}
+
+function showBlankPage(): void {
+  const { place, active } = docs;
+  document.getElementById("app")!.classList.toggle("nothing-open", docs.count === 0);
+  if (active && !shownDocument.isOpen()) return;
+  setWelcomeVisible(!active && !place);
+  workspacePage.classList.toggle("hidden", !!active || !place);
+  if (!place) return;
+  const t = getTranslations(settingsModal.getSettings().language);
+  workspacePage.querySelector("p")!.textContent = place.isEmpty
+    ? t.folderEmpty ?? "This folder has no file that EzReader can open."
+    : t.folderChoose ?? "Choose a file in the list on the left.";
+}
+
 window.addEventListener("focus", () => {
-  const folder = docs.active?.folder;
+  const folder = docs.place;
   if (folder) void folder.refresh().then((changed) => { if (changed) docs.render(); }).catch(() => {});
 });
 
@@ -859,7 +889,7 @@ async function fitWindowToDocument(): Promise<boolean> {
   const pref = parseFloat(settingsModal.getSettings().defaultZoom);
   try {
     if (!autoFitWindow) return true;
-    if (fullscreen || docs.count > 1 || await appWindow.isMaximized()) return preferredZoomShowsPage(pref);
+    if (fullscreen || docs.count > 1 || docs.place || await appWindow.isMaximized()) return preferredZoomShowsPage(pref);
     const monitor = await currentMonitor();
     if (!monitor) return preferredZoomShowsPage(pref);
     const sf = monitor.scaleFactor || 1;
@@ -982,14 +1012,13 @@ const readerDeps = (kind: () => OpenReader): SpokenReaderDeps => ({
   titleChanged: (title) => {
     sideTabs.setRenamable(!title);
     placeSideTabs();
-    toolbar.setReader(title === null ? null : kind());
     if (title) toolbar.updateLayout(...spreadLayout(kind() === "book" ? epubReader.spreadState : "1"));
     else {
-      if (bookInfoOpen) { infoPanel.close(); bookInfoOpen = false; }
+      if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
       toolbar.updateLayout(viewer.columnCount, viewer.scrollMode, viewer.evenSpread);
     }
+    showReaderTools(title === null ? null : kind());
     if (title) {
-      if (docs.count > 1) openReader()?.panel.setOpen(pageSidebar.visible);
       toolbar.setDocTitle(title, false);
       docs.sync();
     } else {
@@ -997,21 +1026,20 @@ const readerDeps = (kind: () => OpenReader): SpokenReaderDeps => ({
     }
   },
   closeRequested: () => void closeActiveTab(),
-  convertRequested: () => openExport(),
+  toolsChanged: () => { if (openReader()) showReaderTools(kind()); },
+  zoomChanged: (percent) => toolbar.showZoom(percent),
   forwardKey: (e) => {
     document.dispatchEvent(new KeyboardEvent("keydown", {
       key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true,
     }));
   },
-  themeToggled: (dark) => settingsModal.setTheme(dark ? "dark" : "light"),
-  panelToggled: (open) => { if (docs.count > 1) pageSidebar.setVisible(open); },
+  search: toolbar.search,
   notify: (text, isError) => showToast(text, isError),
   voiceHost,
 });
 const epubReader = new EpubReader(document.getElementById("epub-reader")!, {
   ...readerDeps(() => "book"),
   spreadChanged: (spread) => toolbar.updateLayout(...spreadLayout(spread)),
-  infoRequested: () => toggleBookInfo(),
 });
 void epubReader.readAloud.detect();
 const pdfReadAloud = new PdfReadAloud({
@@ -1025,7 +1053,7 @@ const pdfReadAloud = new PdfReadAloud({
   canRead: () => !adjustView.isOpen && !presentation,
   canPick: () => toolState.tool === "select" && !tools.selected && !handActive(),
 });
-toolbar.addReadAloud(pdfReadAloud.player.opener);
+toolbar.setSpeaker(pdfReadAloud.player.opener);
 const voicesDetected = pdfReadAloud.player.detect();
 void voicesDetected.then((available) => {
   canReadAloud = available;
@@ -1037,27 +1065,34 @@ const webPageReader: WebPageReader = new WebPageReader(
   readerDeps(() => (webPageReader.canBeHeard ? "Markdown file" : "web page")),
 );
 void webPageReader.readAloud.detect();
-webPageReader.addToBar(folderBar.el);
 const readers: readonly (EpubReader | WebPageReader)[] = [epubReader, webPageReader];
 const openReader = (): BookReader | undefined => readers.find((r) => r.isOpen);
 
-let bookInfoOpen = false;
+function showReaderTools(kind: OpenReader | null): void {
+  const reader = openReader();
+  const tools = new Set<ReaderTool>();
+  if (reader) {
+    tools.add("zoom");
+    if (reader.canBeHeard) tools.add("read-aloud");
+    if (reader.canSearch) tools.add("search");
+    if (reader.canExport) tools.add("export");
+    if (kind === "book") for (const tool of ["brightness", "pages", "info"] as const) tools.add(tool);
+    reader.panel.setOpen(pageSidebar.visible);
+  }
+  toolbar.setSpeaker((reader?.canBeHeard ? reader.readAloud : pdfReadAloud.player).opener);
+  toolbar.setReader(reader ? kind : null, tools);
+  workbench.showBookTools(kind === "book" ? epubReader.tools : null);
+}
 
 function spreadLayout(spread: Spread): [number, "vertical", boolean] {
   return [spread === "1" ? 1 : 2, "vertical", spread === "2-even"];
 }
 
-function toggleBookInfo(): void {
-  if (bookInfoOpen && infoPanel.isOpen) {
-    infoPanel.close();
-    bookInfoOpen = false;
-    return;
-  }
+function showBookInfo(): void {
   const s = settingsModal.getSettings();
   const t = getTranslations(s.language);
-  const bar = document.querySelector("#epub-reader .epub-bar");
-  infoPanel.showRows(t.infoTitle ?? "Document info", epubReader.infoRows(t, s.language), bar?.getBoundingClientRect().bottom);
-  bookInfoOpen = true;
+  toolbar.setInfoOpen(true);
+  infoPanel.showRows(t.infoTitle ?? "Document info", epubReader.infoRows(t, s.language));
 }
 
 void canPrintHtmlToPdf().then((can) => {
@@ -1078,7 +1113,7 @@ async function convertEpubToPdf(): Promise<void> {
   const out = await savePdfDialog(`${bookStem(reader)}.pdf`);
   if (!out) return;
   convertingEpub = true;
-  reader.setConverting(true);
+  toolbar.setConverting(true);
   try {
     await bookToPdf(book, out, exportBookPdf, (done, total) => showToast(msg("msgEpubPdfProgress", { done, total })));
     showToast(msg("msgEpubPdfDone", { name: fileNameOf(out) }));
@@ -1086,13 +1121,16 @@ async function convertEpubToPdf(): Promise<void> {
     showToast(msg("msgEpubPdfFailed", { err: errText(err) }), true);
   } finally {
     convertingEpub = false;
-    reader.setConverting(false);
+    toolbar.setConverting(false);
   }
 }
 
 async function closeActiveTab(): Promise<void> {
-  const tab = docs.active;
-  if (tab && toolbar.allowed()) await docs.close(tab.id);
+  const { active, place } = docs;
+  if (!toolbar.allowed()) return;
+  if (place && !active) await docs.closeFolder(place);
+  else if (place && active?.loose) await docs.putAway();
+  else if (active) await docs.close(active.id);
 }
 
 function bookFailure(path: string, err: unknown): string {
@@ -1118,8 +1156,6 @@ async function opensInReader(path: string): Promise<boolean> {
 }
 
 async function readBook(path: string): Promise<Book> {
-  const folder = docs.showingFolder(path)?.folder;
-  if (folder) return folderPage(folder);
   const res = await fetch(convertFileSrc(path));
   if (!res.ok) throw new Error(res.statusText || String(res.status));
   return openBook(path, new Uint8Array(await res.arrayBuffer()));
@@ -1128,8 +1164,7 @@ async function readBook(path: string): Promise<Book> {
 async function openReading(path: string): Promise<void> {
   try {
     const book = await readBook(path);
-    await docs.inNewTab(() => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
-    if (openReader()) setWelcomeVisible(false);
+    await docs.openFile(() => shownDocument.openReading(path, book), fileNameOf(path), book.scrolls ? "page" : "book");
   } catch (err) {
     showToast(bookFailure(path, err), true);
   }
@@ -1157,7 +1192,8 @@ function applyLanguage(language: string): void {
   printModal.applyTranslations(t);
   splitModal.applyTranslations(t);
   adjustView.applyTranslations(t);
-  folderBar.applyTranslations(t);
+  workspaceTabs.applyTranslations({ home: t.navHome, workspaces: t.workspaces, close: tabCloseLabel(t) });
+  showBlankPage();
   document.body.dataset["drop"] = `${t.dropToOpen ?? "Drop to open"}\n${t.dropKinds ?? "PDF, book, picture or folder"}`;
   sideTabs.applyTranslations({ title: t.sbDocuments, close: tabCloseLabel(t), open: t.tabsOpen, openHint: t.tabsOpenHint, rename: t.tabsRenameHint });
   setSelectionPillLabels({
@@ -1180,15 +1216,11 @@ applyLanguage(settingsModal.getSettings().language);
 toolbar.brightness.value = settingsModal.getSettings().pageBrightness;
 toolbar.brightness.onInput((v) => applyPageBrightness(v));
 toolbar.brightness.onCommit((v) => settingsModal.setPageBrightness(v));
-epubReader.brightness.value = settingsModal.getSettings().pageBrightness;
-epubReader.brightness.onInput((v) => applyPageBrightness(v));
-epubReader.brightness.onCommit((v) => settingsModal.setPageBrightness(v));
 
 pageSidebar.setOutlineExpanded(settingsModal.getSettings().outlineExpanded);
 
 settingsModal.onChange(s => {
   toolbar.brightness.value = s.pageBrightness;
-  epubReader.brightness.value = s.pageBrightness;
   pageSidebar.setOutlineExpanded(s.outlineExpanded);
   applyLanguage(s.language);
 });
@@ -1228,7 +1260,7 @@ let printingOnly = false;
         }
       } finally {
         clearTimeout(slow);
-        if (!activeDoc.isOpen && !openReader()) setWelcomeVisible(true);
+        showBlankPage();
         reveal();
       }
     }
@@ -1250,7 +1282,7 @@ async function offerUnsavedChanges(): Promise<void> {
     open: async (copy) => {
       const twin = copy.savePath ? docs.showing(copy.savePath) : null;
       let secured = false;
-      await docs.inNewTab(async () => { secured = await activeDoc.openRecovered(copy); }, copy.name);
+      await docs.openFile(async () => { secured = await activeDoc.openRecovered(copy); }, copy.name);
       if (secured && twin && !twin.dirty) await docs.close(twin.id);
       return secured;
     },
@@ -1299,12 +1331,11 @@ async function registerCloseGuard(): Promise<void> {
       event.preventDefault();
       closeGuardBusy = true;
       try {
-        if (docs.count > 1) {
+        if (docs.count > 1 && (docs.active || docs.place)) {
           const answer = await askWhatToClose(settingsModal.getSettings().language);
           if (answer === "cancel") return;
           if (answer === "tab") {
-            const id = docs.active?.id;
-            if (id !== undefined) await docs.close(id);
+            await closeActiveTab();
             return;
           }
         }
@@ -1368,8 +1399,8 @@ async function goToFirstField(): Promise<void> {
   field.focus({ preventScroll: true });
 }
 
-toolbar.search.onSearch((query) => void pdfSearch.search(query));
-toolbar.search.onStep((dir) => pdfSearch.step(dir));
+toolbar.search.onSearch((query) => { if (!openReader()) void pdfSearch.search(query); });
+toolbar.search.onStep((dir) => { if (!openReader()) pdfSearch.step(dir); });
 
 function setWelcomeVisible(visible: boolean): void {
   const el = document.getElementById("welcome-screen");
@@ -1398,18 +1429,18 @@ async function openPath(path: string): Promise<void> {
   if (await openIfFolder(path)) return;
   await openOnce(path, async () => {
     if (await opensInReader(path)) await openReading(path);
-    else await docs.inNewTab(() => activeDoc.openPdf(path), fileNameOf(path));
+    else await docs.openFile(() => activeDoc.openPdf(path), fileNameOf(path));
   });
 }
 
-async function openOnce(path: string, openIt: () => Promise<void>): Promise<void> {
+async function openOnce(path: string, openIt: () => Promise<void>, place: Place = null): Promise<void> {
   const open = docs.showing(path);
-  if (open) { await docs.switchTo(open.id); return; }
+  if (open) { await docs.switchTo(open.id, place); return; }
   let identity: string | null = null;
   try { identity = await fileIdentity(path); } catch {}
   if (identity) {
     const byId = docs.showingIdentity(identity);
-    if (byId) { await docs.switchTo(byId.id); return; }
+    if (byId) { await docs.switchTo(byId.id, place); return; }
   }
   await openIt();
   const opened = docs.showing(path);
@@ -1423,7 +1454,7 @@ const openingChoice = new OpeningChoice({
     return openingChosen ? openingMode : null;
   },
   remember: (mode) => settingsModal.setOpeningMode(mode),
-  hasChoice: (path) => docs.count > 0 && !docs.showing(path) && !docs.showingFolder(path),
+  hasChoice: (path) => docs.count > 0 && !docs.showing(path) && !docs.folderAt(path),
 });
 
 function layOutPages(columns: number | null, even: boolean, scroll: "vertical" | "horizontal"): void {
@@ -1527,7 +1558,7 @@ async function openExternally(paths: string[]): Promise<void> {
 }
 
 async function openPictures(paths: string[]): Promise<void> {
-  await docs.inNewTab(() => activeDoc.openPictures(paths));
+  await docs.openFile(() => activeDoc.openPictures(paths));
 }
 
 function tabCloseLabel(t: { tabClose?: string }): string | undefined {
@@ -1544,7 +1575,7 @@ function samePath(a: string, b: string): boolean {
 async function detachTab(id: number, x: number, y: number): Promise<void> {
   await docs.settled();
   const tab = docs.active;
-  if (!tab || tab.folder || tab.id !== id || !shownDocument.isOpen() || !shownDocument.canLeave() || !toolbar.allowed()) {
+  if (!tab || !tab.loose || tab.id !== id || !shownDocument.isOpen() || !shownDocument.canLeave() || !toolbar.allowed()) {
     void tabDragEnd().catch(() => {});
     return;
   }
@@ -1575,10 +1606,10 @@ async function openTransferred(t: StartupArgs): Promise<void> {
   if (!file) return;
   if (!t.unsaved && !t.dirty && !t.savePath) {
     const open = docs.showing(file);
-    if (open) { await docs.switchTo(open.id); return; }
+    if (open) { await docs.switchTo(open.id, null); return; }
     if (await opensInReader(file)) { await openReading(file); return; }
   }
-  await docs.inNewTab(() => activeDoc.openTransferred(t), fileNameOf(t.savePath ?? file));
+  await docs.openFile(() => activeDoc.openTransferred(t), fileNameOf(t.savePath ?? file));
 }
 
 void (async () => {
@@ -1693,7 +1724,10 @@ pageSidebar.onBookmarkToggle(togglePdfBookmark);
 pageSidebar.onBookmarkRename((page, name) => activeDoc.renameBookmark(page, name));
 viewer.onBookmarkToggle(togglePdfBookmark);
 
-pageSidebar.onVisibilityChange((visible) => toolbar.updateSidebar(visible));
+pageSidebar.onVisibilityChange((visible) => {
+  toolbar.updateSidebar(visible);
+  openReader()?.panel.setOpen(visible);
+});
 toolbar.updateSidebar(pageSidebar.visible);
 
 pageSidebar.onDelete(async (pages) => {
@@ -1820,11 +1854,7 @@ toolbar.on(async (e) => {
       break;
 
     case "add-folder":
-      await addFolder();
-      break;
-
-    case "folders":
-      await showFolderMenu();
+      await addWorkspace();
       break;
 
     case "save":
@@ -1878,7 +1908,7 @@ toolbar.on(async (e) => {
       break;
 
     case "toggle-sidebar":
-      if (viewer.isLoaded()) pageSidebar.toggle();
+      pageSidebar.toggle();
       break;
 
     case "split":
@@ -1897,10 +1927,12 @@ toolbar.on(async (e) => {
       break;
 
     case "zoom-wheel":
+      { const reader = openReader(); if (reader) { reader.zoomBy(wheelFactor(e.px)); break; } }
       zoom.wheelBy(e.px, viewerCenter());
       break;
 
     case "zoom-set":
+      { const reader = openReader(); if (reader) { reader.setZoom(e.scale / CSS_UNITS); break; } }
       await zoom.set(e.scale);
       break;
 
@@ -1927,7 +1959,8 @@ toolbar.on(async (e) => {
 
     case "info":
       if (infoPanel.isOpen) { infoPanel.close(); toolbar.setInfoOpen(false); }
-      else { await showInfo(); }
+      else if (epubReader.isOpen) showBookInfo();
+      else await showInfo();
       break;
 
     case "export":
@@ -2235,8 +2268,7 @@ document.addEventListener("keydown", async (e) => {
   if (ctrl && (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp")) {
     e.preventDefault();
     const back = e.key === "PageUp" || (e.key === "Tab" && shift);
-    const next = docs.neighbour(back ? -1 : 1);
-    if (next) await docs.switchTo(next.id);
+    await docs.step(back ? -1 : 1);
     return;
   }
   if (!ctrl && (e.key === "ArrowRight" || e.key === "PageDown")) {
@@ -2276,29 +2308,15 @@ function onSelectedText(x: number, y: number): boolean {
   return false;
 }
 
-async function showFolderMenu(): Promise<void> {
-  if (saved.length === 0) { await addFolder(); return; }
-  const button = document.querySelector<HTMLElement>('.read-tools [data-action="folders"]');
-  if (!button) return;
-  const r = button.getBoundingClientRect();
-  const t = getTranslations(settingsModal.getSettings().language);
-  ctxMenu.show(r.left, r.bottom + 6, [
-    ...saved.map((folder) => ({ label: folder.name, icon: ICON_FOLDER, run: () => void openFolder(folder) })),
-    "sep",
-    { label: t.folderAdd ?? "Add a folder…", icon: ICON_PLUS, run: () => void addFolder() },
-  ]);
-}
-
 function tabMenu(id: number): ContextItem[] {
   const t = getTranslations(settingsModal.getSettings().language);
   const active = docs.active?.id === id;
-  const isFolder = !!docs.list.find((tab) => tab.id === id)?.folder;
-  const others = docs.list.filter((tab) => tab.id !== id).map((tab) => tab.id);
+  const others = docs.files.filter((tab) => tab.id !== id).map((tab) => tab.id);
   return [
-    { label: t.ctxNewWindow ?? "Open in a new window", disabled: isFolder || docs.count < 2 || !toolbar.allowed(),
+    { label: t.ctxNewWindow ?? "Open in a new window", disabled: docs.count < 2 || !toolbar.allowed(),
       run: () => void moveTabToNewWindow(id) },
     "sep",
-    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: isFolder || !active || !activeDoc.isOpen || !sideTabs.canRename,
+    { label: t.ctxRename ?? "Rename…", shortcut: "F2", disabled: !active || !activeDoc.isOpen || !sideTabs.canRename,
       run: () => sideTabs.startRename(id) },
     "sep",
     { label: t.ctxCloseTab ?? "Close", shortcut: active ? "Ctrl+W" : undefined, run: () => void docs.close(id) },
@@ -2685,8 +2703,6 @@ async function handleDrop(paths: string[], at: { x: number; y: number } | null, 
   }
 }
 
-let draggingFolder = false;
-
 (async () => {
   try {
     await appWindow.onDragDropEvent(async (event) => {
@@ -2694,11 +2710,8 @@ let draggingFolder = false;
       const p = event.payload;
       const at = "position" in p ? { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio } : null;
       const onTabs = !!at && sideTabs.contains(at.x, at.y);
-      if (p.type === "enter") draggingFolder = p.paths.some((path) => !/\.[^.\\/]+$/.test(path));
-      const onBar = draggingFolder && !!at && folderBar.contains(at.x, at.y);
-      folderBar.setDropTarget(onBar && (p.type === "over" || p.type === "enter"));
       if (p.type === "over" || p.type === "enter") {
-        document.body.classList.toggle("drag-over", !onBar);
+        document.body.classList.add("drag-over");
         sideTabs.setDropTarget(onTabs);
         if (onTabs) pageSidebar.hideExternalDrop();
         else if (at && viewer.isLoaded()) pageSidebar.externalDropAt(at.x, at.y);

@@ -61,7 +61,7 @@ fn fit_to_screen(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 
 const MIN_WIDTH: f64 = 720.0;
 const SIDE_WIDTH: f64 = 290.0;
-const BARS_HEIGHT: f64 = 122.0;
+const BARS_HEIGHT: f64 = 168.0;
 
 fn a4_window(area: (u32, u32), frame: (u32, u32), min_width: u32) -> (u32, u32) {
     let height = (area.1 as f64 * 0.9).round();
@@ -312,21 +312,21 @@ mod fit_tests {
 
     #[test]
     fn the_central_area_opens_in_a4_portrait() {
-        let (w, h) = a4_window((2560, 1400), (290, 122), 720);
+        let (w, h) = a4_window((2560, 1400), (290, 168), 720);
         assert_eq!(h, 1260);
-        assert_eq!(w, 1095);
-        let ratio = (h - 122) as f64 / (w - 290) as f64;
+        assert_eq!(w, 1062);
+        let ratio = (h - 168) as f64 / (w - 290) as f64;
         assert!((ratio - std::f64::consts::SQRT_2).abs() < 0.01);
     }
 
     #[test]
     fn a_short_screen_keeps_the_minimum_width() {
-        assert_eq!(a4_window((1366, 600), (290, 122), 720), (720, 540));
+        assert_eq!(a4_window((1366, 600), (290, 168), 720), (720, 540));
     }
 
     #[test]
     fn a_narrow_screen_caps_the_width() {
-        assert_eq!(a4_window((800, 1400), (290, 122), 720).0, 760);
+        assert_eq!(a4_window((800, 1400), (290, 168), 720).0, 760);
     }
 }
 

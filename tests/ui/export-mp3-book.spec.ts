@@ -1,11 +1,12 @@
 import type { Page } from "@playwright/test";
 import { bigBook, storyBook, testBook } from "./epub-file";
 import { expect, start, test } from "./fixture";
+import { toolBar } from "./helpers";
 
 interface Job { language: string; voice: string; speed: number; output: string; sentences: { text: string; pause: number }[] }
 
 const reader = (page: Page) => page.locator("#epub-reader");
-const position = (page: Page) => reader(page).locator(".epub-position");
+const position = (page: Page) => toolBar(page).locator(".epub-position");
 const box = (page: Page) => page.getByRole("dialog").filter({ hasText: "Export & convert" });
 const language = (page: Page) => box(page).getByRole("button", { name: /^Language: / });
 const summary = (page: Page) => box(page).locator(".ez-summary");
@@ -25,7 +26,7 @@ async function openBook(page: Page, stub: Record<string, unknown> = {}, book = t
 }
 
 async function openExport(page: Page) {
-  await reader(page).getByRole("button", { name: "Export…" }).click();
+  await toolBar(page).locator(".tb-export").click();
   await expect(box(page)).toBeVisible();
 }
 
@@ -48,7 +49,7 @@ test.describe("Export a book as MP3", () => {
 
   test("saves as PDF at once without the voices", async ({ page }) => {
     await openBook(page, { readAloud: false });
-    await reader(page).getByRole("button", { name: "Save as PDF…" }).click();
+    await toolBar(page).locator(".tb-export").click();
     await expect.poll(() => calls(page, "export_book_pdf")).toBeGreaterThan(0);
     expect(await calls(page, "save_pdf_dialog")).toBe(1);
     await expect(box(page)).toBeHidden();
@@ -102,7 +103,7 @@ test.describe("Export a book as MP3", () => {
   test("takes the language of the book, and its sample silences the reader", async ({ page }) => {
     await openBook(page, { secondsPerSentence: 20 }, storyBook());
     const player = reader(page).getByRole("region", { name: "Read aloud" });
-    await reader(page).getByRole("button", { name: "Read aloud" }).click();
+    await toolBar(page).getByRole("button", { name: "Read aloud" }).click();
     await expect.poll(async () => (await spoken(page)).length).toBeGreaterThan(0);
     await openExport(page);
     await format(page, "MP3").click();
@@ -140,7 +141,7 @@ test.describe("Export a book as MP3", () => {
       return a!.y + a!.height <= b!.y && a!.y > 0;
     };
     await expect(player).toBeHidden();
-    await reader(page).getByRole("button", { name: "Read aloud" }).click();
+    await toolBar(page).getByRole("button", { name: "Read aloud" }).click();
     await expect.poll(above).toBe(true);
     await player.getByRole("button", { name: "Language, voice and speed" }).click();
     await expect(player.getByRole("radiogroup")).toBeVisible();

@@ -6,10 +6,10 @@ export interface FolderTreeHandlers {
   toggle(path: string): void;
 }
 
-function rowFor({ entry, branches, expanded }: TreeRow, current: boolean, on: FolderTreeHandlers): HTMLElement {
+function rowFor({ entry, branches, expanded }: TreeRow, current: boolean, dirty: boolean, on: FolderTreeHandlers): HTMLElement {
   const row = document.createElement("button");
   row.type = "button";
-  row.className = `tree-row${entry.folder ? " folder" : ""}${current ? " current" : ""}`;
+  row.className = `tree-row${entry.folder ? " folder" : ""}${current ? " current" : ""}${dirty ? " dirty" : ""}`;
   row.dataset["path"] = entry.path;
   row.title = entry.name;
   row.tabIndex = current ? 0 : -1;
@@ -47,13 +47,14 @@ function steer(e: KeyboardEvent, row: HTMLElement, expanded: boolean | null, tog
   else if (step instanceof HTMLElement) step.focus();
 }
 
-export function folderTree(folder: OpenFolder, samePath: (a: string, b: string) => boolean, on: FolderTreeHandlers): HTMLElement {
+export function folderTree(folder: OpenFolder, unsaved: readonly string[], samePath: (a: string, b: string) => boolean, on: FolderTreeHandlers): HTMLElement {
   const tree = document.createElement("div");
   tree.className = "folder-tree";
   tree.setAttribute("role", "tree");
   tree.setAttribute("aria-label", folder.name);
   const isCurrent = (path: string) => folder.current !== null && samePath(folder.current, path);
-  tree.append(...folder.rows().map((row) => rowFor(row, !row.entry.folder && isCurrent(row.entry.path), on)));
+  const isDirty = (path: string) => unsaved.some((file) => samePath(file, path));
+  tree.append(...folder.rows().map((row) => rowFor(row, !row.entry.folder && isCurrent(row.entry.path), isDirty(row.entry.path), on)));
   if (!tree.querySelector('[tabindex="0"]')) tree.firstElementChild?.setAttribute("tabindex", "0");
   return tree;
 }

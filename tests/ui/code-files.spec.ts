@@ -25,7 +25,6 @@ test.describe("Code files", () => {
     await expect(frame(page).locator(".hljs-keyword").first()).toHaveText("import");
     const numbers = await frame(page).locator("pre").evaluate((el) => getComputedStyle(el, "::before").content);
     expect(numbers).toContain("306");
-    await expect(reader(page).locator(".epub-actions")).toBeHidden();
     await expect(reader(page).locator(".sb-contents")).toBeHidden();
 
     const copy = frame(page).getByRole("button", { name: "Copy text" });
@@ -42,8 +41,8 @@ test.describe("Code files", () => {
     await openFile(page, "marks.py", SOURCE);
     await expect(frame(page).locator("pre")).toBeVisible();
     await page.keyboard.press("Control+f");
-    const search = reader(page).locator(".search-pill input");
-    const status = reader(page).locator(".search-pill");
+    const search = page.locator("#context-toolbar .search-pill input");
+    const status = page.locator("#context-toolbar .search-pill");
     await search.fill("return sum(marks)");
     await expect(status).toContainText("1 / 1");
     await search.fill("needle");

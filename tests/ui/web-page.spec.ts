@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
+import { toolBar } from "./helpers";
 
 const reader = (page: Page) => page.locator("#web-page-reader");
 const frame = (page: Page) => page.frameLocator("#web-page-reader .web-page-frame");
@@ -35,7 +36,7 @@ test.describe("web page reader", () => {
     await page.keyboard.press("Home");
     await expect.poll(() => scrolled(page)).toBe(0);
 
-    await reader(page).locator(".epub-bar").click({ position: { x: 600, y: 10 } });
+    await toolBar(page).click({ position: { x: 950, y: 10 } });
     await page.keyboard.press("PageDown");
     await expect.poll(() => scrolled(page)).toBeGreaterThan(100);
   });
@@ -52,25 +53,25 @@ test.describe("web page reader", () => {
   test("searches the page and zooms the text", async ({ page }) => {
     await openPage(page);
     await page.keyboard.press("Control+f");
-    await reader(page).locator(".search-pill-input").fill("needle");
-    await expect(reader(page).locator(".search-pill-status")).toHaveText("1 / 1");
+    await toolBar(page).locator(".search-pill-input").fill("needle");
+    await expect(toolBar(page).locator(".search-pill-status")).toHaveText("1 / 1");
     await expect(frame(page).getByText("A needle at the end")).toBeInViewport();
-    await reader(page).locator(".search-pill-input").fill("nowhere");
-    await expect(reader(page).locator(".search-pill-status")).toHaveText("No results");
-    await reader(page).locator(".search-pill-input").press("Escape");
+    await toolBar(page).locator(".search-pill-input").fill("nowhere");
+    await expect(toolBar(page).locator(".search-pill-status")).toHaveText("No results");
+    await toolBar(page).locator(".search-pill-input").press("Escape");
 
     const height = () => frame(page).locator("#part-1").evaluate((el) => el.getBoundingClientRect().height);
     const before = await height();
     await page.keyboard.press("Control+=");
-    await expect(reader(page).locator(".zoom-label")).toHaveText("110 %");
+    await expect(toolBar(page).locator(".zoom-label")).toHaveText("110 %");
     expect(await height()).toBeGreaterThan(before);
     await page.keyboard.press("Control+0");
-    await expect(reader(page).locator(".zoom-label")).toHaveText("100 %");
+    await expect(toolBar(page).locator(".zoom-label")).toHaveText("100 %");
   });
 
   test("keeps the zoom, offers no page layout and closes", async ({ page }) => {
     await openPage(page, "<p>No style here.</p>", { "ezreader.web.zoom": "1.5" });
-    await expect(reader(page).locator(".zoom-label")).toHaveText("150 %");
+    await expect(toolBar(page).locator(".zoom-label")).toHaveText("150 %");
     await expect(frame(page).locator("body")).toHaveCSS("max-width", "768px");
     await expect(reader(page).locator(".sb-contents")).toBeHidden();
     await page.click("[data-menu-id=view]");
@@ -78,7 +79,6 @@ test.describe("web page reader", () => {
     await expect(menu.getByText("Zoom in")).toBeEnabled();
     await expect(menu.getByRole("menuitem").or(menu.locator("button")).filter({ hasText: /two pages/i }).first()).toBeDisabled();
     await page.keyboard.press("Escape");
-    await expect(reader(page).locator(".epub-bar").getByTitle(/Close/)).toHaveCount(0);
     await page.keyboard.press("Control+w");
     await expect(reader(page)).toBeHidden();
     await expect(page.locator("#welcome-screen")).toBeVisible();

@@ -4,19 +4,16 @@ import { ResourceUrls, type Book, type TocEntry } from "./epub-book";
 import { fileNameOf } from "./file-paths";
 import { MAX_ZOOM, MIN_ZOOM, stepZoom } from "./epub-pages";
 import type { Translations } from "./i18n";
-import { ICON_CHECK, ICON_COPY, ICON_EXPORT } from "./icons";
+import { ICON_CHECK, ICON_COPY } from "./icons";
 import { PageSpeech } from "./page-speech";
 import { ReadAloudPlayer } from "./read-aloud-player";
 import { ReaderPanel } from "./reader-panel";
-import { SearchPill } from "./search-pill";
 import { READ_ALOUD_CSS } from "./spoken-marks";
 import { MATCH_CSS, TextMatches, type MatchCount } from "./text-matches";
-import { isDarkTheme, ThemeSwitch, ZoomControl } from "./view-controls";
-import { wheelFactor } from "./view-zoom";
+import { isDarkTheme } from "./view-controls";
 import FONTS_CSS_URL from "./styles/fonts.css?url";
 
 const ZOOM_KEY = "ezreader.web.zoom";
-const TOC_KEY = "ezreader.web.toc";
 const HEADING_REACH = 48;
 const CONTROLS = "button, input, select, textarea, label, summary";
 
@@ -35,14 +32,6 @@ const SCROLL_KEYS: Record<string, (view: Window) => number> = {
   End: () => Number.MAX_SAFE_INTEGER,
 };
 
-function button(icon: string): HTMLButtonElement {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "icon-btn";
-  b.innerHTML = icon;
-  return b;
-}
-
 function storedZoom(): number {
   const n = Number(localStorage.getItem(ZOOM_KEY));
   return n >= MIN_ZOOM && n <= MAX_ZOOM ? n : 1;
@@ -50,7 +39,7 @@ function storedZoom(): number {
 
 export class WebPageReader implements BookReader {
   readonly kind = "page";
-  readonly panel: ReaderPanel;
+  readonly panel = new ReaderPanel();
   private book: Book | null = null;
   private path = "";
   private opened = 0;
@@ -65,24 +54,13 @@ export class WebPageReader implements BookReader {
   private speech: PageSpeech | null = null;
   readonly readAloud: ReadAloudPlayer;
 
-  private readonly zoom = new ZoomControl({
-    wheel: (px) => this.setZoom(this.scale * wheelFactor(px)),
-    set: (percent) => this.setZoom(percent / 100),
-  }, { min: MIN_ZOOM, max: MAX_ZOOM });
   private readonly contents = new ContentsTree((entry) => this.goToEntry(entry));
-  private readonly pdfBtn = button(ICON_EXPORT);
-  private readonly theme: ThemeSwitch;
-  private readonly search = new SearchPill();
   private readonly matches = new TextMatches((match) => this.reveal(match));
   private readonly frame = document.createElement("iframe");
-  private readonly left: HTMLElement;
 
   constructor(private readonly root: HTMLElement, private readonly deps: SpokenReaderDeps) {
     root.classList.add("epub-reader");
     root.hidden = true;
-    this.theme = new ThemeSwitch((dark) => deps.themeToggled(dark));
-    this.pdfBtn.hidden = true;
-    this.panel = new ReaderPanel({ storageKey: TOC_KEY, openAtFirst: true, toggled: (open) => deps.panelToggled(open) });
     this.panel.el.append(this.contents.el);
 
     this.readAloud = new ReadAloudPlayer({
@@ -92,35 +70,24 @@ export class WebPageReader implements BookReader {
       title: () => this.title,
       room: () => this.frame,
     });
-    const actions = document.createElement("div");
-    actions.className = "toolbar-segment epub-actions";
-    actions.append(this.pdfBtn);
-    const left = document.createElement("div");
-    left.className = "epub-bar-side";
-    left.append(this.panel.button, this.readAloud.opener, this.zoom.el, actions);
-    const right = document.createElement("div");
-    right.className = "epub-bar-side epub-bar-right";
-    right.append(this.search.el, this.theme.el);
-    const bar = document.createElement("div");
-    bar.className = "epub-bar";
-    bar.append(left, right);
-    this.left = left;
 
     this.frame.className = "web-page-frame";
     this.frame.setAttribute("referrerpolicy", "no-referrer");
     const body = document.createElement("div");
     body.className = "epub-body";
     body.append(this.panel.el, this.frame, this.readAloud.el);
-    root.append(bar, body);
+    root.append(body);
     new MutationObserver(() => this.applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-    this.pdfBtn.addEventListener("click", () => deps.convertRequested());
-    this.search.onSearch((query) => this.showCount(query, this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0)));
-    this.search.onStep((dir) => this.showCount(this.search.query, this.matches.step(dir)));
-    this.zoom.show(this.scale * 100);
+    deps.search.onSearch((query) => {
+      if (this.book) this.showCount(query, this.matches.find(query, (m) => m.getBoundingClientRect().bottom > 0));
+    });
+    deps.search.onStep((dir) => { if (this.book) this.showCount(deps.search.query, this.matches.step(dir)); });
   }
 
   get canBeHeard(): boolean { return this.book?.readsAloud === true; }
+  get canSearch(): boolean { return this.picture === null; }
+  get canExport(): boolean { return this.canConvert && this.book?.isText !== true; }
   get isOpen(): boolean { return this.book !== null; }
   get current(): Book | null { return this.book; }
   get file(): string { return this.path; }
@@ -130,29 +97,17 @@ export class WebPageReader implements BookReader {
   }
   get title(): string { return (!this.book?.isText && this.book?.info.title) || fileNameOf(this.path) || this.path; }
 
-  addToBar(el: HTMLElement): void { this.left.append(el); }
-
   setCanConvert(can: boolean): void {
     this.canConvert = can;
-    this.showExport();
+    this.deps.toolsChanged();
   }
 
-  private showExport(): void { this.pdfBtn.hidden = !this.canConvert || this.book?.isText === true; }
-
-  setConverting(busy: boolean): void { this.pdfBtn.disabled = busy; }
-
   applyTranslations(t: Translations): void {
-    this.panel.applyTranslations(t);
     this.contents.setTitle(t.epubToc ?? "Contents");
-    this.pdfBtn.title = t.ttEpubToPdf ?? "Save as PDF…";
-    this.pdfBtn.setAttribute("aria-label", this.pdfBtn.title);
     this.noResults = t.sbSearchNone ?? "No results";
     this.copyLabel = t.selCopyText ?? "Copy text";
     for (const b of Array.from(this.frame.contentDocument?.querySelectorAll<HTMLElement>(".ez-copy") ?? [])) this.nameCopyButton(b);
     this.readAloud.applyTranslations(t);
-    this.zoom.applyTranslations(t);
-    this.theme.applyTranslations(t);
-    this.search.applyTranslations(t);
   }
 
   async open(path: string, book: Book, place: Place | null = null): Promise<void> {
@@ -162,12 +117,10 @@ export class WebPageReader implements BookReader {
     this.book = book;
     this.path = path;
     this.root.hidden = false;
-    this.showExport();
     this.readAloud.offer(this.canBeHeard);
     this.contents.show(book.info.toc);
     this.frame.classList.toggle("follows-theme", book.followsTheme === true);
     this.frame.classList.toggle("shows-picture", page.picture === true);
-    this.search.el.hidden = page.picture === true;
     this.deps.titleChanged(this.title);
 
     await new Promise<void>((resolve) => {
@@ -195,6 +148,7 @@ export class WebPageReader implements BookReader {
     this.matches.attach(doc);
     this.listen(doc);
     this.picture = page.picture ? doc.querySelector("img") : null;
+    if (this.picture) this.deps.toolsChanged();
     this.setZoom(this.picture ? 1 : storedZoom());
     if (place && !this.picture) this.frame.contentWindow?.scrollTo(place.left, place.top);
     this.markCurrent();
@@ -210,7 +164,7 @@ export class WebPageReader implements BookReader {
     this.headings = [];
     this.picked = null;
     this.picture = null;
-    this.search.close();
+    this.deps.search.close();
     this.matches.attach(null);
     this.frame.blur();
     this.frame.removeAttribute("srcdoc");
@@ -224,6 +178,8 @@ export class WebPageReader implements BookReader {
   zoomStep(dir: 1 | -1): void { this.setZoom(stepZoom(this.scale, dir)); }
 
   fitPage(): void { this.setZoom(1); }
+
+  zoomBy(factor: number): void { this.setZoom(this.scale * factor); }
 
   handleKey(e: KeyboardEvent): boolean {
     const view = this.frame.contentWindow;
@@ -249,7 +205,7 @@ export class WebPageReader implements BookReader {
       case "_": this.zoomStep(-1); return true;
       case "0": this.fitPage(); return true;
       case "f":
-        if (!this.picture) this.search.open();
+        if (!this.picture) this.deps.search.open();
         return true;
       case "w":
         if (e.shiftKey) return false;
@@ -369,11 +325,11 @@ export class WebPageReader implements BookReader {
     if (this.book?.followsTheme && page) page.dataset["theme"] = isDarkTheme() ? "dark" : "light";
   }
 
-  private setZoom(scale: number, at?: { x: number; y: number }): void {
+  setZoom(scale: number, at?: { x: number; y: number }): void {
     const before = this.picture?.getBoundingClientRect();
     this.scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale));
     if (!this.picture) localStorage.setItem(ZOOM_KEY, String(this.scale));
-    this.zoom.show(this.scale * 100);
+    this.deps.zoomChanged(this.scale * 100);
     const style = this.frame.contentDocument?.documentElement.style;
     style?.setProperty("zoom", String(this.scale));
     style?.setProperty("--zoom", String(this.scale));
@@ -400,8 +356,9 @@ export class WebPageReader implements BookReader {
   }
 
   private showCount(query: string, { index, total }: MatchCount): void {
-    if (!query) this.search.setStatus("");
-    else if (total === 0) this.search.setStatus(this.noResults, true);
-    else this.search.setStatus(`${index + 1} / ${total}`);
+    const { search } = this.deps;
+    if (!query) search.setStatus("");
+    else if (total === 0) search.setStatus(this.noResults, true);
+    else search.setStatus(`${index + 1} / ${total}`);
   }
 }

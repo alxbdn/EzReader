@@ -1,13 +1,13 @@
 import type { Page } from "@playwright/test";
 import { expect, start, test } from "./fixture";
-import { textUnderMark } from "./helpers";
+import { textUnderMark, toolBar } from "./helpers";
 
 interface Spoken { language: string; text: string }
 
 const reader = (page: Page) => page.locator("#web-page-reader");
 const frame = (page: Page) => page.frameLocator("#web-page-reader .web-page-frame");
 const player = (page: Page) => reader(page).getByRole("region", { name: "Read aloud" });
-const speaker = (page: Page) => reader(page).locator(".epub-bar").getByRole("button", { name: "Read aloud" });
+const speaker = (page: Page) => toolBar(page).getByRole("button", { name: /^(Read aloud|Stop reading)/ });
 const spoken = async (page: Page) => (await page.evaluate(() => (window as unknown as { __EZ_SPOKEN__: Spoken[] }).__EZ_SPOKEN__)).map((s) => `${s.language} ${s.text}`);
 const marked = (page: Page) => textUnderMark(page, "#web-page-reader .web-page-frame", "sentence");
 
@@ -83,9 +83,9 @@ test.describe("Read aloud in a Markdown file", () => {
     await expect.poll(() => marked(page)).toBe(sentence);
   });
 
-  test("has no button for a file of code", async ({ page }) => {
+  test("has a grey button for a file of code", async ({ page }) => {
     await open(page, "main.py", "# a file of code\nprint(1)\n");
-    await expect(speaker(page)).toBeHidden();
+    await expect(speaker(page)).toHaveAttribute("inert", "");
     await page.keyboard.press("Control+Shift+U");
     await expect(player(page)).toBeHidden();
   });

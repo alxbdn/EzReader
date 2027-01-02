@@ -19,7 +19,7 @@ export class Toolbox {
   private readonly panel = document.createElement("div");
   private readonly tiles = new Map<string, HTMLButtonElement>();
 
-  constructor(icon: string, tools: readonly ToolboxTool[], last: HTMLElement, private readonly beforeOpen: () => void) {
+  constructor(icon: string, tools: readonly ToolboxTool[], readonly last: HTMLElement, private readonly beforeOpen: () => void) {
     this.el.className = "toolbox";
     this.button.type = "button";
     this.button.className = "icon-btn tb-square toolbox-btn";
@@ -51,7 +51,7 @@ export class Toolbox {
     this.panel.classList.add("open");
     this.button.classList.add("open");
     this.button.setAttribute("aria-expanded", "true");
-    this.tiles.values().next().value?.focus();
+    this.live[0]?.focus();
   }
 
   close(): void {
@@ -60,6 +60,8 @@ export class Toolbox {
     this.button.classList.remove("open");
     this.button.setAttribute("aria-expanded", "false");
   }
+
+  private get live(): HTMLButtonElement[] { return [...this.tiles.values()].filter((tile) => !tile.inert); }
 
   setTitle(title: string): void {
     this.button.title = title;
@@ -102,7 +104,7 @@ export class Toolbox {
     }
     if (!KEYS.has(e.key)) return;
     e.stopPropagation();
-    const tiles = Array.from(this.tiles.values());
+    const tiles = this.live;
     const at = tiles.indexOf(document.activeElement as HTMLButtonElement);
     if (at < 0 || e.key === "Enter" || e.key === " ") return;
     e.preventDefault();

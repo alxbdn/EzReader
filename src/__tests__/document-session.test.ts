@@ -693,18 +693,18 @@ describe("ActiveDocument lifecycle", () => {
     );
     h.viewState.onDirtyExtra = () => docs.sync();
 
-    await docs.inNewTab(() => h.doc.openPdf("/docs/one.pdf"), "one.pdf");
+    await docs.openFile(() => h.doc.openPdf("/docs/one.pdf"), "one.pdf");
     h.viewState.currentPage = 3;
     h.doc.setFormValue("note", "tab-one");
     const firstId = docs.active!.id;
 
-    await docs.inNewTab(() => h.doc.openPdf("/docs/two.pdf"), "two.pdf");
+    await docs.openFile(() => h.doc.openPdf("/docs/two.pdf"), "two.pdf");
     const secondId = docs.active!.id;
     expect(docs.count).toBe(2);
     expect(h.doc.sourcePath).toBe("/docs/two.pdf");
     expect(h.doc.formValues.size).toBe(0);
 
-    const parkedOne = docs.list.find((t) => t.id === firstId)!.parked;
+    const parkedOne = docs.files.find((t) => t.id === firstId)!.parked;
     expect(parkedOne?.view.page).toBe(3);
 
     await docs.switchTo(firstId);

@@ -33,10 +33,10 @@ describe("one window for every kind of document", () => {
   let docs: DocWorkspace<ParkedTab<Pdf>>;
 
   const book = (file: string) => ({ scrolls: file.endsWith(".md") }) as unknown as Book;
-  const openPdf = (file: string, dirty = false) => docs.inNewTab(async () => { pdf = { file, dirty }; onScreen = file; docs.sync(); }, file);
-  const read = (file: string) => docs.inNewTab(async () => { await shown.openReading(file, book(file)); docs.sync(); }, file, "page");
-  const titles = () => docs.list.map((tab) => tab.title);
-  const tabOf = (file: string) => docs.list.find((tab) => tab.title === file)!.id;
+  const openPdf = (file: string, dirty = false) => docs.openFile(async () => { pdf = { file, dirty }; onScreen = file; docs.sync(); }, file);
+  const read = (file: string) => docs.openFile(async () => { await shown.openReading(file, book(file)); docs.sync(); }, file, "page");
+  const titles = () => docs.files.map((tab) => tab.title);
+  const tabOf = (file: string) => docs.files.find((tab) => tab.title === file)!.id;
 
   beforeEach(() => {
     pdf = onScreen = null;
@@ -78,7 +78,7 @@ describe("one window for every kind of document", () => {
     await read("notes.md");
     expect([onScreen, pages.isOpen, scroll.isOpen]).toEqual([null, false, true]);
     expect(titles()).toEqual(["plan.pdf", "novel.epub", "notes.md"]);
-    expect(docs.list.map((tab) => tab.kind)).toEqual(["pdf", "book", "page"]);
+    expect(docs.files.map((tab) => tab.kind)).toEqual(["pdf", "book", "page"]);
     await docs.switchTo(tabOf("plan.pdf"));
     expect([onScreen, pages.isOpen, scroll.isOpen]).toEqual(["plan.pdf", false, false]);
     expect(docs.showing("notes.md")?.title).toBe("notes.md");

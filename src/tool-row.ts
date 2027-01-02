@@ -66,7 +66,6 @@ import {
   ICON_COPY,
   ICON_TRASH,
   ICON_STAMP,
-  ICON_FOLDER,
   ICON_FORM,
   ICON_PRINT,
   ICON_PRESENT,
@@ -223,6 +222,7 @@ export class ToolRow {
   private markTools: MarkTools | null = null;
   private held = false;
   private loaded = true;
+  private bookTools: HTMLElement | null = null;
   private editingInk = false;
   private editingArrow = false;
   private editingKind: ShapeStyle = "rect";
@@ -263,7 +263,6 @@ export class ToolRow {
       this.actionButton("find-fields", ICON_FORM, "toolForm", "Fill in", "ttForm", "Find the fields to fill in"),
       this.actionButton("present", ICON_PRESENT, "menuPresent", "Present", "ttPresent", "Present (F5)"),
       this.lockBtn,
-      this.actionButton("folders", ICON_FOLDER, "toolFolders", "Folders", "ttFolders", "Open a folder"),
       this.actionButton("tour", ICON_TOUR, "tourMenu", "Welcome tour"),
     );
     this.syncLock();
@@ -343,7 +342,16 @@ export class ToolRow {
 
   setLoaded(loaded: boolean): void {
     this.loaded = loaded;
+    for (const el of [this.readSeg, this.annotateSeg, this.editSeg, this.validate]) el.inert = !loaded;
     this.syncBar();
+  }
+
+  showBookTools(tools: HTMLElement | null): void {
+    if (tools === this.bookTools) return;
+    this.bookTools?.remove();
+    this.bookTools = tools;
+    if (tools) this.row.append(tools);
+    this.fitRow();
   }
 
   setMode(mode: AppMode): void {
@@ -1449,7 +1457,7 @@ export class ToolRow {
     return b;
   }
 
-  private actionButton(type: "print" | "find-fields" | "present" | "password" | "folders" | "tour", icon: string, key: Key, fb: string, ttKey: Key = key, ttFb: string = fb): HTMLButtonElement {
+  private actionButton(type: "print" | "find-fields" | "present" | "password" | "tour", icon: string, key: Key, fb: string, ttKey: Key = key, ttFb: string = fb): HTMLButtonElement {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "tool-btn";

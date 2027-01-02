@@ -53,7 +53,7 @@ test.describe("windows and files", () => {
   });
 
   test("the opening screen leaves room for an A4 page beside the left panel", async ({ page }) => {
-    await page.setViewportSize({ width: 1095, height: 1260 });
+    await page.setViewportSize({ width: 1062, height: 1260 });
     await start(page);
     await page.addInitScript(() => {
       const w = window as unknown as { __EZ_SIZES__: unknown[]; __TAURI_INTERNALS__: { invoke: (cmd: string, args?: { value?: unknown }) => Promise<unknown> } };
@@ -76,7 +76,7 @@ test.describe("windows and files", () => {
       asked: JSON.parse(JSON.stringify((window as unknown as { __EZ_SIZES__: unknown[] }).__EZ_SIZES__)) as unknown[],
       bars: innerHeight - document.getElementById("welcome-screen")!.offsetHeight,
     }));
-    expect(Math.abs((1260 - bars) / Math.SQRT2 + 290 - 1095)).toBeLessThan(2);
+    expect(Math.abs((1260 - bars) / Math.SQRT2 + 290 - 1062)).toBeLessThan(2);
     expect(asked).toEqual([]);
   });
 

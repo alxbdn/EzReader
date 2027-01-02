@@ -1,17 +1,17 @@
 import type { Page } from "@playwright/test";
 import { storyBook, testBook } from "./epub-file";
 import { expect, start, test } from "./fixture";
-import { overflowing, textUnderMark } from "./helpers";
+import { overflowing, textUnderMark, toolBar } from "./helpers";
 
 interface Spoken { language: string; voice: string; text: string }
 
 const reader = (page: Page) => page.locator("#epub-reader");
 const frame = (page: Page) => page.frameLocator("#epub-reader .epub-frame");
 const player = (page: Page) => reader(page).getByRole("region", { name: "Read aloud" });
-const speaker = (page: Page) => reader(page).locator(".epub-bar").getByRole("button", { name: "Read aloud" });
+const speaker = (page: Page) => toolBar(page).getByRole("button", { name: /^(Read aloud|Stop reading)/ });
 const unfold = (page: Page) => player(page).getByRole("button", { name: "Language, voice and speed" }).click();
 const opacity = (page: Page) => player(page).evaluate((el) => getComputedStyle(el).opacity);
-const position = (page: Page) => reader(page).locator(".epub-position");
+const position = (page: Page) => toolBar(page).locator(".epub-position");
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { __EZ_SPOKEN__: Spoken[] }).__EZ_SPOKEN__);
 const marked = (page: Page) => textUnderMark(page, "#epub-reader .epub-frame", "sentence");
 const word = (page: Page) => textUnderMark(page, "#epub-reader .epub-frame", "word");
@@ -165,7 +165,7 @@ test.describe("Read aloud in a book", () => {
     await unfold(page);
     const progress = player(page).locator(".read-aloud-progress");
     await expect(progress).toHaveText(/^1 \/ \d+/);
-    await reader(page).getByRole("button", { name: "Next page" }).click();
+    await toolBar(page).getByRole("button", { name: "Next page" }).click();
     await expect(position(page)).toHaveText(/^2 \//);
     await expect(progress).toHaveText(/^1 \/ \d+/);
   });
@@ -173,7 +173,7 @@ test.describe("Read aloud in a book", () => {
   test("has a square button beside the panel button that pulses with the voice, and nothing over the page while it is silent", async ({ page }) => {
     await openBook(page, { voiceLevel: 0.3 });
     await expect(player(page)).toBeHidden();
-    const [contents, box] = [await reader(page).getByRole("button", { name: "Show or hide the left panel" }).boundingBox(), await speaker(page).boundingBox()];
+    const [contents, box] = [await toolBar(page).locator(".panel-toggle").boundingBox(), await speaker(page).boundingBox()];
     expect(box!.x - contents!.x - contents!.width).toBeLessThan(10);
     expect(box!.width).toBe(box!.height);
     expect(await speaker(page).evaluate((el) => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThan(box!.width / 3);
@@ -196,7 +196,7 @@ test.describe("Read aloud in a book", () => {
 
   test("starts with Space on its focused button and gives the focus back", async ({ page }) => {
     await openBook(page);
-    await reader(page).getByRole("button", { name: "Show or hide the left panel" }).focus();
+    await toolBar(page).locator(".panel-toggle").focus();
     await page.keyboard.press("Tab");
     await expect(speaker(page)).toBeFocused();
     await page.keyboard.press("Space");
@@ -213,10 +213,11 @@ test.describe("Read aloud in a book", () => {
     test(`keeps the bar inside the window at every width, ${readAloud ? "with" : "without"} the button`, async ({ page }) => {
       await openBook(page, { readAloud, canPrintHtml: true });
       await expect(speaker(page)).toBeVisible({ visible: readAloud });
-      const items = ".epub-bar-side > *, .epub-nav";
+      const items = ".tb-left > *, .tb-right > *";
       expect(await overflowing(page, items)).toEqual([]);
+      expect(await overflowing(page, ".tb-tools > *")).toEqual([]);
       await page.keyboard.press("Control+f");
-      await expect(reader(page).locator(".search-pill")).toHaveClass(/open/);
+      await expect(toolBar(page).locator(".search-pill")).toHaveClass(/open/);
       expect(await overflowing(page, items)).toEqual([]);
     });
   }

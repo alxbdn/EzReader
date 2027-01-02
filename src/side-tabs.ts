@@ -1,4 +1,4 @@
-import { ICON_CLOSE, ICON_DOC, ICON_FOLDER, ICON_FOLDER_OPEN, ICON_MODE_READ, ICON_PLUS } from "./icons";
+import { ICON_CLOSE, ICON_DOC, ICON_FOLDER_OPEN, ICON_MODE_READ, ICON_PLUS } from "./icons";
 import type { DocKind, DocTab } from "./doc-workspace";
 import { splitFileName } from "./file-paths";
 import type { OpenFolder } from "./open-folder";
@@ -23,17 +23,21 @@ export interface SideTabsHandlers {
   detach(id: number, screenX: number, screenY: number): void;
   open(): void;
   rename(id: number, stem: string): void;
+  putAway(): void;
 }
 
 export class SideTabs {
   readonly el: HTMLElement;
   private title: HTMLElement;
+  private folderBtn: HTMLButtonElement;
+  private folderName: HTMLElement;
   private list: HTMLElement;
   private openBtn: HTMLButtonElement;
   private openLabel: HTMLElement;
-  private labels: SideTabsLabels = { title: "Documents", close: "Close tab (Ctrl+W)", open: "Open a document", openHint: "Open documents in new tabs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
+  private labels: SideTabsLabels = { title: "Open files", close: "Close tab (Ctrl+W)", open: "Open a document", openHint: "Open documents in new tabs, or drop them here (Ctrl+O)", rename: "Double-click to rename (F2)" };
   private tabs: readonly DocTab<unknown>[] = [];
   private activeId: number | null = null;
+  private folder: OpenFolder | null = null;
   private drag: { id: number; el: HTMLElement; pointerId: number; startX: number; startY: number; dragging: boolean; outside: boolean } | null = null;
   private suppressClick = false;
   private renaming: (RenameField & { id: number }) | null = null;
@@ -45,6 +49,13 @@ export class SideTabs {
     this.el.className = "side-tabs sb-section";
     this.title = document.createElement("div");
     this.title.className = "sb-title";
+    this.folderBtn = document.createElement("button");
+    this.folderBtn.type = "button";
+    this.folderBtn.className = "workspace-name";
+    this.folderBtn.innerHTML = ICON_FOLDER_OPEN;
+    this.folderName = document.createElement("span");
+    this.folderBtn.append(this.folderName);
+    this.folderBtn.addEventListener("click", () => this.on.putAway());
     this.list = document.createElement("div");
     this.list.className = "side-tabs-list";
     this.list.setAttribute("role", "tablist");
@@ -57,7 +68,7 @@ export class SideTabs {
     this.openLabel.className = "side-tab-name";
     this.openBtn.append(this.openLabel);
     this.openBtn.addEventListener("click", () => this.on.open());
-    this.el.append(this.title, this.list, this.openBtn);
+    this.el.append(this.title, this.folderBtn, this.list, this.openBtn);
     this.el.addEventListener("click", (e) => {
       if (!this.suppressClick) return;
       e.stopPropagation();
@@ -71,7 +82,7 @@ export class SideTabs {
     this.title.textContent = this.labels.title;
     this.openLabel.textContent = this.labels.open;
     this.openBtn.title = this.labels.openHint;
-    this.render(this.tabs, this.activeId);
+    this.redraw();
   }
 
   setDropTarget(on: boolean): void {
@@ -84,27 +95,35 @@ export class SideTabs {
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   }
 
-  render(tabs: readonly DocTab<unknown>[], activeId: number | null): void {
-    this.tabs = tabs;
+  render(tabs: readonly DocTab<unknown>[], activeId: number | null, folder: OpenFolder | null = null): void {
+    this.tabs = folder ? [] : tabs;
     this.activeId = activeId;
-    if (this.drag?.dragging || this.renaming) return;
+    this.folder = folder;
+    if (folder) { this.endDrag(); this.renaming = null; }
+    if (!this.drag?.dragging && !this.renaming) this.redraw();
+  }
+
+  private redraw(): void {
+    const { tabs, activeId, folder } = this;
+    this.title.hidden = this.openBtn.hidden = folder !== null;
+    this.folderBtn.hidden = folder === null;
+    this.list.setAttribute("role", folder ? "group" : "tablist");
+    this.folderName.textContent = folder?.name ?? "";
+    this.folderBtn.title = folder?.path ?? "";
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset["path"] : undefined;
-    const items = tabs.map((tab) => {
+    const items = folder ? [this.treeOf(folder)] : tabs.map((tab) => {
       const active = tab.id === activeId;
-      const { folder } = tab;
-      const title = folder?.name ?? tab.title;
-      const unfolded = active && folder !== null && !folder.folded;
+      const { title } = tab;
       const item = document.createElement("div");
-      item.className = `side-tab${active ? " active" : ""}${tab.dirty ? " dirty" : ""}${folder ? " folder" : ""}`;
+      item.className = `side-tab${active ? " active" : ""}${tab.dirty ? " dirty" : ""}`;
       item.dataset["tab"] = String(tab.id);
       item.setAttribute("role", "tab");
       item.setAttribute("aria-selected", String(active));
       item.tabIndex = active ? 0 : -1;
-      item.title = folder ? folder.path : active && this.renamable && title ? `${title}\n${this.labels.rename}` : title;
-      if (folder) item.setAttribute("aria-expanded", String(unfolded));
+      item.title = active && this.renamable && title ? `${title}\n${this.labels.rename}` : title;
       const icon = document.createElement("span");
       icon.className = "side-tab-icon";
-      icon.innerHTML = folder ? (unfolded ? ICON_FOLDER_OPEN : ICON_FOLDER) : ICON_OF[tab.kind];
+      icon.innerHTML = ICON_OF[tab.kind];
       const name = document.createElement("span");
       name.className = "side-tab-name";
       name.textContent = title;
@@ -127,45 +146,34 @@ export class SideTabs {
       });
       item.addEventListener("keydown", (e) => {
         if (e.key === "F2") { e.preventDefault(); this.startRename(tab.id); return; }
-        if (folder && active && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); this.fold(folder); this.focusActive(); return; }
-        if (unfolded && e.key === "ArrowRight") { e.preventDefault(); this.list.querySelector<HTMLElement>(".tree-row")?.focus(); return; }
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
         e.preventDefault();
         const at = tabs.findIndex((t) => t.id === tab.id);
         const next = tabs[at + (e.key === "ArrowDown" ? 1 : -1)];
         if (next) { this.on.activate(next.id); requestAnimationFrame(() => this.focusActive()); }
       });
-      if (!unfolded) return item;
-      const group = document.createElement("div");
-      group.className = "side-folder";
-      group.append(item, this.treeOf(folder));
-      return group;
+      return item;
     });
     this.list.replaceChildren(...items);
     if (focused !== undefined) Array.from(this.list.querySelectorAll<HTMLElement>(".tree-row")).find((row) => row.dataset["path"] === focused)?.focus();
     const now = this.list.querySelector<HTMLElement>(".tree-row.current") ?? this.list.querySelector<HTMLElement>(".side-tab.active");
-    const seen = `${activeId} ${now?.dataset["path"] ?? ""}`;
-    if (seen !== this.seen || !this.list.querySelector(".folder-tree")) now?.scrollIntoView?.({ block: "nearest" });
+    const seen = `${folder?.path ?? ""} ${now?.dataset["path"] ?? ""}`;
+    if (seen !== this.seen || !folder) now?.scrollIntoView?.({ block: "nearest" });
     this.seen = seen;
-  }
-
-  private fold(folder: OpenFolder): void {
-    folder.folded = !folder.folded;
-    this.render(this.tabs, this.activeId);
   }
 
   setRenamable(on: boolean): void {
     if (this.renamable === on) return;
     this.renamable = on;
     if (!on) this.endRename(false);
-    this.render(this.tabs, this.activeId);
+    this.redraw();
   }
 
   get canRename(): boolean { return this.renamable; }
 
   startRename(id: number): void {
     const tab = this.tabs.find((t) => t.id === id);
-    if (!tab || tab.folder || !tab.title || id !== this.activeId || !this.renamable || this.renaming) return;
+    if (!tab || !tab.title || id !== this.activeId || !this.renamable || this.renaming) return;
     const item = this.list.querySelector<HTMLElement>(`.side-tab[data-tab="${id}"]`);
     const name = item?.querySelector<HTMLElement>(".side-tab-name");
     if (!item || !name) return;
@@ -189,7 +197,7 @@ export class SideTabs {
     const stem = r.input.value.trim();
     const tab = this.tabs.find((t) => t.id === r.id);
     const [current] = splitFileName(tab?.title ?? "");
-    this.render(this.tabs, this.activeId);
+    this.redraw();
     if (commit && stem && stem !== current) this.on.rename(r.id, stem);
     this.focusActive();
   }
@@ -200,10 +208,7 @@ export class SideTabs {
 
   private press(e: PointerEvent, id: number, el: HTMLElement): void {
     if (e.button !== 0 || this.drag || this.renaming) return;
-    const folder = this.tabs.find((t) => t.id === id)?.folder;
-    if (folder && id === this.activeId) this.fold(folder);
     if (id !== this.activeId) this.on.activate(id);
-    if (folder) return;
     this.drag = { id, el, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, dragging: false, outside: false };
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
@@ -235,16 +240,16 @@ export class SideTabs {
     if (!d.dragging) return;
     this.suppressClick = true;
     setTimeout(() => { this.suppressClick = false; }, 0);
-    if (e.type === "pointercancel") { this.render(this.tabs, this.activeId); return; }
+    if (e.type === "pointercancel") { this.redraw(); return; }
     if (d.outside) {
       if (this.tabs.length > 1) this.on.detach(d.id, e.screenX, e.screenY);
-      this.render(this.tabs, this.activeId);
+      this.redraw();
       return;
     }
     const index = [...this.list.children].indexOf(d.el);
     const before = this.tabs.findIndex((t) => t.id === d.id);
     if (index !== -1 && index !== before) this.on.move(d.id, index);
-    else this.render(this.tabs, this.activeId);
+    else this.redraw();
   };
 
   private readonly onKey = (e: KeyboardEvent): void => {
@@ -253,7 +258,7 @@ export class SideTabs {
     e.stopPropagation();
     const dragging = this.drag.dragging;
     this.endDrag();
-    if (dragging) this.render(this.tabs, this.activeId);
+    if (dragging) this.redraw();
   };
 
   private endDrag(): void {
