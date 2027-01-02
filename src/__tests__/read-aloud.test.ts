@@ -118,6 +118,7 @@ describe("ReadAloud", () => {
     const source = new FakeSource(["Un.", "", "Deux."]);
     source.sentences.splice(1, 1, { text: "", endsParagraph: true, code: true });
     await reading.start(source);
+    await listen(0.04);
     reading.setVoice("en", "violet");
     await listen(4);
     expect(host.said.map((r) => `${r.language} ${r.text}`)).toEqual(["fr Un.", "fr Bloc de code.", "fr Deux.", "en Un.", "en Block of code.", "en Deux."]);
