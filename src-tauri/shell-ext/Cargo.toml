@@ -1,7 +1,7 @@
 [package]
 name = "ezreader-shell"
 version = "1.0.0"
-description = "Explorer add-in for EzReader: PDF page thumbnails and the preview pane"
+description = "Explorer add-in for EzReader: PDF page thumbnails, the preview pane and the menu of a folder"
 license = "MIT"
 edition = "2021"
 publish = false

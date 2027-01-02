@@ -8,6 +8,8 @@
 !define EZ_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define EZ_RUN_VALUE "EzReader Quick Look"
 !define EZ_WEB_PROGID "com.ezreader.app.html"
+!define EZ_FOLDER_MENU "Software\Classes\Directory\shell\EzReader"
+!define EZ_FOLDER_MENU_TITLE 101
 !define EZ_THUMB_CLSID "{5AE37068-61BA-478F-9D24-EA58E7C1EBF6}"
 !define EZ_PREVIEW_CLSID "{202348CF-BD0B-4EB3-91B2-C87E74F2FD32}"
 !define EZ_THUMB_SLOT "{e357fccd-a995-4576-b01f-234630154e96}"
@@ -70,6 +72,11 @@
     WriteRegStr SHCTX "Software\Classes\.pdf\ShellEx\${EZ_PREVIEW_SLOT}" "" "${EZ_PREVIEW_CLSID}"
     WriteRegStr SHCTX "${EZ_PREVIEW_HANDLERS}" "${EZ_PREVIEW_CLSID}" "EzReader PDF preview"
 
+    WriteRegStr SHCTX "${EZ_FOLDER_MENU}" "" "Open with EzReader"
+    WriteRegStr SHCTX "${EZ_FOLDER_MENU}" "MUIVerb" "@$INSTDIR\${EZ_SHELL_DLL},-${EZ_FOLDER_MENU_TITLE}"
+    WriteRegStr SHCTX "${EZ_FOLDER_MENU}" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe"
+    WriteRegStr SHCTX "${EZ_FOLDER_MENU}\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+
     SetRegView lastused
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ${EndIf}
@@ -89,6 +96,7 @@
   DeleteRegValue SHCTX "${EZ_PREVIEW_HANDLERS}" "${EZ_PREVIEW_CLSID}"
   DeleteRegKey SHCTX "Software\Classes\CLSID\${EZ_THUMB_CLSID}"
   DeleteRegKey SHCTX "Software\Classes\CLSID\${EZ_PREVIEW_CLSID}"
+  DeleteRegKey SHCTX "${EZ_FOLDER_MENU}"
   SetRegView lastused
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   !insertmacro EZ_MOVE_SHELL_DLL_ASIDE

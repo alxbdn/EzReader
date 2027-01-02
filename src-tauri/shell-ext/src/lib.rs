@@ -1,6 +1,8 @@
 pub mod layout;
 
 #[cfg(windows)]
+mod folder_menu;
+#[cfg(windows)]
 pub mod pdf;
 #[cfg(windows)]
 mod preview;
@@ -28,6 +30,7 @@ mod com {
 
     pub const CLSID_THUMBNAIL: GUID = GUID::from_u128(0x5ae37068_61ba_478f_9d24_ea58e7c1ebf6);
     pub const CLSID_PREVIEW: GUID = GUID::from_u128(0x202348cf_bd0b_4eb3_91b2_c87e74f2fd32);
+    pub const CLSID_FOLDER_MENU: GUID = GUID::from_u128(0x81b38cc2_2bd6_4b40_acb2_c6cdae29f767);
 
     static MODULE: AtomicIsize = AtomicIsize::new(0);
     static OBJECTS: AtomicUsize = AtomicUsize::new(0);
@@ -77,10 +80,11 @@ mod com {
             if outer.is_some() {
                 return Err(CLASS_E_NOAGGREGATION.into());
             }
-            let unknown: IUnknown = if self.clsid == CLSID_THUMBNAIL {
-                crate::thumbnail::ThumbnailProvider::new().into()
-            } else {
-                crate::preview::PreviewHandler::new().into()
+            let unknown: IUnknown = match self.clsid {
+                CLSID_THUMBNAIL => crate::thumbnail::ThumbnailProvider::new().into(),
+                CLSID_PREVIEW => crate::preview::PreviewHandler::new().into(),
+                CLSID_FOLDER_MENU => crate::folder_menu::FolderMenu::new().into(),
+                _ => return Err(CLASS_E_CLASSNOTAVAILABLE.into()),
             };
             unsafe { unknown.query(iid, object).ok() }
         }
@@ -116,7 +120,7 @@ mod com {
         }
         *out = std::ptr::null_mut();
         let clsid = *clsid;
-        if clsid != CLSID_THUMBNAIL && clsid != CLSID_PREVIEW {
+        if ![CLSID_THUMBNAIL, CLSID_PREVIEW, CLSID_FOLDER_MENU].contains(&clsid) {
             return CLASS_E_CLASSNOTAVAILABLE;
         }
         let factory: IClassFactory = Factory { clsid, _alive: Alive::new() }.into();

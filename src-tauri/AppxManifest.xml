@@ -7,8 +7,10 @@
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap2 uap3 com desktop desktop2 rescap">
+  IgnorableNamespaces="uap uap2 uap3 com desktop desktop2 desktop4 desktop5 rescap">
 
   <Identity
     Name="alxbdn.EzReader"
@@ -84,12 +86,20 @@
         </uap:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="EzReader PDF thumbnails and preview">
+            <com:SurrogateServer DisplayName="EzReader in File Explorer">
               <com:Class Id="5AE37068-61BA-478F-9D24-EA58E7C1EBF6" Path="ezreader_shell.dll" ThreadingModel="STA" />
               <com:Class Id="202348CF-BD0B-4EB3-91B2-C87E74F2FD32" Path="ezreader_shell.dll" ThreadingModel="STA" />
+              <com:Class Id="81B38CC2-2BD6-4B40-ACB2-C6CDAE29F767" Path="ezreader_shell.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="OpenFolder" Clsid="81B38CC2-2BD6-4B40-ACB2-C6CDAE29F767" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
         <desktop:Extension Category="windows.startupTask" Executable="ezreader-quicklook.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="QuickLook" Enabled="false" DisplayName="EzReader Quick Look" />
         </desktop:Extension>
