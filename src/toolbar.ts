@@ -29,6 +29,7 @@ import {
   ICON_CIRCLE_CHECK,
   ICON_COPY,
   ICON_DOC,
+  ICON_FOLDER,
   ICON_FIT_HEIGHT,
   ICON_FIT_WIDTH,
   ICON_FULLSCREEN,
@@ -72,6 +73,8 @@ export type ToolbarEvent =
   | { type: "identify-copy" }
   | { type: "bookmark" }
   | { type: "find-fields" }
+  | { type: "folders" }
+  | { type: "add-folder" }
   | { type: "password" }
   | { type: "ocr" }
   | { type: "tour" }
@@ -397,6 +400,7 @@ export class Toolbar {
         label: "menuFile",
         items: [
           { label: "menuOpen", icon: ICON_DOC, shortcut: "Ctrl+O", command: { type: "open" } },
+          { label: "folderAdd", icon: ICON_FOLDER, command: { type: "add-folder" } },
           null,
           { label: "btnSave", icon: ICON_SAVE, shortcut: "Ctrl+S", command: { type: "save" }, requiresDoc: true },
           { label: "menuSaveAs", icon: ICON_COPY, shortcut: "Ctrl+Shift+S", command: { type: "save-as" }, requiresDoc: true },

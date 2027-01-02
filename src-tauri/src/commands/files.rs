@@ -47,7 +47,7 @@ pub fn rename_file(app: AppHandle, from: String, to: String) -> CmdResult<()> {
 
 #[tauri::command(async)]
 pub fn file_identity(path: String) -> CmdResult<Option<String>> {
-    crate::grants::check(&path)?;
+    crate::grants::check_reading(&path)?;
     Ok(compute_file_identity(Path::new(&path)))
 }
 
@@ -291,7 +291,7 @@ const MAX_SVG_BYTES: u64 = 2 * 1024 * 1024;
 
 #[tauri::command(async)]
 pub fn load_svg(path: String) -> CmdResult<String> {
-    crate::grants::check(&path)?;
+    crate::grants::check_reading(&path)?;
     svg_from_file(std::path::Path::new(&path))
 }
 
@@ -346,7 +346,7 @@ pub fn temp_tag() -> String {
 
 #[tauri::command]
 pub fn existing_files(paths: Vec<String>) -> Vec<String> {
-    paths.into_iter().filter(|p| crate::grants::check(p).is_ok() && std::path::Path::new(p).exists()).collect()
+    paths.into_iter().filter(|p| crate::grants::check_reading(p).is_ok() && std::path::Path::new(p).exists()).collect()
 }
 
 #[tauri::command(async)]

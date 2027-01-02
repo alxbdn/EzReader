@@ -1,5 +1,5 @@
 export type ContextItem =
-  | { label: string; shortcut?: string; disabled?: boolean; danger?: boolean; run: () => void }
+  | { label: string; icon?: string; shortcut?: string; disabled?: boolean; danger?: boolean; run: () => void }
   | "sep";
 
 export class ContextMenu {
@@ -52,6 +52,12 @@ export class ContextMenu {
     b.className = `menu-entry${item.danger ? " danger" : ""}`;
     b.setAttribute("role", "menuitem");
     b.disabled = !!item.disabled;
+    if (item.icon) {
+      const icon = document.createElement("span");
+      icon.className = "menu-icon";
+      icon.innerHTML = item.icon;
+      b.append(icon);
+    }
     const label = document.createElement("span");
     label.textContent = item.label;
     b.append(label);

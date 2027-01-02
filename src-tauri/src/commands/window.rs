@@ -67,7 +67,7 @@ pub async fn extract_pages_to_temp(
 
 #[tauri::command(async)]
 pub fn open_file_in_new_window(app: AppHandle, path: String) -> CmdResult<()> {
-    crate::grants::check(&path)?;
+    crate::grants::check_reading(&path)?;
     open_window(&app, StartupArgs { file_path: Some(path), ..Default::default() }, None)
 }
 
@@ -168,7 +168,7 @@ pub async fn move_tab(
     allow_new: bool,
 ) -> CmdResult<String> {
     let Some(file) = tab.file_path.clone() else { return Err(PdfError::from("No file".to_string())) };
-    crate::grants::check(&file)?;
+    crate::grants::check_reading(&file)?;
     if let Some(save) = &tab.save_path {
         crate::grants::check(save)?;
     }

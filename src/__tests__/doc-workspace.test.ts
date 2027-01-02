@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { DocWorkspace, type ShownDocument } from "../doc-workspace";
+import { OpenFolder } from "../open-folder";
 
 type Doc = { file: string; dirty: boolean; unsaved?: boolean };
 
@@ -44,6 +45,47 @@ function setup() {
   const open = (file: string, dirty = false) => ws.inNewTab(async () => { state.shown = { file, dirty }; ws.sync(); });
   return { state, ws, open };
 }
+
+describe("a folder in a tab", () => {
+  async function withFolder() {
+    const made = setup();
+    const { state, ws } = made;
+    const folder = await OpenFolder.open({ path: "/notes", name: "notes" }, async () => []);
+    await ws.inNewTab(async () => { state.shown = { file: "/notes", dirty: false }; ws.sync(); }, "notes", "page", folder);
+    const show = (file: string, dirty = false) =>
+      ws.inFolderTab(folder, async () => { if (file !== "broken") state.shown = { file, dirty }; ws.sync(); }, file, "pdf");
+    return { ...made, folder, show };
+  }
+
+  it("shows the next file in the same tab", async () => {
+    const { state, ws, folder, show } = await withFolder();
+    await show("/notes/a.pdf");
+    await show("/notes/b.pdf");
+    expect(state.shown?.file).toBe("/notes/b.pdf");
+    expect(ws.count).toBe(1);
+    expect(ws.showingFolder("/notes")).toBe(ws.active);
+    expect(ws.active?.folder).toBe(folder);
+  });
+
+  it("comes back to the file on screen when the next one does not open", async () => {
+    const { state, ws, show } = await withFolder();
+    await show("/notes/a.pdf");
+    await show("broken");
+    expect(state.shown?.file).toBe("/notes/a.pdf");
+    expect(ws.count).toBe(1);
+  });
+
+  it("keeps a PDF with changes in its own tab", async () => {
+    const { state, ws, folder, show } = await withFolder();
+    await show("/notes/a.pdf", true);
+    await show("/notes/b.pdf");
+    expect(ws.list.map((t) => [t.title, t.dirty, t.folder === folder])).toEqual([["/notes/a.pdf", true, false], ["/notes/b.pdf", false, true]]);
+    state.shown!.dirty = true;
+    await show("broken");
+    expect(ws.count).toBe(2);
+    expect(ws.active?.folder).toBe(folder);
+  });
+});
 
 describe("DocWorkspace", () => {
   it("opens documents in tabs, moves them, wraps neighbours, and switches between them", async () => {
