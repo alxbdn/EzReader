@@ -43,6 +43,7 @@
         "src/recovery-offer.ts",
         "src/redact-finder.ts",
         "src/redact-patterns.ts",
+        "src/redaction.ts",
         "src/sign-cert-modal.ts",
         "src/signature-store.ts",
         "src/tauri-bridge.ts",
